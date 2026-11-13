@@ -45,7 +45,6 @@ yarn-error.log*
 next-env.d.ts
 .cursor/*
 .agents/*
-docs/*
 worker/node_modules/*
 worker/.wrangler/*
 worker/package-lock.json
