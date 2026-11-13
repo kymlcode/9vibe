@@ -1,0 +1,13 @@
+{
+  "appName": "9Vibe Web",
+  "bundleId": "cc.9vibe.chromeshell",
+  "url": "https://dev.9vibe.cc",
+  "profileDir": "9VibeWeb",
+  "windowSize": "1280,840",
+  "browsers": [
+    "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+    "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge",
+    "/Applications/Brave Browser.app/Contents/MacOS/Brave Browser",
+    "/Applications/Chromium.app/Contents/MacOS/Chromium"
+  ]
+}

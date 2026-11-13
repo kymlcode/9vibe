@@ -1,0 +1,71 @@
+{
+  "productName": "9Vibe",
+  "mainBinaryName": "9Vibe",
+  "version": "3.0.43",
+  "identifier": "cc.9vibe.desktop",
+  "build": {
+    "frontendDist": "../dist",
+    "devUrl": "http://localhost:5173"
+  },
+  "app": {
+    "withGlobalTauri": true,
+    "windows": [
+      {
+        "label": "main",
+        "title": "9Vibe",
+        "acceptFirstMouse": true,
+        "width": 1280,
+        "height": 840,
+        "minWidth": 820,
+        "minHeight": 600,
+        "resizable": true,
+        "center": true,
+        "decorations": true,
+        "visible": true,
+        "maximized": true,
+        "theme": "Dark",
+        "titleBarStyle": "Transparent",
+        "backgroundColor": "#2a2a2a"
+      }
+    ],
+    "security": {
+      "csp": null
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": "all",
+    "createUpdaterArtifacts": true,
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.icns",
+      "icons/icon.ico"
+    ],
+    "macOS": {
+      "entitlements": "entitlements.plist"
+    },
+    "windows": {
+      "webviewInstallMode": {
+        "type": "downloadBootstrapper"
+      }
+    },
+    "linux": {
+      "deb": {
+        "depends": [
+          "libwebkit2gtk-4.1-0",
+          "libayatana-appindicator3-1"
+        ]
+      }
+    }
+  },
+  "plugins": {
+    "updater": {
+      "endpoints": [
+        "https://github.com/9vibe.invalid/9vibe/releases/latest/download/latest.json"
+      ],
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDFBRTI3Rjg5MDY2MjY2RjQKUldUMFptSUdpWC9pR25iSjZZNlVSTDRxdzRQenlxOUdKYi9uY09jbjdWZjJ4T3A1V1kvWUlaNW4K"
+    }
+  }
+}

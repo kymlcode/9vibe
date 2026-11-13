@@ -1,0 +1,45 @@
+{
+  "info": "9vibe-tail-seal-v1",
+  "hostX25519PrivRaw": "8sAbVYg8pOEVAEw6Mm0GUVYOM4wPrK2v7zw/3oTDmlY=",
+  "hostX25519Pub": "hj2w4TAhSTvnFh39ZQu8EP0NXKkyO5pcvzMLQRnrLj0=",
+  "hostEd25519Pub": "OXQv3PvxH0DgfDOV3BxGEnJ1ulEmU+Y++I58ZpXuX5g=",
+  "hostFp2": "RP",
+  "cases": [
+    {
+      "name": "ascii",
+      "tail": "mnpqrstu",
+      "ephPrivRaw": "DjJCaSZP7GUWh6LwwCrTR0pY5vBXjqiwegvnimVWdWw=",
+      "sharedHex": "4092f64b998c7d876556529ec38990fe899a4403a9b9c543eb53496e412b9e75",
+      "keyHex": "92edee2c7a709c4c59ca68e79b39967025da4a3b7971a57d2b464818d1a7ec05",
+      "sealed": {
+        "epk": "mjTYtumUiZMsjceIp+hjB56T0rBETh7spI+op+SQtEs=",
+        "iv": "iKIQpuwtIrCHdJh2",
+        "ct": "Dj/J73xc/1bzI6SZgvyi46e4T5T7Z3EA"
+      }
+    },
+    {
+      "name": "utf8",
+      "tail": "密钥-tail-✓",
+      "ephPrivRaw": "S1bFLA0M6booqYs23SOJ+C0j6m0TjN988Cu4lD2isyA=",
+      "sharedHex": "321438132b5c59ad42324aa007012967c6bd2a8c1cc4d8c8c7bae232f8d49c53",
+      "keyHex": "e121ab82af1179d4723378d6f8d620c176c1895e54c5bb43c3ff5c79fa6fd1f8",
+      "sealed": {
+        "epk": "Yg7GyPZLQquxHl7XJcqqS1aKRz+/A0yMMnNDVmlCgj0=",
+        "iv": "vTbykTkfJyZPV0eI",
+        "ct": "Om9ZUzJkxHLohTvap8kmvGJpsU895aAhgZeBhDS3kA=="
+      }
+    },
+    {
+      "name": "long",
+      "tail": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+      "ephPrivRaw": "O8r+P2jMPV/yWl+tY6HOofAdGc8BFsUEgVmuXefGocI=",
+      "sharedHex": "9197f0d76f41dceafaa9c2a0a731845198aa165f08a68bec71f44e857cf2055f",
+      "keyHex": "8c1ddef5154478147e3dc8307159b9d0c6426c3572c3f214cd792b03b263441b",
+      "sealed": {
+        "epk": "j3V0QgVGUl5F0hiyYy3W2ag/aIPks863kVs/KKsfCWk=",
+        "iv": "dEOcW+5ujy/OWyPg",
+        "ct": "4HnZQnHMT96BIErIBySoe94/tU41uDY2m7OlMts1mc2sa/h0s3XItGCPKplntWV1ZpSrr0ChA8H7Zdd0auB+c6LwQ8p9DGbr9Yz6rzLlIBybGFXCnBbBoMMeEldKGGk5Tc3jkExNWFpRDHq11MgSdbJxJ87qmuICl8vmJ9qm/7HEQJTckRU5qwIRGLGInfJ9p5DbaBFxafA91rNvmZdiNtMZNvi3QKXDzvn79qlLgJA4e1sEQAuXTdV3vCAZcBRtw2uKfu7CbZ7+BJQTZThvv5we/1aPiLrk"
+      }
+    }
+  ]
+}

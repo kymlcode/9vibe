@@ -1,0 +1,67 @@
+{
+  "frames": [
+    {
+      "name": "plain",
+      "envelope": {
+        "event": "ping",
+        "args": [],
+        "ackId": null
+      },
+      "v1Text": "{\"event\":\"ping\",\"args\":[],\"ackId\":null}",
+      "v2FrameHex": "310000007b226576656e74223a2270696e67222c2261726773223a5b5d2c2261636b4964223a6e756c6c2c226c656e73223a5b5d7d"
+    },
+    {
+      "name": "withBufferAndAck",
+      "envelope": {
+        "event": "terminal:data",
+        "args": [
+          {
+            "id": 1,
+            "data": {
+              "__b": "AQID/w=="
+            }
+          },
+          "x"
+        ],
+        "ackId": 7
+      },
+      "v1Text": "{\"event\":\"terminal:data\",\"args\":[{\"id\":1,\"data\":{\"__b\":\"AQID/w==\"}},\"x\"],\"ackId\":7}",
+      "v2FrameHex": "550000007b226576656e74223a227465726d696e616c3a64617461222c2261726773223a5b7b226964223a312c2264617461223a7b225f5f42223a307d7d2c2278225d2c2261636b4964223a372c226c656e73223a5b345d7d010203ff"
+    },
+    {
+      "name": "nestedBuffers",
+      "envelope": {
+        "event": "file:chunk",
+        "args": [
+          [
+            {
+              "__b": "CQg="
+            },
+            {
+              "inner": {
+                "__b": "Bw=="
+              }
+            }
+          ],
+          {
+            "n": 1
+          }
+        ],
+        "ackId": null
+      },
+      "v1Text": "{\"event\":\"file:chunk\",\"args\":[[{\"__b\":\"CQg=\"},{\"inner\":{\"__b\":\"Bw==\"}}],{\"n\":1}],\"ackId\":null}",
+      "v2FrameHex": "610000007b226576656e74223a2266696c653a6368756e6b222c2261726773223a5b5b7b225f5f42223a307d2c7b22696e6e6572223a7b225f5f42223a317d7d5d2c7b226e223a317d5d2c2261636b4964223a6e756c6c2c226c656e73223a5b322c315d7d090807"
+    }
+  ],
+  "fragments": {
+    "maxBytes": 208,
+    "fragId": "frag-1",
+    "envelope": {
+      "event": "blob",
+      "argBytesHex": "b45df01cf1aea7fad1c58d82c8fc70306ad2fd04a42e8719c87eb8a098862e23"
+    },
+    "framesHex": [
+      "3c0000007b226576656e74223a22626c6f62222c2261726773223a5b7b225f5f42223a307d5d2c2261636b4964223a6e756c6c2c226c656e73223a5b33325d7db45df01cf1aea7fad1c58d82c8fc70306ad2fd04a42e8719c87eb8a098862e23"
+    ]
+  }
+}

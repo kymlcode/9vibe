@@ -1,0 +1,4 @@
+repo: https://github.com/decolua/9remote
+commit: 29ff890d6c96b60996fd2e4a9331c00198556ed6
+date: 2026-10-23
+license: Apache-2.0

@@ -1,0 +1,24 @@
+9Vibe
+Copyright 2026 9Vibe contributors
+
+This product is a derivative work. It includes software developed by decolua
+and contributors in the "9remote" project:
+
+  Project:   9remote
+  Source:    https://github.com/decolua/9remote
+  Copyright: 2026 decolua
+  License:   Apache License, Version 2.0 (see LICENSE)
+  Baseline:  commit 29ff890d6c96b60996fd2e4a9331c00198556ed6 (2026-10-23)
+
+Portions of the host/, web/, desktop/, gitbook/ and scripts/ directories
+originate from that baseline and have been modified for this product. Files
+that were changed carry a notice stating so, as required by Section 4(b) of
+the Apache License, Version 2.0.
+
+9Vibe is an independent product. It is not affiliated with, endorsed by, or
+sponsored by the 9remote project or its authors. "9remote" and its branding
+are not licensed under the Apache License and are not used by this product
+except to identify the origin of the code above.
+
+Third-party components bundled or depended upon by this product are
+distributed under their own licenses; see each package's metadata.
