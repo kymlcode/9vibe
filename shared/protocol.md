@@ -1,69 +1,140 @@
-# Protocol spec (working draft)
+# Protocol spec (working draft v2)
 
-Source of truth: upstream `decolua/9remote` @ `29ff890d6c96b60996fd2e4a9331c00198556ed6` (Apache-2.0).
-Everything below was read from that source, not inferred. Items marked **OPEN** are not yet read.
+Source of truth: upstream `decolua/9remote` @ `29ff890d6c96b60996fd2e4a9331c00198556ed6` (Apache-2.0), read from our de-branded tree (same logic, brand strings differ).
+Everything below was read from source, not inferred. Items marked **OPEN** are not read yet (§12).
 Golden vectors: `shared/vectors/9vibe/*.json` is what the Swift client must match (HKDF info `9vibe-tail-seal-v1`); `shared/vectors/upstream/*.json` is the upstream-valued regression baseline. Regenerate with `shared/tools/gen-vectors.mjs <implRoot> <outDir>`.
-NOTE: sections below quote upstream's strings (`9remote-*`) because they describe the baseline; in our tree they are `9vibe-*` (see §8b and `docs/debrand-decisions.md`).
+Brand-bearing wire strings (our values): `9vibe-tail-seal-v1`, `9vibe-session-v1`, header `x-9vibe-session`. See `docs/debrand-decisions.md`.
+
+## 0. Findings that change the plan
+1. **Remote desktop is NOT a WebRTC video track.** The host sends changed *image tiles* (WebP on macOS/Linux, JPEG on Windows) as binary messages over a DataChannel or the Socket.IO socket. The iOS client must decode tiles and composite them into a canvas; `RTCMTLVideoView` is not used for the desktop. (WebRTC is used only for its DataChannels.)
+2. **The WS carrier rides a Cloudflare *quick tunnel*** (`cloudflared`, account-less, `trycloudflare.com`). It is rate-limited upstream (`host/lib/constants.js`, `host/cli/config.js` throttle respawns) and unreliable in mainland China. For a mainland-capable product the WS path needs our own relay, or RTC+TURN must carry everything. Plan item for phase 4.
+3. **Android emulator mirroring exists, iOS Simulator streaming does not.** `host/features/mobile` is adb + scrcpy 3.1 (H.264). There is no `simctl`/Simulator code anywhere in the host, although the upstream README advertises it. "1:1 including iOS Simulator" is not reproducible from the open source; it would be new work.
+4. The official iOS/Android app (Expo) is closed source and not needed: everything it must talk to is in this open protocol.
+5. `web/app/api/iap/*` (App Store purchase verification) exists upstream: their monetisation. Out of scope for us for now; decide before reusing.
 
 ## 1. Roles and transports
-- **host** (Node, user's machine) and **client** (browser / iOS app). Control data never goes through the web backend.
-- Two carriers for one logical connection: **WS** (Socket.IO, via tunnel) and **RTC** (WebRTC DataChannels).
-  - RTC channels: `control`, `binary`, `file`, `mobile`, `browser` (`transportConstants.js` CHANNELS).
-  - Terminal + file explorer default to WS; remote desktop uses RTC. RTC control payload ceiling 65536 B (sliced above that).
-  - Liveness: control DC ping every 3 s, hang up after 9 s silence; route away from a peer silent for 6 s.
-- Per-device admission state is held per **device**, not per socket, because WS and RTC are two carriers of one connection.
+- **host** (Node, user's machine) and **client** (browser / iOS app). Terminal, file and screen data never go through our backend.
+- A *connection* is a **device's** presence on the host, not one socket. Two carriers underneath it, either or both: **WS** (Socket.IO over the tunnel) and **RTC** (WebRTC DataChannels). State is per device (`Connection`: `authenticating → awaitingHost → active → closed`).
+- RTC channels (`CHANNELS`): `control`, `binary`, `file`, `mobile`, `browser`. Over WS the same traffic uses Socket.IO events: control = named events, binary = `tiles-bin-v2`, `browser:tiles-bin`, file+mobile = `file-bin`.
+- Carrier choice per channel by priority: control prefers WS (100 vs 50); binary/file/mobile/browser prefer RTC (100 vs 10). RTC control payload ceiling 65536 B (sliced above). Control DC ping every 3 s, closed after 9 s silence; control is routed away from an RTC peer silent for 6 s.
+- Terminal and file explorer default to WS; remote desktop uses RTC DataChannels for latency, falling back to WS.
 
-## 2. Wire codec (`host/transport/codec.js`) — vectors: `vectors/codec.json`
-Envelope: `{event, args, ackId?}`.
-- **v1 (text)**: JSON string; Buffers become `{"__b": "<base64>"}`.
-- **v2 (binary)**: `[4B headerLen LE][header JSON][part0][part1]...`
-  - header = `{event, args, ackId, lens[]}` with buffers lifted out of `args` as `{"__B": i}`; key order is `event,args,ackId,lens` (+ `frag,part,parts` when fragmented).
-  - Used only after both sides announce `caps.env2`. DataChannel distinguishes text/binary frames, so v1 and v2 coexist.
-- **Fragmentation**: a frame larger than the carrier limit is cut into slices of `maxBytes - 192`; each slice is re-wrapped as a v2 frame `{event, args:[slice]}` with `frag=<id>, part, parts`. Max 4096 parts; reassembler keeps at most 4 in-flight messages (oldest dropped).
+### 1a. Socket.IO server (`host/transport/server.js`)
+- socket.io **v4** server, `allowEIO3: true`, transports `["websocket","polling"]`, path `/socket.io`.
+- `pingInterval 12000`, `pingTimeout 30000`, `maxHttpBufferSize 1e8` (100 MB), `perMessageDeflate {threshold 1024}`.
+- Web client connects `transports:["websocket"]`, `path:"/socket.io"`, and passes `auth` as a **function**, re-evaluated on every (re)connect attempt (the tail may be learned mid-session).
+- Swift: a Socket.IO v4 client (e.g. socket.io-client-swift 16.x) is needed; verify its EIO4 + binary-attachment support against our host before committing to it.
 
-## 3. Key model — **OPEN: read `cli/session/key.js`, `cli/utils/apiKey.js`**
-- Session key v2 = **HEAD** + **TAIL**. Regex seen in signaling: `sk-[a-z0-9]{8}-[a-np-z1-9]{8}` is the HEAD; a full key adds `-[a-np-z1-9]{8}` (the TAIL).
-- HEAD goes to the backend and names the signaling room. TAIL never reaches the backend; it is the proof that admits a device.
-- Pairing via QR/one-time code: **OPEN** (`lib/pairingCode.js`).
+## 2. Wire codec (`host/transport/codec.js`) — vectors: `vectors/*/codec.json`
+Envelope `{event, args, ackId?}` for the non-Socket.IO carrier (RTC). Socket.IO carries events natively.
+- **v1 (text)**: JSON; Buffers become `{"__b":"<base64>"}`.
+- **v2 (binary)**: `[4B headerLen LE][header JSON][part0][part1]…`; header = `{event, args, ackId, lens[]}` (+ `frag, part, parts`), buffers lifted out of `args` as `{"__B": i}`. Used only after both sides announce `env2`; the host announces `srvCaps {env2:1, fragCtl:1}` after admission.
+- **Fragmentation**: slices of `maxBytes − 192`, each re-wrapped as a v2 frame `{event, args:[slice]}` + `frag/part/parts`; ≤ 4096 parts; reassembler keeps ≤ 4 in flight (oldest dropped).
+- Client → host capability message: event `caps` (e.g. `binOut`); without `binOut` the host downgrades binary terminal output to base64 (`enc:"b64"`).
 
-## 4. Tail sealing (`host/lib/tailSeal.js`) — vectors: `vectors/tailseal.json`
-Client seals the TAIL to the host's static X25519 key so the WS path (tunnel) cannot read it.
-1. Ephemeral X25519 keypair per sealing.
-2. `shared = X25519(ephPriv, hostPub)`.
-3. `key = HKDF-SHA256(ikm=shared, salt = epkRaw(32) || hostPubRaw(32), info = "<brand>-tail-seal-v1", L=32)`.
-4. AES-256-GCM, 12-byte random IV, no AAD; ciphertext = `ct || tag(16)`.
-5. Wire object: `{epk, iv, ct}`, each **standard base64**; `epk` and host key are the **raw 32-byte** keys (not SPKI).
-6. Handshake field: `auth.keyTailSealed = {epk,iv,ct}`; legacy plain field `auth.keyTail`. A sealed value that cannot be opened → `seal-unreadable`.
-- **The HKDF `info` string carries the brand.** Changing it for our product is a wire change — it must change on host, web and iOS together, and the vectors regenerate.
+## 3. Keys and pairing
+### 3a. Session key v2
+- Format `sk-{machineId8}-{rand8}-{rand8}`. `machineId8` = first 8 chars of the machine id, lower-case. `rand8` characters come from `abcdefghijklmnpqrstuvwxyz123456789` (no `o`, no `0`), drawn with `crypto.randomInt`.
+- **HEAD** = `sk-{machineId8}-{rand8}` (first two segments) = routing id; sent to the backend; names the signaling room. **TAIL** = third segment = device secret that admits a device; never sent to our backend.
+- Backend accepts either shape: `^sk-[a-z0-9]{8}-[a-np-z1-9]{8}(-[a-np-z1-9]{8})?$`; a full key is normalised to its HEAD. v1 keys (`sk-xxxxxxxx-xxxx-hhhhhh`) are retired and refused.
+
+### 3b. Pairing by one-time code (QR / typed)
+1. Host signs and POSTs `/api/temp-key/create` (§8). Backend mints a **tempKey**: 6 chars from `ABCDEFGHIJKLMNPQRSTUVWXYZ123456789`, rejection-sampled (no modulo bias), stored with expiry (host asks for 10 min; server default 30).
+2. Host mints a local **pairing TAIL**: 2 chars from the same alphabet. The backend never sees it.
+3. Shown/typed code = `tempKey + tail` (8 chars, no separator). QR/link = `{base}/login?k=<tempKey>#<tempKey><tail>`; the whole code rides the URL **fragment** so it never reaches a server. `?k=` is a legacy duplicate of the bare tempKey.
+4. Client resolves the tempKey via `POST /api/connect {token: <tempKey>}` (≤ 10 alnum chars is treated as a tempKey) and then connects to the host with handshake `auth.tempKey = <tempKey>` and the pairing tail (sealed, §4).
+5. Host judges the tail with `consumePairingTail`: constant-time, case-insensitive. **A wrong tail burns the code** (cleared locally and revoked at the backend), so a guess gets exactly one try; a stale code's wrong tail does not burn the live one.
+6. On success the host emits `device:keyIssued {tail}` carrying the **long-term key TAIL**; the client stores it (with the pinned host keys) and uses it for later logins without a code.
+- Code comment in `createTempKey` still says "TEMPKEY-FP2"; the code actually builds `tempKey + pairingTail`. Treat the code as truth.
+
+### 3c. QR / login token (alternative to a code)
+`POST /api/connect {token}` with a longer token is decrypted server-side: `CryptoJS.AES.decrypt(decodeURIComponent(token), APP_SECRET)` → JSON `{key, exp}`. It is **opaque to the client**: the Swift app just forwards it and never implements CryptoJS. The host and web must share `APP_SECRET`.
+
+## 4. Tail sealing (`host/lib/tailSeal.js`) — vectors: `vectors/9vibe/tailseal.json`
+Client seals the TAIL to the host's static X25519 key so the tunnel path cannot read it.
+1. Ephemeral X25519 keypair per sealing. 2. `shared = X25519(ephPriv, hostPub)`.
+3. `key = HKDF-SHA256(ikm=shared, salt = epkRaw(32) ‖ hostPubRaw(32), info = "9vibe-tail-seal-v1", L=32)`.
+4. AES-256-GCM, 12-byte random IV, no AAD; `ct = ciphertext ‖ tag(16)`.
+5. Wire object `{epk, iv, ct}`, standard base64; keys are **raw 32 bytes**, not SPKI.
+6. Handshake: `auth.keyTailSealed = {epk,iv,ct}`; legacy `auth.keyTail` (plain). A sealed value the host cannot open → reject reason `seal-unreadable` (client drops its pin and retries plain).
+- Sealing only happens when the client has a **pinned** host X25519 key (learned from `/api/connect → hostKeys.x` and anchored by fp2); otherwise the tail goes plain and the host accepts it.
+- Brand string in `info`: changing it is a wire change on host, web, iOS together.
 
 ## 5. Host identity (`host/lib/hostKey.js`)
-- Ed25519 identity (signs SDP answers and session mutations) + X25519 sealing key, both stored in `hostKey.json`.
-- Wire form is the raw 32-byte public key, base64.
-- **fp2**: `sha256( u16be(len)||ed25519Raw || u16be(len)||x25519Raw )`, take bytes 0 and 1, each `% 32` into `ABCDEFGHJKLMNPQRSTUVWXYZ23456789`. Two characters shown on the host screen; the user compares them on the client. It anchors both keys.
-- Session mutation signature: Ed25519 over `"<brand>-session-v1|" + for each of (apiKey, tunnelUrl, localIp, expiryMinutes, ts): "<len>:<value>"`. Brand-bearing prefix, same caveat as §4.
+- Ed25519 identity (signs SDP answers and session mutations) + X25519 sealing key in `hostKey.json`. Wire form: raw 32-byte public key, base64. Registered with the backend at `session/create` as `hostPublicKey`, `hostX25519Key`.
+- **fp2**: `sha256( u16be(len)‖ed25519Raw ‖ u16be(len)‖x25519Raw )`; bytes 0 and 1 each `% 32` into `ABCDEFGHJKLMNPQRSTUVWXYZ23456789`. Two characters shown on the host screen; the user compares them on the client, anchoring both keys.
+- Session mutation signature: Ed25519 over `"9vibe-session-v1|" + for each of (apiKey, tunnelUrl, localIp, expiryMinutes, ts): "<utf8 length>:<value>"` (null → empty). Accepted skew ±5 min. Only the host that registered the key can repoint/delete a session.
 
-## 6. Admission (`lib/deviceAuth.js`, `transport/admissionFlow.js`)
-Two gates, in order: **auth** (does the device hold the key TAIL?) then **authz** (does the host user allow the device?).
-- Verdicts: `admit | hold | reject`. Effects: `open-auth-channel | ask-host | start-session | refuse`.
-- A device in `hold/auth` is *not* refused: the proof travels over the channel being opened (closing it caused an RTC-first retry deadlock upstream).
-- Tail check is constant-time. Failure rate limit per key HEAD: threshold 5 / hour, penalty `1 s * 2^(over-1)` capped at 60 s; ≤ 20 pending rejects. Proof deadline 20 s.
-- Rejection reasons (wire strings): `mismatch`, `seal-unreadable`, `proof-timeout`; signaling errors `pending-approval`, `device-rejected`. Delivered as `device:tailRejected {reason}`.
+## 6. Admission (`lib/deviceAuth.js`, `transport/admissionFlow.js`, `transport/server.js`)
+Two gates, in order: **auth** (device holds the key/pairing TAIL) then **authz** (host user allows the device).
+### 6a. Handshake `auth` object (client → host, Socket.IO `auth`)
+`deviceId` (stable per install), `peerId` (`deviceId:tab`, used for RTC/signaling addressing), `apiKey` (HEAD), `tempKey` (pairing only), `keyTailSealed` or `keyTail`, `connectionMode`. `localToken` is for the host's own loopback UI only and must never be sent by a remote client.
+### 6b. Events
+- Allowed **before** admission (`AUTH_EVENTS`): `device:tailProof`, `device:clientReady`, `disconnect`. Everything else is refused with "Device not approved".
+- Client → host: `device:tailProof {keyTailSealed|keyTail, tempKey?}` (proof over an already-open channel; the key rides the channel being opened, which avoids the RTC-first deadlock), `device:clientReady` (client listeners are bound; host waits for it before sending state).
+- Host → client: `device:pendingApproval`, `device:approved`, `device:rejected`, `device:tailRejected {reason}`, `device:keyIssued {tail}`, then once active: `serverInfo`, `srvCaps`, `tunnel:updated`, finally `terminal:ready` (ends the "getSessions before ready" race).
+- Verdicts `admit | hold | reject`; effects `open-auth-channel | ask-host | start-session | refuse`.
+- A device with no `deviceId` cannot prove anything and is disconnected. Remote access switched off → remote sockets are disconnected at connect.
+### 6c. Rules
+- Tail compare is constant-time. Wrong-tail penalty per key HEAD: 5 failures/hour free, then `1 s · 2^(over−1)` capped 60 s; ≤ 20 pending rejects; proof deadline 20 s.
+- Reasons (wire strings): `mismatch`, `seal-unreadable`, `proof-timeout`. Signaling errors: `pending-approval`, `device-rejected`.
+- Host approval is persisted per device in `approvedDevices.json`; a **kicked** device must be re-approved even with auto-approve on; **rejected** is RAM-only; the loopback workspace is admitted per-run only (never persisted).
+- Approval ("host allows device") and proof ("device holds TAIL") are separate; proof is recorded as the key HEAD it was made against, so regenerating the key retires every old proof.
 
-## 7. Signaling (`web/durable-objects/SignalingDO.js`)
-- WebSocket `/signaling/ws/<roomId>?role=agent|client&apiKey=<HEAD>&from=<peerId>`; presence probe `GET /signaling/presence/<roomId>`.
-- Room id = key HEAD (a full key is stripped to its HEAD). Gate: a `sessions` row for the HEAD must exist.
-- DO is a dumb relay: `{to, from, type, payload}`; `to:"agent"` or a `peerId` (`deviceId:tab`). `hb` is consumed, never forwarded. One agent per room (newer supersedes).
-- `ping` → `pong` auto-reply (host pings every 10 s). Join storm breaker: 10 joins / 30 s per role; session gate rate limit 10 / 15 s per key.
-- SDP answers are Ed25519-signed by the host so the relay cannot swap the peer.
-- ICE servers are fetched from a backend endpoint with `X-API-Key`, response `{iceServers:[{urls,username,credential}]}`, 3 s timeout, STUN-only fallback. **This is where a mainland TURN service plugs in.**
+## 7. Signaling (`web/durable-objects/SignalingDO.js`, host `SignalingClient.js`)
+- WebSocket `{wss}/signaling/ws/<roomId>?role=agent|client&apiKey=<HEAD>&from=<peerId>`; presence probe `GET /signaling/presence/<roomId>`.
+- Room id = key HEAD. Gate: a `sessions` row for the HEAD must exist; per-key rate limit 10 / 15 s; join storm breaker 10 joins / 30 s per role.
+- DO is a dumb relay of `{to, from, type, payload}`; `to:"agent"` or a client `peerId`. `hb` consumed. One agent per room (newer supersedes). `"ping"` → `"pong"` auto-reply; host pings every 10 s.
+- Message types: `offer {sdp}`, `answer {sdp, pub, xpub, sig}`, `ice {candidate, mid}`, `error {message}`. The **answer carries the host's Ed25519 `pub` and `sig`** over the SDP so the relay cannot swap the peer; the client verifies against the pinned host key.
+- Client reconnect: exponential backoff 1 s → 30 s with jitter; gives up after 5 pre-open failures; 10 s handshake stall timeout.
 
-## 8. Backend portability — findings for the dual-region plan
-- Cloudflare-specific: Durable Object `SIGNALING_DO` (injected into the OpenNext worker by `scripts/injectSignalingDO.mjs`), D1 `DB` (`sessions` table, `agentSeenAt`), Worker secrets.
-- The relay logic itself is small (~215 lines) and plain WebSocket routing; it ports to a Node `ws` server with an in-memory room map plus a SQL `sessions` lookup. Hibernation/auto-response features are Cloudflare cost optimisations, not protocol.
-- The `/api/connect`, `/api/session/*`, `/api/webrtc` routes are **OPEN** — read before designing the storage adapter.
+## 8. Backend REST API (`web/app/api/*`, Cloudflare Worker + D1)
+All JSON, CORS-enabled, rate-limited. HEAD = key head.
+| Route | Caller | Purpose |
+|---|---|---|
+| `POST session/create {apiKey(HEAD), hostPublicKey, hostX25519Key, tempKey?}` | host | Upsert `sessions` row (7-day expiry), clear stale tunnelUrl. A registered host key is only replaceable with a live pairing tempKey. |
+| `POST session/update {apiKey, tunnelUrl, ts, sig}` | host (signed) | Publish the current tunnel URL. |
+| `POST session/heartbeat`, `DELETE session/delete` | host (signed) | Liveness (`agentSeenAt`, 120 s beat) / revoke. |
+| `POST temp-key/create {apiKey, expiryMinutes, ts, sig}` | host (signed) | Mint tempKey; returns `{tempKey, expiresAt}`; also marks agent online. |
+| `GET temp-key/verify?k=` | client | Validate a tempKey; failures counted per IP. |
+| `DELETE temp-key/remove {tempKey}` | host | Revoke a code. |
+| `POST connect {token\|apiKey\|tempKey}` | client | Resolve → `{tunnelUrl, apiKey(HEAD), tempKey, localIp, hostKeys:{ed,x}}`. Errors: 401 invalid, 410 expired, 404 no session, 503 `Server not ready` / `agent-offline`. Uses the DO presence probe when no tunnel. |
+| `GET webrtc/turn-credentials` (`X-API-Key`) | host | `{iceServers:[…]}`; scope by request `Origin` (dev/prod); empty list when no TURN key (STUN-only). **Plug-in point for our mainland TURN.** |
+| `host-status`, `version`, `cleanup`, `ota/*`, `iap/*`, `admin/*` | various | **OPEN** (not needed for the core flow). |
+- D1 tables seen: `sessions` (machineId, apiKey, hostPublicKey, hostX25519Key, tunnelUrl, localIp, lastAccessAt, expiresAt, agentOnline, agentSeenAt), `temp_keys` (temp_key, api_key, expires_at ms, created_at).
+- Cloudflare-specific: Durable Object `SIGNALING_DO` (injected by `scripts/injectSignalingDO.mjs`), D1 `DB`, Worker secrets (`APP_SECRET`, TURN keys). The relay logic itself is ~215 lines of WebSocket routing and ports to Node `ws` + SQL; hibernation and auto-response are cost optimisations, not protocol.
 
-## 8b. Brand-bearing wire strings (complete list from the brand scan)
-`9remote-tail-seal-v1` (HKDF info, §4), `9remote-session-v1` (signature prefix, §5; appears in host `hostKey.js`, web `hotRoutes.js` and `sessionMutationAuth.js`), HTTP header `x-9remote-session` (`host/features/artifact/constants.js`). All three change together with the product name; see `docs/debrand-decisions.md`.
+## 9. Terminal (`host/features/terminal`)
+Events client → host: `getSessions`, `createSession {name, shellId, workspaceId|groupId, cwd, nameIsAuto, agent, replaces}` (ack), `joinSession {sessionId, cols, rows}` or legacy bare id (ack `{success, name, cwd, seq}`), `input {sessionId, data}`, `resize {sessionId, cols, rows}` (sanity-limited; insane sizes are ignored), `requestHistory {sessionId, have}`, `peekSeq {sessionId}` (ack `{seq}`), `requestGap {sessionId, fromSeq, toSeq}`, `renameSession`, `deleteSession`, `moveSession`, `reorderSession`, workspace/group CRUD, `getShells`, `getAgentClis`, `getAgentSessions`, `session-resume`, `upload-file`, `clipboard-attach`, `visibilityChange`, push (`getVapidKey`, `pushSubscribe`, `pushUnsubscribe`), hooks (`enableHook`, `disableHook`, `getHookStatus`), notes, voice (`voice:transcribe`), background jobs (`bg:*`).
+Host → client: `output {sessionId, enc:"bin"|"b64", data, seq, replay?, gap?, isHistoryPrefix?, part?, parts?}`, `notificationState`, `statusState`, `serverInfo`, `srvCaps`.
+- Sessions live in a PTY **daemon** reachable over a unix socket, so they survive host restarts.
+- **Sequencing**: every live `output` slice carries a contiguous `seq`; replay on (re)join carries the current seq so the client can resync; gaps are detected by the client and filled with `requestGap` (host keeps a per-session ring of recent chunks). `peekSeq` lets a returning client check for loss without waiting for new output. Terminal bytes are UTF-8 PTY output; the iOS terminal view (SwiftTerm) is fed `data` directly.
 
-## 9. OPEN list (next reading)
-`cli/session/key.js`, `cli/utils/apiKey.js`, `lib/pairingCode.js`, `lib/deviceApproval.js`, `transport/ProtocolManager.js` (negotiation, `caps`), `transport/server.js` (approval), `SignalingClient.js`, `web/app/api/{connect,session,webrtc}`, `host/features/*/…Socket.js` event names (terminal, remote, fileExplorer), `web/shared/transport/` (client side), remote desktop capture/encode format.
+## 10. File explorer (`host/features/fileExplorer`) — path jail in `pathGuard.js`
+Events client → host: `getFileTree`, `getFiles`, `readFile`, `writeFile`, `readImage`, `readMedia`, `streamMedia:start`, `createItem`, `copyItem`, `renameItem`, `deleteItem`, `searchFiles`, `searchInFiles`, `replaceInFiles`, `watchDir`, `unwatchDir`, `getSystemInfo`, `openInTerminal`, `revealInOS`, `preview:start|end`, git: `gitStatus`, `gitDiff`, `gitLog`, `gitAdd`, `gitCommit`, `gitDiscard`, `gitReset`, `gitPull`, `gitPush`, `gitBranch*`, `gitWorktree*`, `gitScanRepos`, `gitRefreshRepos`, `gitChangedCount`, `gitFileStatus`, `gitShowMedia`.
+Transfers: `upload:start|end|cancel`, `download:start|cancel`; host emits `upload:ack|done|error`, `download:done|error`, `fileChange`.
+- **File frame** on `file-bin` / file DataChannel: `[uploadId u32 LE][offset u32 LE][payload]` (8-byte header).
+- Everything must stay inside the host's path jail; the Swift client must not assume absolute paths outside it.
+
+## 11. Remote desktop and mobile mirroring
+### 11a. Desktop (`host/features/remote`) — tiles, not video
+- Client → host: `get-screen-dimensions`, `request-screen`, `request-screen-with-hashes`, `start-streaming`, `stop-streaming`, `select_monitor {index}`, `boost-stream`, `tile-ack`, `set-focus`; input: `mouse-move`, `mouse-click`, `mouse-press`, `mouse-release`, `mouse-drag-select`, `scroll`, `key-press`, `type-text`; lock screen: `get-unlock-state`, `desktop-unlock`, `desktop-switch`.
+- Host → client: `screen-dimensions {width, height, tileWidth, …}`, `remote:ready`, `remote:unavailable`, `unlock-result`, and frames on `tiles-bin-v2`.
+- **Frame (batch)**: `[u32 LE tileCount][f64 **BE** timestamp]` then `tileCount` tiles. The mixed endianness is the real wire format.
+- **Tile**: 28-byte little-endian header `tileIndex, x, y, width, height, imageSize, hash` (7 × u32) followed by `imageSize` bytes of image. macOS: WebP, tile 128 px; Windows: JPEG, tile 256 px; Linux: WebP, tile 256 px. Quality 50 by default, adaptive tiers up to 85 with output scale 0.25–1.0.
+- `hash` is a per-tile change checksum (sampled grid); `request-screen-with-hashes` lets a reconnecting client send known hashes so only changed tiles are resent.
+- **Flow control**: at most `ackWindow = 2` frames in flight, cleared by `tile-ack` (or a per-frame timeout 1500 ms). DataChannel is unordered (`dcOrdered:false`), reliable, ≤ 32 tiles per frame, chunk size 8, max message 65536 B (fragmented via §2).
+- iOS decode: WebP is natively decodable by ImageIO on iOS 14+; JPEG too. Composite tiles into a canvas at `(x,y)`; swap canvas on `screen-dimensions`.
+### 11b. Android emulator mirroring (`host/features/mobile`) — H.264 over the file channel
+- scrcpy server 3.1, defaults `maxSize 1280`, `bitRate 12 Mbps`, `maxFps 60`, `keyFrameInterval 1`.
+- Events (bus): `mobile:list|start|stop|input|rotate|screenshot|install|launch|logcat*|avd*|sdk*|image*|…` (40+; AVD and SDK management included).
+- **Mobile frame** (big-endian) multiplexed on the file channel: `[magic u32 = 0xFFFFFFFF][frameSeq u32][chunkIdx u16][chunkCount u16][flags u8 (KEY=1, CONFIG=2)][reserved u8][ptsMs u32][payload]`, 18-byte header. `magic` occupies the file frame's `uploadId` slot with a value upload ids never reach. Reassemble chunks by `frameSeq`; decode H.264 access units with VideoToolbox.
+- No iOS Simulator streaming exists in the host (see §0).
+### 11c. Browser streaming (`host/features/browser`)
+Reuses the tile format verbatim over channel `browser` / event `browser:tiles-bin`. Details **OPEN**.
+
+## 12. OPEN — not read yet
+- `ProtocolManager` negotiation details beyond §1/§2 (how `caps` fields map to behaviour; `prefer` config), `WebRtcProtocol` offer/answer **message shapes, DataChannel labels and options**, and the web `LocalFirstAdapter` (direct LAN carrier, no tunnel).
+- Payload shapes of `serverInfo`, `getSessions`, `getShells`, `getWorkspaces`, `tunnel:updated`.
+- Features not needed for the core cut: AI handlers (`setupAiHandlers`), jarvis, browserUse, clipboard, quota tracker, background jobs, artifact preview server (`x-9vibe-session`), codespace/WebDAV, `iap/*`, `ota/*`, `admin/*`.
+- Client-side trust store format (`deviceTrust.js`) and the fp2 verification UX.
