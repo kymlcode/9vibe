@@ -34,5 +34,11 @@ The bundle identifier is currently the placeholder `app.9vibe.desktop` in `deskt
 - Capabilities (push notifications, associated domains for Universal Links on `9vibe.cc`, keychain sharing) must be enabled on the App ID when the iOS app needs them; changing them later regenerates provisioning profiles.
 - Apple ID login email and app-specific password are NOT stored in this repo.
 
+### App Store Connect record (created 2026-11-13)
+- App created for iOS only, bundle id `cc.9vibe.ios`, SKU `9vibe-ios`, numeric Apple ID (App Store id) `6834424557`, primary language Simplified Chinese.
+- Name was saved as `9vibe` (lowercase); intended display is `9Vibe`. Fix it in App Store Connect under App Information before the first submission.
+- Subtitle (max 30 chars) is still empty; optional, set it with the first version's metadata.
+- Not done yet: privacy policy URL, age rating, App Privacy answers, export-compliance answers (the app uses X25519/AES-GCM end-to-end encryption, so expect the encryption questions), screenshots, build upload.
+
 ## CI
 When CI exists: store the key as an encrypted secret (`TAURI_SIGNING_PRIVATE_KEY`, `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`), never in the repo, and restrict who can trigger release workflows.
