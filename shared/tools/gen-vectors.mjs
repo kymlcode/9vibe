@@ -79,9 +79,22 @@ const frames = envelopes.map(({ name, envelope }) => {
   return { name, envelope: JSON.parse(codec.encode(envelope)), v1Text: codec.encode(envelope), v2FrameHex: frame.toString("hex") };
 });
 
-const big = { event: "blob", args: [crypto.createHash("sha256").update("frag").digest()] };
-const fragFrames = codec.encodeFragments(big, 192 + 16, "frag-1");
-const fragments = { maxBytes: 208, fragId: "frag-1", envelope: { event: "blob", argBytesHex: big.args[0].toString("hex") }, framesHex: fragFrames.map((f) => f.toString("hex")) };
+// 400 deterministic bytes against a 256-byte limit: the frame (~460 B) must really be sliced
+// (64 B per slice after the 192 B header reserve). An earlier version used 32 bytes, fit in one
+// frame, and silently tested nothing, so this now fails loudly if it ever stops fragmenting.
+const FRAG_MAX_BYTES = 192 + 64;
+const bigBytes = Buffer.concat(Array.from({ length: 13 }, (_, i) => crypto.createHash("sha256").update(`frag${i}`).digest())).subarray(0, 400);
+const big = { event: "blob", args: [bigBytes] };
+const fragFrames = codec.encodeFragments(big, FRAG_MAX_BYTES, "frag-1");
+if (!fragFrames || fragFrames.length < 4) throw new Error(`fragment vector is not fragmented (${fragFrames?.length} frames)`);
+// Prove the Node reassembler rebuilds the original from these exact frames, in a shuffled order.
+{
+  const re = codec.createReassembler();
+  let done = null;
+  for (const f of [...fragFrames].reverse()) done = re.push(codec.decodeFrame(f)) || done;
+  if (!done || done.event !== "blob" || !Buffer.from(done.args[0]).equals(bigBytes)) throw new Error("upstream reassembly of the fragment vector failed");
+}
+const fragments = { maxBytes: FRAG_MAX_BYTES, fragId: "frag-1", envelope: { event: "blob", argBytesHex: bigBytes.toString("hex") }, framesHex: fragFrames.map((f) => f.toString("hex")) };
 
 mkdirSync(outDir, { recursive: true });
 writeFileSync(path.join(outDir, "tailseal.json"), JSON.stringify(tailSeal, null, 2) + "\n");

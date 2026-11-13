@@ -114,3 +114,10 @@ codegraph.json
 # Static-export build mirror (scripts/buildWebStatic.mjs)
 web/.staticBuild/
 .claude/skills/*
+
+# Swift / Xcode
+.build/
+.swiftpm/
+xcuserdata/
+DerivedData/
+*.xcuserstate

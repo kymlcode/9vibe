@@ -23,7 +23,9 @@ Input: `docs/debrand-report.md` (regenerate with `node shared/tools/scan-brand.m
 5. **Rebuild `host/ui` and `desktop` from source**: baseline had committed `dist/` bundles that we did not import.
 6. Expo/mobile plumbing (`web/features/ota/`, expo redirect in `web/app/layout.js`, `9Vibe-Mobile` UA): renamed but still present; remove in the iOS phase.
 7. `gitbook/`, `host/README.md`: rewrite in the docs phase.
-8. Nothing is committed yet.
+8. Committed locally; cloud backup is `kymlcode/9vibe` (see 3d).
+9. **De-branding is NOT finished: upstream-style identifiers the brand scan cannot see.** The scan looks for `9remote`/`nremote`; the host also uses `NINE_REMOTE_SESSION_ID` (env var, 17 lines / 12 files), `nineRemoteNotify.js` (OpenCode plugin file name), `NineRemote…` identifiers (7 lines / 5 files), `nine-remote` (3 lines) and `9R_…` (13 lines / 6 files). Consequences, observed on 2026-11-13: a 9Vibe host and a real 9remote install on the same machine **share the same env var, the same plugin file name, the same hook commands and the same default port 2208**, so each overwrites or answers for the other (our first test run rewrote the user's OpenCode plugin file and registered MCP entries aimed at the real 9remote). To do: extend `scan-brand.mjs`/`apply-debrand.mjs` with these patterns, rename (`VIBE9_SESSION_ID`, `vibe9Notify.js`, …), and give 9Vibe its **own default port** (decision needed: 2208 is also what the real 9remote uses). Update the Swift/web/host spec and re-run all tests afterwards.
+10. **Writing into other tools' configs** (`~/.claude.json`, `~/.codex/*`, `~/.cursor/mcp.json`, `~/.config/opencode/*`, `~/.claude/settings.json`) happens automatically at host start (`host/features/terminal/hookManager.js`, MCP installers). Plan: off by default, explicit opt-in per tool, never touch an entry we did not create. Until then **always run the host with `HOME=<temp dir>`** as well as `VIBE9_HOME`.
 
 ---
 *Original proposal follows (kept for reference).*
