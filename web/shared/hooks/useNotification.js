@@ -199,8 +199,8 @@ export function useNotification(busRef, connected) {
         const label = payload.tool ? payload.tool.charAt(0).toUpperCase() + payload.tool.slice(1) : "Terminal";
         const title = isDone ? `${label} · your turn` : `${label} needs input`;
         const body = isDone ? "The agent finished its turn and is waiting for you" : "Action required to proceed";
-        if (typeof window !== "undefined" && window.__9R_DESKTOP__?.showNotification) {
-          window.__9R_DESKTOP__.showNotification(title, body);
+        if (typeof window !== "undefined" && window.__VIBE9_DESKTOP__?.showNotification) {
+          window.__VIBE9_DESKTOP__.showNotification(title, body);
         }
       }
     };
@@ -251,8 +251,8 @@ export function useNotification(busRef, connected) {
   const sessionStatus = useAllSessionStatus();
   const count = useMemo(() => attentionSummary(sessionStatus).total, [sessionStatus]);
   useEffect(() => {
-    if (typeof window !== "undefined" && window.__9R_DESKTOP__?.setBadge) {
-      window.__9R_DESKTOP__.setBadge(count);
+    if (typeof window !== "undefined" && window.__VIBE9_DESKTOP__?.setBadge) {
+      window.__VIBE9_DESKTOP__.setBadge(count);
     }
     if (typeof navigator === "undefined" || !("setAppBadge" in navigator)) return;
     if (count > 0) {

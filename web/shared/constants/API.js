@@ -11,7 +11,7 @@ export const DOCS_URL = "https://docs.9vibe.cc/";
 
 // Port the host serves its local API on. Mirrors host/lib/constants.js
 // SERVER_PORT — the two runtimes share no module, only this number.
-export const AGENT_PORT = 2208;
+export const AGENT_PORT = 2308;
 
 // The host on this machine, addressed directly. A local page talks to it
 // cross-origin rather than through a dev-server rewrite: proxying would reach the

@@ -46,14 +46,14 @@ test("even refused, no CORS grant is handed out", async () => {
 });
 
 test("the agent UI still works", async () => {
-  const res = await call("/api/ui/state", { origin: "http://localhost:2208" });
+  const res = await call("/api/ui/state", { origin: "http://localhost:2308" });
   assert.equal(res.status, 200);
   assert.equal((await res.json()).permanentKey, "sk-secret");
 });
 
 test("the UI is granted CORS for its own origin", async () => {
-  const res = await call("/api/ui/state", { origin: "http://localhost:2208" });
-  assert.equal(res.headers.get("access-control-allow-origin"), "http://localhost:2208");
+  const res = await call("/api/ui/state", { origin: "http://localhost:2308" });
+  assert.equal(res.headers.get("access-control-allow-origin"), "http://localhost:2308");
   assert.equal(res.headers.get("vary"), "Origin");
 });
 
@@ -73,7 +73,7 @@ test("no response carries the wildcard", async () => {
   for (const [path, origin] of [
     ["/api/health", "https://9vibe.cc"],
     ["/api/health", "https://evil.com"],
-    ["/api/ui/state", "http://localhost:2208"],
+    ["/api/ui/state", "http://localhost:2308"],
     ["/api/ui/state", "https://evil.com"]
   ]) {
     const res = await call(path, { origin });
@@ -82,7 +82,7 @@ test("no response carries the wildcard", async () => {
 });
 
 test("preflight is answered without running the handler", async () => {
-  const res = await call("/api/key/one-time", { origin: "http://localhost:2208", method: "OPTIONS" });
+  const res = await call("/api/key/one-time", { origin: "http://localhost:2308", method: "OPTIONS" });
   assert.equal(res.status, 200);
   assert.equal(await res.text(), "");
 });

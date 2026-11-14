@@ -17,6 +17,7 @@ import { setupPushHandlers } from "./handlers/PushHandler.js";
 import { reconcileClaudeEnv, autoEnableInstalledHooks, reconcileCodexTrust } from "./hookManager.js";
 import { isMcpEnabled, syncMcpConfig, MCP_CLIENTS } from "../../mcp/mcpConfig.js";
 import { readSettings } from "../../lib/settings.js";
+import { isAutoIntegrationEnabled } from "../../lib/integrations.js";
 import { markSubscriptionDisconnected } from "./pushManager.js";
 import { clearNotification } from "./notificationManager.js";
 import { touchWorking, touchOutput, startReaper, getStatuses, getStatus, getConversation, setSessionAgent, getSessionAgent, clearSessionAgent, clearStatus, forgetSession, onAgentChange, restoreConversation, setConversationPersister, onAutoNameRequest, onProcessChange, confirmShellClear, isPendingShellClear, applyEvent, scheduleDoneCommit } from "./statusManager.js";
@@ -327,17 +328,25 @@ export async function initializeTerminal() {
   // an auto-named terminal can first take its conversation's title.
   onAutoNameRequest(scheduleAutoName);
 
-  // Backfill scrollback env for users who enabled Claude hook before the fix
-  try { reconcileClaudeEnv(); } catch {}
-  // Auto-enable notify hooks for every installed AI tool (claude/codex/opencode)
-  try { autoEnableInstalledHooks(); } catch {}
-  // Codex runs no hook it holds no trusted hash for, so the handlers just written would
-  // sit there doing nothing. Its app-server computes them (measured ~90ms), and this is
-  // fire-and-forget: a chat opened meanwhile is no worse off than before this existed.
-  reconcileCodexTrust().catch(() => {});
-  // The CLI configs mirror the artifact setting — reconcile them, since a token
-  // change or a fresh install leaves them stale (or missing) after a hook run.
-  try { syncMcpConfig(); } catch {}
+  // Everything in this block edits OTHER tools' config files (~/.claude, ~/.codex, ~/.cursor,
+  // ~/.config/opencode), so it only runs when the user opted in (lib/integrations.js). A single
+  // tool's hook can still be switched on by hand from the UI (enableHook), and setMcpEnabled
+  // still writes through when the user flips the artifact setting.
+  if (isAutoIntegrationEnabled()) {
+    // Backfill scrollback env for users who enabled Claude hook before the fix
+    try { reconcileClaudeEnv(); } catch {}
+    // Auto-enable notify hooks for every installed AI tool (claude/codex/opencode)
+    try { autoEnableInstalledHooks(); } catch {}
+    // Codex runs no hook it holds no trusted hash for, so the handlers just written would
+    // sit there doing nothing. Its app-server computes them (measured ~90ms), and this is
+    // fire-and-forget: a chat opened meanwhile is no worse off than before this existed.
+    reconcileCodexTrust().catch(() => {});
+    // The CLI configs mirror the artifact setting — reconcile them, since a token
+    // change or a fresh install leaves them stale (or missing) after a hook run.
+    try { syncMcpConfig(); } catch {}
+  } else {
+    termLogger.info("auto integrations are off: not touching other tools' hook/MCP configs (set VIBE9_AUTO_INTEGRATIONS=1 to enable)");
+  }
 
   if (PERSISTENCE_MODE === "daemon") {
     const connected = await daemonClient.initDaemonClient();

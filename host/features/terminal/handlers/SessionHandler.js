@@ -464,7 +464,7 @@ export function setupSessionHandlers(socket, io, sessions, workspaces, sessionWo
     try {
       const shellConfig = resolveShell(shellId);
       const shellEnv = buildShellEnv();
-      shellEnv.NINE_REMOTE_SESSION_ID = sessionId;
+      shellEnv.VIBE9_SESSION_ID = sessionId;
       // cwd comes from the client (a folder picked in the tree, or the last session's cwd);
       // validate at this trust boundary — fall back to the workspace root, then the default.
       let resolvedCwd = getDefaultCwd(isCodespaces());

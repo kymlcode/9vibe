@@ -8,7 +8,7 @@ import path from "node:path";
 // The PTY's session id, which every notify hook reads to say which terminal it came
 // from. A chat UI process gets it too, or the CLI's own hooks fire with no session to
 // report and the chat stays invisible to status, naming and push.
-export const SESSION_ID_ENV = "NINE_REMOTE_SESSION_ID";
+export const SESSION_ID_ENV = "VIBE9_SESSION_ID";
 
 // Claude Code only checkpoints files in the interactive TUI; under the SDK entrypoint
 // (which is how we drive it) the feature is off unless this is set. Without it no

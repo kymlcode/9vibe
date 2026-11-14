@@ -1,4 +1,4 @@
-// Which terminal made this MCP call. The daemon stamps NINE_REMOTE_SESSION_ID into every
+// Which terminal made this MCP call. The daemon stamps VIBE9_SESSION_ID into every
 // PTY's env, so the answer is already sitting in the calling process — the job is only to
 // read it back out. Two ways in, most reliable first.
 import fs from "fs";
@@ -7,7 +7,7 @@ import { createLogger } from "../../lib/logger.js";
 import { CALLER_SESSION } from "./constants.js";
 
 const logger = createLogger("artifact");
-const ENV_RE = /(?:^|[\s\0])NINE_REMOTE_SESSION_ID=([^\s\0]+)/;
+const ENV_RE = /(?:^|[\s\0])VIBE9_SESSION_ID=([^\s\0]+)/;
 
 // One socket carries one CLI's whole session — resolving it per request would run lsof
 // on every tool call. WeakMap so a closed connection drops its entry on its own.

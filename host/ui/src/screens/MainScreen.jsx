@@ -453,7 +453,7 @@ export default function MainScreen({
   // (localhost-only endpoint), so nothing secret ever lands in history.
   const openWebTerminal = () => {
     const targetUrl = window.location.port === "5173"
-      ? `${window.location.protocol}//${window.location.hostname}:2208/workspace`
+      ? `${window.location.protocol}//${window.location.hostname}:2308/workspace`
       : "/workspace";
     // The Tauri shell's WKWebView blocks window.open — navigate this window
     // instead (the app window becomes the workspace).
@@ -464,7 +464,7 @@ export default function MainScreen({
   const openRemoteConnect = () => {
     try { sessionStorage.setItem("9vibe_manual_disconnect", "1"); } catch {}
     const targetUrl = window.location.port === "5173"
-      ? `${window.location.protocol}//${window.location.hostname}:2208/login?mode=remote`
+      ? `${window.location.protocol}//${window.location.hostname}:2308/login?mode=remote`
       : "/login?mode=remote";
     if (window.__TAURI__) { window.location.href = targetUrl; return; }
     window.open(targetUrl, "_blank");

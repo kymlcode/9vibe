@@ -1,7 +1,7 @@
 // The local API is reachable from any page the user has open.
 //
 // The router's only gate was the TCP peer address, and a browser IS the
-// loopback peer — so evil.com could POST to localhost:2208 and, because every
+// loopback peer — so evil.com could POST to localhost:2308 and, because every
 // response carried Access-Control-Allow-Origin: *, read what came back. That is
 // enough to mint a pairing code, read it, turn on auto-approve, and walk in.
 //
@@ -13,8 +13,8 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { isAllowedOrigin, corsOriginFor } from "../middleware/cors.js";
 
-const UI = "http://localhost:2208";
-const UI_IP = "http://127.0.0.1:2208";
+const UI = "http://localhost:2308";
+const UI_IP = "http://127.0.0.1:2308";
 const VITE = "http://localhost:5173";
 
 test("the agent UI's own origin is allowed", () => {
@@ -23,13 +23,13 @@ test("the agent UI's own origin is allowed", () => {
 });
 
 test("the vite dev server is allowed", () => {
-  // npm run dev:ui serves the UI from vite while the API stays on 2208.
+  // npm run dev:ui serves the UI from vite while the API stays on 2308.
   assert.equal(isAllowedOrigin(VITE), true);
 });
 
 test("the Next dev server's port is allowed too — it is another local UI", () => {
   // `npm run web:dev` serves the web app on 3000 and its page talks to the agent on
-  // 2208, so that origin belongs on the list. This was asserted the OTHER way until the
+  // 2308, so that origin belongs on the list. This was asserted the OTHER way until the
   // dev-server commit added the port and left the test behind — a red suite for a rule
   // that had deliberately changed.
   assert.equal(isAllowedOrigin("http://localhost:2200"), true);
@@ -59,10 +59,10 @@ test("a null origin is refused", () => {
 
 test("a lookalike host is refused", () => {
   // Substring or prefix matching would accept all of these.
-  assert.equal(isAllowedOrigin("http://localhost:2208.evil.com"), false);
-  assert.equal(isAllowedOrigin("http://evil-localhost:2208"), false);
-  assert.equal(isAllowedOrigin("http://localhost:22080"), false);
-  assert.equal(isAllowedOrigin("https://localhost:2208"), false, "scheme must match too");
+  assert.equal(isAllowedOrigin("http://localhost:2308.evil.com"), false);
+  assert.equal(isAllowedOrigin("http://evil-localhost:2308"), false);
+  assert.equal(isAllowedOrigin("http://localhost:23080"), false);
+  assert.equal(isAllowedOrigin("https://localhost:2308"), false, "scheme must match too");
 });
 
 test("another port on localhost is refused", () => {

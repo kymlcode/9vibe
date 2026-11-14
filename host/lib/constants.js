@@ -9,6 +9,12 @@ export const PACKAGE_NAME = (typeof __PKG_NAME__ !== "undefined" && __PKG_NAME__
 // Registry override for local testing (Verdaccio). Falls back to public npm.
 export const NPM_REGISTRY_URL = process.env.VIBE9_REGISTRY || `https://registry.npmjs.org/${PACKAGE_NAME}/latest`;
 export const NPM_INSTALL_SPEC = `${PACKAGE_NAME}@latest`;
+// Writing into OTHER tools' config files (Claude/Codex/Cursor/OpenCode hooks, MCP entries, Codex trust hashes)
+// is OFF by default. The user can still enable a single tool's hook from the UI; this only controls the
+// automatic pass at host start. Opt in with VIBE9_AUTO_INTEGRATIONS=1 or settings.json {"autoIntegrations": true}.
+export const AUTO_INTEGRATIONS_ENV = "VIBE9_AUTO_INTEGRATIONS";
+export const AUTO_INTEGRATIONS_SETTING = "autoIntegrations";
+
 // Self-update is OFF by default. The npm name "9vibe" is not ours yet: whoever registers it could push code to every host that auto-updates. Opt in only once we own the package.
 export const AUTO_UPDATE_ENABLED = process.env.VIBE9_AUTO_UPDATE === "1";
 
@@ -69,7 +75,7 @@ dns.lookup = (hostname, options, cb) => {
  */
 
 // Local host HTTP server port (UI + API)
-export const SERVER_PORT = 2208;
+export const SERVER_PORT = 2308;
 
 // Spawn children with the running interpreter: a Finder-launched app has a bare
 // PATH, so literal "node" is not found. Under Electron, its Node needs the flag.

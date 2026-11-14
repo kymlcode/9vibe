@@ -9,7 +9,7 @@ import { hookSessionIdKeys } from "./agentCatalog.js";
 
 const NOTIFY_URL = `http://localhost:${SERVER_PORT}/api/notify`;
 // JS identifier cannot start with a digit, so plugin export name differs from the file mark
-const OPENCODE_PLUGIN_MARK = "nineRemoteNotify";
+const OPENCODE_PLUGIN_MARK = "vibe9Notify";
 
 // Backup of user's original env values, to restore on disable
 const CLAUDE_ENV_BACKUP_FILE = path.join(APP_PATHS.STATE, "claudeEnvBackup.json");
@@ -57,7 +57,7 @@ const buildCurlCmd = (type, tool, { sessionId = false } = {}) => {
   const key = sessionId ? hookSessionIdKeys(tool)[0] : null;
   const prefix = key ? `csid=$(cat 2>/dev/null | sed -n 's/.*"${key}" *: *"\\([^"]*\\)".*/\\1/p'); ` : "";
   const extra = key ? "&csid=$csid" : "";
-  return `${prefix}command -v curl >/dev/null 2>&1 && curl -s --connect-timeout 1 --max-time 2 "${NOTIFY_URL}?type=${type}&sessionId=$NINE_REMOTE_SESSION_ID${extra}&tool=${tool}" > /dev/null 2>&1 & true`;
+  return `${prefix}command -v curl >/dev/null 2>&1 && curl -s --connect-timeout 1 --max-time 2 "${NOTIFY_URL}?type=${type}&sessionId=$VIBE9_SESSION_ID${extra}&tool=${tool}" > /dev/null 2>&1 & true`;
 };
 
 // Legacy config-dir fallback for the original four tools (binary-on-PATH is the primary check)
@@ -502,7 +502,7 @@ function buildOpencodePlugin() {
   return `// 9Vibe OpenCode status plugin (auto-generated)
 const base = ${JSON.stringify(NOTIFY_URL)};
 const post = (type, conv) => {
-  const sid = process.env.NINE_REMOTE_SESSION_ID || "";
+  const sid = process.env.VIBE9_SESSION_ID || "";
   if (!sid) return;
   let url = base + "?type=" + type + "&sessionId=" + encodeURIComponent(sid) + "&tool=opencode";
   if (conv) url += "&sessionID=" + encodeURIComponent(conv);
@@ -548,7 +548,7 @@ const opencodeHook = {
 function buildTsPlugin(tool, api, startEvent, endEvent) {
   return `// 9Vibe ${tool} status plugin (auto-generated)
 function post(type) {
-  const sid = process.env.NINE_REMOTE_SESSION_ID || "";
+  const sid = process.env.VIBE9_SESSION_ID || "";
   if (!sid) return;
   const url = ${JSON.stringify(NOTIFY_URL)} + "?type=" + type + "&sessionId=" + encodeURIComponent(sid) + "&tool=${tool}";
   try { fetch(url, { signal: AbortSignal.timeout(2000) }).catch(() => {}); } catch (_) {}
@@ -566,7 +566,7 @@ export default function (${api}) {
 function buildOmpPlugin() {
   return `// 9Vibe omp status plugin (auto-generated)
 function post(type, csid) {
-  const sid = process.env.NINE_REMOTE_SESSION_ID || "";
+  const sid = process.env.VIBE9_SESSION_ID || "";
   if (!sid) return;
   let url = ${JSON.stringify(NOTIFY_URL)} + "?type=" + type + "&sessionId=" + encodeURIComponent(sid) + "&tool=omp";
   if (csid) url += "&csid=" + encodeURIComponent(csid);

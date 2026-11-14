@@ -25,7 +25,7 @@ const launcher = `#!/bin/bash
 # Launch the web app in the first Chromium-family browser found.
 set -euo pipefail
 
-URL="\${NINEREMOTE_WEB_URL:-${cfg.url}}"
+URL="\${VIBE9_WEB_URL:-${cfg.url}}"
 PROFILE="$HOME/Library/Application Support/${cfg.profileDir}"
 
 BROWSERS=(

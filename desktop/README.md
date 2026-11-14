@@ -1,6 +1,6 @@
 # 9Vibe Desktop
 
-Tauri wrapper around the `9vibe` host. The app launches the host (`cli.cjs ui --start`) at `localhost:2208` and loads it in a webview window, plus a system tray. It uses the system webview (WKWebView on macOS, WebView2 on Windows), so the bundle stays ~11MB.
+Tauri wrapper around the `9vibe` host. The app launches the host (`cli.cjs ui --start`) at `localhost:2308` and loads it in a webview window, plus a system tray. It uses the system webview (WKWebView on macOS, WebView2 on Windows), so the bundle stays ~11MB.
 
 The host runs on Node, which the app provisions itself. It first looks for an existing install (nvm, fnm, Volta, Homebrew, `Program Files\nodejs`) and uses it when it is **v22.14 or newer** — the floor is set by `@julusian/jpeg-turbo@3`, which is built against Node-API 10 and *segfaults* on older runtimes rather than throwing. Anything older counts as missing.
 

@@ -83,14 +83,14 @@ await test("codex writes handlers into hooks.json, not the legacy notify slot", 
 
 await test("opencode writes JS plugin with chat.message→working, session.idle→done", () => {
   m.enableToolHook("opencode");
-  const plugin = fs.readFileSync(path.join(TMP, ".config", "opencode", "plugin", "nineRemoteNotify.js"), "utf8");
+  const plugin = fs.readFileSync(path.join(TMP, ".config", "opencode", "plugin", "vibe9Notify.js"), "utf8");
   assert.ok(plugin.includes('"chat.message"'));
   assert.match(plugin, /post\("working"[,)]/);
   assert.match(plugin, /post\("done"[,)]/);
   assert.match(plugin, /post\("blocked"[,)]/, "permission.asked→blocked");
   assert.ok(plugin.includes("&sessionID="), "reports opencode's own conversation id");
   m.disableToolHook("opencode");
-  assert.ok(!fs.existsSync(path.join(TMP, ".config", "opencode", "plugin", "nineRemoteNotify.js")));
+  assert.ok(!fs.existsSync(path.join(TMP, ".config", "opencode", "plugin", "vibe9Notify.js")));
 });
 
 await test("amp writes TS plugin with agent.start/agent.end", () => {
@@ -137,7 +137,7 @@ await test("curl command targets localhost notify endpoint", () => {
   assert.ok(c.includes("&csid=$csid"), "forwards claude session id to notify");
   assert.ok(c.includes("command -v curl"), "curl-guarded");
   assert.ok(c.includes(NOTIFY_URL), "hits configured notify URL");
-  assert.ok(c.includes("sessionId=$NINE_REMOTE_SESSION_ID"), "passes session id");
+  assert.ok(c.includes("sessionId=$VIBE9_SESSION_ID"), "passes session id");
 });
 
 const CODEX_HOOKS = path.join(TMP, ".codex", "hooks.json");

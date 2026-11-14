@@ -5,7 +5,7 @@ use tauri::{
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
 };
 
-const SERVER_PORT: u16 = 2208;
+const SERVER_PORT: u16 = 2308;
 const VITE_PORT: u16 = 5173;
 const NPM_PREFIX_DIR: &str = ".9vibe/npm";
 const NODE_CACHE_DIR: &str = ".9vibe/node";
@@ -1396,7 +1396,7 @@ fn navigate_and_show(app: &AppHandle, url: &str) {
 // ── Main run ───────────────────────────────────────────────────────────────
 
 pub fn run() {
-    let is_dev = std::env::var("NINEREMOTE_ENV")
+    let is_dev = std::env::var("VIBE9_TAURI_ENV")
         .map(|v| v == "development")
         .unwrap_or(false);
 
@@ -1417,8 +1417,8 @@ pub fn run() {
             // manually. target="_blank" links are handled by the opener plugin itself.
             let js = r#"
                 (function(){
-                    if (window.__9r_external_patched) return;
-                    window.__9r_external_patched = true;
+                    if (window.__vibe9_external_patched) return;
+                    window.__vibe9_external_patched = true;
                     var invoke = window.__TAURI_INTERNALS__.invoke;
                     var openExt = function(url){ if(url) invoke('open_external', { url: String(url) }); };
                     window.open = function(url){
@@ -1432,7 +1432,7 @@ pub fn run() {
                         });
                         return { location: loc, close: function(){}, focus: function(){} };
                     };
-                    window.__9R_DESKTOP__ = {
+                    window.__VIBE9_DESKTOP__ = {
                         showNotification: function(title, body) {
                             try { invoke('show_notif', { title: String(title || '9Vibe'), body: String(body || '') }); } catch(e){}
                         },

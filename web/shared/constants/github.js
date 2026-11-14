@@ -18,9 +18,9 @@ export const DEVCONTAINER_TEMPLATE = {
   image: "mcr.microsoft.com/devcontainers/universal:latest",
   postCreateCommand: "npm install -g 9vibe@latest",
   postAttachCommand: "nohup 9vibe start > /tmp/9vibe.log 2>&1 &",
-  forwardPorts: [2208],
+  forwardPorts: [2308],
   portsAttributes: {
-    "2208": {
+    "2308": {
       label: "9Vibe Server",
       onAutoForward: "silent",
       visibility: "public"
@@ -28,7 +28,7 @@ export const DEVCONTAINER_TEMPLATE = {
   }
 };
 
-export const CODESPACE_AGENT_PORT = 2208;
+export const CODESPACE_AGENT_PORT = 2308;
 export const CODESPACE_FORWARD_DOMAIN = "app.github.dev";
 
 export const CODESPACE_POLL_INTERVAL_MS = 3000;

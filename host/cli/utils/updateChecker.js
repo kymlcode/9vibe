@@ -4,7 +4,7 @@ import { fileURLToPath } from "url";
 import { spawn, execSync } from "child_process";
 import path from "path";
 import os from "os";
-import { browserFetch, NPM_REGISTRY_URL, NPM_INSTALL_SPEC, PACKAGE_NAME, PATHS, AUTO_UPDATE_ENABLED } from "../../lib/constants.js";
+import { browserFetch, NPM_REGISTRY_URL, NPM_INSTALL_SPEC, PACKAGE_NAME, PATHS, AUTO_UPDATE_ENABLED, SERVER_PORT } from "../../lib/constants.js";
 import { killAll as killAllPids, getPidsDir } from "./pids.js";
 import { getCliEntry, getNodeBin, nodeBinEnvPrefix } from "./autostart.js";
 import { UPDATE } from "../config.js";
@@ -16,7 +16,8 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const IS_DOCKER = existsSync("/.dockerenv");
 const UPDATE_CHECK_TIMEOUT = 8000;
 const SAFETY_TIMEOUT = 15000;
-const SERVER_PORT = 2208;
+// SERVER_PORT comes from lib/constants.js: a second hardcoded copy here drives `lsof -ti:<port> | xargs kill -9`
+// below, so a stale value would kill whatever else owns that port (upstream's own host, on the old default).
 // Legacy cloudflared PID path for cleanup during upgrade from older versions
 const LEGACY_CLOUDFLARED_PID_FILE = path.join(os.homedir(), ".9vibe", "cloudflared.pid");
 

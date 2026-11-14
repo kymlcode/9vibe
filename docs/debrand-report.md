@@ -1,31 +1,51 @@
 # De-branding scan
 
 Root: `/Users/zhimakankan/remotecoding/9vibe`
-Allowed locations (not counted): LICENSE, NOTICE, MODIFICATIONS.md, docs, shared, gitbook, host/README.md
+Allowed locations (not counted): LICENSE, NOTICE, MODIFICATIONS.md, docs, shared, ios/VibeProtocol/Tests, gitbook, host/README.md
 
-**10 occurrences in 6 files** (290 more in allowed locations).
+**18 occurrences in 11 files** (321 more in allowed locations).
 
 ## By class
 
 | class | count |
 |---|---|
 | author-name | 10 |
+| other | 5 |
+| env-or-constant | 2 |
+| package-or-cli | 1 |
 
 ## By top-level dir
 
 | dir | count |
 |---|---|
 | host | 8 |
+| desktop | 5 |
+| package-lock.json | 2 |
 | web | 2 |
+| package.json | 1 |
 
 ## Top 25 files
 
+- 3  desktop/src-tauri/Cargo.toml
 - 3  host/features/ai/models.js
 - 3  host/test/aiModels.test.mjs
+- 2  package-lock.json
+- 1  desktop/src-tauri/Cargo.lock
+- 1  desktop/src-tauri/src/main.rs
 - 1  host/features/ai/adapters/ompAdapter.js
 - 1  host/features/terminal/opencodeStt.js
+- 1  package.json
 - 1  web/features/ai/lib/modelSections.js
 - 1  web/features/jarvis/components/JarvisChatPanel.jsx
+
+## Package / CLI names (1)
+
+- `package-lock.json:42` "name": "9remote-docs",
+
+## Env vars and constants (2)
+
+- `desktop/src-tauri/Cargo.toml:9` name = "nine_remote_desktop_lib"
+- `desktop/src-tauri/src/main.rs:5` nine_remote_desktop_lib::run()
 
 ## References to the upstream author (10)
 

@@ -128,10 +128,10 @@ await test("a signature does not carry over to a different apiKey", async () => 
 });
 
 await test("localIp is covered by the signature", async () => {
-  const body = signed({ apiKey: KEY, tunnelUrl: "https://real.example", localIp: "192.168.1.5:2208" });
+  const body = signed({ apiKey: KEY, tunnelUrl: "https://real.example", localIp: "192.168.1.5:2308" });
   const verdict = await checkMutationAuth({
     storedPublicKey: HOST.publicKeyB64,
-    body: { ...body, localIp: "10.0.0.1:2208" },
+    body: { ...body, localIp: "10.0.0.1:2308" },
     now: NOW
   });
   assert.equal(verdict.ok, false);

@@ -3,7 +3,7 @@
  *
  * The router gates non-public routes on the peer being loopback. A browser IS
  * loopback, so that check never excluded the case that matters: a page the user
- * has open in another tab, posting to localhost:2208. Every response also
+ * has open in another tab, posting to localhost:2308. Every response also
  * carried Access-Control-Allow-Origin: *, which meant such a page could read
  * the reply — enough to mint a pairing code, read it back, enable auto-approve,
  * and pair itself.

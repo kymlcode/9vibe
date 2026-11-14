@@ -17,7 +17,7 @@ const at = (url) => {
   global.window = { location: { hostname: u.hostname, origin: u.origin, protocol: u.protocol, port: u.port } };
 };
 
-const payload = { permanentKey: "sk-abc", loopbackOrigin: LOCAL_AGENT_ORIGIN, localIp: "172.16.0.118:2208" };
+const payload = { permanentKey: "sk-abc", loopbackOrigin: LOCAL_AGENT_ORIGIN, localIp: "172.16.0.118:2308" };
 
 test("dev-server page is pointed at the agent, not at itself", () => {
   at("http://localhost:3000/login");
@@ -91,7 +91,7 @@ test("isSameMachine returns false on remote origin", () => {
 });
 
 test("isSameMachine returns false on LAN IP", () => {
-  at("http://192.168.1.50:2208/workspace");
+  at("http://192.168.1.50:2308/workspace");
   assert.equal(isSameMachine(), false);
 });
 

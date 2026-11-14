@@ -14,11 +14,11 @@ const logger = createLogger("mcp");
 const URL = `http://127.0.0.1:${SERVER_PORT}${MCP.PATH}`;
 const NAME = MCP.SERVER_NAME;
 const AUTH = () => `Bearer ${getMcpToken()}`;
-// Which terminal a call came from. The daemon puts NINE_REMOTE_SESSION_ID in every PTY's
+// Which terminal a call came from. The daemon puts VIBE9_SESSION_ID in every PTY's
 // env, so a CLI that expands env vars in its config answers this for free; the agent's own
 // process probe covers the ones that do not (see features/artifact/callerSession.js).
 const SESSION_HEADER = CALLER_SESSION.HEADER;
-const SESSION_ENV = "NINE_REMOTE_SESSION_ID";
+const SESSION_ENV = "VIBE9_SESSION_ID";
 const homeSub = (...p) => path.join(os.homedir(), ...p);
 
 function readJson(filePath) {

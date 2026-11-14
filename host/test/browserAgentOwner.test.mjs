@@ -1,5 +1,5 @@
 // Agent tabs are stamped with the terminal session that opened them (tabKey = the
-// CLI's NINE_REMOTE_SESSION_ID), so the strip can show each workspace only its own
+// CLI's VIBE9_SESSION_ID), so the strip can show each workspace only its own
 // agent's tabs. Real Chrome headless, data: pages — no network.
 // Run: node host/test/browserAgentOwner.test.mjs
 import assert from "node:assert/strict";

@@ -9,17 +9,23 @@ const root = args[0];
 if (!root) { console.error("usage: node scan-brand.mjs <root> [--md <report>] [--allow a,b]"); process.exit(2); }
 const opt = (k) => { const i = args.indexOf(k); return i > -1 ? args[i + 1] : null; };
 const mdOut = opt("--md");
-const allow = (opt("--allow") || "LICENSE,NOTICE,docs/legal.md,docs/debrand-report.md,shared/UPSTREAM_BASELINE.txt,shared/protocol.md,shared/vectors,shared/tools").split(",");
+const allow = (opt("--allow") || "LICENSE,NOTICE,MODIFICATIONS.md,docs,shared,ios/VibeProtocol/Tests").split(",");
 
-const SKIP_DIRS = new Set(["node_modules", ".git", ".next", ".open-next", "dist", "target"]);
+const SKIP_DIRS = new Set(["node_modules", ".git", ".next", ".open-next", "dist", "target", ".build", ".swiftpm"]);
 const BINARY = /\.(png|jpe?g|gif|webp|ico|icns|woff2?|ttf|otf|mp4|mov|zip|gz|wasm|bin|pdf|dmg|exe|node)$/i;
 // "nremote" is upstream's legacy prefix (NREMOTE_* env vars); 9router is the author's other project.
 // Word boundary on the legacy prefix: without it "onRemote"/"enRemote" are false hits.
-const BRAND = /9remote|\bnremote/i;
+// Also upstream-internal spellings the plain brand search used to miss: NINE_REMOTE_* env vars,
+// nineRemoteNotify / NineRemoteOsc7 identifiers, nine-remote crate names, the __9R_DESKTOP__ global.
+const BRAND = /9remote|\bnremote|nine[-_]?remote|__9R_/i;
 const AUTHOR = /decolua|9router/i;
+// Upstream's default port. A 9Vibe host and a real 9remote on one machine must not share it
+// (the host CLI kills whatever listens on its port at start). Ours is 2308.
+const LEGACY_PORT = /\b2208\b/;
 
 // Ordered: first matching class wins for a line (most specific first).
 const CLASSES = [
+  ["legacy-port", LEGACY_PORT],
   ["wire-protocol", /["'`]9remote-[a-z0-9-]*v\d["'`]|9remote-(?:tail-seal|session)/i],
   ["url-or-domain", /(?:https?:\/\/|\/\/)[^\s"'`]*9remote|9remote\.(?:cc|com|app|io|dev|net)|[a-z0-9-]+\.9remote\./i],
   ["state-dir", /[~$.]\/?\.9remote|["'`]\.9remote["'`]|\.9remote[/\\]|\bPATHS\b.*9remote/i],
@@ -46,11 +52,12 @@ function walk(dir) {
     const rel = path.relative(root, full);
     // File *names* can carry the brand too.
     if (BRAND.test(name)) results.push({ rel, line: 0, cls: "file-name", text: name });
-    if (!BRAND.test(text) && !AUTHOR.test(text)) continue;
+    if (!BRAND.test(text) && !AUTHOR.test(text) && !LEGACY_PORT.test(text)) continue;
     const lines = text.split("\n");
     for (let i = 0; i < lines.length; i++) {
-      if (!BRAND.test(lines[i]) && !AUTHOR.test(lines[i])) continue;
-      const cls = AUTHOR.test(lines[i]) && !BRAND.test(lines[i]) ? "author-name" : classify(lines[i], rel);
+      const hit = BRAND.test(lines[i]) || LEGACY_PORT.test(lines[i]);
+      if (!hit && !AUTHOR.test(lines[i])) continue;
+      const cls = !hit ? "author-name" : classify(lines[i], rel);
       results.push({ rel, line: i + 1, cls, text: lines[i].trim().slice(0, 160) });
     }
   }
@@ -78,6 +85,7 @@ const section = (cls, title, limit) => {
   if (rows.length > limit) out.push(`- ... ${rows.length - limit} more`);
   out.push(``);
 };
+section("legacy-port", "Upstream default port 2208 (must be 2308)", 60);
 section("wire-protocol", "Wire protocol strings (must change on all clients together)", 40);
 section("url-or-domain", "URLs and domains (need a decision, each is infrastructure)", 60);
 section("state-dir", "On-disk state directory names", 40);

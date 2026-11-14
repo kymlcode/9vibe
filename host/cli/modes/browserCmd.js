@@ -65,7 +65,7 @@ async function call(action, payload) {
   }
   // Each AI session drives its own engine tab — without this two concurrent
   // agents yank the shared tab mid-operation.
-  const tabKey = process.env.NINE_REMOTE_SESSION_ID;
+  const tabKey = process.env.VIBE9_SESSION_ID;
   if (/^[a-z0-9][a-z0-9_-]{0,40}$/i.test(tabKey ?? "")) payload.tabKey = tabKey.toLowerCase();
   const res = await apiPost("/api/browser-use", { action, payload });
   if (!res) { console.error("Local API unreachable"); process.exit(1); }

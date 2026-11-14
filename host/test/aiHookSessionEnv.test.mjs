@@ -1,5 +1,5 @@
 // A chat UI session's CLI must carry the same session env a PTY does: every notify
-// hook reads NINE_REMOTE_SESSION_ID and returns early without it, so a chat that
+// hook reads VIBE9_SESSION_ID and returns early without it, so a chat that
 // spawns without it is invisible to status, naming and push.
 import assert from "node:assert";
 import fs from "node:fs";

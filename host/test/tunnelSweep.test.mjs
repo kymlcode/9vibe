@@ -15,7 +15,7 @@ import assert from "node:assert/strict";
 import { parsePsOutput, pickStalePids } from "../cli/utils/cloudflared.js";
 
 const BIN = "/Users/x/.9vibe/bin/cloudflared";
-const OUR_CMD = `${BIN} tunnel --url http://localhost:2208 --no-autoupdate --protocol http2`;
+const OUR_CMD = `${BIN} tunnel --url http://localhost:2308 --no-autoupdate --protocol http2`;
 
 let pass = 0, fail = 0;
 const test = (name, fn) => {
@@ -38,7 +38,7 @@ test("drops blank lines and rows without a numeric pid", () => {
 });
 
 test("keeps a command line containing spaces intact", () => {
-  const cmd = "/Users/a b/.9vibe/bin/cloudflared tunnel --url http://localhost:2208";
+  const cmd = "/Users/a b/.9vibe/bin/cloudflared tunnel --url http://localhost:2308";
   assert.deepEqual(parsePsOutput(`  10 ${cmd}`), [{ pid: 10, args: cmd }]);
 });
 
@@ -66,7 +66,7 @@ test("a user's own cloudflared from another path is NOT ours", () => {
 
 test("a sibling binary sharing our path prefix is NOT ours", () => {
   // startsWith(binaryPath) alone would match; the token check rejects it.
-  const procs = [{ pid: 300, args: `${BIN}-wrapper tunnel --url http://localhost:2208` }];
+  const procs = [{ pid: 300, args: `${BIN}-wrapper tunnel --url http://localhost:2308` }];
   assert.deepEqual(pickStalePids(procs, BIN), []);
 });
 

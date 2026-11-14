@@ -115,8 +115,8 @@ function buildShellEnv(shellPath) {
     body += `[ -f "${home}/.zshrc" ] && source "${home}/.zshrc"\n`;
     body += `[ -f "${home}/.zlogin" ] && source "${home}/.zlogin"\n`;
     // Append OSC 7 to precmd_functions so a user-defined precmd in .zshrc still runs.
-    body += "NineRemoteOsc7() { print -Pn \"\\e]7;file://%m\${PWD}\\e\\\\\" }\n";
-    body += "precmd_functions+=( NineRemoteOsc7 )\n";
+    body += "Vibe9Osc7() { print -Pn \"\\e]7;file://%m\${PWD}\\e\\\\\" }\n";
+    body += "precmd_functions+=( Vibe9Osc7 )\n";
     fs.writeFileSync(tmpZshrc, body);
     env.ZDOTDIR = zdotDir;
   } else if (isBash) {
@@ -340,7 +340,7 @@ function createSession(sessionId, name, cols = 80, rows = 24, shellId = null, cw
 
   try {
     const { env: shellEnv, zdotDir } = buildShellEnv(shellConfig.path);
-    shellEnv.NINE_REMOTE_SESSION_ID = sessionId;
+    shellEnv.VIBE9_SESSION_ID = sessionId;
 
     const ptyProcess = pty.spawn(shellConfig.path, buildShellArgs(shellConfig), {
       name: "xterm-256color",

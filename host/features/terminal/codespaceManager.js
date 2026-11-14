@@ -10,9 +10,9 @@ const DEVCONTAINER_CONFIG = {
   name: "9Vibe",
   postCreateCommand: "npm install -g 9vibe@latest",
   postAttachCommand: "9vibe start",
-  forwardPorts: [2208],
+  forwardPorts: [2308],
   portsAttributes: {
-    "2208": {
+    "2308": {
       label: "9Vibe Server",
       onAutoForward: "notify"
     }

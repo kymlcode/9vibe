@@ -275,11 +275,11 @@ test("dispatch: tunnel:updated sets tunnelUrl and retries ws", () => {
   let urlUpdate = null;
   pm._wsCallbacks = { onUrlUpdate: (u) => { urlUpdate = u; } };
 
-  dispatch(pm, "tunnel:updated", { args: [{ status: "ready", tunnelUrl: "https://new-tunnel.test", localIp: "192.168.1.10:2208" }] }, "rtc");
+  dispatch(pm, "tunnel:updated", { args: [{ status: "ready", tunnelUrl: "https://new-tunnel.test", localIp: "192.168.1.10:2308" }] }, "rtc");
   assert.equal(pm._auth.tunnelUrl, "https://new-tunnel.test");
-  assert.equal(pm._auth.localIp, "192.168.1.10:2208");
+  assert.equal(pm._auth.localIp, "192.168.1.10:2308");
   assert.equal(retried, true);
-  assert.deepEqual(urlUpdate, { tunnelUrl: "https://new-tunnel.test", localIp: "192.168.1.10:2208" });
+  assert.deepEqual(urlUpdate, { tunnelUrl: "https://new-tunnel.test", localIp: "192.168.1.10:2308" });
 });
 
 await Promise.all(tests);

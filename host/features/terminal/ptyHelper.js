@@ -38,7 +38,7 @@ export function buildShellEnv() {
   const user = os.userInfo().username;
   const shell = getDefaultShell();
   const env = { ...process.env };
-  // Don't leak 9vibe's internals (PORT=2208, dev flags) into user shells
+  // Don't leak 9vibe's internals (PORT=2308, dev flags) into user shells
   delete env.PORT;
   delete env.NODE_ENV;
   delete env.VIBE9_ENV;

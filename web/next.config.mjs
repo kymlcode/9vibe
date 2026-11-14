@@ -58,7 +58,7 @@ const nextConfig = {
     ...(process.env.NODE_ENV === "development"
       && (process.env.NEXT_PUBLIC_DEV_HOST === "1" || process.env.NEXT_PUBLIC_DEV_AGENT === "1") ? {
       async rewrites() {
-        const hostOrigin = process.env.DEV_HOST_ORIGIN || process.env.DEV_AGENT_ORIGIN || "http://localhost:2208";
+        const hostOrigin = process.env.DEV_HOST_ORIGIN || process.env.DEV_AGENT_ORIGIN || "http://localhost:2308";
         const agentApi = [
           "/api/ui/:path*",
           "/api/key/:path*",

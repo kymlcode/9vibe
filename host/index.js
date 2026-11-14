@@ -306,7 +306,7 @@ const ROUTES = [
 // ── Server bootstrap ───────────────────────────────────────────────────────
 
 const hostname = "localhost";
-const port = parseInt(process.env.PORT || "2208", 10);
+const port = parseInt(process.env.PORT || "2308", 10);
 
 // Auto-start Vite dev server in dev mode
 let viteProcess = null;

@@ -905,7 +905,7 @@ export async function pickElementsInRect(profileName = "default", targetId, x, y
 // Pick rings live INSIDE the page: the overlay re-reads each picked element's rect
 // every frame, so any scroll (page, inner scroller, fixed layers) keeps them glued.
 // Selectors are JSON-embedded, never string-concatenated into the expression.
-const PICK_OVERLAY_ID = "__9r_pick_overlay";
+const PICK_OVERLAY_ID = "__vibe9_pick_overlay";
 
 export async function markPicked(profileName = "default", targetId, selectors = []) {
   const list = (Array.isArray(selectors) ? selectors : []).filter((x) => typeof x === "string" && x).slice(0, PICK_MAX_ELEMENTS);

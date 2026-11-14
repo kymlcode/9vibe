@@ -18,7 +18,7 @@
     "identifier": "local-agent-pages",
     "description": "The localhost agent pages (dashboard + embedded workspace) may sync the native window title, theme, and notifications",
     "windows": ["main"],
-    "remote": { "urls": ["http://localhost:2208", "http://127.0.0.1:2208"] },
+    "remote": { "urls": ["http://localhost:2308", "http://127.0.0.1:2308"] },
     "permissions": [
       "core:window:allow-set-title",
       "core:window:allow-set-theme",
