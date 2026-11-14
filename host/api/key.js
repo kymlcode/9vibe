@@ -29,7 +29,7 @@ export async function handleOneTimeKey(req, res) {
   if (!data) { jsonErr(res, 500, "Temp key creation failed"); return; }
   const qrUrl = connectUrlOf(workerUrl, data);
   updateUiState({ oneTimeKey: data.oneTimeKey, oneTimeKeyExpiresAt: data.expiresAt, qrUrl });
-  jsonOk(res, { oneTimeKey: data.oneTimeKey, expiresAt: data.expiresAt, qrUrl });
+  jsonOk(res, { oneTimeKey: data.oneTimeKey, fp2: data.fp2, expiresAt: data.expiresAt, qrUrl });
 }
 
 // The boot join can hit the DO's 401 gate (no session row yet) and give up

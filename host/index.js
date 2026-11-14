@@ -476,15 +476,22 @@ export async function startServer() {
     if (err?.code === "EADDRINUSE") process.exit(1);
   });
 
-  server.listen(port, (err) => {
+  // BIND_HOST unset = every interface (what upstream always did: a phone on the same Wi-Fi must be able to reach the
+  // host). The `hostname` constant above and the AGENT_BIND_HOST line in .env.example were never wired to listen().
+  // Set VIBE9_BIND_HOST=127.0.0.1 to answer this machine only (test sandboxes do).
+  const bindHost = process.env.VIBE9_BIND_HOST || undefined;
+  const onListening = (err) => {
     if (err) throw err;
+    if (bindHost) logger.info(`listening on ${bindHost}:${port} only`);
     const version = typeof __CLI_VERSION__ !== "undefined"
       ? __CLI_VERSION__
       : JSON.parse(readFileSync(join(__dirname, "..", "package.json"), "utf8")).version;
     checkForUpdate(version);
     setInterval(() => checkForUpdate(version), UPDATE.checkIntervalMs);
     setConnectCheckHandler(() => checkForUpdateOnConnect(version));
-  });
+  };
+  if (bindHost) server.listen(port, bindHost, onListening);
+  else server.listen(port, onListening);
 
   // Graceful shutdown
   let isShuttingDown = false;

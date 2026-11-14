@@ -112,7 +112,29 @@ const rows = [...validKeys, ...validKeys.slice(0, 40).map((k) => k.split("-").sl
 });
 if (rows.filter((r) => r.valid).length !== validKeys.length + 40) throw new Error("host validators disagree with the generator");
 
+// Pairing input: what a person types, pastes or scans -> { tempKey, tail?, fp2? } or null. The expected value of every row is
+// whatever the WEB client's own parser returns, and the codes are minted by the HOST's own generators, so Swift is checked
+// against the two implementations it must agree with. (Against the upstream baseline the 10-character rows come out null.)
+const { parsePairingInput } = await load("web/features/hosts/lib/parsePairingInput.js");
+const { generatePairingTail } = await load("host/lib/pairingCode.js");
+const tempAlphabet = "ABCDEFGHIJKLMNPQRSTUVWXYZ123456789";
+const pairingInputs = [
+  "ABCDEFxy", "ABCDEF-xy", "ABCDEFXYRP", "abcdefxyrp", "  ABCDEF-XY-RP \n", "ABCDEF-XYRP", "ABCDEFXY-RP",
+  "https://9vibe.cc/login?k=ABCDEF#ABCDEFXYRP", "https://9vibe.cc/login?k=ABCDEF#ABCDEFxy", "#ABCDEFXYRP",
+  "https://9vibe.cc/login?k=ABCDEF", "https://9vibe.cc/login?k=ABCDEF&x=1", "https://9vibe.cc/login?x=1&k=abcdef", "ABCDEF", "abcdef",
+  "ABCDEFXYIO", "ABCDEFXY01", "ABCDEFXYIR", "ABCDEFXYRI", "ABCDEFXYR1", "ABCDEFXYOR", "ABCDEFXYRO", "ABCDEFXY1R", "ABCDEFXY0R", "ABCDEFXYir", "ABCDEFXYRP-", "-ABCDEFXYRP", "ABCDEF---XY", "ABCDEFIOXY", "ABCDEF-IO", "ABCDEFXYR", "ABCDEFXYRPQ", "ABCDE0XY", "ABCDEFGH1", "", "   ", "sk-abcd1234-qrstuvwx-mnpqrstu",
+  "https://9vibe.cc/login?k=ABCDE#ABCDEFXYRP", "https://9vibe.cc/login#ABCDEFXYRP", "ABCDEF XY RP", "ABCDEF\tXY", "ABCDEF--XY"
+];
+for (let i = 0; i < 150; i++) {
+  const temp = Array.from({ length: 6 }, () => tempAlphabet[crypto.randomInt(tempAlphabet.length)]).join("");
+  const fp = hostFp2Of(crypto.randomBytes(32).toString("base64"), crypto.randomBytes(32).toString("base64"));
+  const code = `${temp}${generatePairingTail()}${fp}`;
+  pairingInputs.push(code, code.toLowerCase(), `${code.slice(0, 6)}-${code.slice(6, 8)}-${code.slice(8)}`, `https://9vibe.cc/login?k=${temp}#${code}`);
+}
+const pairing = { rows: pairingInputs.map((input) => ({ input, parsed: parsePairingInput(input) })) };
+
 mkdirSync(outDir, { recursive: true });
+writeFileSync(path.join(outDir, "pairing.json"), JSON.stringify(pairing, null, 1) + "\n");
 writeFileSync(path.join(outDir, "apikeys.json"), JSON.stringify({ rows }, null, 1) + "\n");
 writeFileSync(path.join(outDir, "tailseal.json"), JSON.stringify(tailSeal, null, 2) + "\n");
 writeFileSync(path.join(outDir, "codec.json"), JSON.stringify({ frames, fragments }, null, 2) + "\n");

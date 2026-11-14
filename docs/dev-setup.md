@@ -32,7 +32,7 @@ xcodebuild -scheme VibeProtocol -destination 'generic/platform=iOS' build
 xcodebuild -showdestinations -scheme VibeProtocol | grep "OS:26.2" | grep iPhone
 xcodebuild test -scheme VibeProtocol -destination 'platform=iOS Simulator,id=<ID>'
 ```
-The tests read `shared/vectors/{9vibe,upstream}/*.json` straight from the repo (no copies). Regenerate with `node shared/tools/gen-vectors.mjs <implRoot> <outDir>` after any change to the Node codec or the brand strings. 29 tests, passing on macOS, and on an iOS 26.2 simulator (2026-11-14); the library also builds for iOS devices (arm64).
+The tests read `shared/vectors/{9vibe,upstream}/*.json` straight from the repo (no copies). Regenerate with `node shared/tools/gen-vectors.mjs <implRoot> <outDir>` after any change to the Node codec or the brand strings. 42 tests, passing on macOS (2026-11-15); the earlier 29 also passed on an iOS 26.2 simulator (2026-11-14) and the library builds for iOS devices (arm64). `apikeys.json` and `pairing.json` contain freshly random rows on every generation: regenerate into a scratch directory and copy only the file you mean to change, or the diff is pure noise.
 
 ## iOS transport package (`ios/VibeTransport`) and live-host runs
 ```sh

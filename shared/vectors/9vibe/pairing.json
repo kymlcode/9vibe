@@ -1,0 +1,5027 @@
+{
+ "rows": [
+  {
+   "input": "ABCDEFxy",
+   "parsed": {
+    "tempKey": "ABCDEF",
+    "tail": "XY"
+   }
+  },
+  {
+   "input": "ABCDEF-xy",
+   "parsed": {
+    "tempKey": "ABCDEF",
+    "tail": "XY"
+   }
+  },
+  {
+   "input": "ABCDEFXYRP",
+   "parsed": {
+    "tempKey": "ABCDEF",
+    "tail": "XY",
+    "fp2": "RP"
+   }
+  },
+  {
+   "input": "abcdefxyrp",
+   "parsed": {
+    "tempKey": "ABCDEF",
+    "tail": "XY",
+    "fp2": "RP"
+   }
+  },
+  {
+   "input": "  ABCDEF-XY-RP \n",
+   "parsed": {
+    "tempKey": "ABCDEF",
+    "tail": "XY",
+    "fp2": "RP"
+   }
+  },
+  {
+   "input": "ABCDEF-XYRP",
+   "parsed": {
+    "tempKey": "ABCDEF",
+    "tail": "XY",
+    "fp2": "RP"
+   }
+  },
+  {
+   "input": "ABCDEFXY-RP",
+   "parsed": {
+    "tempKey": "ABCDEF",
+    "tail": "XY",
+    "fp2": "RP"
+   }
+  },
+  {
+   "input": "https://9vibe.cc/login?k=ABCDEF#ABCDEFXYRP",
+   "parsed": {
+    "tempKey": "ABCDEF",
+    "tail": "XY",
+    "fp2": "RP"
+   }
+  },
+  {
+   "input": "https://9vibe.cc/login?k=ABCDEF#ABCDEFxy",
+   "parsed": {
+    "tempKey": "ABCDEF",
+    "tail": "XY"
+   }
+  },
+  {
+   "input": "#ABCDEFXYRP",
+   "parsed": {
+    "tempKey": "ABCDEF",
+    "tail": "XY",
+    "fp2": "RP"
+   }
+  },
+  {
+   "input": "https://9vibe.cc/login?k=ABCDEF",
+   "parsed": {
+    "tempKey": "ABCDEF"
+   }
+  },
+  {
+   "input": "https://9vibe.cc/login?k=ABCDEF&x=1",
+   "parsed": {
+    "tempKey": "ABCDEF"
+   }
+  },
+  {
+   "input": "https://9vibe.cc/login?x=1&k=abcdef",
+   "parsed": {
+    "tempKey": "ABCDEF"
+   }
+  },
+  {
+   "input": "ABCDEF",
+   "parsed": {
+    "tempKey": "ABCDEF"
+   }
+  },
+  {
+   "input": "abcdef",
+   "parsed": {
+    "tempKey": "ABCDEF"
+   }
+  },
+  {
+   "input": "ABCDEFXYIO",
+   "parsed": null
+  },
+  {
+   "input": "ABCDEFXY01",
+   "parsed": null
+  },
+  {
+   "input": "ABCDEFXYIR",
+   "parsed": null
+  },
+  {
+   "input": "ABCDEFXYRI",
+   "parsed": null
+  },
+  {
+   "input": "ABCDEFXYR1",
+   "parsed": null
+  },
+  {
+   "input": "ABCDEFXYOR",
+   "parsed": null
+  },
+  {
+   "input": "ABCDEFXYRO",
+   "parsed": null
+  },
+  {
+   "input": "ABCDEFXY1R",
+   "parsed": null
+  },
+  {
+   "input": "ABCDEFXY0R",
+   "parsed": null
+  },
+  {
+   "input": "ABCDEFXYir",
+   "parsed": null
+  },
+  {
+   "input": "ABCDEFXYRP-",
+   "parsed": null
+  },
+  {
+   "input": "-ABCDEFXYRP",
+   "parsed": null
+  },
+  {
+   "input": "ABCDEF---XY",
+   "parsed": null
+  },
+  {
+   "input": "ABCDEFIOXY",
+   "parsed": null
+  },
+  {
+   "input": "ABCDEF-IO",
+   "parsed": null
+  },
+  {
+   "input": "ABCDEFXYR",
+   "parsed": null
+  },
+  {
+   "input": "ABCDEFXYRPQ",
+   "parsed": null
+  },
+  {
+   "input": "ABCDE0XY",
+   "parsed": null
+  },
+  {
+   "input": "ABCDEFGH1",
+   "parsed": null
+  },
+  {
+   "input": "",
+   "parsed": null
+  },
+  {
+   "input": "   ",
+   "parsed": null
+  },
+  {
+   "input": "sk-abcd1234-qrstuvwx-mnpqrstu",
+   "parsed": null
+  },
+  {
+   "input": "https://9vibe.cc/login?k=ABCDE#ABCDEFXYRP",
+   "parsed": {
+    "tempKey": "ABCDEF",
+    "tail": "XY",
+    "fp2": "RP"
+   }
+  },
+  {
+   "input": "https://9vibe.cc/login#ABCDEFXYRP",
+   "parsed": {
+    "tempKey": "ABCDEF",
+    "tail": "XY",
+    "fp2": "RP"
+   }
+  },
+  {
+   "input": "ABCDEF XY RP",
+   "parsed": null
+  },
+  {
+   "input": "ABCDEF\tXY",
+   "parsed": null
+  },
+  {
+   "input": "ABCDEF--XY",
+   "parsed": null
+  },
+  {
+   "input": "ZK3UGE1JNV",
+   "parsed": {
+    "tempKey": "ZK3UGE",
+    "tail": "1J",
+    "fp2": "NV"
+   }
+  },
+  {
+   "input": "zk3uge1jnv",
+   "parsed": {
+    "tempKey": "ZK3UGE",
+    "tail": "1J",
+    "fp2": "NV"
+   }
+  },
+  {
+   "input": "ZK3UGE-1J-NV",
+   "parsed": {
+    "tempKey": "ZK3UGE",
+    "tail": "1J",
+    "fp2": "NV"
+   }
+  },
+  {
+   "input": "https://9vibe.cc/login?k=ZK3UGE#ZK3UGE1JNV",
+   "parsed": {
+    "tempKey": "ZK3UGE",
+    "tail": "1J",
+    "fp2": "NV"
+   }
+  },
+  {
+   "input": "8JWY27W66F",
+   "parsed": {
+    "tempKey": "8JWY27",
+    "tail": "W6",
+    "fp2": "6F"
+   }
+  },
+  {
+   "input": "8jwy27w66f",
+   "parsed": {
+    "tempKey": "8JWY27",
+    "tail": "W6",
+    "fp2": "6F"
+   }
+  },
+  {
+   "input": "8JWY27-W6-6F",
+   "parsed": {
+    "tempKey": "8JWY27",
+    "tail": "W6",
+    "fp2": "6F"
+   }
+  },
+  {
+   "input": "https://9vibe.cc/login?k=8JWY27#8JWY27W66F",
+   "parsed": {
+    "tempKey": "8JWY27",
+    "tail": "W6",
+    "fp2": "6F"
+   }
+  },
+  {
+   "input": "75U9CYBQFL",
+   "parsed": {
+    "tempKey": "75U9CY",
+    "tail": "BQ",
+    "fp2": "FL"
+   }
+  },
+  {
+   "input": "75u9cybqfl",
+   "parsed": {
+    "tempKey": "75U9CY",
+    "tail": "BQ",
+    "fp2": "FL"
+   }
+  },
+  {
+   "input": "75U9CY-BQ-FL",
+   "parsed": {
+    "tempKey": "75U9CY",
+    "tail": "BQ",
+    "fp2": "FL"
+   }
+  },
+  {
+   "input": "https://9vibe.cc/login?k=75U9CY#75U9CYBQFL",
+   "parsed": {
+    "tempKey": "75U9CY",
+    "tail": "BQ",
+    "fp2": "FL"
+   }
+  },
+  {
+   "input": "5HWC922NRE",
+   "parsed": {
+    "tempKey": "5HWC92",
+    "tail": "2N",
+    "fp2": "RE"
+   }
+  },
+  {
+   "input": "5hwc922nre",
+   "parsed": {
+    "tempKey": "5HWC92",
+    "tail": "2N",
+    "fp2": "RE"
+   }
+  },
+  {
+   "input": "5HWC92-2N-RE",
+   "parsed": {
+    "tempKey": "5HWC92",
+    "tail": "2N",
+    "fp2": "RE"
+   }
+  },
+  {
+   "input": "https://9vibe.cc/login?k=5HWC92#5HWC922NRE",
+   "parsed": {
+    "tempKey": "5HWC92",
+    "tail": "2N",
+    "fp2": "RE"
+   }
+  },
+  {
+   "input": "8DX7TGIKZV",
+   "parsed": {
+    "tempKey": "8DX7TG",
+    "tail": "IK",
+    "fp2": "ZV"
+   }
+  },
+  {
+   "input": "8dx7tgikzv",
+   "parsed": {
+    "tempKey": "8DX7TG",
+    "tail": "IK",
+    "fp2": "ZV"
+   }
+  },
+  {
+   "input": "8DX7TG-IK-ZV",
+   "parsed": {
+    "tempKey": "8DX7TG",
+    "tail": "IK",
+    "fp2": "ZV"
+   }
+  },
+  {
+   "input": "https://9vibe.cc/login?k=8DX7TG#8DX7TGIKZV",
+   "parsed": {
+    "tempKey": "8DX7TG",
+    "tail": "IK",
+    "fp2": "ZV"
+   }
+  },
+  {
+   "input": "TAHG5MYDQ5",
+   "parsed": {
+    "tempKey": "TAHG5M",
+    "tail": "YD",
+    "fp2": "Q5"
+   }
+  },
+  {
+   "input": "tahg5mydq5",
+   "parsed": {
+    "tempKey": "TAHG5M",
+    "tail": "YD",
+    "fp2": "Q5"
+   }
+  },
+  {
+   "input": "TAHG5M-YD-Q5",
+   "parsed": {
+    "tempKey": "TAHG5M",
+    "tail": "YD",
+    "fp2": "Q5"
+   }
+  },
+  {
+   "input": "https://9vibe.cc/login?k=TAHG5M#TAHG5MYDQ5",
+   "parsed": {
+    "tempKey": "TAHG5M",
+    "tail": "YD",
+    "fp2": "Q5"
+   }
+  },
+  {
+   "input": "94S13WH3WA",
+   "parsed": {
+    "tempKey": "94S13W",
+    "tail": "H3",
+    "fp2": "WA"
+   }
+  },
+  {
+   "input": "94s13wh3wa",
+   "parsed": {
+    "tempKey": "94S13W",
+    "tail": "H3",
+    "fp2": "WA"
+   }
+  },
+  {
+   "input": "94S13W-H3-WA",
+   "parsed": {
+    "tempKey": "94S13W",
+    "tail": "H3",
+    "fp2": "WA"
+   }
+  },
+  {
+   "input": "https://9vibe.cc/login?k=94S13W#94S13WH3WA",
+   "parsed": {
+    "tempKey": "94S13W",
+    "tail": "H3",
+    "fp2": "WA"
+   }
+  },
+  {
+   "input": "SQ8LEUTBVZ",
+   "parsed": {
+    "tempKey": "SQ8LEU",
+    "tail": "TB",
+    "fp2": "VZ"
+   }
+  },
+  {
+   "input": "sq8leutbvz",
+   "parsed": {
+    "tempKey": "SQ8LEU",
+    "tail": "TB",
+    "fp2": "VZ"
+   }
+  },
+  {
+   "input": "SQ8LEU-TB-VZ",
+   "parsed": {
+    "tempKey": "SQ8LEU",
+    "tail": "TB",
+    "fp2": "VZ"
+   }
+  },
+  {
+   "input": "https://9vibe.cc/login?k=SQ8LEU#SQ8LEUTBVZ",
+   "parsed": {
+    "tempKey": "SQ8LEU",
+    "tail": "TB",
+    "fp2": "VZ"
+   }
+  },
+  {
+   "input": "VBR4DSVTJM",
+   "parsed": {
+    "tempKey": "VBR4DS",
+    "tail": "VT",
+    "fp2": "JM"
+   }
+  },
+  {
+   "input": "vbr4dsvtjm",
+   "parsed": {
+    "tempKey": "VBR4DS",
+    "tail": "VT",
+    "fp2": "JM"
+   }
+  },
+  {
+   "input": "VBR4DS-VT-JM",
+   "parsed": {
+    "tempKey": "VBR4DS",
+    "tail": "VT",
+    "fp2": "JM"
+   }
+  },
+  {
+   "input": "https://9vibe.cc/login?k=VBR4DS#VBR4DSVTJM",
+   "parsed": {
+    "tempKey": "VBR4DS",
+    "tail": "VT",
+    "fp2": "JM"
+   }
+  },
+  {
+   "input": "11QTUZ8P9Y",
+   "parsed": {
+    "tempKey": "11QTUZ",
+    "tail": "8P",
+    "fp2": "9Y"
+   }
+  },
+  {
+   "input": "11qtuz8p9y",
+   "parsed": {
+    "tempKey": "11QTUZ",
+    "tail": "8P",
+    "fp2": "9Y"
+   }
+  },
+  {
+   "input": "11QTUZ-8P-9Y",
+   "parsed": {
+    "tempKey": "11QTUZ",
+    "tail": "8P",
+    "fp2": "9Y"
+   }
+  },
+  {
+   "input": "https://9vibe.cc/login?k=11QTUZ#11QTUZ8P9Y",
+   "parsed": {
+    "tempKey": "11QTUZ",
+    "tail": "8P",
+    "fp2": "9Y"
+   }
+  },
+  {
+   "input": "KHCBYV2M75",
+   "parsed": {
+    "tempKey": "KHCBYV",
+    "tail": "2M",
+    "fp2": "75"
+   }
+  },
+  {
+   "input": "khcbyv2m75",
+   "parsed": {
+    "tempKey": "KHCBYV",
+    "tail": "2M",
+    "fp2": "75"
+   }
+  },
+  {
+   "input": "KHCBYV-2M-75",
+   "parsed": {
+    "tempKey": "KHCBYV",
+    "tail": "2M",
+    "fp2": "75"
+   }
+  },
+  {
+   "input": "https://9vibe.cc/login?k=KHCBYV#KHCBYV2M75",
+   "parsed": {
+    "tempKey": "KHCBYV",
+    "tail": "2M",
+    "fp2": "75"
+   }
+  },
+  {
+   "input": "DK3Q8KBAGP",
+   "parsed": {
+    "tempKey": "DK3Q8K",
+    "tail": "BA",
+    "fp2": "GP"
+   }
+  },
+  {
+   "input": "dk3q8kbagp",
+   "parsed": {
+    "tempKey": "DK3Q8K",
+    "tail": "BA",
+    "fp2": "GP"
+   }
+  },
+  {
+   "input": "DK3Q8K-BA-GP",
+   "parsed": {
+    "tempKey": "DK3Q8K",
+    "tail": "BA",
+    "fp2": "GP"
+   }
+  },
+  {
+   "input": "https://9vibe.cc/login?k=DK3Q8K#DK3Q8KBAGP",
+   "parsed": {
+    "tempKey": "DK3Q8K",
+    "tail": "BA",
+    "fp2": "GP"
+   }
+  },
+  {
+   "input": "7ISA61RLK3",
+   "parsed": {
+    "tempKey": "7ISA61",
+    "tail": "RL",
+    "fp2": "K3"
+   }
+  },
+  {
+   "input": "7isa61rlk3",
+   "parsed": {
+    "tempKey": "7ISA61",
+    "tail": "RL",
+    "fp2": "K3"
+   }
+  },
+  {
+   "input": "7ISA61-RL-K3",
+   "parsed": {
+    "tempKey": "7ISA61",
+    "tail": "RL",
+    "fp2": "K3"
+   }
+  },
+  {
+   "input": "https://9vibe.cc/login?k=7ISA61#7ISA61RLK3",
+   "parsed": {
+    "tempKey": "7ISA61",
+    "tail": "RL",
+    "fp2": "K3"
+   }
+  },
+  {
+   "input": "5NA4NRWE27",
+   "parsed": {
+    "tempKey": "5NA4NR",
+    "tail": "WE",
+    "fp2": "27"
+   }
+  },
+  {
+   "input": "5na4nrwe27",
+   "parsed": {
+    "tempKey": "5NA4NR",
+    "tail": "WE",
+    "fp2": "27"
+   }
+  },
+  {
+   "input": "5NA4NR-WE-27",
+   "parsed": {
+    "tempKey": "5NA4NR",
+    "tail": "WE",
+    "fp2": "27"
+   }
+  },
+  {
+   "input": "https://9vibe.cc/login?k=5NA4NR#5NA4NRWE27",
+   "parsed": {
+    "tempKey": "5NA4NR",
+    "tail": "WE",
+    "fp2": "27"
+   }
+  },
+  {
+   "input": "M9WHMHV6BE",
+   "parsed": {
+    "tempKey": "M9WHMH",
+    "tail": "V6",
+    "fp2": "BE"
+   }
+  },
+  {
+   "input": "m9whmhv6be",
+   "parsed": {
+    "tempKey": "M9WHMH",
+    "tail": "V6",
+    "fp2": "BE"
+   }
+  },
+  {
+   "input": "M9WHMH-V6-BE",
+   "parsed": {
+    "tempKey": "M9WHMH",
+    "tail": "V6",
+    "fp2": "BE"
+   }
+  },
+  {
+   "input": "https://9vibe.cc/login?k=M9WHMH#M9WHMHV6BE",
+   "parsed": {
+    "tempKey": "M9WHMH",
+    "tail": "V6",
+    "fp2": "BE"
+   }
+  },
+  {
+   "input": "JU6CHN7SEV",
+   "parsed": {
+    "tempKey": "JU6CHN",
+    "tail": "7S",
+    "fp2": "EV"
+   }
+  },
+  {
+   "input": "ju6chn7sev",
+   "parsed": {
+    "tempKey": "JU6CHN",
+    "tail": "7S",
+    "fp2": "EV"
+   }
+  },
+  {
+   "input": "JU6CHN-7S-EV",
+   "parsed": {
+    "tempKey": "JU6CHN",
+    "tail": "7S",
+    "fp2": "EV"
+   }
+  },
+  {
+   "input": "https://9vibe.cc/login?k=JU6CHN#JU6CHN7SEV",
+   "parsed": {
+    "tempKey": "JU6CHN",
+    "tail": "7S",
+    "fp2": "EV"
+   }
+  },
+  {
+   "input": "GKZM649BLM",
+   "parsed": {
+    "tempKey": "GKZM64",
+    "tail": "9B",
+    "fp2": "LM"
+   }
+  },
+  {
+   "input": "gkzm649blm",
+   "parsed": {
+    "tempKey": "GKZM64",
+    "tail": "9B",
+    "fp2": "LM"
+   }
+  },
+  {
+   "input": "GKZM64-9B-LM",
+   "parsed": {
+    "tempKey": "GKZM64",
+    "tail": "9B",
+    "fp2": "LM"
+   }
+  },
+  {
+   "input": "https://9vibe.cc/login?k=GKZM64#GKZM649BLM",
+   "parsed": {
+    "tempKey": "GKZM64",
+    "tail": "9B",
+    "fp2": "LM"
+   }
+  },
+  {
+   "input": "ASLIQLIHLZ",
+   "parsed": {
+    "tempKey": "ASLIQL",
+    "tail": "IH",
+    "fp2": "LZ"
+   }
+  },
+  {
+   "input": "asliqlihlz",
+   "parsed": {
+    "tempKey": "ASLIQL",
+    "tail": "IH",
+    "fp2": "LZ"
+   }
+  },
+  {
+   "input": "ASLIQL-IH-LZ",
+   "parsed": {
+    "tempKey": "ASLIQL",
+    "tail": "IH",
+    "fp2": "LZ"
+   }
+  },
+  {
+   "input": "https://9vibe.cc/login?k=ASLIQL#ASLIQLIHLZ",
+   "parsed": {
+    "tempKey": "ASLIQL",
+    "tail": "IH",
+    "fp2": "LZ"
+   }
+  },
+  {
+   "input": "JEG6MG5Y6M",
+   "parsed": {
+    "tempKey": "JEG6MG",
+    "tail": "5Y",
+    "fp2": "6M"
+   }
+  },
+  {
+   "input": "jeg6mg5y6m",
+   "parsed": {
+    "tempKey": "JEG6MG",
+    "tail": "5Y",
+    "fp2": "6M"
+   }
+  },
+  {
+   "input": "JEG6MG-5Y-6M",
+   "parsed": {
+    "tempKey": "JEG6MG",
+    "tail": "5Y",
+    "fp2": "6M"
+   }
+  },
+  {
+   "input": "https://9vibe.cc/login?k=JEG6MG#JEG6MG5Y6M",
+   "parsed": {
+    "tempKey": "JEG6MG",
+    "tail": "5Y",
+    "fp2": "6M"
+   }
+  },
+  {
+   "input": "D2J1ZF7ILJ",
+   "parsed": {
+    "tempKey": "D2J1ZF",
+    "tail": "7I",
+    "fp2": "LJ"
+   }
+  },
+  {
+   "input": "d2j1zf7ilj",
+   "parsed": {
+    "tempKey": "D2J1ZF",
+    "tail": "7I",
+    "fp2": "LJ"
+   }
+  },
+  {
+   "input": "D2J1ZF-7I-LJ",
+   "parsed": {
+    "tempKey": "D2J1ZF",
+    "tail": "7I",
+    "fp2": "LJ"
+   }
+  },
+  {
+   "input": "https://9vibe.cc/login?k=D2J1ZF#D2J1ZF7ILJ",
+   "parsed": {
+    "tempKey": "D2J1ZF",
+    "tail": "7I",
+    "fp2": "LJ"
+   }
+  },
+  {
+   "input": "8LKEJ4KC84",
+   "parsed": {
+    "tempKey": "8LKEJ4",
+    "tail": "KC",
+    "fp2": "84"
+   }
+  },
+  {
+   "input": "8lkej4kc84",
+   "parsed": {
+    "tempKey": "8LKEJ4",
+    "tail": "KC",
+    "fp2": "84"
+   }
+  },
+  {
+   "input": "8LKEJ4-KC-84",
+   "parsed": {
+    "tempKey": "8LKEJ4",
+    "tail": "KC",
+    "fp2": "84"
+   }
+  },
+  {
+   "input": "https://9vibe.cc/login?k=8LKEJ4#8LKEJ4KC84",
+   "parsed": {
+    "tempKey": "8LKEJ4",
+    "tail": "KC",
+    "fp2": "84"
+   }
+  },
+  {
+   "input": "8IMZEJFQM6",
+   "parsed": {
+    "tempKey": "8IMZEJ",
+    "tail": "FQ",
+    "fp2": "M6"
+   }
+  },
+  {
+   "input": "8imzejfqm6",
+   "parsed": {
+    "tempKey": "8IMZEJ",
+    "tail": "FQ",
+    "fp2": "M6"
+   }
+  },
+  {
+   "input": "8IMZEJ-FQ-M6",
+   "parsed": {
+    "tempKey": "8IMZEJ",
+    "tail": "FQ",
+    "fp2": "M6"
+   }
+  },
+  {
+   "input": "https://9vibe.cc/login?k=8IMZEJ#8IMZEJFQM6",
+   "parsed": {
+    "tempKey": "8IMZEJ",
+    "tail": "FQ",
+    "fp2": "M6"
+   }
+  },
+  {
+   "input": "CS1IKZWYVM",
+   "parsed": {
+    "tempKey": "CS1IKZ",
+    "tail": "WY",
+    "fp2": "VM"
+   }
+  },
+  {
+   "input": "cs1ikzwyvm",
+   "parsed": {
+    "tempKey": "CS1IKZ",
+    "tail": "WY",
+    "fp2": "VM"
+   }
+  },
+  {
+   "input": "CS1IKZ-WY-VM",
+   "parsed": {
+    "tempKey": "CS1IKZ",
+    "tail": "WY",
+    "fp2": "VM"
+   }
+  },
+  {
+   "input": "https://9vibe.cc/login?k=CS1IKZ#CS1IKZWYVM",
+   "parsed": {
+    "tempKey": "CS1IKZ",
+    "tail": "WY",
+    "fp2": "VM"
+   }
+  },
+  {
+   "input": "KN4GH2EMVT",
+   "parsed": {
+    "tempKey": "KN4GH2",
+    "tail": "EM",
+    "fp2": "VT"
+   }
+  },
+  {
+   "input": "kn4gh2emvt",
+   "parsed": {
+    "tempKey": "KN4GH2",
+    "tail": "EM",
+    "fp2": "VT"
+   }
+  },
+  {
+   "input": "KN4GH2-EM-VT",
+   "parsed": {
+    "tempKey": "KN4GH2",
+    "tail": "EM",
+    "fp2": "VT"
+   }
+  },
+  {
+   "input": "https://9vibe.cc/login?k=KN4GH2#KN4GH2EMVT",
+   "parsed": {
+    "tempKey": "KN4GH2",
+    "tail": "EM",
+    "fp2": "VT"
+   }
+  },
+  {
+   "input": "Y9IXZ9653A",
+   "parsed": {
+    "tempKey": "Y9IXZ9",
+    "tail": "65",
+    "fp2": "3A"
+   }
+  },
+  {
+   "input": "y9ixz9653a",
+   "parsed": {
+    "tempKey": "Y9IXZ9",
+    "tail": "65",
+    "fp2": "3A"
+   }
+  },
+  {
+   "input": "Y9IXZ9-65-3A",
+   "parsed": {
+    "tempKey": "Y9IXZ9",
+    "tail": "65",
+    "fp2": "3A"
+   }
+  },
+  {
+   "input": "https://9vibe.cc/login?k=Y9IXZ9#Y9IXZ9653A",
+   "parsed": {
+    "tempKey": "Y9IXZ9",
+    "tail": "65",
+    "fp2": "3A"
+   }
+  },
+  {
+   "input": "FDV37BJSHL",
+   "parsed": {
+    "tempKey": "FDV37B",
+    "tail": "JS",
+    "fp2": "HL"
+   }
+  },
+  {
+   "input": "fdv37bjshl",
+   "parsed": {
+    "tempKey": "FDV37B",
+    "tail": "JS",
+    "fp2": "HL"
+   }
+  },
+  {
+   "input": "FDV37B-JS-HL",
+   "parsed": {
+    "tempKey": "FDV37B",
+    "tail": "JS",
+    "fp2": "HL"
+   }
+  },
+  {
+   "input": "https://9vibe.cc/login?k=FDV37B#FDV37BJSHL",
+   "parsed": {
+    "tempKey": "FDV37B",
+    "tail": "JS",
+    "fp2": "HL"
+   }
+  },
+  {
+   "input": "MDDNWC81ZC",
+   "parsed": {
+    "tempKey": "MDDNWC",
+    "tail": "81",
+    "fp2": "ZC"
+   }
+  },
+  {
+   "input": "mddnwc81zc",
+   "parsed": {
+    "tempKey": "MDDNWC",
+    "tail": "81",
+    "fp2": "ZC"
+   }
+  },
+  {
+   "input": "MDDNWC-81-ZC",
+   "parsed": {
+    "tempKey": "MDDNWC",
+    "tail": "81",
+    "fp2": "ZC"
+   }
+  },
+  {
+   "input": "https://9vibe.cc/login?k=MDDNWC#MDDNWC81ZC",
+   "parsed": {
+    "tempKey": "MDDNWC",
+    "tail": "81",
+    "fp2": "ZC"
+   }
+  },
+  {
+   "input": "YFC35C1HWX",
+   "parsed": {
+    "tempKey": "YFC35C",
+    "tail": "1H",
+    "fp2": "WX"
+   }
+  },
+  {
+   "input": "yfc35c1hwx",
+   "parsed": {
+    "tempKey": "YFC35C",
+    "tail": "1H",
+    "fp2": "WX"
+   }
+  },
+  {
+   "input": "YFC35C-1H-WX",
+   "parsed": {
+    "tempKey": "YFC35C",
+    "tail": "1H",
+    "fp2": "WX"
+   }
+  },
+  {
+   "input": "https://9vibe.cc/login?k=YFC35C#YFC35C1HWX",
+   "parsed": {
+    "tempKey": "YFC35C",
+    "tail": "1H",
+    "fp2": "WX"
+   }
+  },
+  {
+   "input": "HVC6DEZNVB",
+   "parsed": {
+    "tempKey": "HVC6DE",
+    "tail": "ZN",
+    "fp2": "VB"
+   }
+  },
+  {
+   "input": "hvc6deznvb",
+   "parsed": {
+    "tempKey": "HVC6DE",
+    "tail": "ZN",
+    "fp2": "VB"
+   }
+  },
+  {
+   "input": "HVC6DE-ZN-VB",
+   "parsed": {
+    "tempKey": "HVC6DE",
+    "tail": "ZN",
+    "fp2": "VB"
+   }
+  },
+  {
+   "input": "https://9vibe.cc/login?k=HVC6DE#HVC6DEZNVB",
+   "parsed": {
+    "tempKey": "HVC6DE",
+    "tail": "ZN",
+    "fp2": "VB"
+   }
+  },
+  {
+   "input": "P5UZE9ZCX9",
+   "parsed": {
+    "tempKey": "P5UZE9",
+    "tail": "ZC",
+    "fp2": "X9"
+   }
+  },
+  {
+   "input": "p5uze9zcx9",
+   "parsed": {
+    "tempKey": "P5UZE9",
+    "tail": "ZC",
+    "fp2": "X9"
+   }
+  },
+  {
+   "input": "P5UZE9-ZC-X9",
+   "parsed": {
+    "tempKey": "P5UZE9",
+    "tail": "ZC",
+    "fp2": "X9"
+   }
+  },
+  {
+   "input": "https://9vibe.cc/login?k=P5UZE9#P5UZE9ZCX9",
+   "parsed": {
+    "tempKey": "P5UZE9",
+    "tail": "ZC",
+    "fp2": "X9"
+   }
+  },
+  {
+   "input": "Z3L7IN9R33",
+   "parsed": {
+    "tempKey": "Z3L7IN",
+    "tail": "9R",
+    "fp2": "33"
+   }
+  },
+  {
+   "input": "z3l7in9r33",
+   "parsed": {
+    "tempKey": "Z3L7IN",
+    "tail": "9R",
+    "fp2": "33"
+   }
+  },
+  {
+   "input": "Z3L7IN-9R-33",
+   "parsed": {
+    "tempKey": "Z3L7IN",
+    "tail": "9R",
+    "fp2": "33"
+   }
+  },
+  {
+   "input": "https://9vibe.cc/login?k=Z3L7IN#Z3L7IN9R33",
+   "parsed": {
+    "tempKey": "Z3L7IN",
+    "tail": "9R",
+    "fp2": "33"
+   }
+  },
+  {
+   "input": "CW4V5Y4MBH",
+   "parsed": {
+    "tempKey": "CW4V5Y",
+    "tail": "4M",
+    "fp2": "BH"
+   }
+  },
+  {
+   "input": "cw4v5y4mbh",
+   "parsed": {
+    "tempKey": "CW4V5Y",
+    "tail": "4M",
+    "fp2": "BH"
+   }
+  },
+  {
+   "input": "CW4V5Y-4M-BH",
+   "parsed": {
+    "tempKey": "CW4V5Y",
+    "tail": "4M",
+    "fp2": "BH"
+   }
+  },
+  {
+   "input": "https://9vibe.cc/login?k=CW4V5Y#CW4V5Y4MBH",
+   "parsed": {
+    "tempKey": "CW4V5Y",
+    "tail": "4M",
+    "fp2": "BH"
+   }
+  },
+  {
+   "input": "SMKQNQE8LC",
+   "parsed": {
+    "tempKey": "SMKQNQ",
+    "tail": "E8",
+    "fp2": "LC"
+   }
+  },
+  {
+   "input": "smkqnqe8lc",
+   "parsed": {
+    "tempKey": "SMKQNQ",
+    "tail": "E8",
+    "fp2": "LC"
+   }
+  },
+  {
+   "input": "SMKQNQ-E8-LC",
+   "parsed": {
+    "tempKey": "SMKQNQ",
+    "tail": "E8",
+    "fp2": "LC"
+   }
+  },
+  {
+   "input": "https://9vibe.cc/login?k=SMKQNQ#SMKQNQE8LC",
+   "parsed": {
+    "tempKey": "SMKQNQ",
+    "tail": "E8",
+    "fp2": "LC"
+   }
+  },
+  {
+   "input": "C43ZQ324XR",
+   "parsed": {
+    "tempKey": "C43ZQ3",
+    "tail": "24",
+    "fp2": "XR"
+   }
+  },
+  {
+   "input": "c43zq324xr",
+   "parsed": {
+    "tempKey": "C43ZQ3",
+    "tail": "24",
+    "fp2": "XR"
+   }
+  },
+  {
+   "input": "C43ZQ3-24-XR",
+   "parsed": {
+    "tempKey": "C43ZQ3",
+    "tail": "24",
+    "fp2": "XR"
+   }
+  },
+  {
+   "input": "https://9vibe.cc/login?k=C43ZQ3#C43ZQ324XR",
+   "parsed": {
+    "tempKey": "C43ZQ3",
+    "tail": "24",
+    "fp2": "XR"
+   }
+  },
+  {
+   "input": "35NQGRV438",
+   "parsed": {
+    "tempKey": "35NQGR",
+    "tail": "V4",
+    "fp2": "38"
+   }
+  },
+  {
+   "input": "35nqgrv438",
+   "parsed": {
+    "tempKey": "35NQGR",
+    "tail": "V4",
+    "fp2": "38"
+   }
+  },
+  {
+   "input": "35NQGR-V4-38",
+   "parsed": {
+    "tempKey": "35NQGR",
+    "tail": "V4",
+    "fp2": "38"
+   }
+  },
+  {
+   "input": "https://9vibe.cc/login?k=35NQGR#35NQGRV438",
+   "parsed": {
+    "tempKey": "35NQGR",
+    "tail": "V4",
+    "fp2": "38"
+   }
+  },
+  {
+   "input": "83FYT1TJ98",
+   "parsed": {
+    "tempKey": "83FYT1",
+    "tail": "TJ",
+    "fp2": "98"
+   }
+  },
+  {
+   "input": "83fyt1tj98",
+   "parsed": {
+    "tempKey": "83FYT1",
+    "tail": "TJ",
+    "fp2": "98"
+   }
+  },
+  {
+   "input": "83FYT1-TJ-98",
+   "parsed": {
+    "tempKey": "83FYT1",
+    "tail": "TJ",
+    "fp2": "98"
+   }
+  },
+  {
+   "input": "https://9vibe.cc/login?k=83FYT1#83FYT1TJ98",
+   "parsed": {
+    "tempKey": "83FYT1",
+    "tail": "TJ",
+    "fp2": "98"
+   }
+  },
+  {
+   "input": "A3W934F7VM",
+   "parsed": {
+    "tempKey": "A3W934",
+    "tail": "F7",
+    "fp2": "VM"
+   }
+  },
+  {
+   "input": "a3w934f7vm",
+   "parsed": {
+    "tempKey": "A3W934",
+    "tail": "F7",
+    "fp2": "VM"
+   }
+  },
+  {
+   "input": "A3W934-F7-VM",
+   "parsed": {
+    "tempKey": "A3W934",
+    "tail": "F7",
+    "fp2": "VM"
+   }
+  },
+  {
+   "input": "https://9vibe.cc/login?k=A3W934#A3W934F7VM",
+   "parsed": {
+    "tempKey": "A3W934",
+    "tail": "F7",
+    "fp2": "VM"
+   }
+  },
+  {
+   "input": "NEMQU6SVNW",
+   "parsed": {
+    "tempKey": "NEMQU6",
+    "tail": "SV",
+    "fp2": "NW"
+   }
+  },
+  {
+   "input": "nemqu6svnw",
+   "parsed": {
+    "tempKey": "NEMQU6",
+    "tail": "SV",
+    "fp2": "NW"
+   }
+  },
+  {
+   "input": "NEMQU6-SV-NW",
+   "parsed": {
+    "tempKey": "NEMQU6",
+    "tail": "SV",
+    "fp2": "NW"
+   }
+  },
+  {
+   "input": "https://9vibe.cc/login?k=NEMQU6#NEMQU6SVNW",
+   "parsed": {
+    "tempKey": "NEMQU6",
+    "tail": "SV",
+    "fp2": "NW"
+   }
+  },
+  {
+   "input": "QM86HJYF6B",
+   "parsed": {
+    "tempKey": "QM86HJ",
+    "tail": "YF",
+    "fp2": "6B"
+   }
+  },
+  {
+   "input": "qm86hjyf6b",
+   "parsed": {
+    "tempKey": "QM86HJ",
+    "tail": "YF",
+    "fp2": "6B"
+   }
+  },
+  {
+   "input": "QM86HJ-YF-6B",
+   "parsed": {
+    "tempKey": "QM86HJ",
+    "tail": "YF",
+    "fp2": "6B"
+   }
+  },
+  {
+   "input": "https://9vibe.cc/login?k=QM86HJ#QM86HJYF6B",
+   "parsed": {
+    "tempKey": "QM86HJ",
+    "tail": "YF",
+    "fp2": "6B"
+   }
+  },
+  {
+   "input": "TEK9MZYS5P",
+   "parsed": {
+    "tempKey": "TEK9MZ",
+    "tail": "YS",
+    "fp2": "5P"
+   }
+  },
+  {
+   "input": "tek9mzys5p",
+   "parsed": {
+    "tempKey": "TEK9MZ",
+    "tail": "YS",
+    "fp2": "5P"
+   }
+  },
+  {
+   "input": "TEK9MZ-YS-5P",
+   "parsed": {
+    "tempKey": "TEK9MZ",
+    "tail": "YS",
+    "fp2": "5P"
+   }
+  },
+  {
+   "input": "https://9vibe.cc/login?k=TEK9MZ#TEK9MZYS5P",
+   "parsed": {
+    "tempKey": "TEK9MZ",
+    "tail": "YS",
+    "fp2": "5P"
+   }
+  },
+  {
+   "input": "8UNZIJXTY5",
+   "parsed": {
+    "tempKey": "8UNZIJ",
+    "tail": "XT",
+    "fp2": "Y5"
+   }
+  },
+  {
+   "input": "8unzijxty5",
+   "parsed": {
+    "tempKey": "8UNZIJ",
+    "tail": "XT",
+    "fp2": "Y5"
+   }
+  },
+  {
+   "input": "8UNZIJ-XT-Y5",
+   "parsed": {
+    "tempKey": "8UNZIJ",
+    "tail": "XT",
+    "fp2": "Y5"
+   }
+  },
+  {
+   "input": "https://9vibe.cc/login?k=8UNZIJ#8UNZIJXTY5",
+   "parsed": {
+    "tempKey": "8UNZIJ",
+    "tail": "XT",
+    "fp2": "Y5"
+   }
+  },
+  {
+   "input": "M3BLMJXT2L",
+   "parsed": {
+    "tempKey": "M3BLMJ",
+    "tail": "XT",
+    "fp2": "2L"
+   }
+  },
+  {
+   "input": "m3blmjxt2l",
+   "parsed": {
+    "tempKey": "M3BLMJ",
+    "tail": "XT",
+    "fp2": "2L"
+   }
+  },
+  {
+   "input": "M3BLMJ-XT-2L",
+   "parsed": {
+    "tempKey": "M3BLMJ",
+    "tail": "XT",
+    "fp2": "2L"
+   }
+  },
+  {
+   "input": "https://9vibe.cc/login?k=M3BLMJ#M3BLMJXT2L",
+   "parsed": {
+    "tempKey": "M3BLMJ",
+    "tail": "XT",
+    "fp2": "2L"
+   }
+  },
+  {
+   "input": "IILRLT98P3",
+   "parsed": {
+    "tempKey": "IILRLT",
+    "tail": "98",
+    "fp2": "P3"
+   }
+  },
+  {
+   "input": "iilrlt98p3",
+   "parsed": {
+    "tempKey": "IILRLT",
+    "tail": "98",
+    "fp2": "P3"
+   }
+  },
+  {
+   "input": "IILRLT-98-P3",
+   "parsed": {
+    "tempKey": "IILRLT",
+    "tail": "98",
+    "fp2": "P3"
+   }
+  },
+  {
+   "input": "https://9vibe.cc/login?k=IILRLT#IILRLT98P3",
+   "parsed": {
+    "tempKey": "IILRLT",
+    "tail": "98",
+    "fp2": "P3"
+   }
+  },
+  {
+   "input": "92GVXZ8PJD",
+   "parsed": {
+    "tempKey": "92GVXZ",
+    "tail": "8P",
+    "fp2": "JD"
+   }
+  },
+  {
+   "input": "92gvxz8pjd",
+   "parsed": {
+    "tempKey": "92GVXZ",
+    "tail": "8P",
+    "fp2": "JD"
+   }
+  },
+  {
+   "input": "92GVXZ-8P-JD",
+   "parsed": {
+    "tempKey": "92GVXZ",
+    "tail": "8P",
+    "fp2": "JD"
+   }
+  },
+  {
+   "input": "https://9vibe.cc/login?k=92GVXZ#92GVXZ8PJD",
+   "parsed": {
+    "tempKey": "92GVXZ",
+    "tail": "8P",
+    "fp2": "JD"
+   }
+  },
+  {
+   "input": "G24JPHD7ME",
+   "parsed": {
+    "tempKey": "G24JPH",
+    "tail": "D7",
+    "fp2": "ME"
+   }
+  },
+  {
+   "input": "g24jphd7me",
+   "parsed": {
+    "tempKey": "G24JPH",
+    "tail": "D7",
+    "fp2": "ME"
+   }
+  },
+  {
+   "input": "G24JPH-D7-ME",
+   "parsed": {
+    "tempKey": "G24JPH",
+    "tail": "D7",
+    "fp2": "ME"
+   }
+  },
+  {
+   "input": "https://9vibe.cc/login?k=G24JPH#G24JPHD7ME",
+   "parsed": {
+    "tempKey": "G24JPH",
+    "tail": "D7",
+    "fp2": "ME"
+   }
+  },
+  {
+   "input": "4S6FAB7TJJ",
+   "parsed": {
+    "tempKey": "4S6FAB",
+    "tail": "7T",
+    "fp2": "JJ"
+   }
+  },
+  {
+   "input": "4s6fab7tjj",
+   "parsed": {
+    "tempKey": "4S6FAB",
+    "tail": "7T",
+    "fp2": "JJ"
+   }
+  },
+  {
+   "input": "4S6FAB-7T-JJ",
+   "parsed": {
+    "tempKey": "4S6FAB",
+    "tail": "7T",
+    "fp2": "JJ"
+   }
+  },
+  {
+   "input": "https://9vibe.cc/login?k=4S6FAB#4S6FAB7TJJ",
+   "parsed": {
+    "tempKey": "4S6FAB",
+    "tail": "7T",
+    "fp2": "JJ"
+   }
+  },
+  {
+   "input": "3SDS1S4B44",
+   "parsed": {
+    "tempKey": "3SDS1S",
+    "tail": "4B",
+    "fp2": "44"
+   }
+  },
+  {
+   "input": "3sds1s4b44",
+   "parsed": {
+    "tempKey": "3SDS1S",
+    "tail": "4B",
+    "fp2": "44"
+   }
+  },
+  {
+   "input": "3SDS1S-4B-44",
+   "parsed": {
+    "tempKey": "3SDS1S",
+    "tail": "4B",
+    "fp2": "44"
+   }
+  },
+  {
+   "input": "https://9vibe.cc/login?k=3SDS1S#3SDS1S4B44",
+   "parsed": {
+    "tempKey": "3SDS1S",
+    "tail": "4B",
+    "fp2": "44"
+   }
+  },
+  {
+   "input": "5STV3SBQMY",
+   "parsed": {
+    "tempKey": "5STV3S",
+    "tail": "BQ",
+    "fp2": "MY"
+   }
+  },
+  {
+   "input": "5stv3sbqmy",
+   "parsed": {
+    "tempKey": "5STV3S",
+    "tail": "BQ",
+    "fp2": "MY"
+   }
+  },
+  {
+   "input": "5STV3S-BQ-MY",
+   "parsed": {
+    "tempKey": "5STV3S",
+    "tail": "BQ",
+    "fp2": "MY"
+   }
+  },
+  {
+   "input": "https://9vibe.cc/login?k=5STV3S#5STV3SBQMY",
+   "parsed": {
+    "tempKey": "5STV3S",
+    "tail": "BQ",
+    "fp2": "MY"
+   }
+  },
+  {
+   "input": "2DHY97RM3N",
+   "parsed": {
+    "tempKey": "2DHY97",
+    "tail": "RM",
+    "fp2": "3N"
+   }
+  },
+  {
+   "input": "2dhy97rm3n",
+   "parsed": {
+    "tempKey": "2DHY97",
+    "tail": "RM",
+    "fp2": "3N"
+   }
+  },
+  {
+   "input": "2DHY97-RM-3N",
+   "parsed": {
+    "tempKey": "2DHY97",
+    "tail": "RM",
+    "fp2": "3N"
+   }
+  },
+  {
+   "input": "https://9vibe.cc/login?k=2DHY97#2DHY97RM3N",
+   "parsed": {
+    "tempKey": "2DHY97",
+    "tail": "RM",
+    "fp2": "3N"
+   }
+  },
+  {
+   "input": "WQW5X2I2ML",
+   "parsed": {
+    "tempKey": "WQW5X2",
+    "tail": "I2",
+    "fp2": "ML"
+   }
+  },
+  {
+   "input": "wqw5x2i2ml",
+   "parsed": {
+    "tempKey": "WQW5X2",
+    "tail": "I2",
+    "fp2": "ML"
+   }
+  },
+  {
+   "input": "WQW5X2-I2-ML",
+   "parsed": {
+    "tempKey": "WQW5X2",
+    "tail": "I2",
+    "fp2": "ML"
+   }
+  },
+  {
+   "input": "https://9vibe.cc/login?k=WQW5X2#WQW5X2I2ML",
+   "parsed": {
+    "tempKey": "WQW5X2",
+    "tail": "I2",
+    "fp2": "ML"
+   }
+  },
+  {
+   "input": "8Q78CQIWYE",
+   "parsed": {
+    "tempKey": "8Q78CQ",
+    "tail": "IW",
+    "fp2": "YE"
+   }
+  },
+  {
+   "input": "8q78cqiwye",
+   "parsed": {
+    "tempKey": "8Q78CQ",
+    "tail": "IW",
+    "fp2": "YE"
+   }
+  },
+  {
+   "input": "8Q78CQ-IW-YE",
+   "parsed": {
+    "tempKey": "8Q78CQ",
+    "tail": "IW",
+    "fp2": "YE"
+   }
+  },
+  {
+   "input": "https://9vibe.cc/login?k=8Q78CQ#8Q78CQIWYE",
+   "parsed": {
+    "tempKey": "8Q78CQ",
+    "tail": "IW",
+    "fp2": "YE"
+   }
+  },
+  {
+   "input": "CHHJPVCIWC",
+   "parsed": {
+    "tempKey": "CHHJPV",
+    "tail": "CI",
+    "fp2": "WC"
+   }
+  },
+  {
+   "input": "chhjpvciwc",
+   "parsed": {
+    "tempKey": "CHHJPV",
+    "tail": "CI",
+    "fp2": "WC"
+   }
+  },
+  {
+   "input": "CHHJPV-CI-WC",
+   "parsed": {
+    "tempKey": "CHHJPV",
+    "tail": "CI",
+    "fp2": "WC"
+   }
+  },
+  {
+   "input": "https://9vibe.cc/login?k=CHHJPV#CHHJPVCIWC",
+   "parsed": {
+    "tempKey": "CHHJPV",
+    "tail": "CI",
+    "fp2": "WC"
+   }
+  },
+  {
+   "input": "752ZKC1SKC",
+   "parsed": {
+    "tempKey": "752ZKC",
+    "tail": "1S",
+    "fp2": "KC"
+   }
+  },
+  {
+   "input": "752zkc1skc",
+   "parsed": {
+    "tempKey": "752ZKC",
+    "tail": "1S",
+    "fp2": "KC"
+   }
+  },
+  {
+   "input": "752ZKC-1S-KC",
+   "parsed": {
+    "tempKey": "752ZKC",
+    "tail": "1S",
+    "fp2": "KC"
+   }
+  },
+  {
+   "input": "https://9vibe.cc/login?k=752ZKC#752ZKC1SKC",
+   "parsed": {
+    "tempKey": "752ZKC",
+    "tail": "1S",
+    "fp2": "KC"
+   }
+  },
+  {
+   "input": "DYKKW8YUY9",
+   "parsed": {
+    "tempKey": "DYKKW8",
+    "tail": "YU",
+    "fp2": "Y9"
+   }
+  },
+  {
+   "input": "dykkw8yuy9",
+   "parsed": {
+    "tempKey": "DYKKW8",
+    "tail": "YU",
+    "fp2": "Y9"
+   }
+  },
+  {
+   "input": "DYKKW8-YU-Y9",
+   "parsed": {
+    "tempKey": "DYKKW8",
+    "tail": "YU",
+    "fp2": "Y9"
+   }
+  },
+  {
+   "input": "https://9vibe.cc/login?k=DYKKW8#DYKKW8YUY9",
+   "parsed": {
+    "tempKey": "DYKKW8",
+    "tail": "YU",
+    "fp2": "Y9"
+   }
+  },
+  {
+   "input": "2Y3LGXXRMD",
+   "parsed": {
+    "tempKey": "2Y3LGX",
+    "tail": "XR",
+    "fp2": "MD"
+   }
+  },
+  {
+   "input": "2y3lgxxrmd",
+   "parsed": {
+    "tempKey": "2Y3LGX",
+    "tail": "XR",
+    "fp2": "MD"
+   }
+  },
+  {
+   "input": "2Y3LGX-XR-MD",
+   "parsed": {
+    "tempKey": "2Y3LGX",
+    "tail": "XR",
+    "fp2": "MD"
+   }
+  },
+  {
+   "input": "https://9vibe.cc/login?k=2Y3LGX#2Y3LGXXRMD",
+   "parsed": {
+    "tempKey": "2Y3LGX",
+    "tail": "XR",
+    "fp2": "MD"
+   }
+  },
+  {
+   "input": "FDA5FI9BKT",
+   "parsed": {
+    "tempKey": "FDA5FI",
+    "tail": "9B",
+    "fp2": "KT"
+   }
+  },
+  {
+   "input": "fda5fi9bkt",
+   "parsed": {
+    "tempKey": "FDA5FI",
+    "tail": "9B",
+    "fp2": "KT"
+   }
+  },
+  {
+   "input": "FDA5FI-9B-KT",
+   "parsed": {
+    "tempKey": "FDA5FI",
+    "tail": "9B",
+    "fp2": "KT"
+   }
+  },
+  {
+   "input": "https://9vibe.cc/login?k=FDA5FI#FDA5FI9BKT",
+   "parsed": {
+    "tempKey": "FDA5FI",
+    "tail": "9B",
+    "fp2": "KT"
+   }
+  },
+  {
+   "input": "1E3R65BN3P",
+   "parsed": {
+    "tempKey": "1E3R65",
+    "tail": "BN",
+    "fp2": "3P"
+   }
+  },
+  {
+   "input": "1e3r65bn3p",
+   "parsed": {
+    "tempKey": "1E3R65",
+    "tail": "BN",
+    "fp2": "3P"
+   }
+  },
+  {
+   "input": "1E3R65-BN-3P",
+   "parsed": {
+    "tempKey": "1E3R65",
+    "tail": "BN",
+    "fp2": "3P"
+   }
+  },
+  {
+   "input": "https://9vibe.cc/login?k=1E3R65#1E3R65BN3P",
+   "parsed": {
+    "tempKey": "1E3R65",
+    "tail": "BN",
+    "fp2": "3P"
+   }
+  },
+  {
+   "input": "2JIUS4NWUN",
+   "parsed": {
+    "tempKey": "2JIUS4",
+    "tail": "NW",
+    "fp2": "UN"
+   }
+  },
+  {
+   "input": "2jius4nwun",
+   "parsed": {
+    "tempKey": "2JIUS4",
+    "tail": "NW",
+    "fp2": "UN"
+   }
+  },
+  {
+   "input": "2JIUS4-NW-UN",
+   "parsed": {
+    "tempKey": "2JIUS4",
+    "tail": "NW",
+    "fp2": "UN"
+   }
+  },
+  {
+   "input": "https://9vibe.cc/login?k=2JIUS4#2JIUS4NWUN",
+   "parsed": {
+    "tempKey": "2JIUS4",
+    "tail": "NW",
+    "fp2": "UN"
+   }
+  },
+  {
+   "input": "9BHJ3LFPTC",
+   "parsed": {
+    "tempKey": "9BHJ3L",
+    "tail": "FP",
+    "fp2": "TC"
+   }
+  },
+  {
+   "input": "9bhj3lfptc",
+   "parsed": {
+    "tempKey": "9BHJ3L",
+    "tail": "FP",
+    "fp2": "TC"
+   }
+  },
+  {
+   "input": "9BHJ3L-FP-TC",
+   "parsed": {
+    "tempKey": "9BHJ3L",
+    "tail": "FP",
+    "fp2": "TC"
+   }
+  },
+  {
+   "input": "https://9vibe.cc/login?k=9BHJ3L#9BHJ3LFPTC",
+   "parsed": {
+    "tempKey": "9BHJ3L",
+    "tail": "FP",
+    "fp2": "TC"
+   }
+  },
+  {
+   "input": "VYXBZ81784",
+   "parsed": {
+    "tempKey": "VYXBZ8",
+    "tail": "17",
+    "fp2": "84"
+   }
+  },
+  {
+   "input": "vyxbz81784",
+   "parsed": {
+    "tempKey": "VYXBZ8",
+    "tail": "17",
+    "fp2": "84"
+   }
+  },
+  {
+   "input": "VYXBZ8-17-84",
+   "parsed": {
+    "tempKey": "VYXBZ8",
+    "tail": "17",
+    "fp2": "84"
+   }
+  },
+  {
+   "input": "https://9vibe.cc/login?k=VYXBZ8#VYXBZ81784",
+   "parsed": {
+    "tempKey": "VYXBZ8",
+    "tail": "17",
+    "fp2": "84"
+   }
+  },
+  {
+   "input": "LRXHVSY35R",
+   "parsed": {
+    "tempKey": "LRXHVS",
+    "tail": "Y3",
+    "fp2": "5R"
+   }
+  },
+  {
+   "input": "lrxhvsy35r",
+   "parsed": {
+    "tempKey": "LRXHVS",
+    "tail": "Y3",
+    "fp2": "5R"
+   }
+  },
+  {
+   "input": "LRXHVS-Y3-5R",
+   "parsed": {
+    "tempKey": "LRXHVS",
+    "tail": "Y3",
+    "fp2": "5R"
+   }
+  },
+  {
+   "input": "https://9vibe.cc/login?k=LRXHVS#LRXHVSY35R",
+   "parsed": {
+    "tempKey": "LRXHVS",
+    "tail": "Y3",
+    "fp2": "5R"
+   }
+  },
+  {
+   "input": "PF4LY4WUGN",
+   "parsed": {
+    "tempKey": "PF4LY4",
+    "tail": "WU",
+    "fp2": "GN"
+   }
+  },
+  {
+   "input": "pf4ly4wugn",
+   "parsed": {
+    "tempKey": "PF4LY4",
+    "tail": "WU",
+    "fp2": "GN"
+   }
+  },
+  {
+   "input": "PF4LY4-WU-GN",
+   "parsed": {
+    "tempKey": "PF4LY4",
+    "tail": "WU",
+    "fp2": "GN"
+   }
+  },
+  {
+   "input": "https://9vibe.cc/login?k=PF4LY4#PF4LY4WUGN",
+   "parsed": {
+    "tempKey": "PF4LY4",
+    "tail": "WU",
+    "fp2": "GN"
+   }
+  },
+  {
+   "input": "LUAXHARCTH",
+   "parsed": {
+    "tempKey": "LUAXHA",
+    "tail": "RC",
+    "fp2": "TH"
+   }
+  },
+  {
+   "input": "luaxharcth",
+   "parsed": {
+    "tempKey": "LUAXHA",
+    "tail": "RC",
+    "fp2": "TH"
+   }
+  },
+  {
+   "input": "LUAXHA-RC-TH",
+   "parsed": {
+    "tempKey": "LUAXHA",
+    "tail": "RC",
+    "fp2": "TH"
+   }
+  },
+  {
+   "input": "https://9vibe.cc/login?k=LUAXHA#LUAXHARCTH",
+   "parsed": {
+    "tempKey": "LUAXHA",
+    "tail": "RC",
+    "fp2": "TH"
+   }
+  },
+  {
+   "input": "22VIK85IVQ",
+   "parsed": {
+    "tempKey": "22VIK8",
+    "tail": "5I",
+    "fp2": "VQ"
+   }
+  },
+  {
+   "input": "22vik85ivq",
+   "parsed": {
+    "tempKey": "22VIK8",
+    "tail": "5I",
+    "fp2": "VQ"
+   }
+  },
+  {
+   "input": "22VIK8-5I-VQ",
+   "parsed": {
+    "tempKey": "22VIK8",
+    "tail": "5I",
+    "fp2": "VQ"
+   }
+  },
+  {
+   "input": "https://9vibe.cc/login?k=22VIK8#22VIK85IVQ",
+   "parsed": {
+    "tempKey": "22VIK8",
+    "tail": "5I",
+    "fp2": "VQ"
+   }
+  },
+  {
+   "input": "SAJ59JRYSV",
+   "parsed": {
+    "tempKey": "SAJ59J",
+    "tail": "RY",
+    "fp2": "SV"
+   }
+  },
+  {
+   "input": "saj59jrysv",
+   "parsed": {
+    "tempKey": "SAJ59J",
+    "tail": "RY",
+    "fp2": "SV"
+   }
+  },
+  {
+   "input": "SAJ59J-RY-SV",
+   "parsed": {
+    "tempKey": "SAJ59J",
+    "tail": "RY",
+    "fp2": "SV"
+   }
+  },
+  {
+   "input": "https://9vibe.cc/login?k=SAJ59J#SAJ59JRYSV",
+   "parsed": {
+    "tempKey": "SAJ59J",
+    "tail": "RY",
+    "fp2": "SV"
+   }
+  },
+  {
+   "input": "RE4144DZP2",
+   "parsed": {
+    "tempKey": "RE4144",
+    "tail": "DZ",
+    "fp2": "P2"
+   }
+  },
+  {
+   "input": "re4144dzp2",
+   "parsed": {
+    "tempKey": "RE4144",
+    "tail": "DZ",
+    "fp2": "P2"
+   }
+  },
+  {
+   "input": "RE4144-DZ-P2",
+   "parsed": {
+    "tempKey": "RE4144",
+    "tail": "DZ",
+    "fp2": "P2"
+   }
+  },
+  {
+   "input": "https://9vibe.cc/login?k=RE4144#RE4144DZP2",
+   "parsed": {
+    "tempKey": "RE4144",
+    "tail": "DZ",
+    "fp2": "P2"
+   }
+  },
+  {
+   "input": "LGE2BYT7XH",
+   "parsed": {
+    "tempKey": "LGE2BY",
+    "tail": "T7",
+    "fp2": "XH"
+   }
+  },
+  {
+   "input": "lge2byt7xh",
+   "parsed": {
+    "tempKey": "LGE2BY",
+    "tail": "T7",
+    "fp2": "XH"
+   }
+  },
+  {
+   "input": "LGE2BY-T7-XH",
+   "parsed": {
+    "tempKey": "LGE2BY",
+    "tail": "T7",
+    "fp2": "XH"
+   }
+  },
+  {
+   "input": "https://9vibe.cc/login?k=LGE2BY#LGE2BYT7XH",
+   "parsed": {
+    "tempKey": "LGE2BY",
+    "tail": "T7",
+    "fp2": "XH"
+   }
+  },
+  {
+   "input": "WM6TYEKWVT",
+   "parsed": {
+    "tempKey": "WM6TYE",
+    "tail": "KW",
+    "fp2": "VT"
+   }
+  },
+  {
+   "input": "wm6tyekwvt",
+   "parsed": {
+    "tempKey": "WM6TYE",
+    "tail": "KW",
+    "fp2": "VT"
+   }
+  },
+  {
+   "input": "WM6TYE-KW-VT",
+   "parsed": {
+    "tempKey": "WM6TYE",
+    "tail": "KW",
+    "fp2": "VT"
+   }
+  },
+  {
+   "input": "https://9vibe.cc/login?k=WM6TYE#WM6TYEKWVT",
+   "parsed": {
+    "tempKey": "WM6TYE",
+    "tail": "KW",
+    "fp2": "VT"
+   }
+  },
+  {
+   "input": "6UPDR83BF5",
+   "parsed": {
+    "tempKey": "6UPDR8",
+    "tail": "3B",
+    "fp2": "F5"
+   }
+  },
+  {
+   "input": "6updr83bf5",
+   "parsed": {
+    "tempKey": "6UPDR8",
+    "tail": "3B",
+    "fp2": "F5"
+   }
+  },
+  {
+   "input": "6UPDR8-3B-F5",
+   "parsed": {
+    "tempKey": "6UPDR8",
+    "tail": "3B",
+    "fp2": "F5"
+   }
+  },
+  {
+   "input": "https://9vibe.cc/login?k=6UPDR8#6UPDR83BF5",
+   "parsed": {
+    "tempKey": "6UPDR8",
+    "tail": "3B",
+    "fp2": "F5"
+   }
+  },
+  {
+   "input": "W3G6MA4JZM",
+   "parsed": {
+    "tempKey": "W3G6MA",
+    "tail": "4J",
+    "fp2": "ZM"
+   }
+  },
+  {
+   "input": "w3g6ma4jzm",
+   "parsed": {
+    "tempKey": "W3G6MA",
+    "tail": "4J",
+    "fp2": "ZM"
+   }
+  },
+  {
+   "input": "W3G6MA-4J-ZM",
+   "parsed": {
+    "tempKey": "W3G6MA",
+    "tail": "4J",
+    "fp2": "ZM"
+   }
+  },
+  {
+   "input": "https://9vibe.cc/login?k=W3G6MA#W3G6MA4JZM",
+   "parsed": {
+    "tempKey": "W3G6MA",
+    "tail": "4J",
+    "fp2": "ZM"
+   }
+  },
+  {
+   "input": "SR4YG61AZV",
+   "parsed": {
+    "tempKey": "SR4YG6",
+    "tail": "1A",
+    "fp2": "ZV"
+   }
+  },
+  {
+   "input": "sr4yg61azv",
+   "parsed": {
+    "tempKey": "SR4YG6",
+    "tail": "1A",
+    "fp2": "ZV"
+   }
+  },
+  {
+   "input": "SR4YG6-1A-ZV",
+   "parsed": {
+    "tempKey": "SR4YG6",
+    "tail": "1A",
+    "fp2": "ZV"
+   }
+  },
+  {
+   "input": "https://9vibe.cc/login?k=SR4YG6#SR4YG61AZV",
+   "parsed": {
+    "tempKey": "SR4YG6",
+    "tail": "1A",
+    "fp2": "ZV"
+   }
+  },
+  {
+   "input": "GQ79TFFMEW",
+   "parsed": {
+    "tempKey": "GQ79TF",
+    "tail": "FM",
+    "fp2": "EW"
+   }
+  },
+  {
+   "input": "gq79tffmew",
+   "parsed": {
+    "tempKey": "GQ79TF",
+    "tail": "FM",
+    "fp2": "EW"
+   }
+  },
+  {
+   "input": "GQ79TF-FM-EW",
+   "parsed": {
+    "tempKey": "GQ79TF",
+    "tail": "FM",
+    "fp2": "EW"
+   }
+  },
+  {
+   "input": "https://9vibe.cc/login?k=GQ79TF#GQ79TFFMEW",
+   "parsed": {
+    "tempKey": "GQ79TF",
+    "tail": "FM",
+    "fp2": "EW"
+   }
+  },
+  {
+   "input": "WT3BZRBCXN",
+   "parsed": {
+    "tempKey": "WT3BZR",
+    "tail": "BC",
+    "fp2": "XN"
+   }
+  },
+  {
+   "input": "wt3bzrbcxn",
+   "parsed": {
+    "tempKey": "WT3BZR",
+    "tail": "BC",
+    "fp2": "XN"
+   }
+  },
+  {
+   "input": "WT3BZR-BC-XN",
+   "parsed": {
+    "tempKey": "WT3BZR",
+    "tail": "BC",
+    "fp2": "XN"
+   }
+  },
+  {
+   "input": "https://9vibe.cc/login?k=WT3BZR#WT3BZRBCXN",
+   "parsed": {
+    "tempKey": "WT3BZR",
+    "tail": "BC",
+    "fp2": "XN"
+   }
+  },
+  {
+   "input": "G7SMBZ7TAV",
+   "parsed": {
+    "tempKey": "G7SMBZ",
+    "tail": "7T",
+    "fp2": "AV"
+   }
+  },
+  {
+   "input": "g7smbz7tav",
+   "parsed": {
+    "tempKey": "G7SMBZ",
+    "tail": "7T",
+    "fp2": "AV"
+   }
+  },
+  {
+   "input": "G7SMBZ-7T-AV",
+   "parsed": {
+    "tempKey": "G7SMBZ",
+    "tail": "7T",
+    "fp2": "AV"
+   }
+  },
+  {
+   "input": "https://9vibe.cc/login?k=G7SMBZ#G7SMBZ7TAV",
+   "parsed": {
+    "tempKey": "G7SMBZ",
+    "tail": "7T",
+    "fp2": "AV"
+   }
+  },
+  {
+   "input": "JPG7UAC6GV",
+   "parsed": {
+    "tempKey": "JPG7UA",
+    "tail": "C6",
+    "fp2": "GV"
+   }
+  },
+  {
+   "input": "jpg7uac6gv",
+   "parsed": {
+    "tempKey": "JPG7UA",
+    "tail": "C6",
+    "fp2": "GV"
+   }
+  },
+  {
+   "input": "JPG7UA-C6-GV",
+   "parsed": {
+    "tempKey": "JPG7UA",
+    "tail": "C6",
+    "fp2": "GV"
+   }
+  },
+  {
+   "input": "https://9vibe.cc/login?k=JPG7UA#JPG7UAC6GV",
+   "parsed": {
+    "tempKey": "JPG7UA",
+    "tail": "C6",
+    "fp2": "GV"
+   }
+  },
+  {
+   "input": "3J6ANTP4DY",
+   "parsed": {
+    "tempKey": "3J6ANT",
+    "tail": "P4",
+    "fp2": "DY"
+   }
+  },
+  {
+   "input": "3j6antp4dy",
+   "parsed": {
+    "tempKey": "3J6ANT",
+    "tail": "P4",
+    "fp2": "DY"
+   }
+  },
+  {
+   "input": "3J6ANT-P4-DY",
+   "parsed": {
+    "tempKey": "3J6ANT",
+    "tail": "P4",
+    "fp2": "DY"
+   }
+  },
+  {
+   "input": "https://9vibe.cc/login?k=3J6ANT#3J6ANTP4DY",
+   "parsed": {
+    "tempKey": "3J6ANT",
+    "tail": "P4",
+    "fp2": "DY"
+   }
+  },
+  {
+   "input": "44B7F5HZC5",
+   "parsed": {
+    "tempKey": "44B7F5",
+    "tail": "HZ",
+    "fp2": "C5"
+   }
+  },
+  {
+   "input": "44b7f5hzc5",
+   "parsed": {
+    "tempKey": "44B7F5",
+    "tail": "HZ",
+    "fp2": "C5"
+   }
+  },
+  {
+   "input": "44B7F5-HZ-C5",
+   "parsed": {
+    "tempKey": "44B7F5",
+    "tail": "HZ",
+    "fp2": "C5"
+   }
+  },
+  {
+   "input": "https://9vibe.cc/login?k=44B7F5#44B7F5HZC5",
+   "parsed": {
+    "tempKey": "44B7F5",
+    "tail": "HZ",
+    "fp2": "C5"
+   }
+  },
+  {
+   "input": "LV8WZ9EX2K",
+   "parsed": {
+    "tempKey": "LV8WZ9",
+    "tail": "EX",
+    "fp2": "2K"
+   }
+  },
+  {
+   "input": "lv8wz9ex2k",
+   "parsed": {
+    "tempKey": "LV8WZ9",
+    "tail": "EX",
+    "fp2": "2K"
+   }
+  },
+  {
+   "input": "LV8WZ9-EX-2K",
+   "parsed": {
+    "tempKey": "LV8WZ9",
+    "tail": "EX",
+    "fp2": "2K"
+   }
+  },
+  {
+   "input": "https://9vibe.cc/login?k=LV8WZ9#LV8WZ9EX2K",
+   "parsed": {
+    "tempKey": "LV8WZ9",
+    "tail": "EX",
+    "fp2": "2K"
+   }
+  },
+  {
+   "input": "PB6NM7XRLV",
+   "parsed": {
+    "tempKey": "PB6NM7",
+    "tail": "XR",
+    "fp2": "LV"
+   }
+  },
+  {
+   "input": "pb6nm7xrlv",
+   "parsed": {
+    "tempKey": "PB6NM7",
+    "tail": "XR",
+    "fp2": "LV"
+   }
+  },
+  {
+   "input": "PB6NM7-XR-LV",
+   "parsed": {
+    "tempKey": "PB6NM7",
+    "tail": "XR",
+    "fp2": "LV"
+   }
+  },
+  {
+   "input": "https://9vibe.cc/login?k=PB6NM7#PB6NM7XRLV",
+   "parsed": {
+    "tempKey": "PB6NM7",
+    "tail": "XR",
+    "fp2": "LV"
+   }
+  },
+  {
+   "input": "QPZTN8SVF3",
+   "parsed": {
+    "tempKey": "QPZTN8",
+    "tail": "SV",
+    "fp2": "F3"
+   }
+  },
+  {
+   "input": "qpztn8svf3",
+   "parsed": {
+    "tempKey": "QPZTN8",
+    "tail": "SV",
+    "fp2": "F3"
+   }
+  },
+  {
+   "input": "QPZTN8-SV-F3",
+   "parsed": {
+    "tempKey": "QPZTN8",
+    "tail": "SV",
+    "fp2": "F3"
+   }
+  },
+  {
+   "input": "https://9vibe.cc/login?k=QPZTN8#QPZTN8SVF3",
+   "parsed": {
+    "tempKey": "QPZTN8",
+    "tail": "SV",
+    "fp2": "F3"
+   }
+  },
+  {
+   "input": "CKQ2S9CM5A",
+   "parsed": {
+    "tempKey": "CKQ2S9",
+    "tail": "CM",
+    "fp2": "5A"
+   }
+  },
+  {
+   "input": "ckq2s9cm5a",
+   "parsed": {
+    "tempKey": "CKQ2S9",
+    "tail": "CM",
+    "fp2": "5A"
+   }
+  },
+  {
+   "input": "CKQ2S9-CM-5A",
+   "parsed": {
+    "tempKey": "CKQ2S9",
+    "tail": "CM",
+    "fp2": "5A"
+   }
+  },
+  {
+   "input": "https://9vibe.cc/login?k=CKQ2S9#CKQ2S9CM5A",
+   "parsed": {
+    "tempKey": "CKQ2S9",
+    "tail": "CM",
+    "fp2": "5A"
+   }
+  },
+  {
+   "input": "Y7N7IYVQPZ",
+   "parsed": {
+    "tempKey": "Y7N7IY",
+    "tail": "VQ",
+    "fp2": "PZ"
+   }
+  },
+  {
+   "input": "y7n7iyvqpz",
+   "parsed": {
+    "tempKey": "Y7N7IY",
+    "tail": "VQ",
+    "fp2": "PZ"
+   }
+  },
+  {
+   "input": "Y7N7IY-VQ-PZ",
+   "parsed": {
+    "tempKey": "Y7N7IY",
+    "tail": "VQ",
+    "fp2": "PZ"
+   }
+  },
+  {
+   "input": "https://9vibe.cc/login?k=Y7N7IY#Y7N7IYVQPZ",
+   "parsed": {
+    "tempKey": "Y7N7IY",
+    "tail": "VQ",
+    "fp2": "PZ"
+   }
+  },
+  {
+   "input": "S1DHY66MXT",
+   "parsed": {
+    "tempKey": "S1DHY6",
+    "tail": "6M",
+    "fp2": "XT"
+   }
+  },
+  {
+   "input": "s1dhy66mxt",
+   "parsed": {
+    "tempKey": "S1DHY6",
+    "tail": "6M",
+    "fp2": "XT"
+   }
+  },
+  {
+   "input": "S1DHY6-6M-XT",
+   "parsed": {
+    "tempKey": "S1DHY6",
+    "tail": "6M",
+    "fp2": "XT"
+   }
+  },
+  {
+   "input": "https://9vibe.cc/login?k=S1DHY6#S1DHY66MXT",
+   "parsed": {
+    "tempKey": "S1DHY6",
+    "tail": "6M",
+    "fp2": "XT"
+   }
+  },
+  {
+   "input": "PTRJFHY6RJ",
+   "parsed": {
+    "tempKey": "PTRJFH",
+    "tail": "Y6",
+    "fp2": "RJ"
+   }
+  },
+  {
+   "input": "ptrjfhy6rj",
+   "parsed": {
+    "tempKey": "PTRJFH",
+    "tail": "Y6",
+    "fp2": "RJ"
+   }
+  },
+  {
+   "input": "PTRJFH-Y6-RJ",
+   "parsed": {
+    "tempKey": "PTRJFH",
+    "tail": "Y6",
+    "fp2": "RJ"
+   }
+  },
+  {
+   "input": "https://9vibe.cc/login?k=PTRJFH#PTRJFHY6RJ",
+   "parsed": {
+    "tempKey": "PTRJFH",
+    "tail": "Y6",
+    "fp2": "RJ"
+   }
+  },
+  {
+   "input": "C2XGZZR9TR",
+   "parsed": {
+    "tempKey": "C2XGZZ",
+    "tail": "R9",
+    "fp2": "TR"
+   }
+  },
+  {
+   "input": "c2xgzzr9tr",
+   "parsed": {
+    "tempKey": "C2XGZZ",
+    "tail": "R9",
+    "fp2": "TR"
+   }
+  },
+  {
+   "input": "C2XGZZ-R9-TR",
+   "parsed": {
+    "tempKey": "C2XGZZ",
+    "tail": "R9",
+    "fp2": "TR"
+   }
+  },
+  {
+   "input": "https://9vibe.cc/login?k=C2XGZZ#C2XGZZR9TR",
+   "parsed": {
+    "tempKey": "C2XGZZ",
+    "tail": "R9",
+    "fp2": "TR"
+   }
+  },
+  {
+   "input": "58EPVPF2FB",
+   "parsed": {
+    "tempKey": "58EPVP",
+    "tail": "F2",
+    "fp2": "FB"
+   }
+  },
+  {
+   "input": "58epvpf2fb",
+   "parsed": {
+    "tempKey": "58EPVP",
+    "tail": "F2",
+    "fp2": "FB"
+   }
+  },
+  {
+   "input": "58EPVP-F2-FB",
+   "parsed": {
+    "tempKey": "58EPVP",
+    "tail": "F2",
+    "fp2": "FB"
+   }
+  },
+  {
+   "input": "https://9vibe.cc/login?k=58EPVP#58EPVPF2FB",
+   "parsed": {
+    "tempKey": "58EPVP",
+    "tail": "F2",
+    "fp2": "FB"
+   }
+  },
+  {
+   "input": "CASEXR9UTH",
+   "parsed": {
+    "tempKey": "CASEXR",
+    "tail": "9U",
+    "fp2": "TH"
+   }
+  },
+  {
+   "input": "casexr9uth",
+   "parsed": {
+    "tempKey": "CASEXR",
+    "tail": "9U",
+    "fp2": "TH"
+   }
+  },
+  {
+   "input": "CASEXR-9U-TH",
+   "parsed": {
+    "tempKey": "CASEXR",
+    "tail": "9U",
+    "fp2": "TH"
+   }
+  },
+  {
+   "input": "https://9vibe.cc/login?k=CASEXR#CASEXR9UTH",
+   "parsed": {
+    "tempKey": "CASEXR",
+    "tail": "9U",
+    "fp2": "TH"
+   }
+  },
+  {
+   "input": "WSU3ZNIXZN",
+   "parsed": {
+    "tempKey": "WSU3ZN",
+    "tail": "IX",
+    "fp2": "ZN"
+   }
+  },
+  {
+   "input": "wsu3znixzn",
+   "parsed": {
+    "tempKey": "WSU3ZN",
+    "tail": "IX",
+    "fp2": "ZN"
+   }
+  },
+  {
+   "input": "WSU3ZN-IX-ZN",
+   "parsed": {
+    "tempKey": "WSU3ZN",
+    "tail": "IX",
+    "fp2": "ZN"
+   }
+  },
+  {
+   "input": "https://9vibe.cc/login?k=WSU3ZN#WSU3ZNIXZN",
+   "parsed": {
+    "tempKey": "WSU3ZN",
+    "tail": "IX",
+    "fp2": "ZN"
+   }
+  },
+  {
+   "input": "UEL2A1WPD4",
+   "parsed": {
+    "tempKey": "UEL2A1",
+    "tail": "WP",
+    "fp2": "D4"
+   }
+  },
+  {
+   "input": "uel2a1wpd4",
+   "parsed": {
+    "tempKey": "UEL2A1",
+    "tail": "WP",
+    "fp2": "D4"
+   }
+  },
+  {
+   "input": "UEL2A1-WP-D4",
+   "parsed": {
+    "tempKey": "UEL2A1",
+    "tail": "WP",
+    "fp2": "D4"
+   }
+  },
+  {
+   "input": "https://9vibe.cc/login?k=UEL2A1#UEL2A1WPD4",
+   "parsed": {
+    "tempKey": "UEL2A1",
+    "tail": "WP",
+    "fp2": "D4"
+   }
+  },
+  {
+   "input": "X9QAZRK3GM",
+   "parsed": {
+    "tempKey": "X9QAZR",
+    "tail": "K3",
+    "fp2": "GM"
+   }
+  },
+  {
+   "input": "x9qazrk3gm",
+   "parsed": {
+    "tempKey": "X9QAZR",
+    "tail": "K3",
+    "fp2": "GM"
+   }
+  },
+  {
+   "input": "X9QAZR-K3-GM",
+   "parsed": {
+    "tempKey": "X9QAZR",
+    "tail": "K3",
+    "fp2": "GM"
+   }
+  },
+  {
+   "input": "https://9vibe.cc/login?k=X9QAZR#X9QAZRK3GM",
+   "parsed": {
+    "tempKey": "X9QAZR",
+    "tail": "K3",
+    "fp2": "GM"
+   }
+  },
+  {
+   "input": "5B5UJR16D6",
+   "parsed": {
+    "tempKey": "5B5UJR",
+    "tail": "16",
+    "fp2": "D6"
+   }
+  },
+  {
+   "input": "5b5ujr16d6",
+   "parsed": {
+    "tempKey": "5B5UJR",
+    "tail": "16",
+    "fp2": "D6"
+   }
+  },
+  {
+   "input": "5B5UJR-16-D6",
+   "parsed": {
+    "tempKey": "5B5UJR",
+    "tail": "16",
+    "fp2": "D6"
+   }
+  },
+  {
+   "input": "https://9vibe.cc/login?k=5B5UJR#5B5UJR16D6",
+   "parsed": {
+    "tempKey": "5B5UJR",
+    "tail": "16",
+    "fp2": "D6"
+   }
+  },
+  {
+   "input": "GCUR6KMXMG",
+   "parsed": {
+    "tempKey": "GCUR6K",
+    "tail": "MX",
+    "fp2": "MG"
+   }
+  },
+  {
+   "input": "gcur6kmxmg",
+   "parsed": {
+    "tempKey": "GCUR6K",
+    "tail": "MX",
+    "fp2": "MG"
+   }
+  },
+  {
+   "input": "GCUR6K-MX-MG",
+   "parsed": {
+    "tempKey": "GCUR6K",
+    "tail": "MX",
+    "fp2": "MG"
+   }
+  },
+  {
+   "input": "https://9vibe.cc/login?k=GCUR6K#GCUR6KMXMG",
+   "parsed": {
+    "tempKey": "GCUR6K",
+    "tail": "MX",
+    "fp2": "MG"
+   }
+  },
+  {
+   "input": "M5PFRNSHUN",
+   "parsed": {
+    "tempKey": "M5PFRN",
+    "tail": "SH",
+    "fp2": "UN"
+   }
+  },
+  {
+   "input": "m5pfrnshun",
+   "parsed": {
+    "tempKey": "M5PFRN",
+    "tail": "SH",
+    "fp2": "UN"
+   }
+  },
+  {
+   "input": "M5PFRN-SH-UN",
+   "parsed": {
+    "tempKey": "M5PFRN",
+    "tail": "SH",
+    "fp2": "UN"
+   }
+  },
+  {
+   "input": "https://9vibe.cc/login?k=M5PFRN#M5PFRNSHUN",
+   "parsed": {
+    "tempKey": "M5PFRN",
+    "tail": "SH",
+    "fp2": "UN"
+   }
+  },
+  {
+   "input": "YKFALDYMXN",
+   "parsed": {
+    "tempKey": "YKFALD",
+    "tail": "YM",
+    "fp2": "XN"
+   }
+  },
+  {
+   "input": "ykfaldymxn",
+   "parsed": {
+    "tempKey": "YKFALD",
+    "tail": "YM",
+    "fp2": "XN"
+   }
+  },
+  {
+   "input": "YKFALD-YM-XN",
+   "parsed": {
+    "tempKey": "YKFALD",
+    "tail": "YM",
+    "fp2": "XN"
+   }
+  },
+  {
+   "input": "https://9vibe.cc/login?k=YKFALD#YKFALDYMXN",
+   "parsed": {
+    "tempKey": "YKFALD",
+    "tail": "YM",
+    "fp2": "XN"
+   }
+  },
+  {
+   "input": "5P3T64GVYT",
+   "parsed": {
+    "tempKey": "5P3T64",
+    "tail": "GV",
+    "fp2": "YT"
+   }
+  },
+  {
+   "input": "5p3t64gvyt",
+   "parsed": {
+    "tempKey": "5P3T64",
+    "tail": "GV",
+    "fp2": "YT"
+   }
+  },
+  {
+   "input": "5P3T64-GV-YT",
+   "parsed": {
+    "tempKey": "5P3T64",
+    "tail": "GV",
+    "fp2": "YT"
+   }
+  },
+  {
+   "input": "https://9vibe.cc/login?k=5P3T64#5P3T64GVYT",
+   "parsed": {
+    "tempKey": "5P3T64",
+    "tail": "GV",
+    "fp2": "YT"
+   }
+  },
+  {
+   "input": "5YQN6KB3SA",
+   "parsed": {
+    "tempKey": "5YQN6K",
+    "tail": "B3",
+    "fp2": "SA"
+   }
+  },
+  {
+   "input": "5yqn6kb3sa",
+   "parsed": {
+    "tempKey": "5YQN6K",
+    "tail": "B3",
+    "fp2": "SA"
+   }
+  },
+  {
+   "input": "5YQN6K-B3-SA",
+   "parsed": {
+    "tempKey": "5YQN6K",
+    "tail": "B3",
+    "fp2": "SA"
+   }
+  },
+  {
+   "input": "https://9vibe.cc/login?k=5YQN6K#5YQN6KB3SA",
+   "parsed": {
+    "tempKey": "5YQN6K",
+    "tail": "B3",
+    "fp2": "SA"
+   }
+  },
+  {
+   "input": "SGSJJQYNRP",
+   "parsed": {
+    "tempKey": "SGSJJQ",
+    "tail": "YN",
+    "fp2": "RP"
+   }
+  },
+  {
+   "input": "sgsjjqynrp",
+   "parsed": {
+    "tempKey": "SGSJJQ",
+    "tail": "YN",
+    "fp2": "RP"
+   }
+  },
+  {
+   "input": "SGSJJQ-YN-RP",
+   "parsed": {
+    "tempKey": "SGSJJQ",
+    "tail": "YN",
+    "fp2": "RP"
+   }
+  },
+  {
+   "input": "https://9vibe.cc/login?k=SGSJJQ#SGSJJQYNRP",
+   "parsed": {
+    "tempKey": "SGSJJQ",
+    "tail": "YN",
+    "fp2": "RP"
+   }
+  },
+  {
+   "input": "DVDW1A8S96",
+   "parsed": {
+    "tempKey": "DVDW1A",
+    "tail": "8S",
+    "fp2": "96"
+   }
+  },
+  {
+   "input": "dvdw1a8s96",
+   "parsed": {
+    "tempKey": "DVDW1A",
+    "tail": "8S",
+    "fp2": "96"
+   }
+  },
+  {
+   "input": "DVDW1A-8S-96",
+   "parsed": {
+    "tempKey": "DVDW1A",
+    "tail": "8S",
+    "fp2": "96"
+   }
+  },
+  {
+   "input": "https://9vibe.cc/login?k=DVDW1A#DVDW1A8S96",
+   "parsed": {
+    "tempKey": "DVDW1A",
+    "tail": "8S",
+    "fp2": "96"
+   }
+  },
+  {
+   "input": "48HNBIPI47",
+   "parsed": {
+    "tempKey": "48HNBI",
+    "tail": "PI",
+    "fp2": "47"
+   }
+  },
+  {
+   "input": "48hnbipi47",
+   "parsed": {
+    "tempKey": "48HNBI",
+    "tail": "PI",
+    "fp2": "47"
+   }
+  },
+  {
+   "input": "48HNBI-PI-47",
+   "parsed": {
+    "tempKey": "48HNBI",
+    "tail": "PI",
+    "fp2": "47"
+   }
+  },
+  {
+   "input": "https://9vibe.cc/login?k=48HNBI#48HNBIPI47",
+   "parsed": {
+    "tempKey": "48HNBI",
+    "tail": "PI",
+    "fp2": "47"
+   }
+  },
+  {
+   "input": "AIZX1VALWY",
+   "parsed": {
+    "tempKey": "AIZX1V",
+    "tail": "AL",
+    "fp2": "WY"
+   }
+  },
+  {
+   "input": "aizx1valwy",
+   "parsed": {
+    "tempKey": "AIZX1V",
+    "tail": "AL",
+    "fp2": "WY"
+   }
+  },
+  {
+   "input": "AIZX1V-AL-WY",
+   "parsed": {
+    "tempKey": "AIZX1V",
+    "tail": "AL",
+    "fp2": "WY"
+   }
+  },
+  {
+   "input": "https://9vibe.cc/login?k=AIZX1V#AIZX1VALWY",
+   "parsed": {
+    "tempKey": "AIZX1V",
+    "tail": "AL",
+    "fp2": "WY"
+   }
+  },
+  {
+   "input": "VECZ4ZWU72",
+   "parsed": {
+    "tempKey": "VECZ4Z",
+    "tail": "WU",
+    "fp2": "72"
+   }
+  },
+  {
+   "input": "vecz4zwu72",
+   "parsed": {
+    "tempKey": "VECZ4Z",
+    "tail": "WU",
+    "fp2": "72"
+   }
+  },
+  {
+   "input": "VECZ4Z-WU-72",
+   "parsed": {
+    "tempKey": "VECZ4Z",
+    "tail": "WU",
+    "fp2": "72"
+   }
+  },
+  {
+   "input": "https://9vibe.cc/login?k=VECZ4Z#VECZ4ZWU72",
+   "parsed": {
+    "tempKey": "VECZ4Z",
+    "tail": "WU",
+    "fp2": "72"
+   }
+  },
+  {
+   "input": "PSZGIWDP2K",
+   "parsed": {
+    "tempKey": "PSZGIW",
+    "tail": "DP",
+    "fp2": "2K"
+   }
+  },
+  {
+   "input": "pszgiwdp2k",
+   "parsed": {
+    "tempKey": "PSZGIW",
+    "tail": "DP",
+    "fp2": "2K"
+   }
+  },
+  {
+   "input": "PSZGIW-DP-2K",
+   "parsed": {
+    "tempKey": "PSZGIW",
+    "tail": "DP",
+    "fp2": "2K"
+   }
+  },
+  {
+   "input": "https://9vibe.cc/login?k=PSZGIW#PSZGIWDP2K",
+   "parsed": {
+    "tempKey": "PSZGIW",
+    "tail": "DP",
+    "fp2": "2K"
+   }
+  },
+  {
+   "input": "2BF9WMND6E",
+   "parsed": {
+    "tempKey": "2BF9WM",
+    "tail": "ND",
+    "fp2": "6E"
+   }
+  },
+  {
+   "input": "2bf9wmnd6e",
+   "parsed": {
+    "tempKey": "2BF9WM",
+    "tail": "ND",
+    "fp2": "6E"
+   }
+  },
+  {
+   "input": "2BF9WM-ND-6E",
+   "parsed": {
+    "tempKey": "2BF9WM",
+    "tail": "ND",
+    "fp2": "6E"
+   }
+  },
+  {
+   "input": "https://9vibe.cc/login?k=2BF9WM#2BF9WMND6E",
+   "parsed": {
+    "tempKey": "2BF9WM",
+    "tail": "ND",
+    "fp2": "6E"
+   }
+  },
+  {
+   "input": "7IN25VRT9Y",
+   "parsed": {
+    "tempKey": "7IN25V",
+    "tail": "RT",
+    "fp2": "9Y"
+   }
+  },
+  {
+   "input": "7in25vrt9y",
+   "parsed": {
+    "tempKey": "7IN25V",
+    "tail": "RT",
+    "fp2": "9Y"
+   }
+  },
+  {
+   "input": "7IN25V-RT-9Y",
+   "parsed": {
+    "tempKey": "7IN25V",
+    "tail": "RT",
+    "fp2": "9Y"
+   }
+  },
+  {
+   "input": "https://9vibe.cc/login?k=7IN25V#7IN25VRT9Y",
+   "parsed": {
+    "tempKey": "7IN25V",
+    "tail": "RT",
+    "fp2": "9Y"
+   }
+  },
+  {
+   "input": "NN17NUQLNR",
+   "parsed": {
+    "tempKey": "NN17NU",
+    "tail": "QL",
+    "fp2": "NR"
+   }
+  },
+  {
+   "input": "nn17nuqlnr",
+   "parsed": {
+    "tempKey": "NN17NU",
+    "tail": "QL",
+    "fp2": "NR"
+   }
+  },
+  {
+   "input": "NN17NU-QL-NR",
+   "parsed": {
+    "tempKey": "NN17NU",
+    "tail": "QL",
+    "fp2": "NR"
+   }
+  },
+  {
+   "input": "https://9vibe.cc/login?k=NN17NU#NN17NUQLNR",
+   "parsed": {
+    "tempKey": "NN17NU",
+    "tail": "QL",
+    "fp2": "NR"
+   }
+  },
+  {
+   "input": "I8D6NS846Q",
+   "parsed": {
+    "tempKey": "I8D6NS",
+    "tail": "84",
+    "fp2": "6Q"
+   }
+  },
+  {
+   "input": "i8d6ns846q",
+   "parsed": {
+    "tempKey": "I8D6NS",
+    "tail": "84",
+    "fp2": "6Q"
+   }
+  },
+  {
+   "input": "I8D6NS-84-6Q",
+   "parsed": {
+    "tempKey": "I8D6NS",
+    "tail": "84",
+    "fp2": "6Q"
+   }
+  },
+  {
+   "input": "https://9vibe.cc/login?k=I8D6NS#I8D6NS846Q",
+   "parsed": {
+    "tempKey": "I8D6NS",
+    "tail": "84",
+    "fp2": "6Q"
+   }
+  },
+  {
+   "input": "MUE85PEMJN",
+   "parsed": {
+    "tempKey": "MUE85P",
+    "tail": "EM",
+    "fp2": "JN"
+   }
+  },
+  {
+   "input": "mue85pemjn",
+   "parsed": {
+    "tempKey": "MUE85P",
+    "tail": "EM",
+    "fp2": "JN"
+   }
+  },
+  {
+   "input": "MUE85P-EM-JN",
+   "parsed": {
+    "tempKey": "MUE85P",
+    "tail": "EM",
+    "fp2": "JN"
+   }
+  },
+  {
+   "input": "https://9vibe.cc/login?k=MUE85P#MUE85PEMJN",
+   "parsed": {
+    "tempKey": "MUE85P",
+    "tail": "EM",
+    "fp2": "JN"
+   }
+  },
+  {
+   "input": "DIIB4GXNYL",
+   "parsed": {
+    "tempKey": "DIIB4G",
+    "tail": "XN",
+    "fp2": "YL"
+   }
+  },
+  {
+   "input": "diib4gxnyl",
+   "parsed": {
+    "tempKey": "DIIB4G",
+    "tail": "XN",
+    "fp2": "YL"
+   }
+  },
+  {
+   "input": "DIIB4G-XN-YL",
+   "parsed": {
+    "tempKey": "DIIB4G",
+    "tail": "XN",
+    "fp2": "YL"
+   }
+  },
+  {
+   "input": "https://9vibe.cc/login?k=DIIB4G#DIIB4GXNYL",
+   "parsed": {
+    "tempKey": "DIIB4G",
+    "tail": "XN",
+    "fp2": "YL"
+   }
+  },
+  {
+   "input": "7YGXYMDZ5A",
+   "parsed": {
+    "tempKey": "7YGXYM",
+    "tail": "DZ",
+    "fp2": "5A"
+   }
+  },
+  {
+   "input": "7ygxymdz5a",
+   "parsed": {
+    "tempKey": "7YGXYM",
+    "tail": "DZ",
+    "fp2": "5A"
+   }
+  },
+  {
+   "input": "7YGXYM-DZ-5A",
+   "parsed": {
+    "tempKey": "7YGXYM",
+    "tail": "DZ",
+    "fp2": "5A"
+   }
+  },
+  {
+   "input": "https://9vibe.cc/login?k=7YGXYM#7YGXYMDZ5A",
+   "parsed": {
+    "tempKey": "7YGXYM",
+    "tail": "DZ",
+    "fp2": "5A"
+   }
+  },
+  {
+   "input": "84YPFVJ64L",
+   "parsed": {
+    "tempKey": "84YPFV",
+    "tail": "J6",
+    "fp2": "4L"
+   }
+  },
+  {
+   "input": "84ypfvj64l",
+   "parsed": {
+    "tempKey": "84YPFV",
+    "tail": "J6",
+    "fp2": "4L"
+   }
+  },
+  {
+   "input": "84YPFV-J6-4L",
+   "parsed": {
+    "tempKey": "84YPFV",
+    "tail": "J6",
+    "fp2": "4L"
+   }
+  },
+  {
+   "input": "https://9vibe.cc/login?k=84YPFV#84YPFVJ64L",
+   "parsed": {
+    "tempKey": "84YPFV",
+    "tail": "J6",
+    "fp2": "4L"
+   }
+  },
+  {
+   "input": "6FVR2T5GTR",
+   "parsed": {
+    "tempKey": "6FVR2T",
+    "tail": "5G",
+    "fp2": "TR"
+   }
+  },
+  {
+   "input": "6fvr2t5gtr",
+   "parsed": {
+    "tempKey": "6FVR2T",
+    "tail": "5G",
+    "fp2": "TR"
+   }
+  },
+  {
+   "input": "6FVR2T-5G-TR",
+   "parsed": {
+    "tempKey": "6FVR2T",
+    "tail": "5G",
+    "fp2": "TR"
+   }
+  },
+  {
+   "input": "https://9vibe.cc/login?k=6FVR2T#6FVR2T5GTR",
+   "parsed": {
+    "tempKey": "6FVR2T",
+    "tail": "5G",
+    "fp2": "TR"
+   }
+  },
+  {
+   "input": "IJVET4ZKRV",
+   "parsed": {
+    "tempKey": "IJVET4",
+    "tail": "ZK",
+    "fp2": "RV"
+   }
+  },
+  {
+   "input": "ijvet4zkrv",
+   "parsed": {
+    "tempKey": "IJVET4",
+    "tail": "ZK",
+    "fp2": "RV"
+   }
+  },
+  {
+   "input": "IJVET4-ZK-RV",
+   "parsed": {
+    "tempKey": "IJVET4",
+    "tail": "ZK",
+    "fp2": "RV"
+   }
+  },
+  {
+   "input": "https://9vibe.cc/login?k=IJVET4#IJVET4ZKRV",
+   "parsed": {
+    "tempKey": "IJVET4",
+    "tail": "ZK",
+    "fp2": "RV"
+   }
+  },
+  {
+   "input": "AURAG73IBW",
+   "parsed": {
+    "tempKey": "AURAG7",
+    "tail": "3I",
+    "fp2": "BW"
+   }
+  },
+  {
+   "input": "aurag73ibw",
+   "parsed": {
+    "tempKey": "AURAG7",
+    "tail": "3I",
+    "fp2": "BW"
+   }
+  },
+  {
+   "input": "AURAG7-3I-BW",
+   "parsed": {
+    "tempKey": "AURAG7",
+    "tail": "3I",
+    "fp2": "BW"
+   }
+  },
+  {
+   "input": "https://9vibe.cc/login?k=AURAG7#AURAG73IBW",
+   "parsed": {
+    "tempKey": "AURAG7",
+    "tail": "3I",
+    "fp2": "BW"
+   }
+  },
+  {
+   "input": "DYGLWSVFMG",
+   "parsed": {
+    "tempKey": "DYGLWS",
+    "tail": "VF",
+    "fp2": "MG"
+   }
+  },
+  {
+   "input": "dyglwsvfmg",
+   "parsed": {
+    "tempKey": "DYGLWS",
+    "tail": "VF",
+    "fp2": "MG"
+   }
+  },
+  {
+   "input": "DYGLWS-VF-MG",
+   "parsed": {
+    "tempKey": "DYGLWS",
+    "tail": "VF",
+    "fp2": "MG"
+   }
+  },
+  {
+   "input": "https://9vibe.cc/login?k=DYGLWS#DYGLWSVFMG",
+   "parsed": {
+    "tempKey": "DYGLWS",
+    "tail": "VF",
+    "fp2": "MG"
+   }
+  },
+  {
+   "input": "S8LWDURVJA",
+   "parsed": {
+    "tempKey": "S8LWDU",
+    "tail": "RV",
+    "fp2": "JA"
+   }
+  },
+  {
+   "input": "s8lwdurvja",
+   "parsed": {
+    "tempKey": "S8LWDU",
+    "tail": "RV",
+    "fp2": "JA"
+   }
+  },
+  {
+   "input": "S8LWDU-RV-JA",
+   "parsed": {
+    "tempKey": "S8LWDU",
+    "tail": "RV",
+    "fp2": "JA"
+   }
+  },
+  {
+   "input": "https://9vibe.cc/login?k=S8LWDU#S8LWDURVJA",
+   "parsed": {
+    "tempKey": "S8LWDU",
+    "tail": "RV",
+    "fp2": "JA"
+   }
+  },
+  {
+   "input": "GWELYICZAS",
+   "parsed": {
+    "tempKey": "GWELYI",
+    "tail": "CZ",
+    "fp2": "AS"
+   }
+  },
+  {
+   "input": "gwelyiczas",
+   "parsed": {
+    "tempKey": "GWELYI",
+    "tail": "CZ",
+    "fp2": "AS"
+   }
+  },
+  {
+   "input": "GWELYI-CZ-AS",
+   "parsed": {
+    "tempKey": "GWELYI",
+    "tail": "CZ",
+    "fp2": "AS"
+   }
+  },
+  {
+   "input": "https://9vibe.cc/login?k=GWELYI#GWELYICZAS",
+   "parsed": {
+    "tempKey": "GWELYI",
+    "tail": "CZ",
+    "fp2": "AS"
+   }
+  },
+  {
+   "input": "U4W2V6DRPD",
+   "parsed": {
+    "tempKey": "U4W2V6",
+    "tail": "DR",
+    "fp2": "PD"
+   }
+  },
+  {
+   "input": "u4w2v6drpd",
+   "parsed": {
+    "tempKey": "U4W2V6",
+    "tail": "DR",
+    "fp2": "PD"
+   }
+  },
+  {
+   "input": "U4W2V6-DR-PD",
+   "parsed": {
+    "tempKey": "U4W2V6",
+    "tail": "DR",
+    "fp2": "PD"
+   }
+  },
+  {
+   "input": "https://9vibe.cc/login?k=U4W2V6#U4W2V6DRPD",
+   "parsed": {
+    "tempKey": "U4W2V6",
+    "tail": "DR",
+    "fp2": "PD"
+   }
+  },
+  {
+   "input": "91FYTEAXGS",
+   "parsed": {
+    "tempKey": "91FYTE",
+    "tail": "AX",
+    "fp2": "GS"
+   }
+  },
+  {
+   "input": "91fyteaxgs",
+   "parsed": {
+    "tempKey": "91FYTE",
+    "tail": "AX",
+    "fp2": "GS"
+   }
+  },
+  {
+   "input": "91FYTE-AX-GS",
+   "parsed": {
+    "tempKey": "91FYTE",
+    "tail": "AX",
+    "fp2": "GS"
+   }
+  },
+  {
+   "input": "https://9vibe.cc/login?k=91FYTE#91FYTEAXGS",
+   "parsed": {
+    "tempKey": "91FYTE",
+    "tail": "AX",
+    "fp2": "GS"
+   }
+  },
+  {
+   "input": "HKRGRJAD5L",
+   "parsed": {
+    "tempKey": "HKRGRJ",
+    "tail": "AD",
+    "fp2": "5L"
+   }
+  },
+  {
+   "input": "hkrgrjad5l",
+   "parsed": {
+    "tempKey": "HKRGRJ",
+    "tail": "AD",
+    "fp2": "5L"
+   }
+  },
+  {
+   "input": "HKRGRJ-AD-5L",
+   "parsed": {
+    "tempKey": "HKRGRJ",
+    "tail": "AD",
+    "fp2": "5L"
+   }
+  },
+  {
+   "input": "https://9vibe.cc/login?k=HKRGRJ#HKRGRJAD5L",
+   "parsed": {
+    "tempKey": "HKRGRJ",
+    "tail": "AD",
+    "fp2": "5L"
+   }
+  },
+  {
+   "input": "17AEJMF3BL",
+   "parsed": {
+    "tempKey": "17AEJM",
+    "tail": "F3",
+    "fp2": "BL"
+   }
+  },
+  {
+   "input": "17aejmf3bl",
+   "parsed": {
+    "tempKey": "17AEJM",
+    "tail": "F3",
+    "fp2": "BL"
+   }
+  },
+  {
+   "input": "17AEJM-F3-BL",
+   "parsed": {
+    "tempKey": "17AEJM",
+    "tail": "F3",
+    "fp2": "BL"
+   }
+  },
+  {
+   "input": "https://9vibe.cc/login?k=17AEJM#17AEJMF3BL",
+   "parsed": {
+    "tempKey": "17AEJM",
+    "tail": "F3",
+    "fp2": "BL"
+   }
+  },
+  {
+   "input": "EP76CUG64W",
+   "parsed": {
+    "tempKey": "EP76CU",
+    "tail": "G6",
+    "fp2": "4W"
+   }
+  },
+  {
+   "input": "ep76cug64w",
+   "parsed": {
+    "tempKey": "EP76CU",
+    "tail": "G6",
+    "fp2": "4W"
+   }
+  },
+  {
+   "input": "EP76CU-G6-4W",
+   "parsed": {
+    "tempKey": "EP76CU",
+    "tail": "G6",
+    "fp2": "4W"
+   }
+  },
+  {
+   "input": "https://9vibe.cc/login?k=EP76CU#EP76CUG64W",
+   "parsed": {
+    "tempKey": "EP76CU",
+    "tail": "G6",
+    "fp2": "4W"
+   }
+  },
+  {
+   "input": "2426GPP7HH",
+   "parsed": {
+    "tempKey": "2426GP",
+    "tail": "P7",
+    "fp2": "HH"
+   }
+  },
+  {
+   "input": "2426gpp7hh",
+   "parsed": {
+    "tempKey": "2426GP",
+    "tail": "P7",
+    "fp2": "HH"
+   }
+  },
+  {
+   "input": "2426GP-P7-HH",
+   "parsed": {
+    "tempKey": "2426GP",
+    "tail": "P7",
+    "fp2": "HH"
+   }
+  },
+  {
+   "input": "https://9vibe.cc/login?k=2426GP#2426GPP7HH",
+   "parsed": {
+    "tempKey": "2426GP",
+    "tail": "P7",
+    "fp2": "HH"
+   }
+  },
+  {
+   "input": "UJNN4RXD3N",
+   "parsed": {
+    "tempKey": "UJNN4R",
+    "tail": "XD",
+    "fp2": "3N"
+   }
+  },
+  {
+   "input": "ujnn4rxd3n",
+   "parsed": {
+    "tempKey": "UJNN4R",
+    "tail": "XD",
+    "fp2": "3N"
+   }
+  },
+  {
+   "input": "UJNN4R-XD-3N",
+   "parsed": {
+    "tempKey": "UJNN4R",
+    "tail": "XD",
+    "fp2": "3N"
+   }
+  },
+  {
+   "input": "https://9vibe.cc/login?k=UJNN4R#UJNN4RXD3N",
+   "parsed": {
+    "tempKey": "UJNN4R",
+    "tail": "XD",
+    "fp2": "3N"
+   }
+  },
+  {
+   "input": "NUE16VLDAL",
+   "parsed": {
+    "tempKey": "NUE16V",
+    "tail": "LD",
+    "fp2": "AL"
+   }
+  },
+  {
+   "input": "nue16vldal",
+   "parsed": {
+    "tempKey": "NUE16V",
+    "tail": "LD",
+    "fp2": "AL"
+   }
+  },
+  {
+   "input": "NUE16V-LD-AL",
+   "parsed": {
+    "tempKey": "NUE16V",
+    "tail": "LD",
+    "fp2": "AL"
+   }
+  },
+  {
+   "input": "https://9vibe.cc/login?k=NUE16V#NUE16VLDAL",
+   "parsed": {
+    "tempKey": "NUE16V",
+    "tail": "LD",
+    "fp2": "AL"
+   }
+  },
+  {
+   "input": "KSEYRILIRS",
+   "parsed": {
+    "tempKey": "KSEYRI",
+    "tail": "LI",
+    "fp2": "RS"
+   }
+  },
+  {
+   "input": "kseyrilirs",
+   "parsed": {
+    "tempKey": "KSEYRI",
+    "tail": "LI",
+    "fp2": "RS"
+   }
+  },
+  {
+   "input": "KSEYRI-LI-RS",
+   "parsed": {
+    "tempKey": "KSEYRI",
+    "tail": "LI",
+    "fp2": "RS"
+   }
+  },
+  {
+   "input": "https://9vibe.cc/login?k=KSEYRI#KSEYRILIRS",
+   "parsed": {
+    "tempKey": "KSEYRI",
+    "tail": "LI",
+    "fp2": "RS"
+   }
+  },
+  {
+   "input": "MYK5D8TQYV",
+   "parsed": {
+    "tempKey": "MYK5D8",
+    "tail": "TQ",
+    "fp2": "YV"
+   }
+  },
+  {
+   "input": "myk5d8tqyv",
+   "parsed": {
+    "tempKey": "MYK5D8",
+    "tail": "TQ",
+    "fp2": "YV"
+   }
+  },
+  {
+   "input": "MYK5D8-TQ-YV",
+   "parsed": {
+    "tempKey": "MYK5D8",
+    "tail": "TQ",
+    "fp2": "YV"
+   }
+  },
+  {
+   "input": "https://9vibe.cc/login?k=MYK5D8#MYK5D8TQYV",
+   "parsed": {
+    "tempKey": "MYK5D8",
+    "tail": "TQ",
+    "fp2": "YV"
+   }
+  },
+  {
+   "input": "ZATA82FHS7",
+   "parsed": {
+    "tempKey": "ZATA82",
+    "tail": "FH",
+    "fp2": "S7"
+   }
+  },
+  {
+   "input": "zata82fhs7",
+   "parsed": {
+    "tempKey": "ZATA82",
+    "tail": "FH",
+    "fp2": "S7"
+   }
+  },
+  {
+   "input": "ZATA82-FH-S7",
+   "parsed": {
+    "tempKey": "ZATA82",
+    "tail": "FH",
+    "fp2": "S7"
+   }
+  },
+  {
+   "input": "https://9vibe.cc/login?k=ZATA82#ZATA82FHS7",
+   "parsed": {
+    "tempKey": "ZATA82",
+    "tail": "FH",
+    "fp2": "S7"
+   }
+  },
+  {
+   "input": "JW98MZKRCR",
+   "parsed": {
+    "tempKey": "JW98MZ",
+    "tail": "KR",
+    "fp2": "CR"
+   }
+  },
+  {
+   "input": "jw98mzkrcr",
+   "parsed": {
+    "tempKey": "JW98MZ",
+    "tail": "KR",
+    "fp2": "CR"
+   }
+  },
+  {
+   "input": "JW98MZ-KR-CR",
+   "parsed": {
+    "tempKey": "JW98MZ",
+    "tail": "KR",
+    "fp2": "CR"
+   }
+  },
+  {
+   "input": "https://9vibe.cc/login?k=JW98MZ#JW98MZKRCR",
+   "parsed": {
+    "tempKey": "JW98MZ",
+    "tail": "KR",
+    "fp2": "CR"
+   }
+  },
+  {
+   "input": "LJDVR4M6QK",
+   "parsed": {
+    "tempKey": "LJDVR4",
+    "tail": "M6",
+    "fp2": "QK"
+   }
+  },
+  {
+   "input": "ljdvr4m6qk",
+   "parsed": {
+    "tempKey": "LJDVR4",
+    "tail": "M6",
+    "fp2": "QK"
+   }
+  },
+  {
+   "input": "LJDVR4-M6-QK",
+   "parsed": {
+    "tempKey": "LJDVR4",
+    "tail": "M6",
+    "fp2": "QK"
+   }
+  },
+  {
+   "input": "https://9vibe.cc/login?k=LJDVR4#LJDVR4M6QK",
+   "parsed": {
+    "tempKey": "LJDVR4",
+    "tail": "M6",
+    "fp2": "QK"
+   }
+  },
+  {
+   "input": "9AY32QTXNN",
+   "parsed": {
+    "tempKey": "9AY32Q",
+    "tail": "TX",
+    "fp2": "NN"
+   }
+  },
+  {
+   "input": "9ay32qtxnn",
+   "parsed": {
+    "tempKey": "9AY32Q",
+    "tail": "TX",
+    "fp2": "NN"
+   }
+  },
+  {
+   "input": "9AY32Q-TX-NN",
+   "parsed": {
+    "tempKey": "9AY32Q",
+    "tail": "TX",
+    "fp2": "NN"
+   }
+  },
+  {
+   "input": "https://9vibe.cc/login?k=9AY32Q#9AY32QTXNN",
+   "parsed": {
+    "tempKey": "9AY32Q",
+    "tail": "TX",
+    "fp2": "NN"
+   }
+  },
+  {
+   "input": "BKA41ABC4V",
+   "parsed": {
+    "tempKey": "BKA41A",
+    "tail": "BC",
+    "fp2": "4V"
+   }
+  },
+  {
+   "input": "bka41abc4v",
+   "parsed": {
+    "tempKey": "BKA41A",
+    "tail": "BC",
+    "fp2": "4V"
+   }
+  },
+  {
+   "input": "BKA41A-BC-4V",
+   "parsed": {
+    "tempKey": "BKA41A",
+    "tail": "BC",
+    "fp2": "4V"
+   }
+  },
+  {
+   "input": "https://9vibe.cc/login?k=BKA41A#BKA41ABC4V",
+   "parsed": {
+    "tempKey": "BKA41A",
+    "tail": "BC",
+    "fp2": "4V"
+   }
+  },
+  {
+   "input": "CN2NN7MQ5F",
+   "parsed": {
+    "tempKey": "CN2NN7",
+    "tail": "MQ",
+    "fp2": "5F"
+   }
+  },
+  {
+   "input": "cn2nn7mq5f",
+   "parsed": {
+    "tempKey": "CN2NN7",
+    "tail": "MQ",
+    "fp2": "5F"
+   }
+  },
+  {
+   "input": "CN2NN7-MQ-5F",
+   "parsed": {
+    "tempKey": "CN2NN7",
+    "tail": "MQ",
+    "fp2": "5F"
+   }
+  },
+  {
+   "input": "https://9vibe.cc/login?k=CN2NN7#CN2NN7MQ5F",
+   "parsed": {
+    "tempKey": "CN2NN7",
+    "tail": "MQ",
+    "fp2": "5F"
+   }
+  },
+  {
+   "input": "IM2CQMZZMZ",
+   "parsed": {
+    "tempKey": "IM2CQM",
+    "tail": "ZZ",
+    "fp2": "MZ"
+   }
+  },
+  {
+   "input": "im2cqmzzmz",
+   "parsed": {
+    "tempKey": "IM2CQM",
+    "tail": "ZZ",
+    "fp2": "MZ"
+   }
+  },
+  {
+   "input": "IM2CQM-ZZ-MZ",
+   "parsed": {
+    "tempKey": "IM2CQM",
+    "tail": "ZZ",
+    "fp2": "MZ"
+   }
+  },
+  {
+   "input": "https://9vibe.cc/login?k=IM2CQM#IM2CQMZZMZ",
+   "parsed": {
+    "tempKey": "IM2CQM",
+    "tail": "ZZ",
+    "fp2": "MZ"
+   }
+  },
+  {
+   "input": "129VDZAQUN",
+   "parsed": {
+    "tempKey": "129VDZ",
+    "tail": "AQ",
+    "fp2": "UN"
+   }
+  },
+  {
+   "input": "129vdzaqun",
+   "parsed": {
+    "tempKey": "129VDZ",
+    "tail": "AQ",
+    "fp2": "UN"
+   }
+  },
+  {
+   "input": "129VDZ-AQ-UN",
+   "parsed": {
+    "tempKey": "129VDZ",
+    "tail": "AQ",
+    "fp2": "UN"
+   }
+  },
+  {
+   "input": "https://9vibe.cc/login?k=129VDZ#129VDZAQUN",
+   "parsed": {
+    "tempKey": "129VDZ",
+    "tail": "AQ",
+    "fp2": "UN"
+   }
+  },
+  {
+   "input": "K4X65ZCQH5",
+   "parsed": {
+    "tempKey": "K4X65Z",
+    "tail": "CQ",
+    "fp2": "H5"
+   }
+  },
+  {
+   "input": "k4x65zcqh5",
+   "parsed": {
+    "tempKey": "K4X65Z",
+    "tail": "CQ",
+    "fp2": "H5"
+   }
+  },
+  {
+   "input": "K4X65Z-CQ-H5",
+   "parsed": {
+    "tempKey": "K4X65Z",
+    "tail": "CQ",
+    "fp2": "H5"
+   }
+  },
+  {
+   "input": "https://9vibe.cc/login?k=K4X65Z#K4X65ZCQH5",
+   "parsed": {
+    "tempKey": "K4X65Z",
+    "tail": "CQ",
+    "fp2": "H5"
+   }
+  },
+  {
+   "input": "7L52SGISLX",
+   "parsed": {
+    "tempKey": "7L52SG",
+    "tail": "IS",
+    "fp2": "LX"
+   }
+  },
+  {
+   "input": "7l52sgislx",
+   "parsed": {
+    "tempKey": "7L52SG",
+    "tail": "IS",
+    "fp2": "LX"
+   }
+  },
+  {
+   "input": "7L52SG-IS-LX",
+   "parsed": {
+    "tempKey": "7L52SG",
+    "tail": "IS",
+    "fp2": "LX"
+   }
+  },
+  {
+   "input": "https://9vibe.cc/login?k=7L52SG#7L52SGISLX",
+   "parsed": {
+    "tempKey": "7L52SG",
+    "tail": "IS",
+    "fp2": "LX"
+   }
+  },
+  {
+   "input": "4SGJU1H14X",
+   "parsed": {
+    "tempKey": "4SGJU1",
+    "tail": "H1",
+    "fp2": "4X"
+   }
+  },
+  {
+   "input": "4sgju1h14x",
+   "parsed": {
+    "tempKey": "4SGJU1",
+    "tail": "H1",
+    "fp2": "4X"
+   }
+  },
+  {
+   "input": "4SGJU1-H1-4X",
+   "parsed": {
+    "tempKey": "4SGJU1",
+    "tail": "H1",
+    "fp2": "4X"
+   }
+  },
+  {
+   "input": "https://9vibe.cc/login?k=4SGJU1#4SGJU1H14X",
+   "parsed": {
+    "tempKey": "4SGJU1",
+    "tail": "H1",
+    "fp2": "4X"
+   }
+  },
+  {
+   "input": "8NNH4X2QVF",
+   "parsed": {
+    "tempKey": "8NNH4X",
+    "tail": "2Q",
+    "fp2": "VF"
+   }
+  },
+  {
+   "input": "8nnh4x2qvf",
+   "parsed": {
+    "tempKey": "8NNH4X",
+    "tail": "2Q",
+    "fp2": "VF"
+   }
+  },
+  {
+   "input": "8NNH4X-2Q-VF",
+   "parsed": {
+    "tempKey": "8NNH4X",
+    "tail": "2Q",
+    "fp2": "VF"
+   }
+  },
+  {
+   "input": "https://9vibe.cc/login?k=8NNH4X#8NNH4X2QVF",
+   "parsed": {
+    "tempKey": "8NNH4X",
+    "tail": "2Q",
+    "fp2": "VF"
+   }
+  },
+  {
+   "input": "UAQ7Z58LGN",
+   "parsed": {
+    "tempKey": "UAQ7Z5",
+    "tail": "8L",
+    "fp2": "GN"
+   }
+  },
+  {
+   "input": "uaq7z58lgn",
+   "parsed": {
+    "tempKey": "UAQ7Z5",
+    "tail": "8L",
+    "fp2": "GN"
+   }
+  },
+  {
+   "input": "UAQ7Z5-8L-GN",
+   "parsed": {
+    "tempKey": "UAQ7Z5",
+    "tail": "8L",
+    "fp2": "GN"
+   }
+  },
+  {
+   "input": "https://9vibe.cc/login?k=UAQ7Z5#UAQ7Z58LGN",
+   "parsed": {
+    "tempKey": "UAQ7Z5",
+    "tail": "8L",
+    "fp2": "GN"
+   }
+  },
+  {
+   "input": "Q2RG131E23",
+   "parsed": {
+    "tempKey": "Q2RG13",
+    "tail": "1E",
+    "fp2": "23"
+   }
+  },
+  {
+   "input": "q2rg131e23",
+   "parsed": {
+    "tempKey": "Q2RG13",
+    "tail": "1E",
+    "fp2": "23"
+   }
+  },
+  {
+   "input": "Q2RG13-1E-23",
+   "parsed": {
+    "tempKey": "Q2RG13",
+    "tail": "1E",
+    "fp2": "23"
+   }
+  },
+  {
+   "input": "https://9vibe.cc/login?k=Q2RG13#Q2RG131E23",
+   "parsed": {
+    "tempKey": "Q2RG13",
+    "tail": "1E",
+    "fp2": "23"
+   }
+  },
+  {
+   "input": "FIBEP19BLV",
+   "parsed": {
+    "tempKey": "FIBEP1",
+    "tail": "9B",
+    "fp2": "LV"
+   }
+  },
+  {
+   "input": "fibep19blv",
+   "parsed": {
+    "tempKey": "FIBEP1",
+    "tail": "9B",
+    "fp2": "LV"
+   }
+  },
+  {
+   "input": "FIBEP1-9B-LV",
+   "parsed": {
+    "tempKey": "FIBEP1",
+    "tail": "9B",
+    "fp2": "LV"
+   }
+  },
+  {
+   "input": "https://9vibe.cc/login?k=FIBEP1#FIBEP19BLV",
+   "parsed": {
+    "tempKey": "FIBEP1",
+    "tail": "9B",
+    "fp2": "LV"
+   }
+  },
+  {
+   "input": "A6URQS6SJT",
+   "parsed": {
+    "tempKey": "A6URQS",
+    "tail": "6S",
+    "fp2": "JT"
+   }
+  },
+  {
+   "input": "a6urqs6sjt",
+   "parsed": {
+    "tempKey": "A6URQS",
+    "tail": "6S",
+    "fp2": "JT"
+   }
+  },
+  {
+   "input": "A6URQS-6S-JT",
+   "parsed": {
+    "tempKey": "A6URQS",
+    "tail": "6S",
+    "fp2": "JT"
+   }
+  },
+  {
+   "input": "https://9vibe.cc/login?k=A6URQS#A6URQS6SJT",
+   "parsed": {
+    "tempKey": "A6URQS",
+    "tail": "6S",
+    "fp2": "JT"
+   }
+  },
+  {
+   "input": "7JSRKWTMRC",
+   "parsed": {
+    "tempKey": "7JSRKW",
+    "tail": "TM",
+    "fp2": "RC"
+   }
+  },
+  {
+   "input": "7jsrkwtmrc",
+   "parsed": {
+    "tempKey": "7JSRKW",
+    "tail": "TM",
+    "fp2": "RC"
+   }
+  },
+  {
+   "input": "7JSRKW-TM-RC",
+   "parsed": {
+    "tempKey": "7JSRKW",
+    "tail": "TM",
+    "fp2": "RC"
+   }
+  },
+  {
+   "input": "https://9vibe.cc/login?k=7JSRKW#7JSRKWTMRC",
+   "parsed": {
+    "tempKey": "7JSRKW",
+    "tail": "TM",
+    "fp2": "RC"
+   }
+  },
+  {
+   "input": "1PSKVBAHQW",
+   "parsed": {
+    "tempKey": "1PSKVB",
+    "tail": "AH",
+    "fp2": "QW"
+   }
+  },
+  {
+   "input": "1pskvbahqw",
+   "parsed": {
+    "tempKey": "1PSKVB",
+    "tail": "AH",
+    "fp2": "QW"
+   }
+  },
+  {
+   "input": "1PSKVB-AH-QW",
+   "parsed": {
+    "tempKey": "1PSKVB",
+    "tail": "AH",
+    "fp2": "QW"
+   }
+  },
+  {
+   "input": "https://9vibe.cc/login?k=1PSKVB#1PSKVBAHQW",
+   "parsed": {
+    "tempKey": "1PSKVB",
+    "tail": "AH",
+    "fp2": "QW"
+   }
+  },
+  {
+   "input": "5NBUTEQTVB",
+   "parsed": {
+    "tempKey": "5NBUTE",
+    "tail": "QT",
+    "fp2": "VB"
+   }
+  },
+  {
+   "input": "5nbuteqtvb",
+   "parsed": {
+    "tempKey": "5NBUTE",
+    "tail": "QT",
+    "fp2": "VB"
+   }
+  },
+  {
+   "input": "5NBUTE-QT-VB",
+   "parsed": {
+    "tempKey": "5NBUTE",
+    "tail": "QT",
+    "fp2": "VB"
+   }
+  },
+  {
+   "input": "https://9vibe.cc/login?k=5NBUTE#5NBUTEQTVB",
+   "parsed": {
+    "tempKey": "5NBUTE",
+    "tail": "QT",
+    "fp2": "VB"
+   }
+  },
+  {
+   "input": "6DGJ2J7FGZ",
+   "parsed": {
+    "tempKey": "6DGJ2J",
+    "tail": "7F",
+    "fp2": "GZ"
+   }
+  },
+  {
+   "input": "6dgj2j7fgz",
+   "parsed": {
+    "tempKey": "6DGJ2J",
+    "tail": "7F",
+    "fp2": "GZ"
+   }
+  },
+  {
+   "input": "6DGJ2J-7F-GZ",
+   "parsed": {
+    "tempKey": "6DGJ2J",
+    "tail": "7F",
+    "fp2": "GZ"
+   }
+  },
+  {
+   "input": "https://9vibe.cc/login?k=6DGJ2J#6DGJ2J7FGZ",
+   "parsed": {
+    "tempKey": "6DGJ2J",
+    "tail": "7F",
+    "fp2": "GZ"
+   }
+  },
+  {
+   "input": "7RYPU3L9N9",
+   "parsed": {
+    "tempKey": "7RYPU3",
+    "tail": "L9",
+    "fp2": "N9"
+   }
+  },
+  {
+   "input": "7rypu3l9n9",
+   "parsed": {
+    "tempKey": "7RYPU3",
+    "tail": "L9",
+    "fp2": "N9"
+   }
+  },
+  {
+   "input": "7RYPU3-L9-N9",
+   "parsed": {
+    "tempKey": "7RYPU3",
+    "tail": "L9",
+    "fp2": "N9"
+   }
+  },
+  {
+   "input": "https://9vibe.cc/login?k=7RYPU3#7RYPU3L9N9",
+   "parsed": {
+    "tempKey": "7RYPU3",
+    "tail": "L9",
+    "fp2": "N9"
+   }
+  },
+  {
+   "input": "5RPE1XPWGF",
+   "parsed": {
+    "tempKey": "5RPE1X",
+    "tail": "PW",
+    "fp2": "GF"
+   }
+  },
+  {
+   "input": "5rpe1xpwgf",
+   "parsed": {
+    "tempKey": "5RPE1X",
+    "tail": "PW",
+    "fp2": "GF"
+   }
+  },
+  {
+   "input": "5RPE1X-PW-GF",
+   "parsed": {
+    "tempKey": "5RPE1X",
+    "tail": "PW",
+    "fp2": "GF"
+   }
+  },
+  {
+   "input": "https://9vibe.cc/login?k=5RPE1X#5RPE1XPWGF",
+   "parsed": {
+    "tempKey": "5RPE1X",
+    "tail": "PW",
+    "fp2": "GF"
+   }
+  },
+  {
+   "input": "PD1K7FGY6J",
+   "parsed": {
+    "tempKey": "PD1K7F",
+    "tail": "GY",
+    "fp2": "6J"
+   }
+  },
+  {
+   "input": "pd1k7fgy6j",
+   "parsed": {
+    "tempKey": "PD1K7F",
+    "tail": "GY",
+    "fp2": "6J"
+   }
+  },
+  {
+   "input": "PD1K7F-GY-6J",
+   "parsed": {
+    "tempKey": "PD1K7F",
+    "tail": "GY",
+    "fp2": "6J"
+   }
+  },
+  {
+   "input": "https://9vibe.cc/login?k=PD1K7F#PD1K7FGY6J",
+   "parsed": {
+    "tempKey": "PD1K7F",
+    "tail": "GY",
+    "fp2": "6J"
+   }
+  },
+  {
+   "input": "BV9LYMR7BG",
+   "parsed": {
+    "tempKey": "BV9LYM",
+    "tail": "R7",
+    "fp2": "BG"
+   }
+  },
+  {
+   "input": "bv9lymr7bg",
+   "parsed": {
+    "tempKey": "BV9LYM",
+    "tail": "R7",
+    "fp2": "BG"
+   }
+  },
+  {
+   "input": "BV9LYM-R7-BG",
+   "parsed": {
+    "tempKey": "BV9LYM",
+    "tail": "R7",
+    "fp2": "BG"
+   }
+  },
+  {
+   "input": "https://9vibe.cc/login?k=BV9LYM#BV9LYMR7BG",
+   "parsed": {
+    "tempKey": "BV9LYM",
+    "tail": "R7",
+    "fp2": "BG"
+   }
+  }
+ ]
+}

@@ -29,7 +29,15 @@ export function portInUse(port) {
   return !!spawnSync("lsof", ["-nP", `-iTCP:${port}`, "-sTCP:LISTEN"]).stdout.toString().trim();
 }
 
-export function createSandbox({ port }) {
+/**
+ * @param {object} o
+ * @param {number} o.port
+ * @param {boolean} [o.lan] listen on every interface so another device (a phone) can reach it. Default false: loopback only.
+ * @param {boolean} [o.backend] also run the in-memory backend stand-in (shared/tools/backend-stub.mjs) on a free loopback port and
+ *   point the host at it with remote access ON. The host still starts no tunnel and reaches nothing outside this machine: the
+ *   stub is told the host's own local URL as its "tunnel". Call `await sb.startBackend()` BEFORE `sb.startHost()`.
+ */
+export function createSandbox({ port, lan = false, backend = false }) {
   if (portInUse(port)) throw new Error(`port ${port} is already in use; refusing to run (pick another)`);
   const REAL = os.homedir();
   const fingerprint = () => Object.fromEntries(WATCH.map((rel) => {
@@ -48,19 +56,52 @@ export function createSandbox({ port }) {
     x25519PrivateKey: der(x.privateKey, "pkcs8").toString("base64"), x25519PublicKey: der(x.publicKey, "spki").toString("base64"),
   }));
   fs.writeFileSync(path.join(STATE, "keys.json"), JSON.stringify({ machineId: "abcd1234", key: KEY, name: "Default", createdAt: new Date().toISOString() }));
-  fs.writeFileSync(path.join(STATE, "config", "settings.json"), JSON.stringify({ remoteEnabled: false, autoApprove: false, autoIntegrations: false }));
+  fs.writeFileSync(path.join(STATE, "config", "settings.json"), JSON.stringify({ remoteEnabled: backend, autoApprove: false, autoIntegrations: false }));
   const WORKDIR = path.join(HOME, "work");
   fs.mkdirSync(WORKDIR);
 
-  let host = null, hostLog = "";
+  let host = null, hostLog = "", stub = null;
+  // Same signature the host puts on a mutation (host/lib/hostKey.js): the stub verifies it with the REAL checker, so a
+  // mistake here fails loudly instead of passing quietly.
+  const signMutation = (fields) => {
+    const field = (v) => { const t = v == null ? "" : String(v); return `${t.length}:${t}`; };
+    const ts = Date.now();
+    const payload = `9vibe-session-v1|${field(fields.apiKey)}${field(fields.tunnelUrl)}${field(fields.localIp)}${field(fields.expiryMinutes)}${field(ts)}`;
+    return { ts, sig: crypto.sign(null, Buffer.from(payload), ed.privateKey).toString("base64") };
+  };
   const sb = {
     port, URL: `http://127.0.0.1:${port}`, HOME, STATE, WORKDIR,
     EDRAW: der(ed.publicKey, "spki").subarray(-32).toString("base64"),
     XRAW: der(x.publicKey, "spki").subarray(-32).toString("base64"),
     get hostLog() { return hostLog; },
+    /** The in-process backend stand-in (only with `backend: true`, after startBackend()). */
+    get stub() { return stub; },
+    get BACKEND_URL() { return stub ? `http://127.0.0.1:${stub.port}` : null; },
+    async startBackend() {
+      if (!backend) throw new Error("createSandbox({ backend: true }) is required");
+      const { createBackendStub } = await import("../backend-stub.mjs");
+      stub = createBackendStub({});
+      stub.port = await stub.listen(0, "127.0.0.1");
+      // The host boots from this file: step READY plus a permanent key is what a host with remote access already set up has.
+      fs.mkdirSync(path.join(STATE, "state"), { recursive: true });
+      fs.writeFileSync(path.join(STATE, "state", "ui-state.json"), JSON.stringify({ step: 5, permanentKey: KEY, workerUrl: sb.BACKEND_URL }));
+    },
+    /** What a running host does by itself once it has a tunnel: register its session and publish where it can be reached. */
+    async publishSession(tunnelUrl = sb.URL) {
+      const post = async (route, body) => {
+        const r = await fetch(`${sb.BACKEND_URL}${route}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+        if (!r.ok) throw new Error(`${route} -> ${r.status} ${await r.text()}`);
+      };
+      await post("/api/session/create", { apiKey: HEAD, hostPublicKey: sb.EDRAW, hostX25519Key: sb.XRAW });
+      const f = { apiKey: HEAD, tunnelUrl, localIp: null };
+      await post("/api/session/update", { ...f, ...signMutation(f) });
+    },
     startHost() {
       const env = { PATH: process.env.PATH, HOME, USERPROFILE: HOME, TMPDIR: HOME, LANG: "en_US.UTF-8", SHELL: "/bin/sh", TERM: "xterm-256color",
-        PORT: String(port), VIBE9_WORKER_URL: "http://127.0.0.1:9", VIBE9_AUTO_INTEGRATIONS: "0", NO_COLOR: "1" };
+        PORT: String(port), VIBE9_WORKER_URL: stub ? sb.BACKEND_URL : "http://127.0.0.1:9", VIBE9_AUTO_INTEGRATIONS: "0", NO_COLOR: "1",
+        // Loopback only unless asked: the host listens on every interface by default (verified), and a sandbox host with
+        // a fixture key must not be reachable from the network by accident.
+        ...(lan ? {} : { VIBE9_BIND_HOST: "127.0.0.1" }) };
       host = spawn(process.execPath, ["index.js"], { cwd: path.join(REPO, "host"), env, detached: true, stdio: ["ignore", "pipe", "pipe"] });
       const keep = (d) => { hostLog += d; if (hostLog.length > 100_000) hostLog = hostLog.slice(-50_000); };
       host.stdout.on("data", keep); host.stderr.on("data", keep);
@@ -71,6 +112,7 @@ export function createSandbox({ port }) {
       return false;
     },
     cleanup() {
+      if (stub) { try { stub.close(); } catch { /* gone */ } }
       if (host) { try { process.kill(-host.pid, "SIGTERM"); } catch { /* gone */ } }
       spawnSync("pkill", ["-TERM", "-f", "--", HOME], { stdio: "ignore" });
       spawnSync("sleep", ["1"]);

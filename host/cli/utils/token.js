@@ -1,6 +1,7 @@
 import { browserFetch } from "../../lib/constants.js";
 import { createLogger } from "../../lib/logger.js";
 import { getHostPublicKeyB64, getHostX25519PublicKeyB64, sessionMutationAuth } from "../../lib/hostKey.js";
+import { hostFp2Of } from "../../lib/tailSeal.js";
 import { headOf } from "./apiKey.js";
 import { setActivePairing, getActivePairing, generatePairingTail } from "../../lib/pairingCode.js";
 
@@ -8,10 +9,16 @@ const logger = createLogger("session");
 const TEMP_KEY_EXPIRY_MINUTES = 10;
 
 /**
- * Create temp key on Worker for API key, appended with the host-key fp2.
- * The returned { tempKey, oneTimeKey, expiresAt } carries both the bare
- * 6-char tempKey (what clients send to the Worker) and the full pairing
- * code "TEMPKEY-FP2" (what the user sees / what rides the QR fragment).
+ * Create temp key on Worker for API key.
+ * The returned { tempKey, oneTimeKey, fp2, expiresAt } carries the bare 6-char
+ * tempKey (what clients send to the Worker) and the full pairing code
+ * "TEMPKEY + TAIL + FP2" = 6 + 2 + 2 = 10 characters (what the user sees and
+ * what rides the QR fragment):
+ *   TEMPKEY  routes to this host at the Worker
+ *   TAIL     proves to the host that the person holds the code (never leaves this machine except on screen)
+ *   FP2      fingerprint of THIS host's two public keys. The Worker never sees it, so a client can check the keys the
+ *            Worker hands back against it and refuse a swapped key. 10 bits: a blind substitute passes 1 time in 1024,
+ *            and every miss is visible to the person scanning.
  * @param {string} apiKey - API key
  * @param {string} workerUrl - Worker URL
  * @returns {Promise<{tempKey: string, oneTimeKey: string, expiresAt: number} | null>}
@@ -49,8 +56,9 @@ export async function createTempKey(apiKey, workerUrl) {
     // Same secret an API key carries, with the code's own lifetime.
     const tail = generatePairingTail();
     setActivePairing(data.tempKey, tail, data.expiresAt, workerUrl);
-    // No separator: read and typed as one token (6 tempKey + 2 tail)
-    return { ...data, oneTimeKey: `${data.tempKey}${tail}` };
+    const fp2 = hostFp2Of(getHostPublicKeyB64(), getHostX25519PublicKeyB64());
+    // No separator: read and typed as one token (6 tempKey + 2 tail + 2 fp2)
+    return { ...data, fp2, oneTimeKey: `${data.tempKey}${tail}${fp2}` };
   } catch (error) {
     // logger, not console: the TUI clears the screen and the reason would be lost
     logger.error(`Temp key creation failed: ${error?.message || error}`);

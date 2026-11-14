@@ -1,5 +1,7 @@
 // Run any command against a sandboxed REAL host, then tear everything down.
-// usage: node shared/tools/run-with-host.mjs [--port 2399] -- <command> [args...]
+// usage: node shared/tools/run-with-host.mjs [--port 2399] [--backend] -- <command> [args...]
+//   --backend  also run the in-memory backend stand-in and turn the host's remote access ON against it (no tunnel, nothing leaves
+//              this machine); adds VIBE_BACKEND_URL. The stub is told the host's own local URL as its "tunnel".
 // The command inherits these variables:
 //   VIBE_HOST_URL  VIBE_HEAD  VIBE_TAIL  VIBE_HOST_X25519 (raw 32 bytes, base64)  VIBE_HOST_ED25519  VIBE_WORKDIR
 // Exit code = the command's, or 1 if the sandbox could not be cleaned or the real home changed.
@@ -11,16 +13,20 @@ const dash = argv.indexOf("--");
 if (dash < 0 || dash === argv.length - 1) { console.error("usage: run-with-host.mjs [--port N] -- <command> [args]"); process.exit(2); }
 const pi = argv.indexOf("--port");
 const port = pi > -1 && pi < dash ? Number(argv[pi + 1]) : 2399;
+const withBackend = argv.slice(0, dash).includes("--backend");
 const cmd = argv.slice(dash + 1);
 
 let sb;
-try { sb = createSandbox({ port }); } catch (e) { console.error(e.message); process.exit(2); }
+try { sb = createSandbox({ port, backend: withBackend }); } catch (e) { console.error(e.message); process.exit(2); }
 
 let childCode = 1;
 try {
+  if (withBackend) await sb.startBackend();
   sb.startHost();
   if (!(await sb.waitHealthy())) { console.error("host did not come up:\n" + sb.hostLog.slice(-600)); throw new Error("host down"); }
-  const env = { ...process.env, VIBE_HOST_URL: sb.URL, VIBE_HEAD: HEAD, VIBE_TAIL: TAIL, VIBE_HOST_X25519: sb.XRAW, VIBE_HOST_ED25519: sb.EDRAW, VIBE_WORKDIR: sb.WORKDIR };
+  if (withBackend) await sb.publishSession();
+  const env = { ...process.env, VIBE_HOST_URL: sb.URL, VIBE_HEAD: HEAD, VIBE_TAIL: TAIL, VIBE_HOST_X25519: sb.XRAW, VIBE_HOST_ED25519: sb.EDRAW, VIBE_WORKDIR: sb.WORKDIR,
+    ...(withBackend ? { VIBE_BACKEND_URL: sb.BACKEND_URL } : {}) };
   childCode = await new Promise((resolve) => {
     const child = spawn(cmd[0], cmd.slice(1), { env, stdio: "inherit" });
     child.on("exit", (code, sig) => resolve(code ?? (sig ? 1 : 0)));
