@@ -34,6 +34,19 @@ xcodebuild test -scheme VibeProtocol -destination 'platform=iOS Simulator,id=<ID
 ```
 The tests read `shared/vectors/{9vibe,upstream}/*.json` straight from the repo (no copies). Regenerate with `node shared/tools/gen-vectors.mjs <implRoot> <outDir>` after any change to the Node codec or the brand strings. 29 tests, passing on macOS, and on an iOS 26.2 simulator (2026-11-14); the library also builds for iOS devices (arm64).
 
+## iOS transport package (`ios/VibeTransport`) and live-host runs
+```sh
+cd ios/VibeTransport && swift test                    # offline: 14 sequencer tests, the 6 live tests skip
+# against a real host in a sandbox (temp HOME, remote off, auto-deleted afterwards):
+node shared/tools/run-with-host.mjs -- sh -c 'cd ios/VibeTransport && swift test --filter LiveHostTests'
+# iOS simulator (pick an iOS 26.2 iPhone id from `xcodebuild -scheme VibeTransport -showdestinations`):
+node shared/tools/run-with-host.mjs -- sh -c 'cd ios/VibeTransport && \
+  TEST_RUNNER_VIBE_HOST_URL="$VIBE_HOST_URL" TEST_RUNNER_VIBE_HEAD="$VIBE_HEAD" TEST_RUNNER_VIBE_TAIL="$VIBE_TAIL" \
+  TEST_RUNNER_VIBE_HOST_X25519="$VIBE_HOST_X25519" TEST_RUNNER_VIBE_WORKDIR="$VIBE_WORKDIR" \
+  xcodebuild test -scheme VibeTransport -destination "platform=iOS Simulator,id=<ID>"'
+```
+`run-with-host.mjs -- <cmd>` starts the sandboxed host, exports `VIBE_HOST_URL`, `VIBE_HEAD`, `VIBE_TAIL`, `VIBE_HOST_X25519`, `VIBE_HOST_ED25519`, `VIBE_WORKDIR`, runs the command, then tears everything down and reports whether the real home changed. `sandbox-host.mjs` keeps a sandboxed host running instead. The sandbox code is shared in `shared/tools/lib/sandbox.mjs`. Why socket.io-client-swift: `docs/transport-decision.md`.
+
 ## Things to know
 1. **`package-lock.json` is git-ignored** (inherited upstream `.gitignore` line). Installs are therefore not reproducible: every fresh install resolves the newest versions inside each `^` range. Recommended: stop ignoring it and commit it (885 KB), then use `npm ci`. Not done yet (owner decision).
 2. `gitbook/package.json` is still named `9remote-docs` (docs phase; `npm ls` shows it). Rename together with the rest of `gitbook/`.

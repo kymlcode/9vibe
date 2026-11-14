@@ -7,17 +7,13 @@
 //  * the real home's AI-tool configs are fingerprinted before and after, and the run FAILS if any changed;
 //  * the host, its PTY daemon and anything else running from the temp dir are killed at the end;
 //  * it refuses to start if the chosen port is already taken (so it can never talk to someone else's host).
-import { spawn, spawnSync } from "node:child_process";
+import { spawnSync } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
-import os from "node:os";
-import path from "node:path";
-import { fileURLToPath } from "node:url";
 import { io } from "socket.io-client";
 import { sealTailFor, hostFp2Of } from "../../host/lib/tailSeal.js";
+import { HEAD, TAIL, createSandbox } from "./lib/sandbox.mjs";
 
-const here = path.dirname(fileURLToPath(import.meta.url));
-const repo = path.resolve(here, "../..");
 const argv = process.argv.slice(2);
 const opt = (k, d = null) => { const i = argv.indexOf(k); return i > -1 ? argv[i + 1] : d; };
 const PORT = Number(opt("--port", 2399));
@@ -25,65 +21,19 @@ const SWIFT_CLI = opt("--swift-cli");
 const TRACE_OUT = opt("--trace");
 const URL = `http://127.0.0.1:${PORT}`;
 
-// ---- fixtures -------------------------------------------------------------------------------
-const KEY = "sk-abcd1234-qrstuvwx-mnpqrstu";      // HEAD = sk-abcd1234-qrstuvwx, TAIL = mnpqrstu
-const HEAD = "sk-abcd1234-qrstuvwx";
-const TAIL = "mnpqrstu";
 const results = [];
 const trace = [];
 const check = (name, ok, detail = "") => { results.push({ name, ok: !!ok, detail }); console.log(`${ok ? "  PASS" : "  FAIL"}  ${name}${ok || !detail ? "" : "  -> " + detail}`); return !!ok; };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-// ---- real-home guard --------------------------------------------------------------------------
-const REAL = os.homedir();
-const WATCH = [".claude.json", ".claude/settings.json", ".codex/config.toml", ".codex/hooks.json", ".cursor/mcp.json",
-  ".cursor/hooks.json", ".config/opencode/opencode.json", ".config/opencode/plugin/nineRemoteNotify.js",
-  ".config/opencode/plugin/vibe9Notify.js", ".gemini/config/hooks.json"];
-const fingerprint = () => Object.fromEntries(WATCH.map((rel) => {
-  const p = path.join(REAL, rel);
-  try { return [rel, crypto.createHash("sha256").update(fs.readFileSync(p)).digest("hex")]; } catch { return [rel, null]; }
-}));
-const realBefore = fingerprint();
-const realDotDirsBefore = [".9vibe"].map((d) => [d, fs.existsSync(path.join(REAL, d))]);
-
-// ---- sandbox ------------------------------------------------------------------------------------
-if (spawnSync("lsof", ["-nP", `-iTCP:${PORT}`, "-sTCP:LISTEN"]).stdout.toString().trim()) {
-  console.error(`port ${PORT} is already in use; refusing to run (pick another with --port)`); process.exit(2);
-}
-const HOME = fs.mkdtempSync("/tmp/vibe9-e2e-");   // short path: unix socket paths are limited to ~104 bytes
-const STATE = path.join(HOME, ".9vibe");
-fs.mkdirSync(path.join(STATE, "config"), { recursive: true });
-const ed = crypto.generateKeyPairSync("ed25519"), x = crypto.generateKeyPairSync("x25519");
-const der = (k, t) => k.export({ type: t, format: "der" });
-fs.writeFileSync(path.join(STATE, "config", "hostKey.json"), JSON.stringify({
-  privateKey: der(ed.privateKey, "pkcs8").toString("base64"), publicKey: der(ed.publicKey, "spki").toString("base64"),
-  x25519PrivateKey: der(x.privateKey, "pkcs8").toString("base64"), x25519PublicKey: der(x.publicKey, "spki").toString("base64"),
-}));
-const EDRAW = der(ed.publicKey, "spki").subarray(-32).toString("base64");
-const XRAW = der(x.publicKey, "spki").subarray(-32).toString("base64");
-fs.writeFileSync(path.join(STATE, "keys.json"), JSON.stringify({ machineId: "abcd1234", key: KEY, name: "Default", createdAt: new Date().toISOString() }));
-fs.writeFileSync(path.join(STATE, "config", "settings.json"), JSON.stringify({ remoteEnabled: false, autoApprove: false, autoIntegrations: false }));
-const WORKDIR = path.join(HOME, "work"); fs.mkdirSync(WORKDIR);
-
-let host = null; let hostLog = "";
-function startHost() {
-  const env = { PATH: process.env.PATH, HOME, USERPROFILE: HOME, TMPDIR: HOME, LANG: "en_US.UTF-8", SHELL: "/bin/sh", TERM: "xterm-256color",
-    PORT: String(PORT), VIBE9_WORKER_URL: "http://127.0.0.1:9", VIBE9_AUTO_INTEGRATIONS: "0", NO_COLOR: "1" };
-  host = spawn(process.execPath, ["index.js"], { cwd: path.join(repo, "host"), env, detached: true, stdio: ["ignore", "pipe", "pipe"] });
-  const keep = (d) => { hostLog += d; if (hostLog.length > 100_000) hostLog = hostLog.slice(-50_000); };
-  host.stdout.on("data", keep); host.stderr.on("data", keep);
-}
-async function waitHealthy(ms = 20000) {
-  const end = Date.now() + ms;
-  while (Date.now() < end) { try { const r = await fetch(`${URL}/api/health`); if (r.ok) return true; } catch { /* not up yet */ } await sleep(200); }
-  return false;
-}
-function cleanup() {
-  if (host) { try { process.kill(-host.pid, "SIGTERM"); } catch { /* gone */ } }
-  spawnSync("pkill", ["-TERM", "-f", "--", HOME], { stdio: "ignore" });
-  spawnSync("sleep", ["1"]); spawnSync("pkill", ["-9", "-f", "--", HOME], { stdio: "ignore" });
-  try { fs.rmSync(HOME, { recursive: true, force: true }); } catch { /* best effort */ }
-}
+// ---- sandbox (shared module: real-home guard, temp HOME, host process) ---------------------------
+let sb;
+try { sb = createSandbox({ port: PORT }); } catch (e) { console.error(e.message); process.exit(2); }
+const { HOME, WORKDIR, EDRAW, XRAW } = sb;
+const startHost = () => sb.startHost();
+const waitHealthy = () => sb.waitHealthy();
+const cleanup = () => sb.cleanup();
+const hostLogTail = () => sb.hostLog;
 
 // ---- reference client -----------------------------------------------------------------------------
 const summarize = (v, d = 0) => {
@@ -133,7 +83,7 @@ async function admitted(c, label) {
 async function run() {
   startHost();
   const up = await waitHealthy();
-  check("host starts and answers /api/health on the sandbox port", up, hostLog.slice(-400));
+  check("host starts and answers /api/health on the sandbox port", up, hostLogTail().slice(-400));
   if (!up) return;
 
   // 1. wrong tail is refused with the documented reason, then the socket is closed
@@ -279,12 +229,11 @@ let failed = false;
 try { await run(); } catch (e) { check("script ran without an unexpected exception", false, e?.stack || String(e)); }
 finally {
   cleanup();
-  const after = fingerprint();
-  const changed = WATCH.filter((p) => realBefore[p] !== after[p]);
-  check("REAL home: none of the AI-tool config files changed", changed.length === 0, changed.join(", "));
-  for (const [d, was] of realDotDirsBefore) check(`REAL home: ~/${d} was not created`, was || !fs.existsSync(path.join(REAL, d)));
-  check("sandbox directory removed", !fs.existsSync(HOME));
-  check("nothing of ours still listening on the sandbox port", !spawnSync("lsof", ["-nP", `-iTCP:${PORT}`, "-sTCP:LISTEN"]).stdout.toString().trim());
+  const changed = sb.verifyRealHome();
+  check("REAL home: no AI-tool config changed and ~/.9vibe was not created", changed.length === 0, changed.join(", "));
+  const left = sb.leftovers();
+  check("sandbox directory removed", !left.dirExists);
+  check("nothing of ours still listening on the sandbox port", !left.portListening);
   const bad = results.filter((r) => !r.ok);
   console.log(`\n${results.length - bad.length}/${results.length} checks passed`);
   if (TRACE_OUT) fs.writeFileSync(TRACE_OUT, JSON.stringify(trace, null, 1));

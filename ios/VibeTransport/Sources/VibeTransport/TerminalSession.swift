@@ -1,0 +1,140 @@
+import Foundation
+
+/// One PTY terminal on the host (shared/protocol.md section 9). The host keeps the PTY alive in its daemon, so a
+/// session outlives this object and the connection: after a reconnect, `list` finds it and `join` replays it.
+@MainActor
+public final class TerminalSession {
+    public struct Summary: Equatable, Sendable {
+        public var id: String
+        public var name: String
+        public var cwd: String?
+    }
+
+    public struct JoinInfo: Equatable, Sendable {
+        public var name: String
+        public var cwd: String?
+        /// Bytes of scrollback the host holds / the part it replays to us.
+        public var total: Int
+        public var replaySize: Int
+    }
+
+    public let id: String
+    /// Ordered, de-duplicated terminal bytes. Feed them to the terminal view.
+    public var onData: ((Data) -> Void)?
+    /// The terminal must be cleared now: scrollback is about to be replayed (every join, and a forced re-join).
+    public var onReset: (() -> Void)?
+
+    private let connection: HostConnection
+    private var sequencer = OutputSequencer()
+    private var subscription: HostConnection.Subscription?
+    private var joined = false
+    private var rejoining = false
+
+    init(id: String, connection: HostConnection) {
+        self.id = id
+        self.connection = connection
+    }
+
+    // MARK: lifecycle
+
+    public static func list(on connection: HostConnection) async throws -> [Summary] {
+        let reply = try await connection.request("getSessions")
+        guard let rows = reply as? [[String: Any]] else { throw HostError.badReply("getSessions: \(reply)") }
+        return rows.compactMap { row in
+            guard let id = row["id"] as? String else { return nil }
+            return Summary(id: id, name: row["name"] as? String ?? id, cwd: row["cwd"] as? String)
+        }
+    }
+
+    public static func create(on connection: HostConnection, name: String, cwd: String? = nil) async throws -> TerminalSession {
+        var payload: [String: Any] = ["name": name]
+        if let cwd { payload["cwd"] = cwd }
+        let reply = try await connection.request("createSession", payload)
+        guard let dict = reply as? [String: Any], dict["success"] as? Bool == true, let id = dict["sessionId"] as? String else {
+            throw HostError.badReply("createSession: \(reply)")
+        }
+        return TerminalSession(id: id, connection: connection)
+    }
+
+    /// Attach to an existing session (after `list`).
+    public static func attach(to id: String, on connection: HostConnection) -> TerminalSession {
+        TerminalSession(id: id, connection: connection)
+    }
+
+    /// Start receiving output. The host replays the scrollback first (`onReset` fires before it), then live output.
+    @discardableResult
+    public func join(cols: Int, rows: Int) async throws -> JoinInfo {
+        subscription?.cancel()
+        sequencer.reset()
+        // Listen before asking, or the replay that follows the ack can race past us.
+        subscription = connection.on("output") { [weak self] items in self?.handleOutput(items) }
+        onReset?()
+        let reply = try await connection.request("joinSession", ["sessionId": id, "cols": cols, "rows": rows])
+        guard let dict = reply as? [String: Any], dict["success"] as? Bool == true else {
+            throw HostError.badReply("joinSession: \(reply)")
+        }
+        // Daemon sessions carry no seq in the ack; the live position comes from peekSeq.
+        if let seq = try? await livePosition() { sequencer.baseline(seq) }
+        joined = true
+        return JoinInfo(name: dict["name"] as? String ?? id, cwd: dict["cwd"] as? String,
+                        total: dict["total"] as? Int ?? 0, replaySize: dict["replaySize"] as? Int ?? 0)
+    }
+
+    public func input(_ text: String) throws { try connection.send("input", ["sessionId": id, "data": text]) }
+    public func resize(cols: Int, rows: Int) throws { try connection.send("resize", ["sessionId": id, "cols": cols, "rows": rows]) }
+
+    /// Cheap check for missed output after the app comes back to the foreground.
+    public func livePosition() async throws -> Int {
+        let reply = try await connection.request("peekSeq", ["sessionId": id])
+        guard let seq = (reply as? [String: Any])?["seq"] as? Int else { throw HostError.badReply("peekSeq: \(reply)") }
+        return seq
+    }
+
+    /// Stop listening (the PTY keeps running on the host).
+    public func detach() {
+        subscription?.cancel()
+        subscription = nil
+        joined = false
+    }
+
+    /// End the session on the host.
+    public func destroy() async throws {
+        detach()
+        _ = try await connection.request("deleteSession", id)
+    }
+
+    // MARK: output
+
+    private func handleOutput(_ items: [Any]) {
+        guard let dict = items.first as? [String: Any], dict["sessionId"] as? String == id,
+              dict["isHistoryPrefix"] as? Bool != true,   // scroll-up history is a separate feature
+              let data = Self.bytes(of: dict) else { return }
+        let chunk = OutputChunk(seq: dict["seq"] as? Int, data: data,
+                                replay: dict["replay"] as? Bool == true, gap: dict["gap"] as? Bool == true)
+        apply(sequencer.accept(chunk))
+    }
+
+    private func apply(_ actions: [OutputSequencer.Action]) {
+        for action in actions {
+            switch action {
+            case .deliver(let data): onData?(data)
+            case .requestGap(let from, let to):
+                try? connection.send("requestGap", ["sessionId": id, "fromSeq": from, "toSeq": to])
+            case .needRejoin:
+                guard !rejoining else { continue }
+                rejoining = true
+                Task { [weak self] in
+                    defer { self?.rejoining = false }
+                    _ = try? await self?.join(cols: 80, rows: 24)
+                }
+            }
+        }
+    }
+
+    /// `enc:"bin"` arrives as Data, `enc:"b64"` as a base64 String (shared/protocol.md section 2).
+    nonisolated static func bytes(of dict: [String: Any]) -> Data? {
+        if let d = dict["data"] as? Data { return d }
+        if let s = dict["data"] as? String { return Data(base64Encoded: s) ?? Data(s.utf8) }
+        return nil
+    }
+}

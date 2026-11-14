@@ -1,0 +1,28 @@
+# iOS transport: decision record (2026-11-14)
+
+## Decision
+Use **socket.io-client-swift 16.1.1** (MIT, WebSocket only) with **Starscream 4.0.8** (Apache-2.0), both pinned **exactly**, behind our own `WireSocket` protocol (`ios/VibeTransport`). Only `SocketIOWire.swift` imports the library. Nothing above it (connection, admission, terminal, UI) knows it exists, so it can be replaced without touching them.
+
+## Evidence it works against our host (real host process, sandboxed)
+- Spike (`ios/Spikes/SocketIOLib`): 25 checks, same result with permessage-deflate on and off. It covers handshake auth in the Socket.IO CONNECT packet, binary attachments as `Data`, acks with dictionary/array/empty payloads, 60 KB bursts with contiguous `seq`, reconnect and base64 replay.
+- `ios/VibeTransport`: 14 sequencer unit tests + 6 live-host tests (wrong tail, wrong seal info, unsealed tail, approval flow, host user never answers, create/join/input/resize/burst/reconnect/replay/destroy). **20/20 on macOS and on an iOS 26.2 simulator.** Negative controls: a wrong tail makes the journey test fail with the real reason; a wrong HKDF info is refused.
+- Run: `node shared/tools/run-with-host.mjs -- swift test --filter LiveHostTests` (see `docs/dev-setup.md`).
+
+## Why not write our own now
+Possible (Socket.IO v4 over `URLSessionWebSocketTask` is ~400 lines for the subset we use, and the spike + live tests are a ready-made conformance suite), but it costs time and risks subtle framing bugs while a verified option exists. The boundary is kept so this can still be done later.
+
+## Risks (read before relying on it)
+- **The library is dormant.** Last upstream commit 2024-10-01 (v16.1.1), 260 open issues. Starscream: last commit 2024-05, an open issue (2025-10) reports no callback after a network interruption. PR #1527 proposes a "17" rewrite on `URLSessionWebSocketTask` with no third-party dependencies, but it comes from a third-party fork (401 unreviewed commits, single maintainer) and is not merged. **Do not adopt that fork without an audit.**
+- **Liveness on mobile is ours to handle.** The library has no reconnect here (`.reconnects(false)`); the app layer must reconnect on foreground/network change, call `peekSeq` after resuming, and rejoin when the sequencer says `needRejoin`. Engine.IO ping/pong (host: 12 s interval, 30 s timeout) detects dead links, but this was only tested on loopback.
+- **Not tested yet:** background/foreground suspension on a device, Wi-Fi to cellular handover, half-open sockets, TLS (`wss`) through a real tunnel or relay, a real iPhone. Loopback proves protocol compatibility, not mobile-network behaviour.
+- **App Store:** Starscream ships a privacy manifest and an unhandled `Info.plist` (a harmless SwiftPM warning). Check the manifests when preparing the first submission.
+
+## Library behaviours found while testing
+1. Emitting before the connection is up is **dropped and reported as an `error` event**. `HostConnection` therefore sends `caps` and `device:clientReady` from the connect callback only.
+2. Starscream sends `Origin: ws://host:port`. The host's "same-machine fast path" only accepts `http://` UI origins, so a native client **always** goes through host approval, which is also what a real phone does (it is never loopback). Node's client sends no Origin, which is why the earlier Node runs were admitted without a prompt. Tests approve through the host API, like its own UI does.
+3. A missing ack arrives as the string `"NO ACK"`; the wrapper turns it into a timeout.
+4. Callbacks run on the main queue; the wrapper is `@MainActor`.
+5. `SocketData` only: values that are not String/number/Data/Array/Dictionary are refused (debug assertion).
+
+## Moving to a domestic relay
+Everything that varies is in `HostEndpoint` (`url`, `path`, `extraHeaders`, `compress`): point `url` at the relay, put its access token in `extraHeaders`, turn `compress` off if the relay mishandles permessage-deflate. If the relay speaks something other than Socket.IO, implement `WireSocket` for it. See `docs/relay-notes.md` for what the relay must preserve (the host currently reaches clients through a Cloudflare quick tunnel).
