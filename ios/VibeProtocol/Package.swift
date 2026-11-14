@@ -10,9 +10,12 @@ let package = Package(
     platforms: [.iOS(.v17), .macOS(.v14)],
     products: [
         .library(name: "VibeProtocol", targets: ["VibeProtocol"]),
+        // Developer tool for interop runs against a real host (shared/tools/e2e-sandbox.mjs). Not shipped in the app.
+        .executable(name: "vibe-protocol-cli", targets: ["vibe-protocol-cli"]),
     ],
     targets: [
         .target(name: "VibeProtocol"),
+        .executableTarget(name: "vibe-protocol-cli", dependencies: ["VibeProtocol"]),
         .testTarget(name: "VibeProtocolTests", dependencies: ["VibeProtocol"]),
     ]
 )

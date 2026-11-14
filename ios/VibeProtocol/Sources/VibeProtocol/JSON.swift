@@ -71,8 +71,13 @@ enum JSONWriter {
     }
 }
 
+extension JSONParser {
+    /// Public entry for tools in other modules; the parser itself stays internal.
+    public static func parseForCLI(_ data: Data) throws -> WireValue { try parse(data) }
+}
+
 /// Order-preserving JSON parser. Input comes off the network, so nesting depth is bounded.
-struct JSONParser {
+public struct JSONParser {
     static let maxDepth = 128
     private let b: [UInt8]
     private var i = 0
