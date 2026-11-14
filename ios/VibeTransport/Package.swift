@@ -12,6 +12,8 @@ let package = Package(
     platforms: [.iOS(.v17), .macOS(.v14)],
     products: [
         .library(name: "VibeTransport", targets: ["VibeTransport"]),
+        // A scriptable stand-in for the host connection. Linked by TEST targets only, never by the app.
+        .library(name: "VibeTransportTesting", targets: ["VibeTransportTesting"]),
     ],
     dependencies: [
         .package(url: "https://github.com/socketio/socket.io-client-swift", exact: "16.1.1"),
@@ -25,6 +27,7 @@ let package = Package(
                 .product(name: "VibeProtocol", package: "VibeProtocol"),
             ]
         ),
-        .testTarget(name: "VibeTransportTests", dependencies: ["VibeTransport"]),
+        .target(name: "VibeTransportTesting", dependencies: ["VibeTransport"]),
+        .testTarget(name: "VibeTransportTests", dependencies: ["VibeTransport", "VibeTransportTesting"]),
     ]
 )

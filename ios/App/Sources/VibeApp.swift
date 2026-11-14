@@ -1,0 +1,50 @@
+import SwiftUI
+
+@main
+struct VibeApp: App {
+    @State private var model = AppModel.live()
+    @Environment(\.scenePhase) private var scenePhase
+
+    var body: some Scene {
+        WindowGroup {
+            RootView()
+                .environment(model)
+        }
+        // Phones suspend network connections in the background: on return, check the link and patch up missed output.
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active { Task { await model.session?.resumeIfNeeded() } }
+        }
+    }
+}
+
+struct RootView: View {
+    @Environment(AppModel.self) private var app
+
+    var body: some View {
+        NavigationStack {
+            HostsView()
+                .navigationDestination(isPresented: Binding(
+                    get: { app.session != nil },
+                    set: { if !$0 { app.closeSession() } }
+                )) {
+                    if let session = app.session { SessionView(session: session) }
+                }
+        }
+        .alert("Could not save", isPresented: Binding(get: { app.storageProblem != nil }, set: { if !$0 { app.storageProblem = nil } })) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(app.storageProblem ?? "")
+        }
+    }
+}
+
+extension AppModel {
+    /// The real app: profiles in Application Support, secrets in the Keychain. Debug builds can instead be started
+    /// pointed at a host by environment variables (see DevLaunch.swift); that path is compiled out of release builds.
+    static func live() -> AppModel {
+        #if DEBUG
+        if let dev = DevLaunch(environment: ProcessInfo.processInfo.environment) { return dev.makeModel() }
+        #endif
+        return AppModel(store: ProfileStore(url: ProfileStore.defaultURL), secrets: KeychainSecretStore())
+    }
+}

@@ -29,6 +29,8 @@ public final class TerminalSession {
     private var subscription: HostConnection.Subscription?
     private var joined = false
     private var rejoining = false
+    /// The size of the terminal view as last told to the host; a forced re-join must not shrink it back to 80x24.
+    private var lastSize: (cols: Int, rows: Int) = (80, 24)
 
     init(id: String, connection: HostConnection) {
         self.id = id
@@ -64,6 +66,7 @@ public final class TerminalSession {
     /// Start receiving output. The host replays the scrollback first (`onReset` fires before it), then live output.
     @discardableResult
     public func join(cols: Int, rows: Int) async throws -> JoinInfo {
+        lastSize = (cols, rows)
         subscription?.cancel()
         sequencer.reset()
         // Listen before asking, or the replay that follows the ack can race past us.
@@ -81,13 +84,27 @@ public final class TerminalSession {
     }
 
     public func input(_ text: String) throws { try connection.send("input", ["sessionId": id, "data": text]) }
-    public func resize(cols: Int, rows: Int) throws { try connection.send("resize", ["sessionId": id, "cols": cols, "rows": rows]) }
+    public func resize(cols: Int, rows: Int) throws {
+        lastSize = (cols, rows)
+        try connection.send("resize", ["sessionId": id, "cols": cols, "rows": rows])
+    }
 
     /// Cheap check for missed output after the app comes back to the foreground.
-    public func livePosition() async throws -> Int {
-        let reply = try await connection.request("peekSeq", ["sessionId": id])
+    public func livePosition(timeout: TimeInterval = 10) async throws -> Int {
+        let reply = try await connection.request("peekSeq", ["sessionId": id], timeout: timeout)
         guard let seq = (reply as? [String: Any])?["seq"] as? Int else { throw HostError.badReply("peekSeq: \(reply)") }
         return seq
+    }
+
+    /// Call when the app comes back to the foreground. Output produced while the link was suspended is lost unless
+    /// more output follows (a gap is only noticed when a LATER chunk arrives). This asks for the host's live
+    /// position and, if we are behind, requests exactly the missing chunks. Returns how many chunks were requested.
+    @discardableResult
+    public func catchUp(timeout: TimeInterval = 10) async throws -> Int {
+        let position = try await livePosition(timeout: timeout)
+        guard joined, let last = sequencer.lastSeq, position > last else { return 0 }
+        try connection.send("requestGap", ["sessionId": id, "fromSeq": last + 1, "toSeq": position])
+        return position - last
     }
 
     /// Stop listening (the PTY keeps running on the host).
@@ -125,7 +142,8 @@ public final class TerminalSession {
                 rejoining = true
                 Task { [weak self] in
                     defer { self?.rejoining = false }
-                    _ = try? await self?.join(cols: 80, rows: 24)
+                    guard let self else { return }
+                    _ = try? await self.join(cols: self.lastSize.cols, rows: self.lastSize.rows)
                 }
             }
         }

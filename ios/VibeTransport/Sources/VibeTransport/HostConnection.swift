@@ -70,8 +70,10 @@ public final class HostConnection {
         case .closed, .rejected: break          // keep the more specific reason
         default: state = .closed("closed by client")
         }
-        wire.disconnect()
+        // Settle a pending open() with OUR reason first: tearing the socket down fires the library's disconnect
+        // callback, which would otherwise win and report "io client disconnect".
         finishOpen(.failure(HostError.connectionLost("closed by client")))
+        wire.disconnect()
     }
 
     private func finishOpen(_ result: Result<Void, Error>) {

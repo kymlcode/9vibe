@@ -1,0 +1,109 @@
+# Source of truth for the Xcode project. Regenerate with:
+#   <xcodegen> generate --spec ios/App/project.yml --project ios/App --project-root ios/App
+# (XcodeGen 2.46.0; see docs/dev-setup.md). 9Vibe.xcodeproj is generated but committed, so a plain checkout builds
+# without XcodeGen; change THIS file, not the project, and regenerate.
+name: 9Vibe
+
+options:
+  bundleIdPrefix: cc.9vibe
+  deploymentTarget:
+    iOS: "17.0"
+  developmentLanguage: en
+  createIntermediateGroups: true
+  generateEmptyDirectories: true
+  # Swift packages are pinned by Package.resolved inside the generated project; builds must not float.
+  localPackagesGroup: Packages
+
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    CURRENT_PROJECT_VERSION: "1"
+    MARKETING_VERSION: "0.1.0"
+    ENABLE_USER_SCRIPT_SANDBOXING: YES
+    CLANG_ENABLE_MODULES: YES
+    SWIFT_STRICT_CONCURRENCY: complete
+
+packages:
+  VibeProtocol:
+    path: ../VibeProtocol
+  VibeTransport:
+    path: ../VibeTransport
+  VibeTransportTesting:
+    path: ../VibeTransport
+  SwiftTerm:
+    url: https://github.com/migueldeicaza/SwiftTerm
+    exactVersion: 1.20.0
+
+targets:
+  VibeApp:
+    type: application
+    platform: iOS
+    sources:
+      - path: Sources
+    dependencies:
+      - package: VibeProtocol
+      - package: VibeTransport
+      - package: SwiftTerm
+    settings:
+      base:
+        PRODUCT_NAME: 9Vibe
+        PRODUCT_MODULE_NAME: VibeApp
+        PRODUCT_BUNDLE_IDENTIFIER: cc.9vibe.ios
+        # Team ID is public (it is in every signature). Signing is automatic; a device build needs the Apple account
+        # signed in to Xcode. Simulator builds need no profile.
+        DEVELOPMENT_TEAM: AQ63PRVMQC
+        CODE_SIGN_STYLE: Automatic
+        TARGETED_DEVICE_FAMILY: "1,2"
+        INFOPLIST_FILE: Info.plist
+        GENERATE_INFOPLIST_FILE: NO
+        ASSETCATALOG_COMPILER_APPICON_NAME: ""
+    info:
+      path: Info.plist
+      properties:
+        CFBundleDisplayName: 9Vibe
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        CFBundleLocalizations: [en, zh-Hans]
+        UILaunchScreen: {}
+        UIApplicationSceneManifest:
+          UIApplicationSupportsMultipleScenes: false
+        UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
+        UISupportedInterfaceOrientations~ipad: [UIInterfaceOrientationPortrait, UIInterfaceOrientationPortraitUpsideDown, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
+        # Connecting to a computer on the same Wi-Fi: iOS asks once, and shows this text.
+        NSLocalNetworkUsageDescription: 9Vibe connects to your computer on your local network.
+        # Plain http is allowed only for local-network addresses (LAN, .local, localhost); everything else must be https.
+        NSAppTransportSecurity:
+          NSAllowsLocalNetworking: true
+        # Deliberately NOT set: ITSAppUsesNonExemptEncryption. Whether the end-to-end encryption needs an export
+        # declaration is for the account holder to answer in App Store Connect (docs/release-signing.md).
+
+  VibeAppTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - path: Tests
+    dependencies:
+      - target: VibeApp
+      - package: VibeTransportTesting
+      - package: VibeProtocol
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: cc.9vibe.ios.tests
+        PRODUCT_MODULE_NAME: VibeAppTests
+        TEST_HOST: $(BUILT_PRODUCTS_DIR)/9Vibe.app/9Vibe
+        BUNDLE_LOADER: $(TEST_HOST)
+        GENERATE_INFOPLIST_FILE: YES
+        DEVELOPMENT_TEAM: AQ63PRVMQC
+
+schemes:
+  VibeApp:
+    build:
+      targets:
+        VibeApp: all
+        VibeAppTests: [test]
+    run:
+      config: Debug
+    test:
+      config: Debug
+      targets:
+        - VibeAppTests

@@ -1,0 +1,71 @@
+import SwiftUI
+import VibeTransport
+
+/// One open computer: status screens while connecting or failing, the terminal once connected.
+struct SessionView: View {
+    let session: HostSession
+    /// Once a terminal has been on screen, keep it there through a reconnect instead of flashing a status screen.
+    @State private var hadTerminal = false
+
+    var body: some View {
+        content
+            .navigationTitle(session.profile.name)
+            .navigationBarTitleDisplayMode(.inline)
+            .task { await session.connect() }
+            .onChange(of: session.phase) { _, phase in if phase == .connected { hadTerminal = true } }
+    }
+
+    @ViewBuilder
+    private var content: some View {
+        switch session.phase {
+        case .connected:
+            TerminalScreen(session: session)
+        case .failed where hadTerminal && session.isReconnecting:
+            TerminalScreen(session: session)
+        case .idle, .connecting:
+            StatusView(symbol: nil, title: "Connecting to \(session.profile.name)…", detail: nil, retry: nil)
+        case .awaitingApproval:
+            StatusView(symbol: "lock.shield", title: "Waiting for approval",
+                       detail: "On your computer, allow this device to connect.", retry: nil)
+        case .failed(let failure):
+            StatusView(symbol: "exclamationmark.triangle", title: "Could not connect",
+                       detail: Self.message(for: failure), retry: { Task { await session.retry() } })
+        }
+    }
+
+    static func message(for failure: HostSession.Failure) -> LocalizedStringKey {
+        switch failure {
+        case .noKey: "No key is saved for this computer. Remove it and add it again."
+        case .rejected(.mismatch): "The key was not accepted. Check it and add the computer again."
+        case .rejected(.sealUnreadable): "The computer's key has changed. Check its fingerprint on the computer, then add it again."
+        case .rejected(.proofTimeout): "The computer did not answer in time."
+        case .rejected(.deviceRejected): "The computer refused this device."
+        case .rejected(.other): "The computer refused the connection."
+        case .unreachable: "Could not reach the computer. Check the address and your network."
+        case .timedOut: "Nobody allowed this device in time."
+        case .lost: "The connection was lost."
+        case .other(let text): "Something went wrong: \(text)"
+        }
+    }
+}
+
+private struct StatusView: View {
+    let symbol: String?
+    let title: LocalizedStringKey
+    let detail: LocalizedStringKey?
+    let retry: (() -> Void)?
+
+    var body: some View {
+        VStack(spacing: 14) {
+            if let symbol { Image(systemName: symbol).font(.system(size: 44)).foregroundStyle(.secondary) } else { ProgressView().controlSize(.large) }
+            Text(title).font(.headline).multilineTextAlignment(.center)
+            if let detail { Text(detail).font(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.center) }
+            if symbol == "lock.shield" { ProgressView() }
+            if let retry { Button("Retry", action: retry).buttonStyle(.borderedProminent).accessibilityIdentifier("retry") }
+        }
+        .padding(28)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("status")
+    }
+}

@@ -1,0 +1,326 @@
+import Foundation
+import Observation
+import VibeProtocol
+import VibeTransport
+
+/// Where terminal bytes go. The terminal view implements this; the session only knows this much about it.
+@MainActor
+protocol TerminalSink: AnyObject {
+    func feed(_ data: Data)
+    /// Clear the screen: the host is about to replay the scrollback (every join, including after a reconnect).
+    func reset()
+}
+
+/// One computer, from "user tapped it" to "user left": connect, wait for the host's user, list and open terminals,
+/// survive a flaky phone network. `HostConnection`/`TerminalSession` do the protocol; this decides what the app does.
+@MainActor @Observable
+final class HostSession {
+    enum Failure: Equatable {
+        /// Nothing in the Keychain for this computer (removed, or restored from a backup onto another phone).
+        case noKey
+        case rejected(RejectReason)
+        /// Could not establish a connection at all.
+        case unreachable
+        /// Connected and proven, but the person at the computer never allowed this device.
+        case timedOut
+        /// An established connection dropped.
+        case lost
+        case other(String)
+    }
+
+    enum Phase: Equatable {
+        case idle
+        case connecting
+        case awaitingApproval
+        case connected
+        case failed(Failure)
+    }
+
+    struct Timing {
+        /// How long to wait for the person at the computer (includes the connect itself).
+        var openTimeout: TimeInterval = 180
+        /// How long a "are you still there?" probe may take when the app returns to the foreground.
+        var probeTimeout: TimeInterval = 3
+        /// Pauses before each automatic reconnect attempt; when they run out the user gets a Retry button.
+        var reconnectDelays: [TimeInterval] = [1, 2, 4, 8, 15]
+    }
+
+    let profile: HostProfile
+    private(set) var phase: Phase = .idle
+    private(set) var terminals: [TerminalSession.Summary] = []
+    private(set) var activeTerminalID: String?
+    /// How many automatic reconnects have been tried since the connection dropped (0 when none is pending).
+    private(set) var reconnectAttempt = 0
+    /// True while automatic reconnects are scheduled or running. When it turns false with the phase still failed,
+    /// the app has given up and the user gets a Retry button.
+    private(set) var isReconnecting = false
+    /// Title the shell set for the active terminal (OSC 0/2), if any.
+    var terminalTitle: String?
+    /// Runs once after the first terminal has been joined. Used by the debug auto-connect to type a command.
+    var afterFirstJoin: (() -> Void)?
+
+    @ObservationIgnored private let deviceId: String
+    @ObservationIgnored private let secrets: SecretStore
+    @ObservationIgnored private let makeWire: (HostEndpoint) -> WireSocket?
+    @ObservationIgnored private let timing: Timing
+    @ObservationIgnored private var connection: HostConnection?
+    @ObservationIgnored private var terminal: TerminalSession?
+    @ObservationIgnored private weak var sink: TerminalSink?
+    @ObservationIgnored private var size: (cols: Int, rows: Int) = (80, 24)
+    @ObservationIgnored private var reconnectTask: Task<Void, Never>?
+    /// True while the automatic reconnect loop is running, so a failed attempt inside it does not start a second loop
+    /// (which would restart the delays and never run out).
+    @ObservationIgnored private var inReconnectLoop = false
+
+    init(profile: HostProfile, deviceId: String, secrets: SecretStore,
+         makeWire: @escaping (HostEndpoint) -> WireSocket? = { _ in nil }, timing: Timing = Timing()) {
+        self.profile = profile
+        self.deviceId = deviceId
+        self.secrets = secrets
+        self.makeWire = makeWire
+        self.timing = timing
+    }
+
+    // MARK: connecting
+
+    /// Connect and, once admitted, make sure there is a terminal to show. Safe to call from a button: it does
+    /// nothing while a connection attempt is running or established.
+    func connect() async {
+        switch phase {
+        case .idle, .failed: break
+        case .connecting, .awaitingApproval, .connected: return
+        }
+        phase = .connecting
+
+        let tail: String
+        do {
+            guard let stored = try secrets.get(profile.secretAccount), !stored.isEmpty else { phase = .failed(.noKey); return }
+            tail = stored
+        } catch {
+            phase = .failed(.other(String(describing: error)))
+            return
+        }
+
+        let endpoint = HostEndpoint(url: profile.serverURL)
+        let credentials = Credentials(apiKeyHead: profile.apiKeyHead, tail: tail, pinnedHostX25519: profile.hostX25519)
+        let conn = HostConnection(endpoint: endpoint, identity: DeviceIdentity(deviceId: deviceId), credentials: credentials,
+                                  wire: makeWire(endpoint))
+        conn.onStateChange = { [weak self, weak conn] state in
+            guard let self, let conn else { return }
+            self.connectionStateChanged(state, from: conn)
+        }
+        let account = profile.secretAccount
+        conn.onKeyIssued = { [secrets] issued in try? secrets.set(issued, for: account) }
+        connection = conn
+
+        do {
+            try await conn.open(timeout: timing.openTimeout)
+            guard connection === conn else { return }                  // the user left or a newer attempt took over
+            phase = .connected
+            reconnectAttempt = 0
+            await refreshTerminals()
+            await bindIfPossible()
+        } catch {
+            guard connection === conn else { return }
+            let wasWaitingForPerson = phase == .awaitingApproval
+            conn.close()
+            connection = nil
+            phase = .failed(Self.failure(for: error, wasWaitingForPerson: wasWaitingForPerson))
+            if !inReconnectLoop { scheduleReconnect() }
+        }
+    }
+
+    /// The user leaves this computer.
+    func disconnect() {
+        reconnectTask?.cancel()
+        reconnectTask = nil
+        inReconnectLoop = false
+        isReconnecting = false
+        reconnectAttempt = 0
+        tearDown()
+        phase = .idle
+        terminals = []
+        activeTerminalID = nil
+    }
+
+    /// Retry button.
+    func retry() async {
+        reconnectTask?.cancel()
+        reconnectTask = nil
+        inReconnectLoop = false
+        isReconnecting = false
+        reconnectAttempt = 0
+        tearDown()
+        phase = .idle
+        await connect()
+    }
+
+    private func tearDown() {
+        terminal?.detach()
+        terminal = nil
+        let old = connection
+        connection = nil                 // first: its close callback must find itself stale and be ignored
+        old?.close()
+    }
+
+    private func connectionStateChanged(_ state: HostConnection.State, from conn: HostConnection) {
+        guard conn === connection else { return }
+        switch state {
+        case .awaitingHostApproval:
+            if phase == .connecting { phase = .awaitingApproval }
+        case .closed:
+            if phase == .connected { connectionLost() }
+        default:
+            break
+        }
+    }
+
+    private func connectionLost() {
+        terminal?.detach()
+        terminal = nil
+        connection = nil
+        phase = .failed(.lost)
+        scheduleReconnect()
+    }
+
+    static func failure(for error: Error, wasWaitingForPerson: Bool) -> Failure {
+        guard let host = error as? HostError else { return .other(String(describing: error)) }
+        switch host {
+        case .rejected(let reason): return .rejected(reason)
+        case .timeout: return wasWaitingForPerson ? .timedOut : .unreachable
+        case .connectionLost: return .unreachable
+        case .notAdmitted, .badReply: return .other(String(describing: host))
+        }
+    }
+
+    // MARK: staying connected
+
+    private var shouldKeepRetrying: Bool {
+        switch phase {
+        case .failed(.lost), .failed(.unreachable): return true
+        default: return false      // a refusal or a missing key will not fix itself: do not hammer the host
+        }
+    }
+
+    private func scheduleReconnect() {
+        reconnectTask?.cancel()
+        guard shouldKeepRetrying else { return }
+        let delays = timing.reconnectDelays
+        // Set NOW, not inside the task: the task only starts at the next suspension point, and the screen reads this
+        // flag right after the drop. Set late, it would flash "not reconnecting" and the Retry button for a moment.
+        inReconnectLoop = true
+        isReconnecting = true
+        reconnectTask = Task { [weak self] in
+            defer {
+                self?.inReconnectLoop = false
+                self?.isReconnecting = false      // succeeded, gave up, or was cancelled: either way it is over
+                self?.reconnectAttempt = 0
+            }
+            for (index, delay) in delays.enumerated() {
+                try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
+                guard !Task.isCancelled, let self, self.shouldKeepRetrying else { return }
+                self.reconnectAttempt = index + 1
+                await self.connect()                 // accepts a failed phase; success resets reconnectAttempt
+                if Task.isCancelled { return }
+                if !self.shouldKeepRetrying { return }   // connected, or refused: stop either way
+            }
+        }
+    }
+
+    /// Call when the app becomes active again. Phones suspend sockets: probe the link and patch up missed output,
+    /// or reconnect at once if it is gone (no waiting for the next scheduled attempt).
+    func resumeIfNeeded() async {
+        switch phase {
+        case .connected:
+            // Probe the LINK first, whether or not a terminal is on screen: a user parked on the list or a status page
+            // would otherwise never find out the connection died while the phone slept.
+            guard let conn = connection else { await retry(); return }
+            do { _ = try await conn.request("getSessions", nil, timeout: timing.probeTimeout) } catch { await retry(); return }
+            guard let terminal else { await bindIfPossible(); return }
+            do { _ = try await terminal.catchUp(timeout: timing.probeTimeout) } catch { await retry() }
+        case .failed(.lost), .failed(.unreachable), .failed(.timedOut):
+            await retry()
+        default:
+            break
+        }
+    }
+
+    // MARK: terminals
+
+    func refreshTerminals() async {
+        guard phase == .connected, let conn = connection else { return }
+        guard let list = try? await TerminalSession.list(on: conn) else { return }
+        terminals = list
+        if let id = activeTerminalID, list.contains(where: { $0.id == id }) { return }
+        if let first = list.first { activeTerminalID = first.id; return }
+        await newTerminal()               // a terminal app with nothing to show is useless: start one
+    }
+
+    func newTerminal() async {
+        guard phase == .connected, let conn = connection else { return }
+        let name = "Terminal \(terminals.count + 1)"
+        guard let created = try? await TerminalSession.create(on: conn, name: name) else { return }
+        if let list = try? await TerminalSession.list(on: conn) { terminals = list }
+        select(created.id)
+    }
+
+    func select(_ id: String) {
+        guard id != activeTerminalID else { return }
+        terminal?.detach()
+        terminal = nil
+        terminalTitle = nil
+        activeTerminalID = id
+    }
+
+    func closeActiveTerminal() async {
+        guard let conn = connection, let id = activeTerminalID else { return }
+        let session = terminal ?? TerminalSession.attach(to: id, on: conn)
+        terminal = nil
+        try? await session.destroy()
+        activeTerminalID = nil
+        await refreshTerminals()
+    }
+
+    // MARK: the terminal view
+
+    /// The terminal view is on screen and knows its size: start receiving output into it.
+    func bind(sink: TerminalSink, cols: Int, rows: Int) async {
+        self.sink = sink
+        size = (cols, rows)
+        await bindIfPossible()
+    }
+
+    private func bindIfPossible() async {
+        guard phase == .connected, let conn = connection, let id = activeTerminalID, let sink else { return }
+        terminal?.detach()
+        let session = TerminalSession.attach(to: id, on: conn)
+        session.onData = { [weak sink] data in sink?.feed(data) }
+        session.onReset = { [weak sink] in sink?.reset() }
+        terminal = session
+        do {
+            try await session.join(cols: size.cols, rows: size.rows)
+            if let hook = afterFirstJoin { afterFirstJoin = nil; hook() }
+        } catch {
+            guard terminal === session else { return }
+            // The session may have been ended elsewhere (on the computer itself): pick another instead of failing.
+            if case HostError.badReply = error {
+                terminal = nil
+                activeTerminalID = nil
+                await refreshTerminals()
+                await bindIfPossible()
+            } else if phase == .connected {
+                connectionLost()
+            }
+        }
+    }
+
+    func sendInput(_ data: Data) {
+        // The host takes text. A terminal sends UTF-8; an invalid byte (rare legacy mouse reports) becomes U+FFFD.
+        try? terminal?.input(String(decoding: data, as: UTF8.self))
+    }
+
+    func resizeTerminal(cols: Int, rows: Int) {
+        size = (cols, rows)
+        try? terminal?.resize(cols: cols, rows: rows)
+    }
+}
