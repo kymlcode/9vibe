@@ -9,10 +9,11 @@ import Foundation
 ///   VIBE_DEV_KEY        the full key (sk-…-…-…)      }
 ///   VIBE_DEV_HOST_KEY   the host's X25519 public key (base64, 32 bytes); omit to send the tail unsealed
 ///   VIBE_DEV_COMMAND    typed into the first terminal once it is joined
+///   VIBE_DEV_BACKEND    the pairing backend to use instead of the production one (a stand-in on this machine, in tests)
 ///
 /// Nothing it does outlives the process.
 struct DevLaunch {
-    let url: String?, key: String?, hostKey: String, command: String?
+    let url: String?, key: String?, hostKey: String, command: String?, backend: URL?
 
     init?(environment e: [String: String]) {
         let ephemeral = e["VIBE_DEV_EPHEMERAL"] == "1"
@@ -21,12 +22,13 @@ struct DevLaunch {
         key = e["VIBE_DEV_KEY"]
         hostKey = e["VIBE_DEV_HOST_KEY"] ?? ""
         command = e["VIBE_DEV_COMMAND"]
+        backend = e["VIBE_DEV_BACKEND"].flatMap { URL(string: $0) }
     }
 
     @MainActor
     func makeModel() -> AppModel {
         let file = FileManager.default.temporaryDirectory.appendingPathComponent("vibe-dev-\(UUID().uuidString).json")
-        let model = AppModel(store: ProfileStore(url: file), secrets: InMemorySecretStore())
+        let model = AppModel(store: ProfileStore(url: file), secrets: InMemorySecretStore(), backendURL: backend ?? AppModel.defaultBackendURL)
         guard let url, let key,
               let profile = try? model.add(HostDraft(name: "Dev host", address: url, key: key, hostKey: hostKey)) else { return model }
         model.open(profile)

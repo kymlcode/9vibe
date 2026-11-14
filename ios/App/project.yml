@@ -71,6 +71,8 @@ targets:
         UISupportedInterfaceOrientations~ipad: [UIInterfaceOrientationPortrait, UIInterfaceOrientationPortraitUpsideDown, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
         # Connecting to a computer on the same Wi-Fi: iOS asks once, and shows this text.
         NSLocalNetworkUsageDescription: 9Vibe connects to your computer on your local network.
+        # Only to read the QR code your computer shows. The camera is never recorded or stored.
+        NSCameraUsageDescription: 9Vibe uses the camera only to scan the QR code shown on your computer.
         # Plain http is allowed only for local-network addresses (LAN, .local, localhost); everything else must be https.
         NSAppTransportSecurity:
           NSAllowsLocalNetworking: true

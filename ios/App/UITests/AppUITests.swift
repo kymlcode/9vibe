@@ -133,9 +133,13 @@ final class AppUITests: XCTestCase {
                        "a system sheet appeared after closing the form: \(app.sheets.firstMatch.label)")
     }
 
-    private func openForm(_ app: XCUIApplication) {
+    /// Opens the add form. It starts on "pairing code"; `manual` switches to typing an address and key.
+    private func openForm(_ app: XCUIApplication, manual: Bool = true, manualLabel: String = "Address and key") {
         waitUntilHittable(app.buttons["add-computer"])
         app.buttons["add-computer"].tap()
+        waitUntilHittable(app.textFields["pair-code"])
+        guard manual else { return }
+        app.buttons[manualLabel].tap()
         waitUntilHittable(app.textFields["host-address"])
     }
 
@@ -224,7 +228,11 @@ final class AppUITests: XCTestCase {
     func testAddFormInChinese() throws {
         let app = launch(language: "zh-Hans")
         XCTAssertTrue(app.staticTexts["还没有添加电脑"].waitForExistence(timeout: 10))
-        openForm(app)
+        openForm(app, manual: false)
+        XCTAssertTrue(app.buttons["配对码"].exists && app.buttons["地址和密钥"].exists, "the method switch is translated")
+        shot("07-pair-form-zh")
+        app.buttons["地址和密钥"].tap()
+        waitUntilHittable(app.textFields["host-address"])
         let a = app.textFields["host-address"]
         a.tap(); a.typeText("ftp://nope")
         let k = app.textFields["host-key"]; k.tap(); k.typeText("sk-abcd1234-qrstuvwx-mnpqrstu")
@@ -391,5 +399,102 @@ extension AppUITests {
         print("TYPING: \(text.count) keys in \(String(format: "%.1f", seconds)) s = \(String(format: "%.2f", seconds / Double(text.count))) s per key")
         shot("60-typed")
         XCTAssertLessThan(seconds / Double(text.count), 0.5, "typing through the UI test harness must not take seconds per key (blinking caret regression)")
+    }
+
+    // MARK: pairing with a one-time code (needs run-with-host.mjs --backend)
+
+    private func backendURL() throws -> String {
+        guard let b = env["VIBE_BACKEND_URL"] else { throw XCTSkip("needs the backend stand-in: run through shared/tools/run-with-host.mjs --backend") }
+        return b
+    }
+
+    /// What the host's own screen does: ask its host process for a one-time code.
+    private func mintCode() throws -> String {
+        let reply = try api("POST", "api/key/one-time")
+        return try XCTUnwrap(reply?["oneTimeKey"] as? String, "the host did not mint a code: \(String(describing: reply))")
+    }
+
+    private func pendingDevices() throws -> Int {
+        ((try api("GET", "api/device/pending")?["pending"] as? [[String: Any]]) ?? []).count
+    }
+
+    func testPairingWithTheCodeShownOnTheComputer() throws {
+        let h = try host()
+        let app = launch(["VIBE_DEV_BACKEND": try backendURL()])
+        XCTAssertTrue(app.staticTexts["No computers yet"].waitForExistence(timeout: 10))
+        openForm(app, manual: false)
+        shot("20-pair-form-empty")
+        XCTAssertFalse(app.buttons["pair-confirm"].isEnabled, "Pair is disabled until a code is typed")
+
+        let code = try mintCode()
+        XCTAssertEqual(code.count, 10)
+        let field = app.textFields["pair-code"]
+        field.tap(); field.typeText(code.lowercased())     // typed in lower case: the field and parser must not care
+        shot("21-pair-form-typed")
+        app.buttons["pair-confirm"].tap()
+
+        XCTAssertTrue(waitForStatus(app, containing: "Waiting for approval", timeout: 30), "status was: \(status(app))")
+        shot("22-pair-waiting-for-approval")
+        XCTAssertTrue(try approvePendingDevice(), "the first connection redeemed the code and is waiting for the host's user")
+
+        let terminal = app.descendants(matching: .any)["terminal"]
+        XCTAssertTrue(terminal.waitForExistence(timeout: 20), "the terminal appears after approval")
+        terminal.tap()
+        Thread.sleep(forTimeInterval: 1.0)
+        let proof = "\(h.workdir)/pair-typed.txt"
+        try? FileManager.default.removeItem(atPath: proof)
+        app.typeText("echo PAIRED_$((6*7)) > '\(proof)'\n")
+        let deadline = Date().addingTimeInterval(15)
+        while Date() < deadline, !FileManager.default.fileExists(atPath: proof) { Thread.sleep(forTimeInterval: 0.3) }
+        XCTAssertEqual((try? String(contentsOfFile: proof, encoding: .utf8))?.trimmingCharacters(in: .whitespacesAndNewlines), "PAIRED_42",
+                       "a computer paired by code runs what is typed in the app")
+        shot("23-pair-terminal")
+    }
+
+    /// The attack this feature exists for, as the person would meet it: the fingerprint part of the code does not belong to
+    /// the keys the backend returns (here: one fingerprint character mistyped, which looks the same to the app).
+    func testAWrongFingerprintIsRefusedAndNothingReachesTheComputer() throws {
+        let app = launch(["VIBE_DEV_BACKEND": try backendURL()])
+        XCTAssertTrue(app.staticTexts["No computers yet"].waitForExistence(timeout: 10))
+        openForm(app, manual: false)
+        let code = try mintCode()
+        let alphabet = Array("ABCDEFGHJKLMNPQRSTUVWXYZ23456789")
+        let first = code[code.index(code.endIndex, offsetBy: -2)]
+        let other = alphabet.first { $0 != first }!
+        let wrong = String(code.dropLast(2)) + String(other) + String(code.last!)
+        let field = app.textFields["pair-code"]
+        field.tap(); field.typeText(wrong)
+        app.buttons["pair-confirm"].tap()
+
+        let problem = app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "do not match the code")).firstMatch
+        XCTAssertTrue(problem.waitForExistence(timeout: 15), "the refusal is explained")
+        shot("24-pair-fingerprint-refused")
+        Thread.sleep(forTimeInterval: 2)
+        XCTAssertEqual(try pendingDevices(), 0, "nothing was sent to the computer")
+        app.buttons["Cancel"].tap()
+        XCTAssertTrue(app.staticTexts["No computers yet"].waitForExistence(timeout: 8), "no computer was saved")
+    }
+
+    func testAnOldStyleCodeWithoutFingerprintIsExplained() throws {
+        let app = launch(["VIBE_DEV_BACKEND": try backendURL()])
+        openForm(app, manual: false)
+        let field = app.textFields["pair-code"]
+        field.tap(); field.typeText("ABCDEFXY")
+        app.buttons["pair-confirm"].tap()
+        let problem = app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "has no fingerprint")).firstMatch
+        XCTAssertTrue(problem.waitForExistence(timeout: 10), "an old-style code is explained")
+    }
+
+    /// The camera cannot be tested in the simulator; what can be checked is that the app says so instead of showing a black
+    /// screen, and that typing still works. Scanning itself needs a real device.
+    func testTheScannerExplainsWhenThereIsNoCamera() throws {
+        let app = launch()
+        openForm(app, manual: false)
+        app.buttons["scan-qr"].tap()
+        let notice = app.descendants(matching: .any)["scan-notice"]
+        XCTAssertTrue(notice.waitForExistence(timeout: 10), "a notice instead of a camera view")
+        shot("25-scanner-no-camera")
+        app.buttons["scan-cancel"].tap()
+        XCTAssertTrue(app.textFields["pair-code"].waitForExistence(timeout: 5))
     }
 }

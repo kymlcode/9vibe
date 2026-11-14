@@ -17,12 +17,21 @@ final class AppModel {
     @ObservationIgnored let secrets: SecretStore
     @ObservationIgnored private let makeWire: (HostEndpoint) -> WireSocket?
     @ObservationIgnored private let timing: HostSession.Timing
+    /// The backend that turns a one-time code into "where is the computer and which keys does it have".
+    @ObservationIgnored let backendURL: URL
+    @ObservationIgnored private let makeBackend: (URL) -> BackendClient
+
+    static let defaultBackendURL = URL(string: "https://9vibe.cc")!
 
     init(store: ProfileStore, secrets: SecretStore, timing: HostSession.Timing = .init(),
+         backendURL: URL = AppModel.defaultBackendURL,
+         makeBackend: @escaping (URL) -> BackendClient = { BackendClient(baseURL: $0) },
          makeWire: @escaping (HostEndpoint) -> WireSocket? = { _ in nil }) {
         self.store = store
         self.secrets = secrets
         self.makeWire = makeWire
+        self.backendURL = backendURL
+        self.makeBackend = makeBackend
         self.timing = timing
         let snapshot = store.load()
         profiles = snapshot.profiles
@@ -46,6 +55,29 @@ final class AppModel {
         return profile
     }
 
+    /// Pairs with a one-time code: asks the backend where the computer is, REFUSES unless the keys it returns match the
+    /// fingerprint in the code, then saves the computer with those keys pinned. Nothing is sent to the computer yet:
+    /// the first connection (which redeems the code) happens when the computer is opened.
+    /// Throws `PairingError`; a refusal leaves no trace on this device.
+    @discardableResult
+    func pair(code: String, name: String = "") async throws -> HostProfile {
+        let paired = try await PairingFlow.pair(code: code, backend: makeBackend(backendURL))
+        let reuse = profiles.first { $0.apiKeyHead == paired.apiKeyHead }
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let profile = HostProfile(
+            id: reuse?.id ?? UUID(),
+            name: !trimmed.isEmpty ? trimmed : (reuse?.name ?? String(localized: "My computer")),
+            serverURL: paired.tunnelURL, apiKeyHead: paired.apiKeyHead, hostX25519: paired.hostKeys.x25519,
+            addedAt: reuse?.addedAt ?? Date(timeIntervalSince1970: Date().timeIntervalSince1970.rounded(.down)),
+            backendURL: backendURL, hostEd25519: paired.hostKeys.ed25519, pendingTempKey: paired.tempKey)
+        // The secret first (a Keychain failure must not leave a half-added computer). Until the computer hands over the
+        // real key, what is stored is the code's 2-character tail.
+        do { try secrets.set(paired.codeTail, for: profile.secretAccount) } catch { throw PairingStorageError.keychain }
+        if let index = profiles.firstIndex(where: { $0.id == profile.id }) { profiles[index] = profile } else { profiles.append(profile) }
+        persist()
+        return profile
+    }
+
     func delete(_ profile: HostProfile) {
         if session?.profile.id == profile.id { closeSession() }
         do { try secrets.remove(profile.secretAccount) } catch { storageProblem = String(describing: error) }
@@ -57,7 +89,10 @@ final class AppModel {
 
     func open(_ profile: HostProfile) {
         session?.disconnect()
-        session = HostSession(profile: profile, deviceId: deviceId, secrets: secrets, makeWire: makeWire, timing: timing)
+        let opened = HostSession(profile: profile, deviceId: deviceId, secrets: secrets, makeWire: makeWire,
+                                 makeBackend: makeBackend, timing: timing)
+        opened.onProfileChanged = { [weak self] updated in self?.replace(updated) }
+        session = opened
     }
 
     func closeSession() {
@@ -65,8 +100,18 @@ final class AppModel {
         session = nil
     }
 
+    /// A session changed its own profile (a first pairing completed).
+    private func replace(_ profile: HostProfile) {
+        guard let index = profiles.firstIndex(where: { $0.id == profile.id }) else { return }
+        profiles[index] = profile
+        persist()
+    }
+
     private func persist() {
         do { try store.save(.init(deviceId: deviceId, profiles: profiles)) }
         catch { storageProblem = String(describing: error) }
     }
 }
+
+/// Saving a freshly paired computer failed on this device (not a problem with the code or the computer).
+enum PairingStorageError: Error { case keychain }

@@ -440,6 +440,314 @@
           }
         }
       }
+    },
+    "Method": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "方式"
+          }
+        }
+      }
+    },
+    "Pairing code": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "配对码"
+          }
+        }
+      }
+    },
+    "Address and key": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "地址和密钥"
+          }
+        }
+      }
+    },
+    "Code": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "配对码"
+          }
+        }
+      }
+    },
+    "Name (optional)": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "名称（可选）"
+          }
+        }
+      }
+    },
+    "Pair": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "配对"
+          }
+        }
+      }
+    },
+    "Scan QR code": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "扫描二维码"
+          }
+        }
+      }
+    },
+    "My computer": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "我的电脑"
+          }
+        }
+      }
+    },
+    "Point the camera at the QR code on your computer.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "将相机对准电脑上的二维码。"
+          }
+        }
+      }
+    },
+    "Camera access is off for 9Vibe. Turn it on in Settings, or type the code instead.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "9Vibe 的相机权限已关闭。请在“设置”中开启，或直接输入配对码。"
+          }
+        }
+      }
+    },
+    "This device has no camera to scan with. Type or paste the code instead.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "此设备没有可用于扫描的相机。请输入或粘贴配对码。"
+          }
+        }
+      }
+    },
+    "Open 9Vibe on your computer and show its pairing code or QR code. The code contains a fingerprint of your computer, so this app can tell that it is really talking to it.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在电脑上打开 9Vibe，显示配对码或二维码。配对码里包含电脑的指纹，所以本应用能确认连接的确实是这台电脑。"
+          }
+        }
+      }
+    },
+    "That is not a pairing code. It has 10 letters and digits, for example ABCDEFXYRP.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "这不是配对码。配对码由 10 个字母和数字组成，例如 ABCDEFXYRP。"
+          }
+        }
+      }
+    },
+    "This code has no fingerprint, so the computer cannot be verified. Update 9Vibe on your computer and show a new code.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "这个配对码不含指纹，无法验证电脑身份。请更新电脑上的 9Vibe，并显示新的配对码。"
+          }
+        }
+      }
+    },
+    "The computer's keys do not match the code, so nothing was sent. Check that you typed the whole code, or that you are on a network you trust, then show a new code.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "电脑的密钥与配对码不一致，因此没有发送任何内容。请确认输入了完整的配对码，或确认网络可信，然后显示新的配对码。"
+          }
+        }
+      }
+    },
+    "The server did not give the computer's keys, so it cannot be verified.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "服务器没有提供电脑的密钥，无法验证。"
+          }
+        }
+      }
+    },
+    "The server named a different computer than the code did.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "服务器返回的电脑与配对码对应的不是同一台。"
+          }
+        }
+      }
+    },
+    "The code was not found or was already used. Show a new code on your computer.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "找不到该配对码，或它已被使用。请在电脑上显示新的配对码。"
+          }
+        }
+      }
+    },
+    "The code has expired. Show a new code on your computer.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "配对码已过期。请在电脑上显示新的配对码。"
+          }
+        }
+      }
+    },
+    "The server does not know this computer. Open 9Vibe on it and show a new code.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "服务器不认识这台电脑。请在电脑上打开 9Vibe 并显示新的配对码。"
+          }
+        }
+      }
+    },
+    "The computer is not online. Open 9Vibe on it and try again.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "电脑不在线。请在电脑上打开 9Vibe 后重试。"
+          }
+        }
+      }
+    },
+    "Too many attempts. Wait a minute and try again.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "尝试次数过多，请稍等一分钟再试。"
+          }
+        }
+      }
+    },
+    "Could not reach the pairing server. Check your network.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无法连接配对服务器，请检查网络。"
+          }
+        }
+      }
+    },
+    "The pairing server gave an answer this app cannot use.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "配对服务器返回了本应用无法处理的内容。"
+          }
+        }
+      }
+    },
+    "The computer did not accept the code. It was wrong or had already been used. Remove this computer and add it again with a new code.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "电脑没有接受该配对码：它有误或已被使用。请删除这台电脑，用新的配对码重新添加。"
+          }
+        }
+      }
+    },
+    "The computer's keys are not the ones saved when it was added, so nothing was sent. If you reinstalled 9Vibe on it, remove this computer and add it again with a new code.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "电脑的密钥与添加时保存的不一致，因此没有发送任何内容。如果你在电脑上重装过 9Vibe，请删除这台电脑，用新的配对码重新添加。"
+          }
+        }
+      }
+    },
+    "The computer is not online. Open 9Vibe on it.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "电脑不在线。请在电脑上打开 9Vibe。"
+          }
+        }
+      }
+    },
+    "The server no longer knows this computer. Remove it and add it again with a new code.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "服务器已不认识这台电脑。请删除后用新的配对码重新添加。"
+          }
+        }
+      }
     }
   },
   "version": "1.0"

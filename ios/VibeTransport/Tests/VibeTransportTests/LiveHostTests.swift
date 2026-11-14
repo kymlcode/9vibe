@@ -11,6 +11,9 @@ import XCTest
 final class LiveHostTests: XCTestCase {
     struct Host {
         let url: URL, head: String, tail: String, x25519: String, workdir: String
+        /// Set by `run-with-host.mjs --backend`: the in-memory backend stand-in the host is registered with.
+        var backend: URL?
+        var ed25519 = ""
         var endpoint: HostEndpoint { HostEndpoint(url: url) }
     }
 
@@ -20,7 +23,10 @@ final class LiveHostTests: XCTestCase {
               let x = e["VIBE_HOST_X25519"], let wd = e["VIBE_WORKDIR"] else {
             throw XCTSkip("needs a sandboxed host: run through shared/tools/run-with-host.mjs")
         }
-        return Host(url: url, head: head, tail: tail, x25519: x, workdir: wd)
+        var h = Host(url: url, head: head, tail: tail, x25519: x, workdir: wd)
+        h.backend = e["VIBE_BACKEND_URL"].flatMap { URL(string: $0) }
+        h.ed25519 = e["VIBE_HOST_ED25519"] ?? ""
+        return h
     }
 
     private func newDevice() -> DeviceIdentity { DeviceIdentity(deviceId: "xctest-\(UUID().uuidString.prefix(8))") }
@@ -202,5 +208,106 @@ final class LiveHostTests: XCTestCase {
         let left = try await TerminalSession.list(on: conn2)
         XCTAssertFalse(left.contains { $0.id == term.id })
         conn2.close()
+    }
+
+    // MARK: pairing with a one-time code (needs `run-with-host.mjs --backend`)
+
+    private func backendHost() throws -> (Host, BackendClient) {
+        let h = try host()
+        guard let b = h.backend else { throw XCTSkip("needs the backend stand-in: run through shared/tools/run-with-host.mjs --backend") }
+        return (h, BackendClient(baseURL: b))
+    }
+
+    /// What the host's own screen shows: its UI asks the host for a one-time code.
+    private func mintCode(_ h: Host) async throws -> String {
+        let reply = await api(h, "POST", "api/key/one-time")
+        let code = try XCTUnwrap(reply?["oneTimeKey"] as? String, "host answered \(String(describing: reply))")
+        XCTAssertEqual(code.count, 10, "6 temp key + 2 tail + 2 fingerprint")
+        XCTAssertEqual(reply?["fp2"] as? String, String(code.suffix(2)))
+        return code
+    }
+
+    func testPairWithTheCodeThenLogInWithoutIt() async throws {
+        let (h, backend) = try backendHost()
+        let code = try await mintCode(h)
+
+        // The app resolves the code through the backend and checks the keys it gets against the fingerprint in the code.
+        let paired = try await PairingFlow.pair(code: code, backend: backend)
+        XCTAssertEqual(paired.hostKeys.x25519, h.x25519, "the real host's sealing key")
+        XCTAssertEqual(paired.hostKeys.ed25519, h.ed25519, "the real host's signing key")
+        XCTAssertEqual(paired.apiKeyHead, h.head)
+        XCTAssertEqual(paired.tunnelURL.absoluteString, h.url.absoluteString)
+        XCTAssertEqual(paired.tempKey + paired.codeTail + HostFingerprint.fp2(ed25519PublicKey: h.ed25519, x25519PublicKey: h.x25519), code)
+
+        // First connection: the code's tail (sealed to the verified key) plus the temp key; then the host's user approves.
+        let id = newDevice()
+        let first = HostConnection(endpoint: HostEndpoint(url: paired.tunnelURL), identity: id,
+                                   credentials: Credentials(apiKeyHead: paired.apiKeyHead, tail: paired.codeTail,
+                                                            pinnedHostX25519: paired.hostKeys.x25519, tempKey: paired.tempKey))
+        var issued: String?
+        first.onKeyIssued = { issued = $0 }
+        let approver = Task { await approve(id.deviceId, on: h) }
+        defer { approver.cancel() }
+        do { try await first.open(timeout: 30) } catch { return XCTFail("open() threw \(error); state \(first.state)") }
+        XCTAssertEqual(first.state, .admitted)
+        for _ in 0..<60 where issued == nil { try? await Task.sleep(nanoseconds: 50_000_000) }
+        XCTAssertEqual(issued, h.tail, "the host hands over the long-term key tail")
+        first.close()
+
+        // Later: no code. The backend only says where the computer is; the keys it names must be the pinned ones.
+        let again = try await backend.resolve(apiKeyHead: paired.apiKeyHead)
+        XCTAssertNoThrow(try PairingFlow.confirmPinned(again, pinned: paired.hostKeys))
+        let second = HostConnection(endpoint: HostEndpoint(url: again.tunnelURL), identity: id,
+                                    credentials: Credentials(apiKeyHead: paired.apiKeyHead, tail: try XCTUnwrap(issued), pinnedHostX25519: paired.hostKeys.x25519))
+        let approver2 = Task { await approve(id.deviceId, on: h) }
+        defer { approver2.cancel() }
+        do { try await second.open(timeout: 30) } catch { return XCTFail("second open() threw \(error); state \(second.state)") }
+        XCTAssertEqual(second.state, .admitted)
+        second.close()
+    }
+
+    func testAWrongCodeTailBurnsTheCode() async throws {
+        let (h, backend) = try backendHost()
+        let code = try await mintCode(h)
+        let paired = try await PairingFlow.pair(code: code, backend: backend)
+        let wrong = paired.codeTail == "AA" ? "BB" : "AA"
+        let bad = HostConnection(endpoint: HostEndpoint(url: paired.tunnelURL), identity: newDevice(),
+                                 credentials: Credentials(apiKeyHead: paired.apiKeyHead, tail: wrong, pinnedHostX25519: paired.hostKeys.x25519, tempKey: paired.tempKey))
+        do { try await bad.open(timeout: 20); XCTFail("a wrong tail must not be admitted") }
+        catch let e as HostError { XCTAssertEqual(e, .rejected(.mismatch)) }
+
+        // One guess only: the right tail on the same code no longer works, and the backend forgot the code too.
+        let retry = HostConnection(endpoint: HostEndpoint(url: paired.tunnelURL), identity: newDevice(),
+                                   credentials: Credentials(apiKeyHead: paired.apiKeyHead, tail: paired.codeTail, pinnedHostX25519: paired.hostKeys.x25519, tempKey: paired.tempKey))
+        do { try await retry.open(timeout: 20); XCTFail("the code was burned") }
+        catch let e as HostError { guard case .rejected = e else { return XCTFail("\(e)") } }
+        do { _ = try await PairingFlow.pair(code: code, backend: backend); XCTFail("the backend must have dropped it") }
+        catch { XCTAssertEqual(error as? PairingError, .backend(.invalidCode)) }
+    }
+
+    func testTheRealCodeRefusesSwappedKeysAndMistypedFingerprints() async throws {
+        let (h, backend) = try backendHost()
+        let code = try await mintCode(h)
+        let input = try XCTUnwrap(PairingInput.parse(code))
+        let real = try await backend.resolve(tempKey: input.tempKey)
+        XCTAssertNoThrow(try PairingFlow.verify(input, real), "control: the genuine answer is accepted")
+
+        // A backend (or anyone between) that answers with its own keys.
+        var attacker = HostKeys(ed25519: real.hostKeys!.ed25519, x25519: real.hostKeys!.x25519)
+        var n = 0
+        repeat {   // pick keys whose fingerprint differs (1 in 1024 would collide)
+            attacker = HostKeys(ed25519: Data((0..<32).map { _ in UInt8.random(in: 0...255) }).base64EncodedString(),
+                                x25519: Data((0..<32).map { _ in UInt8.random(in: 0...255) }).base64EncodedString())
+            n += 1
+        } while HostFingerprint.fp2(ed25519PublicKey: attacker.ed25519, x25519PublicKey: attacker.x25519) == input.fp2 && n < 50
+        let tampered = ResolvedHost(tunnelURL: real.tunnelURL, apiKeyHead: real.apiKeyHead, tempKey: real.tempKey, hostKeys: attacker)
+        XCTAssertThrowsError(try PairingFlow.verify(input, tampered)) { XCTAssertEqual($0 as? PairingError, .fingerprintMismatch) }
+
+        // A person who misread one fingerprint character gets the same refusal from the genuine backend.
+        let alphabet = Array("ABCDEFGHJKLMNPQRSTUVWXYZ23456789")
+        let other = String(alphabet.first { $0 != input.fp2!.first! }!)
+        let typo = String(code.dropLast(2)) + other + String(input.fp2!.last!)
+        do { _ = try await PairingFlow.pair(code: typo, backend: backend); XCTFail("must refuse") }
+        catch { XCTAssertEqual(error as? PairingError, .fingerprintMismatch) }
     }
 }

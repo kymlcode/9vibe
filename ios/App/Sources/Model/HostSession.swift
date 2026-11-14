@@ -15,10 +15,18 @@ protocol TerminalSink: AnyObject {
 /// survive a flaky phone network. `HostConnection`/`TerminalSession` do the protocol; this decides what the app does.
 @MainActor @Observable
 final class HostSession {
-    enum Failure: Equatable {
+    enum Failure: Error, Equatable {
         /// Nothing in the Keychain for this computer (removed, or restored from a backup onto another phone).
         case noKey
         case rejected(RejectReason)
+        /// A first pairing the computer refused: the code was wrong or had already been used.
+        case codeRefused
+        /// The keys the backend names for this computer are not the ones pinned when it was added. Never retried.
+        case hostKeyChanged
+        /// The backend says the computer is not online (or has published no address yet).
+        case hostOffline
+        /// The backend no longer knows this computer (its key was regenerated, or the registration expired).
+        case computerGone
         /// Could not establish a connection at all.
         case unreachable
         /// Connected and proven, but the person at the computer never allowed this device.
@@ -45,7 +53,7 @@ final class HostSession {
         var reconnectDelays: [TimeInterval] = [1, 2, 4, 8, 15]
     }
 
-    let profile: HostProfile
+    private(set) var profile: HostProfile
     private(set) var phase: Phase = .idle
     private(set) var terminals: [TerminalSession.Summary] = []
     private(set) var activeTerminalID: String?
@@ -56,13 +64,19 @@ final class HostSession {
     private(set) var isReconnecting = false
     /// Title the shell set for the active terminal (OSC 0/2), if any.
     var terminalTitle: String?
+    /// Runs when a first pairing is complete (the computer handed over its key), with the updated profile, so the app can save it.
+    var onProfileChanged: ((HostProfile) -> Void)?
     /// Runs once after the first terminal has been joined. Used by the debug auto-connect to type a command.
     var afterFirstJoin: (() -> Void)?
 
     @ObservationIgnored private let deviceId: String
     @ObservationIgnored private let secrets: SecretStore
     @ObservationIgnored private let makeWire: (HostEndpoint) -> WireSocket?
+    @ObservationIgnored private let makeBackend: (URL) -> BackendClient
     @ObservationIgnored private let timing: Timing
+    /// Bumped whenever a connect attempt starts or is abandoned, so an attempt that was waiting on the backend notices
+    /// the user left (or retried) in the meantime and does nothing.
+    @ObservationIgnored private var attempt = 0
     @ObservationIgnored private var connection: HostConnection?
     @ObservationIgnored private var terminal: TerminalSession?
     @ObservationIgnored private weak var sink: TerminalSink?
@@ -73,11 +87,13 @@ final class HostSession {
     @ObservationIgnored private var inReconnectLoop = false
 
     init(profile: HostProfile, deviceId: String, secrets: SecretStore,
-         makeWire: @escaping (HostEndpoint) -> WireSocket? = { _ in nil }, timing: Timing = Timing()) {
+         makeWire: @escaping (HostEndpoint) -> WireSocket? = { _ in nil },
+         makeBackend: @escaping (URL) -> BackendClient = { BackendClient(baseURL: $0) }, timing: Timing = Timing()) {
         self.profile = profile
         self.deviceId = deviceId
         self.secrets = secrets
         self.makeWire = makeWire
+        self.makeBackend = makeBackend
         self.timing = timing
     }
 
@@ -101,8 +117,24 @@ final class HostSession {
             return
         }
 
-        let endpoint = HostEndpoint(url: profile.serverURL)
-        let credentials = Credentials(apiKeyHead: profile.apiKeyHead, tail: tail, pinnedHostX25519: profile.hostX25519)
+        attempt += 1
+        let mine = attempt
+        var address = profile.serverURL
+        if let backendURL = profile.backendURL {
+            switch await resolveAddress(via: backendURL) {
+            case .success(let url): address = url
+            case .failure(let failure):
+                guard mine == attempt, phase == .connecting else { return }
+                phase = .failed(failure)
+                if !inReconnectLoop { scheduleReconnect() }
+                return
+            }
+            guard mine == attempt, phase == .connecting else { return }     // the user left while the backend was answering
+        }
+
+        let endpoint = HostEndpoint(url: address)
+        let credentials = Credentials(apiKeyHead: profile.apiKeyHead, tail: tail, pinnedHostX25519: profile.hostX25519,
+                                      tempKey: profile.pendingTempKey)
         let conn = HostConnection(endpoint: endpoint, identity: DeviceIdentity(deviceId: deviceId), credentials: credentials,
                                   wire: makeWire(endpoint))
         conn.onStateChange = { [weak self, weak conn] state in
@@ -110,7 +142,10 @@ final class HostSession {
             self.connectionStateChanged(state, from: conn)
         }
         let account = profile.secretAccount
-        conn.onKeyIssued = { [secrets] issued in try? secrets.set(issued, for: account) }
+        conn.onKeyIssued = { [weak self, secrets] issued in
+            try? secrets.set(issued, for: account)
+            self?.pairingCompleted()
+        }
         connection = conn
 
         do {
@@ -125,13 +160,45 @@ final class HostSession {
             let wasWaitingForPerson = phase == .awaitingApproval
             conn.close()
             connection = nil
-            phase = .failed(Self.failure(for: error, wasWaitingForPerson: wasWaitingForPerson))
+            phase = .failed(Self.failure(for: error, wasWaitingForPerson: wasWaitingForPerson, pendingCode: profile.pendingTempKey != nil))
             if !inReconnectLoop { scheduleReconnect() }
         }
     }
 
+    /// Where the computer is right now, according to the backend, accepted only if the keys it names are the pinned ones.
+    private func resolveAddress(via backendURL: URL) async -> Result<URL, Failure> {
+        guard let ed = profile.hostEd25519, let x = profile.hostX25519 else { return .failure(.hostKeyChanged) }
+        do {
+            let resolved = try await makeBackend(backendURL).resolve(apiKeyHead: profile.apiKeyHead)
+            try PairingFlow.confirmPinned(resolved, pinned: HostKeys(ed25519: ed, x25519: x))
+            return .success(resolved.tunnelURL)
+        } catch let e as BackendError {
+            return .failure(Self.failure(for: e))
+        } catch {
+            return .failure(.hostKeyChanged)           // PairingError: the keys are missing or are not the pinned ones
+        }
+    }
+
+    static func failure(for error: BackendError) -> Failure {
+        switch error {
+        case .unreachable, .tooManyAttempts: .unreachable
+        case .hostOffline, .notReady: .hostOffline
+        case .noSession, .invalidCode, .expiredCode: .computerGone
+        case .badReply(let text): .other(text)
+        }
+    }
+
+    /// The computer redeemed the code and handed over the real key (already stored by the caller): from now on this is
+    /// an ordinary paired computer, and a reconnect must not send the code again.
+    private func pairingCompleted() {
+        guard profile.pendingTempKey != nil else { return }
+        profile.pendingTempKey = nil
+        onProfileChanged?(profile)
+    }
+
     /// The user leaves this computer.
     func disconnect() {
+        attempt += 1
         reconnectTask?.cancel()
         reconnectTask = nil
         inReconnectLoop = false
@@ -183,9 +250,10 @@ final class HostSession {
         scheduleReconnect()
     }
 
-    static func failure(for error: Error, wasWaitingForPerson: Bool) -> Failure {
+    static func failure(for error: Error, wasWaitingForPerson: Bool, pendingCode: Bool = false) -> Failure {
         guard let host = error as? HostError else { return .other(String(describing: error)) }
         switch host {
+        case .rejected(.mismatch) where pendingCode: return .codeRefused
         case .rejected(let reason): return .rejected(reason)
         case .timeout: return wasWaitingForPerson ? .timedOut : .unreachable
         case .connectionLost: return .unreachable
@@ -197,7 +265,7 @@ final class HostSession {
 
     private var shouldKeepRetrying: Bool {
         switch phase {
-        case .failed(.lost), .failed(.unreachable): return true
+        case .failed(.lost), .failed(.unreachable), .failed(.hostOffline): return true
         default: return false      // a refusal or a missing key will not fix itself: do not hammer the host
         }
     }
@@ -238,7 +306,7 @@ final class HostSession {
             do { _ = try await conn.request("getSessions", nil, timeout: timing.probeTimeout) } catch { await retry(); return }
             guard let terminal else { await bindIfPossible(); return }
             do { _ = try await terminal.catchUp(timeout: timing.probeTimeout) } catch { await retry() }
-        case .failed(.lost), .failed(.unreachable), .failed(.timedOut):
+        case .failed(.lost), .failed(.unreachable), .failed(.timedOut), .failed(.hostOffline):
             await retry()
         default:
             break

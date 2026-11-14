@@ -14,6 +14,16 @@ struct HostProfile: Codable, Identifiable, Equatable, Hashable {
     /// sealed to this host; without it the tail would travel in clear.
     var hostX25519: String?
     var addedAt: Date
+    /// Set for a computer paired with a one-time code: the backend to ask where the computer is NOW (its address
+    /// changes), instead of trusting `serverURL` forever. Nil for a computer added by typing an address.
+    var backendURL: URL?
+    /// The computer's Ed25519 key, pinned together with `hostX25519` (paired computers only). Both were checked
+    /// against the fingerprint on the computer's own screen; every later login must see exactly these keys.
+    var hostEd25519: String?
+    /// The 6-character part of a one-time code that has not been redeemed yet. While it is set, the secret in the
+    /// Keychain is the code's 2-character tail, and the first connection redeems the code. It is cleared when the
+    /// computer hands over the real key.
+    var pendingTempKey: String?
 
     var secretAccount: String { "tail.\(id.uuidString.lowercased())" }
     var isPinned: Bool { hostX25519 != nil }
