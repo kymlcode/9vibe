@@ -9,6 +9,7 @@ struct HostsView: View {
             ForEach(app.profiles) { profile in
                 Button { app.open(profile) } label: { HostRow(profile: profile) }
                     .tint(.primary)
+                    .accessibilityIdentifier("host-row")
                     .swipeActions { Button("Delete", role: .destructive) { app.delete(profile) } }
             }
         }

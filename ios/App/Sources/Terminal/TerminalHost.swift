@@ -34,6 +34,15 @@ struct TerminalHost: UIViewRepresentable {
         view.nativeForegroundColor = UIColor(white: 0.92, alpha: 1)
         view.keyboardAppearance = .dark
         view.accessibilityIdentifier = "terminal"
+        #if DEBUG
+        // Automated runs only (VIBE_DEV_EPHEMERAL, see DevLaunch): the blinking caret is a never-ending animation, and
+        // XCUITest waits for the app to be idle after every key, so typing took 4.65 s per key (measured: 26 keys in
+        // 120.8 s; 0.7 s with a steady caret). People are not affected, only the test harness, so the product keeps
+        // the normal blinking caret and just the test runs get a steady one.
+        if ProcessInfo.processInfo.environment["VIBE_DEV_EPHEMERAL"] == "1" {
+            view.getTerminal().setCursorStyle(.steadyBlock)
+        }
+        #endif
         return view
     }
 

@@ -35,6 +35,20 @@
                ReferencedContainer = "container:9Vibe.xcodeproj">
             </BuildableReference>
          </BuildActionEntry>
+         <BuildActionEntry
+            buildForTesting = "YES"
+            buildForRunning = "NO"
+            buildForProfiling = "NO"
+            buildForArchiving = "NO"
+            buildForAnalyzing = "NO">
+            <BuildableReference
+               BuildableIdentifier = "primary"
+               BlueprintIdentifier = "486C10E3584E38280A1CFA85"
+               BuildableName = "VibeAppUITests.xctest"
+               BlueprintName = "VibeAppUITests"
+               ReferencedContainer = "container:9Vibe.xcodeproj">
+            </BuildableReference>
+         </BuildActionEntry>
       </BuildActionEntries>
    </BuildAction>
    <TestAction
@@ -61,6 +75,17 @@
                BlueprintIdentifier = "035B76461C366CA825F4D2E4"
                BuildableName = "VibeAppTests.xctest"
                BlueprintName = "VibeAppTests"
+               ReferencedContainer = "container:9Vibe.xcodeproj">
+            </BuildableReference>
+         </TestableReference>
+         <TestableReference
+            skipped = "NO"
+            parallelizable = "NO">
+            <BuildableReference
+               BuildableIdentifier = "primary"
+               BlueprintIdentifier = "486C10E3584E38280A1CFA85"
+               BuildableName = "VibeAppUITests.xctest"
+               BlueprintName = "VibeAppUITests"
                ReferencedContainer = "container:9Vibe.xcodeproj">
             </BuildableReference>
          </TestableReference>

@@ -25,14 +25,36 @@ shared/tools/app-on-simulator.sh <ID> <path/to/9Vibe.app> <outDir> [en|zh-Hans]
 - Third-party versions are exact and recorded: `ios/App/9Vibe.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved` (SwiftTerm 1.20.0, socket.io-client-swift 16.1.1, Starscream 4.0.8, swift-argument-parser 1.8.2 which is SwiftTerm's own). Verified: a pin older than the newest release is kept by a clean resolve. XcodeGen keeps the file when regenerating. An app build also rewrites `ios/VibeTransport/Package.resolved` (adds SwiftTerm and argument-parser, changes the hash); building that package alone undoes the extra entries but not the hash, so `git checkout ios/VibeTransport/Package.resolved` before committing.
 
 ## Verified (with what was actually run)
-- 37 VibeProtocol tests (macOS), 56 VibeTransport tests (macOS; 6 are live-host tests that skip without a host), 6 live-host tests against a sandboxed real host (macOS and iOS simulator), 43 app tests on an iOS 26.2 simulator (1 skipped by design). Mutation checks: breaking `catchUp` or the listen-before-join order turns the matching test red.
-- The app, run on the simulator against a real host: waiting-for-approval screen, approval through the host's own API, then a real terminal that executed a typed command on the Mac and showed its output (`APP_E2E_42`, `Darwin`). Screenshots were looked at in English and Simplified Chinese (list, waiting, terminal).
-- A defect found by looking: the terminal page's status-bar time and title were invisible (dark text on the black terminal). Fixed with a dark navigation-bar style and re-checked in a new screenshot.
+Last full run 2026-11-14: **VibeProtocol 37, VibeTransport 56 (6 of them against a real host), app 46 unit tests (1 skipped by design) + 11 UI tests**, all green; the app suite takes 170 s. Everything below ran in the iOS 26.2 **simulator**, against a **real host process in a sandbox** (temp HOME, no tunnel, auto-deleted; the real home and the user's own 9remote were checked untouched after every run).
+- Add-computer form, driven by a UI test that taps and types: disabled Add while empty, a bad address and a head-only key each give a message, the message is **visible above the keyboard** (compared by frame), a LAN address becomes plain http, the key is not shown anywhere in the list, delete returns to the empty state. Also in Simplified Chinese.
+- **The real Keychain and the real profile file** (not the in-memory stores): add a computer, kill the app, relaunch, it is still there; Keychain round trip/update/remove, "this device only after first unlock", other services cannot read it.
+- Connect: waiting-for-approval screen; the host's own API approves; a terminal opens; **typing on the on-screen keyboard runs on the Mac** (a file written by the typed command was read back); the accessory row (esc, ctrl, tab, arrows) is present; a typed command runs exactly once; terminal menu creates and switches terminals; landscape layout.
+- Failures a person meets: wrong key -> explained, Retry is a real button; unreachable host -> explained within seconds; **the host's user disconnects the device -> the app reconnects by itself, asks again, and the terminal comes back**.
+- CPU 0 % and about 225 MB resident with an idle open terminal (simulator, one sample of 10 s).
+- Mutation / negative controls: breaking `catchUp` or the listen-before-join order turns tests red; putting the form's error message back below the fields makes the visibility test fail; a pin older than the newest release is honoured by a clean dependency resolve.
+
+## Defects found by running or looking, and fixed
+1. Terminal page: status-bar time and title invisible (dark on black). Fixed, re-checked in a screenshot.
+2. Form: after a failed Add the error message was **behind the software keyboard**, so Add seemed to do nothing. Moved above the fields; `isHittable` could not see this (a negative control showed it said yes), so the test compares frames.
+3. Form: iOS offered **"Save Password?"** (iCloud Keychain) when the form closed, because the key was a secure field next to other fields; accepting would sync a this-device-only secret to other devices. `.textContentType(.oneTimeCode)` did NOT stop it; the key field is now a plain field (visible while typed; pasting or scanning is the intended way in).
+4. Reconnect: the "Reconnecting" state flashed off for an instant; foreground return did not probe the link when no terminal was open; host-name case made duplicates; dates lost sub-second precision on a round trip. All fixed with tests.
+5. **UI-test typing took 4.65 s per key** (26 keys in 121 s). Cause, measured: the blinking caret is a never-ending animation, and XCUITest waits for the app to be idle after every key. Not a problem for people (CPU 0 %), so the product keeps the blinking caret; automated runs (`VIBE_DEV_EPHEMERAL`, Debug only) use a steady one: 0.03 s per key, a guard test fails if it comes back.
+6. A command that appeared twice in an early screenshot was the script typing before the shell was ready (tty echo + shell echo), not a rendering bug; a command typed at the prompt appears once, on screen and on the host.
 
 ## NOT verified (do not assume these work)
-- **A real iPhone or iPad.** Nothing here ran on a device: no Keychain on device, no local-network permission prompt, no plain-http connection to a LAN address (only loopback was exercised), no data-protection class on the profile file (the simulator cannot report it; the device-only test exists but was skipped).
-- Screens never seen: add-computer form, list with entries, every error state, the reconnecting banner, the terminal menu, landscape, iPad layout, dark mode of the non-terminal screens, Dynamic Type, VoiceOver.
-- Typing by hand: the soft keyboard and SwiftTerm's accessory row (Esc, Ctrl, Tab, arrows) were not exercised; the only input so far was a scripted command. The scripted command appears twice on screen (typed before the shell printed its prompt, probably echoed twice); not confirmed.
-- Real mobile networks: background suspension, Wi-Fi to cellular, half-open sockets, `wss` through a tunnel or relay, mainland China.
-- First pairing by one-time code or QR (needs the backend's `temp-key` endpoints and a camera screen); today a computer is added by typing its full key.
-- Release readiness: no app icon, no launch screen artwork, no privacy policy, no App Privacy answers, the export-compliance question is left for the account holder (`docs/release-signing.md`), Starscream/SwiftTerm privacy manifests not reviewed.
+- **A real iPhone or iPad.** The user is away from the Mac, so nothing ran on a device: not the Keychain on device, not the local-network permission prompt, not plain http to a real LAN address (only loopback), not the data-protection class on the profile file (the simulator cannot report it; the device-only test is skipped here), not performance or battery on real hardware.
+- Real mobile networks: background suspension (the simulator does not suspend sockets like iOS does), Wi-Fi to cellular handover, half-open sockets, `wss` through a tunnel or relay, mainland China.
+- Not yet looked at: iPad layout, Dynamic Type, VoiceOver, dark appearance of the non-terminal screens, the reconnecting banner on screen (the behaviour is tested, the banner was never screenshotted), the error screens other than wrong key and unreachable.
+- Keyboard input beyond ASCII: IME (Chinese input), paste of long text, hardware keyboard shortcuts, selecting and copying terminal text, the accessory row's keys actually being pressed (it was only seen present).
+- First pairing by one-time code or QR (needs the backend's temp-key endpoints and a camera screen); a computer is still added by typing or pasting its full key.
+- Release readiness: no app icon, no launch screen artwork, no privacy policy, no App Privacy answers, export compliance left to the account holder (`docs/release-signing.md`), Starscream/SwiftTerm privacy manifests not reviewed.
+
+## Running the UI tests
+```sh
+# build once (Debug, simulator), then run against a sandboxed host; the host's address and key arrive as VIBE_* variables
+node shared/tools/run-with-host.mjs -- sh -c 'cd ios/App && \
+  TEST_RUNNER_VIBE_HOST_URL="$VIBE_HOST_URL" TEST_RUNNER_VIBE_HEAD="$VIBE_HEAD" TEST_RUNNER_VIBE_TAIL="$VIBE_TAIL" \
+  TEST_RUNNER_VIBE_HOST_X25519="$VIBE_HOST_X25519" TEST_RUNNER_VIBE_WORKDIR="$VIBE_WORKDIR" TEST_RUNNER_VIBE_SHOTS=/tmp/shots \
+  xcodebuild test -project 9Vibe.xcodeproj -scheme VibeApp -destination "platform=iOS Simulator,id=<ID>" -skipPackagePluginValidation'
+```
+Screenshots land in `$VIBE_SHOTS`. The Keychain tests need the build to be code-signed (omit `CODE_SIGNING_ALLOWED=NO`; a simulator build is signed ad hoc and that is enough). Several simulator runtimes are installed: always select a device by id.

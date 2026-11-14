@@ -95,15 +95,34 @@ targets:
         GENERATE_INFOPLIST_FILE: YES
         DEVELOPMENT_TEAM: AQ63PRVMQC
 
+  # Drives the real app in the simulator (taps, typing, screenshots) against a sandboxed real host.
+  # Needs the VIBE_* variables from shared/tools/run-with-host.mjs, passed as TEST_RUNNER_VIBE_*; see docs/ios-app.md.
+  VibeAppUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources:
+      - path: UITests
+    dependencies:
+      - target: VibeApp
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: cc.9vibe.ios.uitests
+        PRODUCT_MODULE_NAME: VibeAppUITests
+        GENERATE_INFOPLIST_FILE: YES
+        DEVELOPMENT_TEAM: AQ63PRVMQC
+        TEST_TARGET_NAME: VibeApp
+
 schemes:
   VibeApp:
     build:
       targets:
         VibeApp: all
         VibeAppTests: [test]
+        VibeAppUITests: [test]
     run:
       config: Debug
     test:
       config: Debug
       targets:
         - VibeAppTests
+        - VibeAppUITests

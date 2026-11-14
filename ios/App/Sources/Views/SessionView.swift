@@ -57,15 +57,19 @@ private struct StatusView: View {
 
     var body: some View {
         VStack(spacing: 14) {
-            if let symbol { Image(systemName: symbol).font(.system(size: 44)).foregroundStyle(.secondary) } else { ProgressView().controlSize(.large) }
-            Text(title).font(.headline).multilineTextAlignment(.center)
-            if let detail { Text(detail).font(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.center) }
-            if symbol == "lock.shield" { ProgressView() }
+            // Only the message is merged into one element. The Retry button must stay its own control: merged
+            // into the group, VoiceOver and UI tests could not activate it.
+            VStack(spacing: 14) {
+                if let symbol { Image(systemName: symbol).font(.system(size: 44)).foregroundStyle(.secondary) } else { ProgressView().controlSize(.large) }
+                Text(title).font(.headline).multilineTextAlignment(.center)
+                if let detail { Text(detail).font(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.center) }
+                if symbol == "lock.shield" { ProgressView() }
+            }
+            .accessibilityElement(children: .combine)
+            .accessibilityIdentifier("status")
             if let retry { Button("Retry", action: retry).buttonStyle(.borderedProminent).accessibilityIdentifier("retry") }
         }
         .padding(28)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .accessibilityElement(children: .combine)
-        .accessibilityIdentifier("status")
     }
 }
