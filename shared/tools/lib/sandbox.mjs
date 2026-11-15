@@ -25,6 +25,24 @@ const WATCH = [".claude.json", ".claude/settings.json", ".codex/config.toml", ".
   ".cursor/hooks.json", ".config/opencode/opencode.json", ".config/opencode/plugin/nineRemoteNotify.js",
   ".config/opencode/plugin/vibe9Notify.js", ".gemini/config/hooks.json"];
 
+// ~/.claude.json is rewritten by Claude Code itself all the time (counters, tips, per-project state), so hashing the whole
+// file made every run that overlapped with a Claude Code session report "real home changed". What a host can do to it is
+// register itself as an MCP server (the first unsandboxed run did exactly that), so compare only the MCP server entries, at
+// the top level and per project. Claude Code adds a `projects[<dir>]` entry (with `mcpServers: {}`) for every directory a
+// session starts in, so only projects that actually have MCP servers count: otherwise a new session elsewhere on the machine
+// would still look like a host rewriting the file. Unparseable content (a write in progress) falls back to the raw bytes.
+export function relevantPartOfClaudeJson(raw) {
+  try {
+    const j = JSON.parse(raw.toString("utf8"));
+    const perProject = {};
+    for (const [dir, v] of Object.entries(j.projects || {})) {
+      const servers = v?.mcpServers;
+      if (servers && typeof servers === "object" && Object.keys(servers).length > 0) perProject[dir] = servers;
+    }
+    return JSON.stringify({ mcpServers: j.mcpServers ?? null, perProject });
+  } catch { return raw; }
+}
+
 export function portInUse(port) {
   return !!spawnSync("lsof", ["-nP", `-iTCP:${port}`, "-sTCP:LISTEN"]).stdout.toString().trim();
 }
@@ -41,7 +59,10 @@ export function createSandbox({ port, lan = false, backend = false }) {
   if (portInUse(port)) throw new Error(`port ${port} is already in use; refusing to run (pick another)`);
   const REAL = os.homedir();
   const fingerprint = () => Object.fromEntries(WATCH.map((rel) => {
-    try { return [rel, crypto.createHash("sha256").update(fs.readFileSync(path.join(REAL, rel))).digest("hex")]; } catch { return [rel, null]; }
+    try {
+      const raw = fs.readFileSync(path.join(REAL, rel));
+      return [rel, crypto.createHash("sha256").update(rel === ".claude.json" ? relevantPartOfClaudeJson(raw) : raw).digest("hex")];
+    } catch { return [rel, null]; }
   }));
   const realBefore = fingerprint();
   const dotNineVibeExisted = fs.existsSync(path.join(REAL, ".9vibe"));
@@ -117,6 +138,9 @@ export function createSandbox({ port, lan = false, backend = false }) {
       spawnSync("pkill", ["-TERM", "-f", "--", HOME], { stdio: "ignore" });
       spawnSync("sleep", ["1"]);
       spawnSync("pkill", ["-9", "-f", "--", HOME], { stdio: "ignore" });
+      // A host stuck in a synchronous read never handles SIGTERM, and the pkill above matches COMMAND LINES while the host's
+      // HOME lives in its environment, so neither reaches it. Its process group (it was started detached) takes SIGKILL.
+      if (host) { try { process.kill(-host.pid, "SIGKILL"); } catch { /* gone */ } }
       try { fs.rmSync(HOME, { recursive: true, force: true }); } catch { /* best effort */ }
     },
     /** Names of watched real-home files that changed since creation, plus ~/.9vibe if it appeared. */
