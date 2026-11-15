@@ -26,6 +26,10 @@ case "seal":
 case "fp2":
     guard args.count == 3 else { fail("usage: fp2 <edPubB64> <xPubB64>") }
     print(HostFingerprint.fp2(ed25519PublicKey: args[1], x25519PublicKey: args[2]))
+case "pairing-check":
+    guard args.count == 4 else { fail("usage: pairing-check <tail> <edPubB64> <xPubB64>") }
+    guard let c = HostFingerprint.pairingCheck(tail: args[1], ed25519PublicKey: args[2], x25519PublicKey: args[3]) else { fail("empty tail") }
+    print(c)
 case "frame":
     guard args.count == 3 else { fail("usage: frame <event> <argJSON>") }
     let arg = try JSONParser.parseForCLI(Data(args[2].utf8))

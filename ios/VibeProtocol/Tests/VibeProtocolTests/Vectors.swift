@@ -26,6 +26,12 @@ struct TailSealVectors: Decodable {
     let cases: [Case]
 }
 
+struct PairingCheckVectors: Decodable {
+    struct Row: Decodable { let name, tail, ed, x, check: String }
+    let label: String
+    let rows: [Row]
+}
+
 struct CodecVectors: Decodable {
     struct Frame: Decodable { let name, v1Text, v2FrameHex: String }
     struct Fragments: Decodable {

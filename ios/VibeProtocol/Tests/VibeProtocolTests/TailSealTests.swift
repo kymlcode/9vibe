@@ -154,4 +154,52 @@ final class TailSealTests: XCTestCase {
         }
         XCTAssertGreaterThan(different, 30, "a swapped pair should almost always differ")
     }
+
+    // MARK: pairing check (keyed with the code's tail)
+
+    func testPairingCheckMatchesTheGoldenVectors() throws {
+        let v: PairingCheckVectors = try Vectors.load("9vibe", "pairingcheck")
+        XCTAssertEqual(v.label, HostFingerprint.pairingCheckLabel)
+        XCTAssertGreaterThanOrEqual(v.rows.count, 8)
+        for r in v.rows {
+            XCTAssertEqual(HostFingerprint.pairingCheck(tail: r.tail, ed25519PublicKey: r.ed, x25519PublicKey: r.x), r.check, r.name)
+        }
+    }
+
+    func testPairingCheckDependsOnTheTailAndIgnoresItsCase() {
+        let ed = Curve25519.Signing.PrivateKey().publicKey.rawRepresentation.base64EncodedString()
+        let x = Curve25519.KeyAgreement.PrivateKey().publicKey.rawRepresentation.base64EncodedString()
+        XCTAssertEqual(HostFingerprint.pairingCheck(tail: "zz", ed25519PublicKey: ed, x25519PublicKey: x),
+                       HostFingerprint.pairingCheck(tail: "ZZ", ed25519PublicKey: ed, x25519PublicKey: x))
+        let tails = ["AB", "AC", "AD", "AE", "AF", "AG", "AH", "AJ"]
+        let seen = Set(tails.compactMap { HostFingerprint.pairingCheck(tail: $0, ed25519PublicKey: ed, x25519PublicKey: x) })
+        XCTAssertGreaterThanOrEqual(seen.count, 5, "eight tails should give mostly different checks")
+        XCTAssertNil(HostFingerprint.pairingCheck(tail: "", ed25519PublicKey: ed, x25519PublicKey: x))
+    }
+
+    /// The attack the unkeyed fingerprint lost to: the backend knows the real keys, computes the unkeyed value and grinds
+    /// a substitute pair with the same one. Against the keyed check that pair must be refused (retry only on the 1-in-1024
+    /// chance that it passes anyway, so the assertion is deterministic in practice).
+    func testAKeyPairGroundToTheUnkeyedFingerprintIsRefused() throws {
+        func fresh() -> (ed: String, x: String) {
+            (Curve25519.Signing.PrivateKey().publicKey.rawRepresentation.base64EncodedString(),
+             Curve25519.KeyAgreement.PrivateKey().publicKey.rawRepresentation.base64EncodedString())
+        }
+        let real = fresh()
+        let unkeyed = HostFingerprint.fp2(ed25519PublicKey: real.ed, x25519PublicKey: real.x)
+        let codeCheck = HostFingerprint.pairingCheck(tail: "XY", ed25519PublicKey: real.ed, x25519PublicKey: real.x)
+        var tries = 0
+        for _ in 0..<3 {
+            var fake = fresh()
+            while true {
+                tries += 1
+                XCTAssertLessThan(tries, 200_000, "grind did not converge")
+                if HostFingerprint.fp2(ed25519PublicKey: fake.ed, x25519PublicKey: fake.x) == unkeyed,
+                   HostFingerprint.pairingCheck(tail: "XY", ed25519PublicKey: fake.ed, x25519PublicKey: fake.x) != codeCheck { break }
+                fake = fresh()
+            }
+            XCTAssertNotEqual(HostFingerprint.pairingCheck(tail: "XY", ed25519PublicKey: fake.ed, x25519PublicKey: fake.x), codeCheck)
+        }
+    }
 }
+

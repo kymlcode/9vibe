@@ -1,11 +1,11 @@
 // One-time pairing input → { tempKey, tail, fp2? }. A 6-char code routes to the host's
 // temp key; the optional 2-char TAIL is the device's proof of the key it holds; the
-// optional trailing 2-char FP2 is the host's key fingerprint (the host mints codes of
-// 6 + 2 + 2 = 10 characters; 8-character codes from older hosts have no FP2).
+// optional trailing 2-char check (named fp2) is an HMAC of the host's keys keyed with that TAIL (the host
+// mints codes of 6 + 2 + 2 = 10 characters; 8-character codes from older hosts have none).
 // Shared by the login page and the in-app "add host" modal.
 //
-// FP2 is parsed here but the web client does not check it yet (it still trusts the host
-// keys the Worker returns). The iOS app does check it: shared/protocol.md section 3b.
+// The third part (named fp2) is a check keyed with the tail: HMAC over the host keys the Worker returns
+// (shared/transport/lib/connectTrust.js); a code without it keeps the old trust-on-first-use. Protocol: shared/protocol.md section 3b.
 export function parsePairingInput(raw) {
   const str = String(raw || "").trim();
   const split = (code) => {

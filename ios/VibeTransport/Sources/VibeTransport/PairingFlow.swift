@@ -46,7 +46,8 @@ public enum PairingFlow {
     public static func verify(_ input: PairingInput, _ resolved: ResolvedHost) throws -> PairedHost {
         guard let tail = input.tail, let fp2 = input.fp2 else { throw PairingError.missingFingerprint }
         guard let keys = resolved.hostKeys, keys.isWellFormed else { throw PairingError.hostKeysMissing }
-        guard HostFingerprint.fp2(ed25519PublicKey: keys.ed25519, x25519PublicKey: keys.x25519) == fp2 else {
+        // Keyed with the code's tail, which the backend never sees: it cannot grind keys that pass (docs/pairing-decision.md).
+        guard HostFingerprint.pairingCheck(tail: tail, ed25519PublicKey: keys.ed25519, x25519PublicKey: keys.x25519) == fp2 else {
             throw PairingError.fingerprintMismatch
         }
         guard let key = ApiKey.parse(resolved.apiKeyHead), !key.hasTail else { throw PairingError.wrongComputer }

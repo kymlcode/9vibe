@@ -5,7 +5,8 @@ import Foundation
 /// The host's one-time code is `TEMPKEY + TAIL + FP2` = 6 + 2 + 2 characters:
 /// - `tempKey` routes to the host at the backend (the only part the backend ever sees)
 /// - `tail`   proves to the host that the person is holding the code; it never leaves the phone and the host's screen
-/// - `fp2`    fingerprint of the host's two public keys, so the app can refuse keys the backend swapped
+/// - `fp2`    the code's check value: HMAC over the host's two public keys keyed with `tail` (`HostFingerprint.pairingCheck`),
+///            so the app can refuse keys the backend swapped even though the backend knows the real public keys
 ///
 /// Mirrors `web/features/hosts/lib/parsePairingInput.js` rule for rule (the golden vectors in
 /// `shared/vectors/9vibe/pairing.json` are that parser's own answers): what the web accepts, this accepts.

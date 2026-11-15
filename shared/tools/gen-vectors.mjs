@@ -15,7 +15,7 @@ if (!upstreamRoot || !outDir) {
 }
 
 const load = (rel) => import(pathToFileURL(path.join(path.resolve(upstreamRoot), rel)).href);
-const { unsealTail, hostFp2Of } = await load("host/lib/tailSeal.js");
+const { unsealTail, hostFp2Of, pairingCheckOf, PAIRING_CHECK_LABEL } = await load("host/lib/tailSeal.js");
 const codec = await load("host/transport/codec.js");
 
 const X25519_PKCS8 = Buffer.from("302e020100300506032b656e04220420", "hex");
@@ -133,7 +133,21 @@ for (let i = 0; i < 150; i++) {
 }
 const pairing = { rows: pairingInputs.map((input) => ({ input, parsed: parsePairingInput(input) })) };
 
+// Pairing check (keyed with the code's tail): deterministic, so this file is stable and can be copied alone.
+// Only the 9vibe tree has it; the upstream baseline has no such function.
+const pairingCheck = typeof pairingCheckOf === "function" ? (() => {
+  const ed = edPub.toString("base64"), x = rawPub(hostPriv).toString("base64");
+  const otherX = rawPub(privOf(X25519_PKCS8, seed("vector-other-x25519"))).toString("base64");
+  const rows = [];
+  for (const tail of ["AB", "XY", "MP", "29", "ZZ", "A2", "2A", "KQ"]) rows.push({ name: `tail ${tail}`, tail, ed, x, check: pairingCheckOf(tail, ed, x) });
+  rows.push({ name: "lower-case tail = upper-case tail", tail: "xy", ed, x, check: pairingCheckOf("xy", ed, x) });
+  rows.push({ name: "other sealing key", tail: "XY", ed, x: otherX, check: pairingCheckOf("XY", ed, otherX) });
+  rows.push({ name: "keys swapped", tail: "XY", ed: x, x: ed, check: pairingCheckOf("XY", x, ed) });
+  return { label: PAIRING_CHECK_LABEL, rows };
+})() : null;
+
 mkdirSync(outDir, { recursive: true });
+if (pairingCheck) writeFileSync(path.join(outDir, "pairingcheck.json"), JSON.stringify(pairingCheck, null, 1) + "\n");
 writeFileSync(path.join(outDir, "pairing.json"), JSON.stringify(pairing, null, 1) + "\n");
 writeFileSync(path.join(outDir, "apikeys.json"), JSON.stringify({ rows }, null, 1) + "\n");
 writeFileSync(path.join(outDir, "tailseal.json"), JSON.stringify(tailSeal, null, 2) + "\n");

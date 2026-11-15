@@ -237,7 +237,7 @@ final class LiveHostTests: XCTestCase {
         XCTAssertEqual(paired.hostKeys.ed25519, h.ed25519, "the real host's signing key")
         XCTAssertEqual(paired.apiKeyHead, h.head)
         XCTAssertEqual(paired.tunnelURL.absoluteString, h.url.absoluteString)
-        XCTAssertEqual(paired.tempKey + paired.codeTail + HostFingerprint.fp2(ed25519PublicKey: h.ed25519, x25519PublicKey: h.x25519), code)
+        XCTAssertEqual(paired.tempKey + paired.codeTail + HostFingerprint.pairingCheck(tail: paired.codeTail, ed25519PublicKey: h.ed25519, x25519PublicKey: h.x25519)!, code, "the real host mints the keyed check")
 
         // First connection: the code's tail (sealed to the verified key) plus the temp key; then the host's user approves.
         let id = newDevice()
@@ -299,7 +299,7 @@ final class LiveHostTests: XCTestCase {
             attacker = HostKeys(ed25519: Data((0..<32).map { _ in UInt8.random(in: 0...255) }).base64EncodedString(),
                                 x25519: Data((0..<32).map { _ in UInt8.random(in: 0...255) }).base64EncodedString())
             n += 1
-        } while HostFingerprint.fp2(ed25519PublicKey: attacker.ed25519, x25519PublicKey: attacker.x25519) == input.fp2 && n < 50
+        } while HostFingerprint.pairingCheck(tail: input.tail!, ed25519PublicKey: attacker.ed25519, x25519PublicKey: attacker.x25519) == input.fp2 && n < 50
         let tampered = ResolvedHost(tunnelURL: real.tunnelURL, apiKeyHead: real.apiKeyHead, tempKey: real.tempKey, hostKeys: attacker)
         XCTAssertThrowsError(try PairingFlow.verify(input, tampered)) { XCTAssertEqual($0 as? PairingError, .fingerprintMismatch) }
 

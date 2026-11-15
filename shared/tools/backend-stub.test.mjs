@@ -17,7 +17,7 @@ const { createBackendStub } = await import("./backend-stub.mjs");
 const token = await import("../../host/cli/utils/token.js");
 const hostKey = await import("../../host/lib/hostKey.js");
 const pairing = await import("../../host/lib/pairingCode.js");
-const { hostFp2Of } = await import("../../host/lib/tailSeal.js");
+const { pairingCheckOf } = await import("../../host/lib/tailSeal.js");
 
 const KEY = "sk-abcd1234-qrstuvwx-mnpqrstu";
 const HEAD = "sk-abcd1234-qrstuvwx";
@@ -67,8 +67,8 @@ test("the real host registers its session, then mints a one-time code, through i
   const active = pairing.getActivePairing();
   assert.equal(active.tempKey, data.tempKey);
   assert.equal(active.tail, data.oneTimeKey.slice(6, 8), "the 2-char tail stays on the host");
-  const expectedFp2 = hostFp2Of(hostKey.getHostPublicKeyB64(), hostKey.getHostX25519PublicKeyB64());
-  assert.equal(data.fp2, expectedFp2, "fp2 is the fingerprint of THIS host's two public keys");
+  const expectedFp2 = pairingCheckOf(active.tail, hostKey.getHostPublicKeyB64(), hostKey.getHostX25519PublicKeyB64());
+  assert.equal(data.fp2, expectedFp2, "the check is keyed with THIS code's tail over THIS host's two public keys");
   assert.equal(data.oneTimeKey.slice(8), expectedFp2);
   // The backend must learn neither the pairing tail nor the fingerprint: it only ever sees the 6-char temp key.
   const stored = JSON.stringify([...stub.tempKeys]) + JSON.stringify([...stub.sessions]);

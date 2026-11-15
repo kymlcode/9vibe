@@ -11,7 +11,7 @@ import { spawnSync } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import { io } from "socket.io-client";
-import { sealTailFor, hostFp2Of } from "../../host/lib/tailSeal.js";
+import { sealTailFor, hostFp2Of, pairingCheckOf } from "../../host/lib/tailSeal.js";
 import { HEAD, TAIL, createSandbox } from "./lib/sandbox.mjs";
 
 const argv = process.argv.slice(2);
@@ -134,6 +134,8 @@ async function run() {
     }
     const f = spawnSync(SWIFT_CLI, ["fp2", EDRAW, XRAW], { encoding: "utf8" }).stdout.trim();
     check("fp2: Swift agrees with the host implementation", f === hostFp2Of(EDRAW, XRAW), `swift=${f} node=${hostFp2Of(EDRAW, XRAW)}`);
+    const pc = spawnSync(SWIFT_CLI, ["pairing-check", "xy", EDRAW, XRAW], { encoding: "utf8" }).stdout.trim();
+    check("pairing check: Swift agrees with the host implementation (tail case ignored)", pc === pairingCheckOf("XY", EDRAW, XRAW), `swift=${pc} node=${pairingCheckOf("XY", EDRAW, XRAW)}`);
   }
 
   // 5. no tail in the handshake: held for the 20 s proof deadline. Over the WS carrier a tail sent LATER on the open

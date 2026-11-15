@@ -1,0 +1,82 @@
+{
+ "label": "9vibe-pairing-check-v1",
+ "rows": [
+  {
+   "name": "tail AB",
+   "tail": "AB",
+   "ed": "OXQv3PvxH0DgfDOV3BxGEnJ1ulEmU+Y++I58ZpXuX5g=",
+   "x": "hj2w4TAhSTvnFh39ZQu8EP0NXKkyO5pcvzMLQRnrLj0=",
+   "check": "V5"
+  },
+  {
+   "name": "tail XY",
+   "tail": "XY",
+   "ed": "OXQv3PvxH0DgfDOV3BxGEnJ1ulEmU+Y++I58ZpXuX5g=",
+   "x": "hj2w4TAhSTvnFh39ZQu8EP0NXKkyO5pcvzMLQRnrLj0=",
+   "check": "AF"
+  },
+  {
+   "name": "tail MP",
+   "tail": "MP",
+   "ed": "OXQv3PvxH0DgfDOV3BxGEnJ1ulEmU+Y++I58ZpXuX5g=",
+   "x": "hj2w4TAhSTvnFh39ZQu8EP0NXKkyO5pcvzMLQRnrLj0=",
+   "check": "GJ"
+  },
+  {
+   "name": "tail 29",
+   "tail": "29",
+   "ed": "OXQv3PvxH0DgfDOV3BxGEnJ1ulEmU+Y++I58ZpXuX5g=",
+   "x": "hj2w4TAhSTvnFh39ZQu8EP0NXKkyO5pcvzMLQRnrLj0=",
+   "check": "6V"
+  },
+  {
+   "name": "tail ZZ",
+   "tail": "ZZ",
+   "ed": "OXQv3PvxH0DgfDOV3BxGEnJ1ulEmU+Y++I58ZpXuX5g=",
+   "x": "hj2w4TAhSTvnFh39ZQu8EP0NXKkyO5pcvzMLQRnrLj0=",
+   "check": "AV"
+  },
+  {
+   "name": "tail A2",
+   "tail": "A2",
+   "ed": "OXQv3PvxH0DgfDOV3BxGEnJ1ulEmU+Y++I58ZpXuX5g=",
+   "x": "hj2w4TAhSTvnFh39ZQu8EP0NXKkyO5pcvzMLQRnrLj0=",
+   "check": "4R"
+  },
+  {
+   "name": "tail 2A",
+   "tail": "2A",
+   "ed": "OXQv3PvxH0DgfDOV3BxGEnJ1ulEmU+Y++I58ZpXuX5g=",
+   "x": "hj2w4TAhSTvnFh39ZQu8EP0NXKkyO5pcvzMLQRnrLj0=",
+   "check": "95"
+  },
+  {
+   "name": "tail KQ",
+   "tail": "KQ",
+   "ed": "OXQv3PvxH0DgfDOV3BxGEnJ1ulEmU+Y++I58ZpXuX5g=",
+   "x": "hj2w4TAhSTvnFh39ZQu8EP0NXKkyO5pcvzMLQRnrLj0=",
+   "check": "UK"
+  },
+  {
+   "name": "lower-case tail = upper-case tail",
+   "tail": "xy",
+   "ed": "OXQv3PvxH0DgfDOV3BxGEnJ1ulEmU+Y++I58ZpXuX5g=",
+   "x": "hj2w4TAhSTvnFh39ZQu8EP0NXKkyO5pcvzMLQRnrLj0=",
+   "check": "AF"
+  },
+  {
+   "name": "other sealing key",
+   "tail": "XY",
+   "ed": "OXQv3PvxH0DgfDOV3BxGEnJ1ulEmU+Y++I58ZpXuX5g=",
+   "x": "2YCAjYTWQxqtrXyD1MxrXJxiqEjzxB+EeEZ98uj7TmI=",
+   "check": "6C"
+  },
+  {
+   "name": "keys swapped",
+   "tail": "XY",
+   "ed": "hj2w4TAhSTvnFh39ZQu8EP0NXKkyO5pcvzMLQRnrLj0=",
+   "x": "OXQv3PvxH0DgfDOV3BxGEnJ1ulEmU+Y++I58ZpXuX5g=",
+   "check": "WY"
+  }
+ ]
+}

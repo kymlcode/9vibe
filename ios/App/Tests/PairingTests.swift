@@ -16,7 +16,7 @@ final class PairingTests: XCTestCase {
 
     struct Identity {
         let keys: HostKeys
-        var fp2: String { HostFingerprint.fp2(ed25519PublicKey: keys.ed25519, x25519PublicKey: keys.x25519) }
+        func fp2(_ tail: String = "QZ") -> String { HostFingerprint.pairingCheck(tail: tail, ed25519PublicKey: keys.ed25519, x25519PublicKey: keys.x25519)! }
         init() {
             keys = HostKeys(ed25519: Curve25519.Signing.PrivateKey().publicKey.rawRepresentation.base64EncodedString(),
                             x25519: Curve25519.KeyAgreement.PrivateKey().publicKey.rawRepresentation.base64EncodedString())
@@ -41,7 +41,7 @@ final class PairingTests: XCTestCase {
     func testPairingSavesTheComputerWithItsKeysPinnedAndTheCodeTailAsTheSecret() async throws {
         let id = Identity(), secrets = InMemorySecretStore()
         let app = model(secrets: secrets, id: id)
-        let p = try await app.pair(code: "ABCDEFQZ\(id.fp2)", name: " Desk ")
+        let p = try await app.pair(code: "ABCDEFQZ\(id.fp2())", name: " Desk ")
         XCTAssertEqual(p.name, "Desk")
         XCTAssertEqual(p.hostX25519, id.keys.x25519)
         XCTAssertEqual(p.hostEd25519, id.keys.ed25519)
@@ -56,7 +56,7 @@ final class PairingTests: XCTestCase {
         let real = Identity(), attacker = Identity()
         let secrets = InMemorySecretStore()
         let app = model(secrets: secrets, id: attacker)             // the backend answers with the attacker's keys
-        do { _ = try await app.pair(code: "ABCDEFQZ\(real.fp2)", name: ""); XCTFail("must refuse") }
+        do { _ = try await app.pair(code: "ABCDEFQZ\(real.fp2())", name: ""); XCTFail("must refuse") }
         catch { XCTAssertEqual(error as? PairingError, .fingerprintMismatch) }
         XCTAssertTrue(app.profiles.isEmpty)
         XCTAssertTrue(secrets.items.isEmpty, "the code's tail was not stored anywhere")
@@ -76,8 +76,8 @@ final class PairingTests: XCTestCase {
         let first = Identity(), second = Identity()
         let secrets = InMemorySecretStore()
         let app = model(secrets: secrets, id: first)
-        let a = try await app.pair(code: "ABCDEFQZ\(first.fp2)", name: "Desk")
-        let b = try await model(secrets: secrets, id: second).pair(code: "ABCDEFWX\(second.fp2)", name: "")
+        let a = try await app.pair(code: "ABCDEFQZ\(first.fp2())", name: "Desk")
+        let b = try await model(secrets: secrets, id: second).pair(code: "ABCDEFWX\(second.fp2("WX"))", name: "")
         XCTAssertNotEqual(a.hostX25519, b.hostX25519)
         // a different AppModel instance over the same file sees one computer, not two
         let reopened = AppModel(store: ProfileStore(url: file), secrets: secrets)
@@ -95,7 +95,7 @@ final class PairingTests: XCTestCase {
         }
         let id = Identity()
         let app = model(secrets: Broken(), id: id)
-        do { _ = try await app.pair(code: "ABCDEFQZ\(id.fp2)", name: ""); XCTFail() }
+        do { _ = try await app.pair(code: "ABCDEFQZ\(id.fp2())", name: ""); XCTFail() }
         catch { XCTAssertTrue(error is PairingStorageError) }
         XCTAssertTrue(app.profiles.isEmpty, "no half-added computer")
     }

@@ -9,7 +9,8 @@ final class PairingFlowTests: XCTestCase {
     /// A host identity as the host would generate it: raw 32-byte public keys, base64.
     struct Identity {
         let keys: HostKeys
-        var fp2: String { HostFingerprint.fp2(ed25519PublicKey: keys.ed25519, x25519PublicKey: keys.x25519) }
+        /// The check at the end of a code minted for this host with this pairing tail.
+        func fp2(_ tail: String = "XY") -> String { HostFingerprint.pairingCheck(tail: tail, ed25519PublicKey: keys.ed25519, x25519PublicKey: keys.x25519)! }
         init() {
             keys = HostKeys(ed25519: Curve25519.Signing.PrivateKey().publicKey.rawRepresentation.base64EncodedString(),
                             x25519: Curve25519.KeyAgreement.PrivateKey().publicKey.rawRepresentation.base64EncodedString())
@@ -25,7 +26,7 @@ final class PairingFlowTests: XCTestCase {
         return try! JSONSerialization.data(withJSONObject: o)
     }
 
-    func code(_ id: Identity, tail: String = "XY") -> String { "ABCDEF\(tail)\(id.fp2)" }
+    func code(_ id: Identity, tail: String = "XY") -> String { "ABCDEF\(tail)\(id.fp2(tail))" }
 
     // MARK: the decision
 
@@ -43,7 +44,7 @@ final class PairingFlowTests: XCTestCase {
     /// The attack this whole feature exists for: a backend that returns ITS OWN keys for the code.
     func testRefusesKeysTheBackendSwappedIn() async throws {
         let real = Identity(), attacker = Identity()
-        XCTAssertNotEqual(real.fp2, attacker.fp2, "test data: pick identities whose fingerprints differ")
+        XCTAssertNotEqual(real.fp2(), attacker.fp2(), "test data: pick identities whose fingerprints differ")
         let backend = FakeBackend.client { _ in (200, self.answer(attacker.keys)) }
         do {
             _ = try await PairingFlow.pair(code: code(real), backend: backend)
@@ -58,10 +59,10 @@ final class PairingFlowTests: XCTestCase {
         var refused = 0, tries = 0
         for _ in 0..<40 {
             let real = Identity(), other = Identity()
-            guard real.fp2 != HostFingerprint.fp2(ed25519PublicKey: other.keys.ed25519, x25519PublicKey: real.keys.x25519),
-                  real.fp2 != HostFingerprint.fp2(ed25519PublicKey: real.keys.ed25519, x25519PublicKey: other.keys.x25519) else { continue }
+            guard real.fp2() != HostFingerprint.pairingCheck(tail: "XY", ed25519PublicKey: other.keys.ed25519, x25519PublicKey: real.keys.x25519),
+                  real.fp2() != HostFingerprint.pairingCheck(tail: "XY", ed25519PublicKey: real.keys.ed25519, x25519PublicKey: other.keys.x25519) else { continue }
             tries += 1
-            let input = PairingInput(tempKey: "ABCDEF", tail: "XY", fp2: real.fp2)
+            let input = PairingInput(tempKey: "ABCDEF", tail: "XY", fp2: real.fp2())
             for swapped in [HostKeys(ed25519: other.keys.ed25519, x25519: real.keys.x25519), HostKeys(ed25519: real.keys.ed25519, x25519: other.keys.x25519)] {
                 let resolved = ResolvedHost(tunnelURL: URL(string: "https://x.test")!, apiKeyHead: Self.head, tempKey: "ABCDEF", hostKeys: swapped)
                 XCTAssertThrowsError(try PairingFlow.verify(input, resolved)) { XCTAssertEqual($0 as? PairingError, .fingerprintMismatch); refused += 1 }
@@ -69,6 +70,24 @@ final class PairingFlowTests: XCTestCase {
         }
         XCTAssertGreaterThan(tries, 30)
         XCTAssertEqual(refused, tries * 2)
+    }
+
+    /// A code whose last two characters are the OLD unkeyed fingerprint is refused even with the genuine keys. This is what
+    /// separates "compares the keyed check" from anything else: the keys and the code are well formed, only the check is old-style.
+    func testACodeMintedTheOldUnkeyedWayIsRefusedEvenWithTheGenuineKeys() throws {
+        var tested = 0
+        for _ in 0..<40 where tested < 12 {
+            let id = Identity()
+            let oldStyle = HostFingerprint.fp2(ed25519PublicKey: id.keys.ed25519, x25519PublicKey: id.keys.x25519)
+            guard oldStyle != id.fp2() else { continue }       // skip the 1-in-1024 coincidence
+            tested += 1
+            let resolved = ResolvedHost(tunnelURL: URL(string: "https://x.test")!, apiKeyHead: Self.head, tempKey: "ABCDEF", hostKeys: id.keys)
+            XCTAssertThrowsError(try PairingFlow.verify(PairingInput(tempKey: "ABCDEF", tail: "XY", fp2: oldStyle), resolved)) {
+                XCTAssertEqual($0 as? PairingError, .fingerprintMismatch)
+            }
+            XCTAssertNoThrow(try PairingFlow.verify(PairingInput(tempKey: "ABCDEF", tail: "XY", fp2: id.fp2()), resolved), "control: new-style code accepted")
+        }
+        XCTAssertEqual(tested, 12)
     }
 
     func testAnOldHostCodeWithoutFingerprintIsRefusedBeforeAnyRequest() async throws {

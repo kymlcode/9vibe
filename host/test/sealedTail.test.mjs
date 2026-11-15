@@ -12,7 +12,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import crypto from "node:crypto";
-import { sealTailFor, unsealTail, hostFp2Of } from "../lib/tailSeal.js";
+import { readFileSync } from "node:fs";
+import { sealTailFor, unsealTail, hostFp2Of, pairingCheckOf, PAIRING_CHECK_LABEL } from "../lib/tailSeal.js";
 
 function hostKeys() {
   const x = crypto.generateKeyPairSync("x25519");
@@ -145,4 +146,36 @@ test("the two keys cannot be swapped to forge the same fp2", () => {
     hostFp2Of(HOST.ed25519Pub, HOST.x25519Pub),
     hostFp2Of(HOST.x25519Pub, HOST.ed25519Pub)
   );
+});
+
+// The pairing check is keyed with the code's tail so a backend that knows both public keys cannot prepare a swap.
+test("the pairing check matches the golden vectors that web and Swift also read", () => {
+  const v = JSON.parse(readFileSync(new URL("../../shared/vectors/9vibe/pairingcheck.json", import.meta.url), "utf8"));
+  assert.equal(v.label, PAIRING_CHECK_LABEL);
+  for (const r of v.rows) assert.equal(pairingCheckOf(r.tail, r.ed, r.x), r.check, r.name);
+});
+
+test("the pairing check depends on the tail and on both keys, and ignores the tail's case", () => {
+  const base = pairingCheckOf("AB", HOST.ed25519Pub, HOST.x25519Pub);
+  const others = ["AC", "AD", "AE", "AF", "AG", "AH", "AJ"].map((t) => pairingCheckOf(t, HOST.ed25519Pub, HOST.x25519Pub));
+  assert.ok(new Set([base, ...others]).size >= 5, "eight tails should give mostly different checks");
+  assert.equal(pairingCheckOf("ab", HOST.ed25519Pub, HOST.x25519Pub), base);
+  assert.notEqual(pairingCheckOf("AB", HOST.x25519Pub, HOST.ed25519Pub), base, "key order matters");
+});
+
+test("a substitute pair ground to the old unkeyed fp2 does not pass the keyed check", () => {
+  const raw = (k) => k.export({ type: "spki", format: "der" }).subarray(-32).toString("base64");
+  const fresh = () => ({ ed: raw(crypto.generateKeyPairSync("ed25519").publicKey), x: raw(crypto.generateKeyPairSync("x25519").publicKey) });
+  const real = fresh();
+  const unkeyed = hostFp2Of(real.ed, real.x), want = pairingCheckOf("XY", real.ed, real.x);
+  for (let round = 0; round < 3; round++) {
+    let fake;
+    for (let i = 0; i < 200000; i++) {          // retry only on the 1-in-1024 chance it passes anyway
+      fake = fresh();
+      if (hostFp2Of(fake.ed, fake.x) === unkeyed && pairingCheckOf("XY", fake.ed, fake.x) !== want) break;
+      fake = null;
+    }
+    assert.ok(fake, "grind converged");
+    assert.notEqual(pairingCheckOf("XY", fake.ed, fake.x), want);
+  }
 });

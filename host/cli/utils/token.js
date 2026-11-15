@@ -1,7 +1,7 @@
 import { browserFetch } from "../../lib/constants.js";
 import { createLogger } from "../../lib/logger.js";
 import { getHostPublicKeyB64, getHostX25519PublicKeyB64, sessionMutationAuth } from "../../lib/hostKey.js";
-import { hostFp2Of } from "../../lib/tailSeal.js";
+import { pairingCheckOf } from "../../lib/tailSeal.js";
 import { headOf } from "./apiKey.js";
 import { setActivePairing, getActivePairing, generatePairingTail } from "../../lib/pairingCode.js";
 
@@ -12,13 +12,14 @@ const TEMP_KEY_EXPIRY_MINUTES = 10;
  * Create temp key on Worker for API key.
  * The returned { tempKey, oneTimeKey, fp2, expiresAt } carries the bare 6-char
  * tempKey (what clients send to the Worker) and the full pairing code
- * "TEMPKEY + TAIL + FP2" = 6 + 2 + 2 = 10 characters (what the user sees and
+ * "TEMPKEY + TAIL + CHECK" = 6 + 2 + 2 = 10 characters (what the user sees and
  * what rides the QR fragment):
  *   TEMPKEY  routes to this host at the Worker
  *   TAIL     proves to the host that the person holds the code (never leaves this machine except on screen)
- *   FP2      fingerprint of THIS host's two public keys. The Worker never sees it, so a client can check the keys the
- *            Worker hands back against it and refuse a swapped key. 10 bits: a blind substitute passes 1 time in 1024,
- *            and every miss is visible to the person scanning.
+ *   CHECK    (returned as `fp2`) HMAC of THIS host's two public keys keyed with the TAIL, see pairingCheckOf. Neither
+ *            the TAIL nor the CHECK ever reaches the Worker, so a client can check the keys the Worker hands back
+ *            against it and refuse a swapped key. 10 bits: a backend that knows the real keys but not the tail
+ *            passes about 1% of attempts at best (docs/pairing-decision.md), and every miss is visible to the person.
  * @param {string} apiKey - API key
  * @param {string} workerUrl - Worker URL
  * @returns {Promise<{tempKey: string, oneTimeKey: string, expiresAt: number} | null>}
@@ -56,8 +57,10 @@ export async function createTempKey(apiKey, workerUrl) {
     // Same secret an API key carries, with the code's own lifetime.
     const tail = generatePairingTail();
     setActivePairing(data.tempKey, tail, data.expiresAt, workerUrl);
-    const fp2 = hostFp2Of(getHostPublicKeyB64(), getHostX25519PublicKeyB64());
-    // No separator: read and typed as one token (6 tempKey + 2 tail + 2 fp2)
+    // Keyed with the tail (see pairingCheckOf): the backend holds both public keys but not the tail.
+    // The field keeps the name fp2 because the code layout and the clients' parsers call it that.
+    const fp2 = pairingCheckOf(tail, getHostPublicKeyB64(), getHostX25519PublicKeyB64());
+    // No separator: read and typed as one token (6 tempKey + 2 tail + 2 check)
     return { ...data, fp2, oneTimeKey: `${data.tempKey}${tail}${fp2}` };
   } catch (error) {
     // logger, not console: the TUI clears the screen and the reason would be lost
@@ -68,9 +71,10 @@ export async function createTempKey(apiKey, workerUrl) {
 
 /** Connect URL for a pairing code.
  *
- *  The whole code (tempKey + fp2) rides the FRAGMENT so it never reaches the
- *  server — the fp2 must stay unknown to the Worker for the pairing check to
- *  mean anything.
+ *  The whole code (tempKey + tail + fp2) rides the FRAGMENT so it never reaches
+ *  the server. Note the Worker holds both host public keys and can therefore
+ *  compute fp2 itself: hiding fp2 from it is NOT what protects the pairing (see
+ *  docs/pairing-decision.md, "What the unkeyed fp2 did not protect against" and its Fix section).
  *
  *  ?k= repeats just the tempKey for one reason: a web build that predates the
  *  fragment support reads only the query, and it sends that value to the Worker

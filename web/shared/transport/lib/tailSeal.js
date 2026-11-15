@@ -128,3 +128,29 @@ export async function hostFp2Of(ed25519PubB64, x25519PubB64) {
   const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", concat(...parts)));
   return FP2_ALPHABET[digest[0] % 32] + FP2_ALPHABET[digest[1] % 32];
 }
+
+// 2-character check at the end of a pairing code, keyed with the code's TAIL (see host/lib/tailSeal.js
+// pairingCheckOf for why). null = cannot compute here (no WebCrypto, or no tail), same contract as hostFp2Of.
+// The value is as secret as the tail: never log or store it.
+const PAIRING_CHECK_LABEL = "9vibe-pairing-check-v1";
+
+export async function pairingCheckOf(tail, ed25519PubB64, x25519PubB64) {
+  if (typeof crypto === "undefined" || !crypto.subtle) return null;
+  const key = new TextEncoder().encode(String(tail || "").toUpperCase());
+  if (!key.length) return null;
+  const parts = [ed25519PubB64, x25519PubB64].map((k) => {
+    let raw;
+    try {
+      raw = b64ToBytes(String(k || ""));
+    } catch {
+      raw = new Uint8Array(0);
+    }
+    const len = new Uint8Array(2);
+    new DataView(len.buffer).setUint16(0, raw.length);
+    return concat(len, raw);
+  });
+  const msg = concat(new TextEncoder().encode(PAIRING_CHECK_LABEL), ...parts);
+  const hmacKey = await crypto.subtle.importKey("raw", key, { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  const mac = new Uint8Array(await crypto.subtle.sign("HMAC", hmacKey, msg));
+  return FP2_ALPHABET[mac[0] % 32] + FP2_ALPHABET[mac[1] % 32];
+}

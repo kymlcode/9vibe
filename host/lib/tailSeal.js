@@ -118,15 +118,34 @@ export function unsealTail(sealed, hostX25519PrivKey) {
 // characters and both are anchored. Mirrored in web/shared/transport/lib.
 const FP2_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 
-export function hostFp2Of(ed25519PubB64, x25519PubB64) {
-  // Length-prefixed rather than concatenated: both are 32 bytes today, but a
-  // bare join would let a future change move the boundary silently.
-  const parts = [ed25519PubB64, x25519PubB64].map((k) => {
+// Length-prefixed rather than concatenated: both are 32 bytes today, but a bare join would let a
+// future change move the boundary silently.
+function lengthPrefixedKeys(ed25519PubB64, x25519PubB64) {
+  return Buffer.concat([ed25519PubB64, x25519PubB64].map((k) => {
     const raw = Buffer.from(String(k || ""), "base64");
     const len = Buffer.alloc(2);
     len.writeUInt16BE(raw.length);
     return Buffer.concat([len, raw]);
-  });
-  const digest = crypto.createHash("sha256").update(Buffer.concat(parts)).digest();
+  }));
+}
+
+export function hostFp2Of(ed25519PubB64, x25519PubB64) {
+  const digest = crypto.createHash("sha256").update(lengthPrefixedKeys(ed25519PubB64, x25519PubB64)).digest();
   return FP2_ALPHABET[digest[0] % 32] + FP2_ALPHABET[digest[1] % 32];
+}
+
+// The 2-character check at the end of a pairing code. hostFp2Of has no secret input, and the backend stores both
+// host public keys, so it can compute that value and grind a substitute key pair with the same one in ~100 ms.
+// This one is keyed with the code's own TAIL, which the backend never sees (typed or scanned on the client, never
+// sent anywhere): without the tail it cannot tell which substitute passes. One prepared pair can still happen to
+// pass for a few of the 1156 possible tails (measured: 7 after 20 s on one core), so a swap succeeds in about 1% of
+// attempts at best, not 1 in 1024; a failed try is visible. The value is as secret as the tail: never log it.
+// Mirrored in web/shared/transport/lib/tailSeal.js and ios VibeProtocol (HostFingerprint.pairingCheck);
+// vectors: shared/vectors/9vibe/pairingcheck.json.
+export const PAIRING_CHECK_LABEL = "9vibe-pairing-check-v1";
+
+export function pairingCheckOf(tail, ed25519PubB64, x25519PubB64) {
+  const msg = Buffer.concat([Buffer.from(PAIRING_CHECK_LABEL, "utf8"), lengthPrefixedKeys(ed25519PubB64, x25519PubB64)]);
+  const mac = crypto.createHmac("sha256", Buffer.from(String(tail || "").toUpperCase(), "utf8")).update(msg).digest();
+  return FP2_ALPHABET[mac[0] % 32] + FP2_ALPHABET[mac[1] % 32];
 }

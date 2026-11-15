@@ -111,16 +111,36 @@ public enum TailSeal {
 public enum HostFingerprint {
     private static let alphabet = Array("ABCDEFGHJKLMNPQRSTUVWXYZ23456789")
 
-    public static func fp2(ed25519PublicKey: String, x25519PublicKey: String) -> String {
+    /// Both keys, each with a u16 big-endian length in front so a future key size cannot shift the boundary.
+    private static func lengthPrefixed(_ ed25519PublicKey: String, _ x25519PublicKey: String) -> Data {
         var input = Data()
         for key in [ed25519PublicKey, x25519PublicKey] {
             let raw = B64.decode(key)
-            // Length-prefixed (u16 big endian) so a future key size cannot shift the boundary.
             input.append(UInt8(raw.count >> 8 & 0xff))
             input.append(UInt8(raw.count & 0xff))
             input.append(raw)
         }
-        let digest = Array(SHA256.hash(data: input))
+        return input
+    }
+
+    /// Unkeyed fingerprint of the two keys. It has no secret input: anyone who knows the keys (the backend does) can
+    /// compute it and search for a substitute pair with the same value, so it proves nothing against that backend.
+    public static func fp2(ed25519PublicKey: String, x25519PublicKey: String) -> String {
+        let digest = Array(SHA256.hash(data: lengthPrefixed(ed25519PublicKey, x25519PublicKey)))
         return String([alphabet[Int(digest[0]) % 32], alphabet[Int(digest[1]) % 32]])
+    }
+
+    public static let pairingCheckLabel = "9vibe-pairing-check-v1"
+
+    /// The 2-character check at the end of a pairing code, keyed with the code's own TAIL: HMAC-SHA256(key: upper-cased
+    /// tail, message: label + both keys, length-prefixed). The backend holds both public keys but never the tail, so it
+    /// cannot choose substitute keys that pass for sure: one prepared pair happens to pass for a few of the 1156 possible
+    /// tails (about 1% of attempts at best, not 1 in 1024), and a failed try is visible. As secret as the tail: never log it. nil for an empty tail. Same construction as host/lib/tailSeal.js `pairingCheckOf`;
+    /// golden vectors: shared/vectors/9vibe/pairingcheck.json.
+    public static func pairingCheck(tail: String, ed25519PublicKey: String, x25519PublicKey: String) -> String? {
+        guard !tail.isEmpty else { return nil }
+        let message = Data(pairingCheckLabel.utf8) + lengthPrefixed(ed25519PublicKey, x25519PublicKey)
+        let mac = Array(HMAC<SHA256>.authenticationCode(for: message, using: SymmetricKey(data: Data(tail.uppercased().utf8))))
+        return String([alphabet[Int(mac[0]) % 32], alphabet[Int(mac[1]) % 32]])
     }
 }
