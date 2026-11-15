@@ -1,0 +1,157 @@
+# CLAUDE.md
+
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+
+## What this is
+
+9Vibe: remote terminal, desktop and file explorer for a computer, used from a phone or browser. It is a derivative of `decolua/9remote` (Apache-2.0, baseline commit `29ff890`, see `NOTICE` and `shared/UPSTREAM_BASELINE.txt`), de-branded, plus a new native iOS client.
+
+- `host/`: Node.js CLI (bin `9vibe`) that runs on the user's computer. PTY terminals, screen streaming, file explorer, AI-agent integrations. Local server on port **2308**.
+- `web/`: Next.js (React 19) app deployed to Cloudflare Workers through OpenNext. It is both the browser client and the backend (session/pairing API on D1, signaling Durable Object). The backend only brokers: terminal, file and screen data flow host to client directly.
+- `desktop/`: Tauri shell that launches the host and shows its UI.
+- `ios/`: native SwiftUI client (ours, not from upstream). Three layers: `VibeProtocol` -> `VibeTransport` -> `App`.
+- `shared/`: `protocol.md` (the wire spec, read from source and corrected by live runs), golden vectors, and the tools that run tests and hosts in a sandbox.
+- `docs/`: decision records and the verified / not-verified state of each part. Read the relevant one before changing an area.
+- `gitbook/` and `host/README.md`: still upstream text, to be rewritten; do not treat them as accurate.
+
+npm workspaces: `host`, `web`, `gitbook`, `desktop`. `ios/` is Swift packages plus an Xcode project.
+
+## Never run the host unsandboxed
+
+A host started with plain `npm run host:dev` or `node host/index.js` acts on the real machine:
+
+- It finds other tools through the real home directory (`~/.claude`, `~/.codex`, `~/.cursor`, `~/.config/opencode`). `VIBE9_HOME` only moves its own state dir, so `HOME` must point at a temp dir too.
+- Its CLI start path runs `lsof -ti:<port> | xargs kill -9` on its port.
+- Its default backend is `https://9vibe.cc`, and it opens a `cloudflared` quick tunnel unless remote access is off in its settings.
+- The development machine may also run a real upstream 9remote install (port 2208, `~/.9remote`). Never kill or reconfigure it.
+
+Use the sandbox tools below. For a manual run:
+
+```sh
+T=$(mktemp -d)
+export HOME=$T VIBE9_HOME=$T/.9vibe VIBE9_WORKER_URL=http://127.0.0.1:9 PORT=2399
+```
+
+Writing into other tools' configs is off by default (`VIBE9_AUTO_INTEGRATIONS=1` opts in); self-update is off by default (`VIBE9_AUTO_UPDATE=1`). Keep both defaults.
+
+## Commands
+
+Run from the repo root.
+
+```sh
+# Install: dependency install scripts are deliberately not run
+npm install --ignore-scripts --no-audit --no-fund
+npm rebuild node-datachannel            # the one script that is needed (WebRTC binary)
+
+# Host / web tests: sandboxed runner, one temp HOME per test file, e2e files skipped
+node shared/tools/run-tests.mjs . host
+node shared/tools/run-tests.mjs . web
+node shared/tools/run-tests.mjs . host --only sealedTail      # one test file (substring match)
+#   flags: --out results.json  --timeout 90  --files a.test.mjs,b.test.mjs  --include-e2e
+# A pure test can also run directly:
+#   (cd host && node test/sealedTail.test.mjs)
+#   (cd web  && node --import ./test/loader-alias.mjs test/tailSealInterop.test.mjs)
+
+npx eslint .                            # eslint-config-next; there is no other lint step
+
+# Swift packages (macOS host)
+(cd ios/VibeProtocol && swift test)
+(cd ios/VibeTransport && swift test)                             # live-host tests skip
+(cd ios/VibeTransport && swift test --filter OutputSequencerTests)   # one test class
+
+# Anything that needs a real host: starts one in a sandbox, exports VIBE_HOST_URL, VIBE_HEAD,
+# VIBE_TAIL, VIBE_HOST_X25519, VIBE_HOST_ED25519, VIBE_WORKDIR, runs the command, tears down.
+# --backend adds the in-memory backend stand-in (VIBE_BACKEND_URL) so pairing tests run.
+node shared/tools/run-with-host.mjs --backend -- sh -c 'cd ios/VibeTransport && swift test'
+node shared/tools/sandbox-host.mjs      # keep a sandboxed host running instead
+
+# Node-client interop run against a sandboxed host (41 checks, incl. the pairing check agreeing across Swift and the host)
+(cd ios/VibeProtocol && swift build)
+node shared/tools/e2e-sandbox.mjs --swift-cli ios/VibeProtocol/.build/debug/vibe-protocol-cli
+
+# iOS app tests (simulator). Several runtimes are installed, so always select a device by id.
+xcodebuild -project ios/App/9Vibe.xcodeproj -scheme VibeApp -showdestinations -skipPackagePluginValidation
+xcodebuild test -project ios/App/9Vibe.xcodeproj -scheme VibeApp \
+  -destination 'platform=iOS Simulator,id=<ID>' -skipPackagePluginValidation
+```
+
+The full UI-test invocation (it needs the `VIBE_*` values forwarded as `TEST_RUNNER_VIBE_*`) and `shared/tools/app-on-simulator.sh` (app against a real sandboxed host, with screenshots) are in `docs/ios-app.md`. Native-module notes and skipped install scripts are in `docs/dev-setup.md`.
+
+Upstream workflow scripts in the root `package.json` (`host:dev`, `web:dev`, `dev:local`, `pc:dev`, `host:build`, `web:deploy`, `pc:build`) still exist. The dev ones start an unsandboxed host; the build ones need install scripts that were skipped (`esbuild`, `workerd`), and `desktop/` needs Rust.
+
+### Test baseline
+
+Host and web suites are not all green, and were not upstream either: `docs/dev-setup.md` item 5 lists the known-red files (host 100 of 121 files pass, web 77 of 80, every failure reproduced on an untouched upstream copy). A red file outside that list is a regression.
+
+### iOS build notes
+
+- `ios/App/project.yml` is the source of truth; `9Vibe.xcodeproj` is generated by XcodeGen 2.46.0 and committed. Edit the yml and regenerate (command in `docs/ios-app.md`).
+- Third-party Swift packages are pinned exactly in `ios/App/9Vibe.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved`. An app build rewrites `ios/VibeTransport/Package.resolved`; restore it before committing.
+- `-skipPackagePluginValidation` is needed for SwiftTerm's build plugin. SwiftTerm also needs Apple's Metal Toolchain component.
+- Keychain tests need a code-signed build (ad hoc is enough), so do not pass `CODE_SIGNING_ALLOWED=NO` for them.
+
+## Architecture
+
+### One protocol, three implementations
+
+`host/transport/`, `web/shared/transport/` and `ios/VibeProtocol` + `ios/VibeTransport` implement the same wire protocol. A change to framing, codec, handshake fields or any brand-bearing string (`9vibe-tail-seal-v1`, `9vibe-session-v1`, header `x-9vibe-session`) has to land on all three, in `shared/protocol.md`, and in the golden vectors:
+
+```sh
+node shared/tools/gen-vectors.mjs <repoRoot> <scratchDir>
+```
+
+`apikeys.json` and `pairing.json` get fresh random rows on every run, so generate into a scratch dir and copy only the file you meant to change. `shared/vectors/9vibe/` is what Swift must match; `shared/vectors/upstream/` is the regression baseline with upstream's strings. The Swift tests read the vectors straight from `shared/vectors`.
+
+### Connections and carriers
+
+A connection is a device's presence on the host, not a socket. Two carriers sit under it: **WS** (Socket.IO v4, reaching the host through the tunnel) and **RTC** (WebRTC DataChannels; `node-datachannel` on the host). `ProtocolManager` routes each channel (`control`, `binary`, `file`, `mobile`, `browser`) to the preferred carrier: control prefers WS, bulk data prefers RTC. `codec.js` has a JSON envelope (v1) and a binary envelope with fragmentation (v2) for the RTC carrier. Remote desktop is image tiles (WebP/JPEG) with ack-window flow control, not a video track.
+
+### Keys, pairing, admission
+
+- Session key `sk-{machineId8}-{rand8}-{rand8}`: the first two segments are the **HEAD** (routing id, known to the backend), the third is the **TAIL** (device secret, never sent to the backend).
+- The client seals the TAIL to the host's X25519 key (`host/lib/tailSeal.js`) so the tunnel path cannot read it. Host identity is Ed25519 + X25519 in `hostKey.json`; `fp2` is a 2-character fingerprint over both public keys.
+- One-time pairing code = `tempKey(6) + tail(2) + check(2)` (the check, called `fp2` in code, is an HMAC of the host keys keyed with the tail, so the backend, which knows the public keys but not the tail, cannot grind a passing substitute; never send either to the backend and never log them; the web client keeps the tail in browser storage by design). The backend mints only the tempKey. The iOS app refuses backend-returned host keys that do not match the check, then pins both keys (`docs/pairing-decision.md`). A wrong tail burns the code. The web client does the same for 10-character codes (`web/shared/transport/lib/connectTrust.js`); an 8-character code or a host never paired with one is still trust-on-first-use there.
+- Admission is two gates in order: proof of the TAIL, then approval by the person at the host (`host/lib/deviceAuth.js`, `host/transport/admissionFlow.js`, `host/transport/server.js`). Over WS the tail must be in the Socket.IO handshake `auth`; a native client is never given the loopback fast path.
+
+### Host
+
+- `host/cli/index.js` dispatches by argv into `cli/modes/` (tui, ui, tray, auto, headless, background). `cli/core/` is lifecycle and the local API; `cli/tunnel/` manages `cloudflared`; headless commands drive an already-running server through the local API.
+- `host/features/<name>/`: each feature registers handlers through its `*Socket.js`. `terminal/` keeps PTYs in a separate daemon over a unix socket so sessions survive host restarts, and numbers output with a contiguous `seq` (clients fill gaps with `requestGap`, check with `peekSeq`). `remote/` does dirty-tile capture with per-OS adapters (tunables in `REMOTE_CONFIG.js`). `fileExplorer/pathGuard.js` is the path jail. `mobile/` is Android mirroring through scrcpy; there is no iOS Simulator streaming.
+- `host/lib/constants.js` and `host/cli/config.js` hold the defaults that matter for isolation (port, state dir, package name, worker URL). `host/lib/integrations.js` gates writes into other tools' configs.
+- `host/ui/` is the host's own Vite/React UI.
+
+### Web
+
+- `web/app/api/` is the backend (Worker + D1): `session/*`, `temp-key/*`, `connect`, `webrtc/turn-credentials`. `web/hotRoutes.js` and `web/durable-objects/SignalingDO.js` are injected into the OpenNext build by `web/scripts/inject*.mjs`. Schema changes go in `web/migrations/NNN_*.sql`.
+- `web/features/<domain>/` mirrors the host features; `web/shared/` holds Zustand stores, transport, i18n, theme and UI components.
+- `shared/tools/backend-stub.mjs` is an in-memory stand-in for this backend that imports the real validators from `web/shared/utils`, so changing those changes the stub.
+
+### iOS
+
+- `VibeProtocol`: pure Swift + CryptoKit. Tail seal, fp2, codec v1/v2 and reassembly, pairing-code parsing. No network, no UI. Also builds `vibe-protocol-cli` for interop runs.
+- `VibeTransport`: `HostConnection` (connect, seal, wait for approval, admitted), `TerminalSession`, `OutputSequencer`, `PairingFlow`, `BackendClient`. Only `SocketIOWire.swift` imports socket.io-client-swift; everything else talks to the `WireSocket` protocol. `HostEndpoint` (url, path, headers, compress) is where a relay gets swapped in. Reasons and risks: `docs/transport-decision.md`, `docs/relay-notes.md`.
+- `App`: SwiftUI, profiles on disk, TAIL in the Keychain, `HostSession` (reconnect back-off, foreground probe and catch-up), SwiftTerm terminal. `DevLaunch.swift` reads `VIBE_DEV_*` in Debug builds only.
+
+## Conventions
+
+Upstream-derived code (`host/`, `web/`, `desktop/`):
+
+- JavaScript only, ES modules, no TypeScript. camelCase for functions, variables, files, folders and DB columns.
+- Constants live in each module's `constants.js` / `config.js`, not inline.
+- Double-quoted strings; early return over nesting; no error-swallowing try/catch; validate input only at trust boundaries (API and socket handlers).
+- Comments in English, one line, only where the code is not obvious.
+- i18n: do not hand-edit locale files (`web/shared/i18n/locales/`, `host/ui/src/i18n/locales/`, 23 locales). Add keys with `node web/shared/i18n/insertKeys.mjs <data.json>` where the JSON is `{anchor, translations:{<locale>:{key:val}}}`. The iOS app has its own `Localizable.xcstrings` (en, zh-Hans).
+
+Derivative-work rules:
+
+- `MODIFICATIONS.md` is the Apache-2.0 section 4(b) notice listing every file that differs from the baseline. Regenerate it after changing upstream-derived files: `node shared/tools/gen-modifications.mjs <baselineRoot> <repoRoot>`.
+- No upstream brand in code paths; check with `node shared/tools/scan-brand.mjs <repoRoot>`. `9router` (a third-party provider id) is kept on purpose. Env prefix is `VIBE9_*`, state dir `~/.9vibe`.
+- Placeholder hosts use `9vibe.invalid`. Never default anything to `9vibe.com` (owned by someone else). The GitHub owner slot `github.com/9vibe.invalid/9vibe` is a deliberate placeholder.
+- `PACKAGE_NAME` in `host/lib/constants.js` is still `9vibe`, but the npm name we own is `9vibe-app`; change it before auto-update is ever enabled.
+- Nothing is copied from closed-source apps (`docs/legal.md`).
+
+Docs: `docs/ios-app.md` separates what was verified (and by which run) from what was not. Keep that split honest when adding features, and correct `shared/protocol.md` when a live run contradicts it.
+
+## Security-sensitive areas
+
+Do not weaken a check in: `host/features/fileExplorer/pathGuard.js`, device admission and approval (`host/transport/server.js`, `admissionFlow.js`, `host/lib/deviceAuth.js`, `deviceApproval.js`), tail sealing and the pairing code (`host/lib/tailSeal.js`, `pairingCode.js`, the Swift `PairingFlow`), CORS and origin guards, session-mutation signatures (`web/shared/utils/sessionMutationAuth.js`), and the self-update path (`host/cli/utils/updateChecker.js`). Worker secrets never go into `wrangler.toml`. The Tauri updater private key lives outside the repo (`docs/release-signing.md`).
