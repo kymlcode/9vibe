@@ -1,3 +1,4 @@
+import Darwin
 import XCTest
 
 /// UI tests that tap and type in the real app, against a REAL host (see shared/tools/run-with-host.mjs). The host is
@@ -290,6 +291,115 @@ final class AppUITests: XCTestCase {
         app.buttons["Terminal 1"].tap()
         Thread.sleep(forTimeInterval: 1.0)
         shot("22-switched-back")
+    }
+
+    // MARK: files
+
+    /// Browse the computer's files from the terminal screen: a fixture folder, a subfolder, a text file, one that cannot be
+    /// shown, and a place the host refuses. Screenshots land in $VIBE_SHOTS and are meant to be LOOKED at.
+    /// The back button of a pushed file view, found through ITS navigation bar (named by the file) so it cannot be confused with
+    /// the session screen's bar underneath the sheet.
+    private func back(_ app: XCUIApplication, from title: String, file: StaticString = #filePath, line: UInt = #line) {
+        let bar = app.navigationBars[title]
+        XCTAssertTrue(bar.waitForExistence(timeout: 5), "the viewer for \(title) is on screen", file: file, line: line)
+        bar.buttons.firstMatch.tap()
+    }
+
+    func testBrowsingFilesOnTheComputer() throws {
+        let h = try host()
+        let fm = FileManager.default
+        let dir = URL(fileURLWithPath: h.workdir).appendingPathComponent("ui-files-fixture")
+        try? fm.removeItem(at: dir)
+        try fm.createDirectory(at: dir.appendingPathComponent("Projects"), withIntermediateDirectories: true)
+        try Data("héllo from the computer\n世界 ✓\n[not a link](https://example.invalid) **not bold**\n".utf8).write(to: dir.appendingPathComponent("notes.txt"))
+        try Data("inside".utf8).write(to: dir.appendingPathComponent("Projects").appendingPathComponent("inner.txt"))
+        try Data(repeating: 0x61, count: 70_000).write(to: dir.appendingPathComponent("big.log"))
+        try Data([0x50, 0x4B, 3, 4]).write(to: dir.appendingPathComponent("archive.zip"))
+        XCTAssertEqual(mkfifo(dir.appendingPathComponent("a-pipe").path, 0o644), 0, "mkfifo (the simulator shares the Mac's file system)")
+        let ssh = URL(fileURLWithPath: h.workdir).deletingLastPathComponent().appendingPathComponent(".ssh")
+        try fm.createDirectory(at: ssh, withIntermediateDirectories: true)
+
+        let app = launch(try devEnvironment())
+        XCTAssertTrue(waitForStatus(app, containing: "Waiting for approval"))
+        XCTAssertTrue(try approvePendingDevice())
+        XCTAssertTrue(app.descendants(matching: .any)["terminal"].waitForExistence(timeout: 20))
+        let button = app.buttons["files-button"]
+        XCTAssertTrue(button.waitForExistence(timeout: 5), "a Files button next to the terminal menu")
+        button.tap()
+
+        // Home first, then into the fixture folder through its own path shown in the list.
+        XCTAssertTrue(app.descendants(matching: .any)["files-list"].waitForExistence(timeout: 15), "the home folder is listed")
+        shot("70-files-home")
+        let work = app.buttons["file-work"]
+        XCTAssertTrue(work.waitForExistence(timeout: 5))
+        work.tap()
+        let fixture = app.buttons["file-ui-files-fixture"]
+        XCTAssertTrue(fixture.waitForExistence(timeout: 10))
+        fixture.tap()
+        XCTAssertTrue(app.buttons["file-notes.txt"].waitForExistence(timeout: 10), "the fixture folder's files are listed")
+        XCTAssertTrue(app.buttons["file-Projects"].exists)
+        shot("71-files-fixture")
+
+        // A subfolder, and back up with the Parent folder row.
+        app.buttons["file-Projects"].tap()
+        XCTAssertTrue(app.buttons["file-inner.txt"].waitForExistence(timeout: 10))
+        app.buttons["files-up"].tap()
+        XCTAssertTrue(app.buttons["file-notes.txt"].waitForExistence(timeout: 10), "up returned to the fixture folder")
+
+        // A pipe is listed but is never read: it says so, at once.
+        app.buttons["file-a-pipe"].tap()
+        XCTAssertTrue(app.descendants(matching: .any)["file-unavailable"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "not a regular file")).firstMatch.exists)
+        back(app, from: "a-pipe")
+
+        // A text file: shown as plain text, markup stays markup.
+        app.buttons["file-notes.txt"].tap()
+        let text = app.descendants(matching: .any)["file-text"]
+        XCTAssertTrue(text.waitForExistence(timeout: 10))
+        XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "héllo from the computer")).firstMatch.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "**not bold**")).firstMatch.exists, "markdown is not interpreted")
+        XCTAssertFalse(app.links.firstMatch.exists, "nothing inside a file is a link")
+        shot("72-file-text")
+        back(app, from: "notes.txt")
+
+        // Files that cannot be shown say why.
+        XCTAssertTrue(app.buttons["file-big.log"].waitForExistence(timeout: 5))
+        app.buttons["file-big.log"].tap()
+        XCTAssertTrue(app.descendants(matching: .any)["file-unavailable"].waitForExistence(timeout: 10), "70000 bytes is over what one reply carries")
+        XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "too large")).firstMatch.exists)
+        shot("73-file-too-large")
+        back(app, from: "big.log")
+        app.buttons["file-archive.zip"].tap()
+        XCTAssertTrue(app.descendants(matching: .any)["file-unavailable"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "can't be shown as text")).firstMatch.exists)
+        back(app, from: "archive.zip")
+
+        // The host's own refusal is explained, with Retry.
+        app.buttons["files-up"].tap()           // fixture -> work
+        app.buttons["files-up"].tap()           // work -> home
+        XCTAssertTrue(app.buttons["files-menu"].waitForExistence(timeout: 5))
+        app.buttons["files-menu"].tap()
+        let hiddenSwitch = app.switches["Show hidden files"].exists ? app.switches["Show hidden files"] : app.buttons["Show hidden files"]
+        XCTAssertTrue(hiddenSwitch.waitForExistence(timeout: 5))
+        hiddenSwitch.tap()
+        let sshRow = app.buttons["file-.ssh"]
+        XCTAssertTrue(sshRow.waitForExistence(timeout: 10), "hidden folders appear when asked for")
+        sshRow.tap()
+        let alert = app.alerts.firstMatch
+        XCTAssertTrue(alert.waitForExistence(timeout: 10), "~/.ssh is refused by the host and the person is told")
+        XCTAssertTrue(alert.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "does not allow access")).firstMatch.exists)
+        shot("74-files-denied")
+        alert.buttons["OK"].tap()
+        XCTAssertTrue(app.buttons["file-work"].waitForExistence(timeout: 5), "and they are still in the folder they came from, with the list")
+        XCTAssertFalse(app.descendants(matching: .any)["files-failed"].exists, "no dead-end error screen")
+
+        // The terminal is still there and untouched underneath.
+        app.buttons["files-done"].tap()
+        let gone = NSPredicate(format: "exists == false")
+        let closed = XCTNSPredicateExpectation(predicate: gone, object: app.descendants(matching: .any)["files-list"])
+        XCTAssertEqual(XCTWaiter().wait(for: [closed], timeout: 8), .completed, "the sheet is really closed (the screen under it also has a terminal)")
+        XCTAssertTrue(app.descendants(matching: .any)["terminal"].waitForExistence(timeout: 5))
+        shot("75-back-to-terminal")
     }
 
     // MARK: failures a person would meet

@@ -6,6 +6,7 @@ struct SessionView: View {
     let session: HostSession
     /// Once a terminal has been on screen, keep it there through a reconnect instead of flashing a status screen.
     @State private var hadTerminal = false
+    @State private var showFiles = false
 
     var body: some View {
         content
@@ -13,6 +14,15 @@ struct SessionView: View {
             .navigationBarTitleDisplayMode(.inline)
             .task { await session.connect() }
             .onChange(of: session.phase) { _, phase in if phase == .connected { hadTerminal = true } }
+            .toolbar {
+                if session.phase == .connected {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button { showFiles = true } label: { Image(systemName: "folder").accessibilityLabel("Files") }
+                            .accessibilityIdentifier("files-button")
+                    }
+                }
+            }
+            .sheet(isPresented: $showFiles) { FilesView(session: session) }
     }
 
     @ViewBuilder
