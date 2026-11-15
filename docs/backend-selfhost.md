@@ -14,15 +14,16 @@
     }
   }
   ```
-- Limits: body 16 KB, headers 10 s, whole request 15 s, keep-alive 65 s (longer than a proxy's idle upstream connection). Shutdown drops connections still open after 5 s.
-- `cleanup.js` (every 10 min) also deletes sessions with no heartbeat/access for 30 days: `session/create` takes any well-formed new key without a signature, so rows would otherwise fill the disk.
+- Limits: body 16 KB (an oversized body gets its connection reset, behind Caddy a 502, not a 413), headers 10 s and whole request 15 s (Node checks every 2 s, set by `connectionsCheckingInterval`; its default of 30 s made them 30 s, measured), keep-alive 65 s, a pairing code lives 1 minute to 24 hours (anything else is 400: the route would store any number, and one above 2^53 cannot be read back). Shutdown drops connections still open after 5 s.
+- Unsigned writes (`session/create`, `temp-key/create`): 30 per minute per client address, then 429. The routes themselves only count FAILURES, and `session/create` accepts a new key without a signature, so without this one address could create rows as fast as it can send. This bounds the rate per address, not the total: many addresses can still grow the database, slowly, and nothing alarms on disk use.
+- `cleanup.js` (every 10 min): expired codes; admin-login rows; sessions with NO host key idle 30 days (junk); sessions WITH a host key idle 365 days (a real host's pin: deleting it lets the next caller of `session/create` pin their own key to that HEAD and lock the real host out, so it is kept long; a host that heartbeats is never idle); codes whose session is gone.
 - `index.js` env: `VIBE9_BACKEND_PORT` (2310), `VIBE9_BACKEND_HOST` (127.0.0.1), `VIBE9_BACKEND_DB` (default `./backend.sqlite`, git-ignored), `VIBE9_BACKEND_TRUST_PROXY`, `APP_SECRET`/`TOKEN_SECRET`/`CRON_SECRET`.
 - Needs Node with `node:sqlite` `function()` and `module.registerHooks` (developed on Node 26; the server runs 26.13.1).
 
 ## Verified (run on 2026-11-15)
 - `node backend/test/backend.test.mjs`: 12 tests pass. Ten are the scenarios of `shared/tools/backend-stub.test.mjs` with the host's own client code (`host/cli/utils/token.js`); two are new (IP spoofing; fresh-file migrations plus cleanup).
-- `node backend/test/hardening.test.mjs`: 8 tests pass (proxy IP trust, body limit, malformed input, 404/405/CORS, host-status and version, D1 bind rules, close and WAL files, stale-session cleanup, migration rollback), from an independent review of the first version.
-- Mutations that turned tests red: ignoring the process clock; trusting a client `cf-connecting-ip`; believing `x-real-ip` from a non-loopback peer; skipping the IP check; skipping bind checks; deleting sessions by `lastAccessAt` only. Making `close()` non-idempotent did NOT go red (the database close is itself idempotent, so the guard is belt and braces).
+- `node backend/test/hardening.test.mjs`: 10 tests pass (proxy IP trust, body limit, malformed input, 404/405/CORS, host-status and version, D1 bind rules, close and WAL files, session/code cleanup policy, per-address write limit, code lifetime, migration rollback), from an independent review of the first version.
+- Mutations that turned tests red (also: removing the write limit, the lifetime check, the keyless/keyed split, the orphan-code delete): ignoring the process clock; trusting a client `cf-connecting-ip`; believing `x-real-ip` from a non-loopback peer; skipping the IP check; skipping bind checks; deleting sessions by `lastAccessAt` only. Making `close()` non-idempotent did NOT go red (the database close is itself idempotent, so the guard is belt and braces).
 - The in-memory stub test still passes (10).
 - Keep-alive: one connection, a request, 12 s idle, a second request on the SAME connection returned 200 (the 10 s headers timeout does not cut an idle kept-alive connection).
 - iOS app suite against this backend (simulator iPhone 16e, iOS 26.2): 72 unit tests (1 skipped) and 16 UI tests, 0 failures, including the pairing UI tests that go through `/api/connect`.
@@ -30,7 +31,7 @@
 
 ## Found while doing it
 - **The stub differed from the real route.** For a session that has no tunnel yet, the real `/api/connect` answers 200 with `tunnelUrl: null` and the host keys (for RTC-first clients); the stub answered 503 "Server not ready". The iOS `BackendClient` only knew the 503 and would have shown "bad reply" against the real backend; it now maps the null address to `notReady` (test `testRegisteredComputerWithoutAddressIsNotReady`, red without the fix). The web client (`connectTrust.js`) already skips key verification when there is no `tunnelUrl`. The stub itself is unchanged.
-- **The session purge drops pins.** Deleting a session idle for 30 days also deletes its registered `hostPublicKey`; that HEAD is then first-come again (the host re-registers on its next start). Upstream never deleted sessions.
+- **Remaining purge risk.** After 365 idle days a host's pin is deleted and that HEAD becomes first-come. A host that is merely switched off for a year loses its pin that way; its next start re-registers only if no one else got there first. Upstream never deleted sessions.
 - **The base schema was never in the upstream repo** (migrations start with `ALTER TABLE`). `schema/000_base.sql` is reconstructed from the columns the code uses; not compared with a real D1 dump.
 
 ## Known differences from Workers/Next (left as they are)
@@ -46,10 +47,11 @@ Layout (nothing under `web/` is edited; the server holds only what the mounted r
 - `9vibe-backend.service` runs as user `vibe` (no login shell, `ProtectSystem=strict`, only `/var/lib/9vibe` writable, 600 MB memory cap, restarts on failure), listening on 127.0.0.1:2310. Config and `APP_SECRET`: `/etc/9vibe/backend.env` (root:vibe, 640).
 - Caddy 2.6.2 (Ubuntu package) terminates TLS (Let's Encrypt, obtained on first start) and proxies with `header_up X-Real-IP {remote_host}`; `/etc/caddy/Caddyfile` is the block shown above.
 - `9vibe-backup.timer`: a consistent copy of the database every night at about 03:30 in `/var/backups/9vibe`, last 7 kept (same disk: protects against a bad deploy or a corrupted file, not against losing the server).
-- Update: `shared/tools/deploy-backend.sh` (rsync, hardening tests on the server, restart, health check).
+- Update: `shared/tools/deploy-backend.sh` uploads to `/opt/9vibe/staging`, runs the hardening tests there as `vibe`, and only if they pass copies to `/opt/9vibe/app` and restarts (proved: a deliberately failing test made the script exit 1 and left the live files and the service untouched). It uploads the working tree, not a commit.
+- Restore: `systemctl stop 9vibe-backend`; remove any `backend.sqlite-wal` and `-shm`; copy a file from `/var/backups/9vibe` to `/var/lib/9vibe/backend.sqlite`; `chown vibe:vibe`, `chmod 600`; `systemctl start 9vibe-backend`. The backup script refuses to run (and rotates nothing) when the database is missing or empty; it runs as `vibe` with `-readonly`.
 - Check: `node shared/tools/backend-live-check.mjs https://9vibe.cc` registers a throwaway session with the host's own client code, mints a code, resolves it, deletes the session.
 
-Verified live: the check above (7 steps); HTTPS certificate valid, http redirects to https (308); 65 failures each with a forged `x-real-ip` and `cf-connecting-ip` still hit the limit at 60 (5 x 429); after a reboot the backend, Caddy, fail2ban, the timer, swap and the firewall all came back and `https://9vibe.cc/api/health` answered 200; the hardening suite passes on the server (Linux, Node 26.13.1, as user `vibe`).
+Verified live: the check above (7 steps); HTTPS certificate valid, http redirects to https (308); 65 failures each with a forged `x-real-ip` and `cf-connecting-ip` still hit the limit at 60 (5 x 429); after a reboot the backend, Caddy, fail2ban, the timer, swap and the firewall all came back and `https://9vibe.cc/api/health` answered 200; the hardening suite passes on the server (Linux, Node 26.13.1, as user `vibe`). The unit now has `UMask=0077`, an empty capability set, a system-call filter and more (`systemd-analyze security`: 2.0, "OK"); the database and backup directories are mode 700, files 600.
 NOT verified: from a phone or from mainland China (this Mac's network layer fakes every TCP connect, so an outside port scan from here is meaningless; the facts are `ss` showing 2310 and Caddy's admin port on 127.0.0.1 only, and ufw with no rule for them); load; certificate renewal (due in about 60 days, Caddy renews by itself, not seen yet); IPv6 (no AAAA record).
 
 ## What a host and the clients ask of the backend (enumerated 2026-11-15)
@@ -58,7 +60,7 @@ NOT verified: from a phone or from mainland China (this Mac's network layer fake
 - The one-time-code QR the host shows encodes `https://9vibe.cc/login?k=<code>#<10-char code>`. The iOS scanner reads the part after `#`, so scanning inside the app works; opening that link in a phone browser shows the backend's 404 JSON, because 9vibe.cc serves the API only.
 
 ## Not done
-- Not tested: legacy encrypted-token path with `APP_SECRET`, behaviour under load, slow-body limits over a real proxy, Caddy itself (config above is from its docs, not run).
+- Not tested: legacy encrypted-token path with `APP_SECRET`, behaviour under load, slow-body limits over a real proxy. Not changed: Caddy's admin API on 127.0.0.1:2019 is unauthenticated and reachable from inside the backend's sandbox (a compromised backend could reconfigure the proxy; moving it to a unix socket was not tried on the live proxy).
 - Not mounted: `/api/admin/*`, `/api/iap/*`, `/api/ota/*`, `/api/cleanup` (the interval in `index.js` replaces it), `/api/webrtc/turn-credentials` (the iOS client treats an empty answer as STUN-only).
 - No signaling room (the Durable Object): `/api/connect` always sees "no agent on the relay", so a host that is only reachable over RTC is not found. Fine while hosts publish a tunnel/relay URL.
 - Not run under load; `node:sqlite` is marked experimental by Node.

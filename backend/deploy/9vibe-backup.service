@@ -2,4 +2,7 @@
 Description=Back up the 9Vibe backend database
 [Service]
 Type=oneshot
+User=vibe
+Group=vibe
+UMask=0077
 ExecStart=/usr/local/sbin/9vibe-backup

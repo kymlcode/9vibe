@@ -10,7 +10,16 @@ EnvironmentFile=/etc/9vibe/backend.env
 ExecStart=/opt/node/current/bin/node --disable-warning=ExperimentalWarning /opt/9vibe/app/backend/index.js
 Restart=always
 RestartSec=2
+UMask=0077
 NoNewPrivileges=true
+CapabilityBoundingSet=
+LockPersonality=true
+RestrictSUIDSGID=true
+RestrictNamespaces=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectClock=true
+SystemCallFilter=@system-service
 ProtectSystem=strict
 ReadWritePaths=/var/lib/9vibe
 ProtectHome=true

@@ -1,5 +1,5 @@
 // Smoke test of a DEPLOYED backend with the host's own client code: register a throwaway session, mint a code, resolve it,
-// then delete the session. Leaves nothing behind. Run: node shared/tools/backend-live-check.mjs https://9vibe.cc
+// then delete the session and the code. Uses a temp state dir, never a real host's. Run: node shared/tools/backend-live-check.mjs https://9vibe.cc
 import assert from "node:assert/strict";
 import crypto from "node:crypto";
 import fs from "node:fs";
@@ -12,6 +12,7 @@ if (!base?.startsWith("https://")) { console.error("usage: backend-live-check.mj
 // The host reads its state dir at import time: sandbox it first, and never use the real home.
 const HOME = fs.mkdtempSync(path.join(os.tmpdir(), "live-check-"));
 process.env.HOME = HOME;
+process.env.VIBE9_HOME = path.join(HOME, ".9vibe");   // wins over HOME in the host: never a real state dir
 process.env.VIBE9_WORKER_URL = base;
 fs.mkdirSync(path.join(HOME, ".9vibe", "config"), { recursive: true });
 const token = await import("../../host/cli/utils/token.js");
@@ -26,12 +27,14 @@ const call = async (method, route, body) => {
   return { status: r.status, json: await r.json().catch(() => null) };
 };
 const steps = [];
+let codeMinted = null;
 const ok = (name) => { steps.push(name); console.log(`ok  ${name}`); };
 
 try {
   assert.equal((await call("GET", "/api/health")).status, 200); ok("health");
   assert.equal(await token.registerSession(key, base, tunnel), true); ok("host registered a session (session/create + signed session/update)");
   const code = await token.createTempKey(key, base);
+  codeMinted = code.tempKey;
   assert.equal(code.oneTimeKey.length, 10); ok("signed temp-key/create, code is 10 characters");
   const v = await call("GET", `/api/temp-key/verify?k=${code.tempKey.toLowerCase()}`);
   assert.deepEqual(v.json, { apiKey: head, tempKey: code.tempKey }); ok("temp-key/verify returns the HEAD only");
@@ -43,7 +46,8 @@ try {
   assert.equal((await call("POST", "/api/session/update", { apiKey: head, tunnelUrl: "https://evil.example" })).status, 403); ok("an unsigned session/update is refused");
 } finally {
   const del = await call("DELETE", "/api/session/delete", { apiKey: head, ...hostKey.sessionMutationAuth({ apiKey: head }) });
-  console.log(`cleanup: session/delete -> ${del.status}`);
+  const rm = codeMinted ? await call("DELETE", "/api/temp-key/remove", { tempKey: codeMinted }) : { status: "-" };
+  console.log(`cleanup: session/delete -> ${del.status}, temp-key/remove -> ${rm.status}`);
   fs.rmSync(HOME, { recursive: true, force: true });
 }
 assert.equal((await call("POST", "/api/connect", { apiKey: head })).status, 404); ok("session is gone after delete");

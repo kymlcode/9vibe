@@ -9,7 +9,18 @@ export const REQUEST_TIMEOUT_MS = 15_000;
 // Longer than a reverse proxy's idle upstream connection, or the proxy reuses a socket Node just closed (502).
 export const KEEP_ALIVE_TIMEOUT_MS = 65_000;
 export const SHUTDOWN_GRACE_MS = 5000;
-export const SESSION_IDLE_DAYS = 30;
+// Rows with no host key are what unauthenticated junk looks like; a row with a key is a real host's pin, kept far longer
+// (deleting it lets the next caller of session/create pin their own key to that HEAD).
+export const KEYLESS_SESSION_IDLE_DAYS = 30;
+export const KEYED_SESSION_IDLE_DAYS = 365;
+// Successful writes that need no signature (session/create, temp-key/create on a keyless row): per client address.
+export const WRITE_LIMIT = { limit: 30, windowMs: 60_000 };
+export const WRITE_LIMIT_MAX_ADDRESSES = 20_000;
+export const LIMITED_WRITE_ROUTES = new Set(["POST /api/session/create", "POST /api/temp-key/create"]);
+// The host asks for 10 to 30 minutes; the route would store any number.
+export const MAX_TEMP_KEY_MINUTES = 24 * 60;
+// Node checks request timeouts only on this interval (default 30 s), so it bounds how late they fire.
+export const CONNECTIONS_CHECK_INTERVAL_MS = 2000;
 // node:sqlite is synchronous: this wait blocks the whole event loop.
 export const SQLITE_BUSY_TIMEOUT_MS = 2000;
 export const STATEMENT_CACHE_MAX = 200;

@@ -6,12 +6,13 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { contextStorage } from "./cloudflareContext.js";
 import net from "node:net";
 import {
-  DEFAULT_BIND_HOST, HEADERS_TIMEOUT_MS, KEEP_ALIVE_TIMEOUT_MS, LOOPBACK_ADDRESSES, MAX_BODY_BYTES, PROXY_IP_HEADER, REQUEST_TIMEOUT_MS,
-  ROUTE_ENV_KEYS, ROUTE_FILES, ROUTE_IP_HEADER, SHUTDOWN_GRACE_MS,
+  CONNECTIONS_CHECK_INTERVAL_MS, DEFAULT_BIND_HOST, HEADERS_TIMEOUT_MS, KEEP_ALIVE_TIMEOUT_MS, LIMITED_WRITE_ROUTES, LOOPBACK_ADDRESSES,
+  MAX_BODY_BYTES, MAX_TEMP_KEY_MINUTES, PROXY_IP_HEADER, REQUEST_TIMEOUT_MS, ROUTE_ENV_KEYS, ROUTE_FILES, ROUTE_IP_HEADER, SHUTDOWN_GRACE_MS,
 } from "./constants.js";
 import { openDatabase } from "./d1Sqlite.js";
 import { resolve } from "./loaderHooks.js";
 import { migrate } from "./migrate.js";
+import { createWriteLimiter } from "./writeLimiter.js";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 registerHooks({ resolve });
@@ -56,6 +57,7 @@ export function clientIpOf(req, trustProxy) {
 export function createBackend({ dbFile, trustProxy = false, env = {} }) {
   const db = openDatabase(dbFile);
   migrate(db);
+  const writeLimiter = createWriteLimiter();
   const routeEnv = { DB: db, SIGNALING_DO: noSignalingDo };
   for (const key of ROUTE_ENV_KEYS) if (env[key] !== undefined) routeEnv[key] = env[key];
 
@@ -72,16 +74,27 @@ export function createBackend({ dbFile, trustProxy = false, env = {} }) {
 
     const headers = new Headers();
     for (const [k, v] of Object.entries(req.headers)) if (v !== undefined) headers.set(k, Array.isArray(v) ? v.join(", ") : v);
-    headers.set(ROUTE_IP_HEADER, clientIpOf(req, trustProxy));
+    const ip = clientIpOf(req, trustProxy);
+    headers.set(ROUTE_IP_HEADER, ip);
+    const routeKey = `${req.method} ${url.pathname}`;
+    if (LIMITED_WRITE_ROUTES.has(routeKey) && !writeLimiter.allow(ip)) {
+      res.writeHead(429, { "Content-Type": "application/json", "Retry-After": "60" });
+      return res.end(JSON.stringify({ error: "Too many requests. Try again shortly." }));
+    }
     const hasBody = req.method !== "GET" && req.method !== "HEAD";
-    const request = new Request(url, { method: req.method, headers, body: hasBody ? await readBody(req) : undefined });
+    const payload = hasBody ? await readBody(req) : undefined;
+    if (routeKey === "POST /api/temp-key/create" && !validExpiry(payload)) return sendError(res, 400, "Invalid expiryMinutes");
+    const request = new Request(url, { method: req.method, headers, body: payload });
 
     const response = await contextStorage.run({ env: routeEnv }, () => handler(request));
     res.writeHead(response.status, Object.fromEntries(response.headers));
     res.end(Buffer.from(await response.arrayBuffer()));
   }
 
-  const server = http.createServer({ headersTimeout: HEADERS_TIMEOUT_MS, requestTimeout: REQUEST_TIMEOUT_MS, keepAliveTimeout: KEEP_ALIVE_TIMEOUT_MS }, (req, res) => {
+  const server = http.createServer({
+    headersTimeout: HEADERS_TIMEOUT_MS, requestTimeout: REQUEST_TIMEOUT_MS, keepAliveTimeout: KEEP_ALIVE_TIMEOUT_MS,
+    connectionsCheckingInterval: CONNECTIONS_CHECK_INTERVAL_MS,
+  }, (req, res) => {
     handle(req, res).catch((e) => {
       if (!e.status) console.error(`[backend] ${req.method} ${req.url?.slice(0, 100)}: ${e.message}`);
       sendError(res, e.status || 500, e.status ? e.message : "Internal error");
@@ -106,6 +119,18 @@ export function createBackend({ dbFile, trustProxy = false, env = {} }) {
       server.closeIdleConnections();
     })),
   };
+}
+
+// The route stores whatever number it is given: an absurd one never expires, and a huge one cannot even be read back.
+function validExpiry(payload) {
+  let body;
+  try {
+    body = JSON.parse(payload.toString("utf8"));
+  } catch {
+    return true; // not JSON: the route answers it
+  }
+  const minutes = body?.expiryMinutes;
+  return minutes === undefined || (Number.isFinite(minutes) && minutes >= 1 && minutes <= MAX_TEMP_KEY_MINUTES);
 }
 
 function sendError(res, status, message) {

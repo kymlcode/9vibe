@@ -98,17 +98,51 @@ test("close() twice is safe, and a file database leaves no WAL files behind", as
   assert.ok(!fs.existsSync(`${file}-wal`) && !fs.existsSync(`${file}-shm`));
 });
 
-test("cleanup drops long-idle sessions, keeps a host that heartbeats, and does not trust old expiresAt", async () => {
+test("cleanup: junk rows go after 30 days, a real host's pin after 365, and orphaned codes with their session", async () => {
   const { backend, base } = await start();
   try {
-    const live = "sk-live0000-qrstuvwx", idle = "sk-idle0000-qrstuvwx", fresh = "sk-new00000-qrstuvwx";
-    for (const k of [live, idle, fresh]) await post(base, "/api/session/create", { apiKey: k });
-    const set = (k, seen, access) => backend.db.raw.prepare("UPDATE sessions SET agentSeenAt = ?, lastAccessAt = ?, expiresAt = datetime('now','-90 days') WHERE apiKey = ?").run(seen, access, k);
-    set(live, new Date(Date.now() - 60_000).toISOString().slice(0, 19).replace("T", " "), "2000-01-01 00:00:00");
-    set(idle, null, "2000-01-01 00:00:00");
-    assert.equal(cleanupExpired(backend.db).sessions, 1);
-    const left = backend.db.raw.prepare("SELECT apiKey FROM sessions ORDER BY apiKey").all().map((r) => r.apiKey);
-    assert.deepEqual(left, [fresh, live].sort());
+    const keys = { liveKeyless: "sk-live0000-qrstuvwx", idleKeyless: "sk-idle0000-qrstuvwx", fresh: "sk-new00000-qrstuvwx", pinned: "sk-pin00000-qrstuvwx", ancient: "sk-old00000-qrstuvwx" };
+    for (const k of Object.values(keys)) await post(base, "/api/session/create", { apiKey: k });
+    const sql = (q, ...p) => backend.db.raw.prepare(q).run(...p);
+    const ago = (days) => new Date(Date.now() - days * 86_400_000).toISOString().slice(0, 19).replace("T", " ");
+    const set = (k, seen, access, pub) => sql("UPDATE sessions SET agentSeenAt = ?, lastAccessAt = ?, hostPublicKey = ?, expiresAt = datetime('now','-90 days') WHERE apiKey = ?", seen, access, pub, k);
+    set(keys.liveKeyless, ago(0.01), ago(400), null);
+    set(keys.idleKeyless, null, ago(31), null);
+    set(keys.pinned, null, ago(200), "PINNEDKEY");
+    set(keys.ancient, null, ago(400), "OLDKEY");
+    sql("INSERT INTO temp_keys VALUES ('AAAAAA', ?, ?, 1), ('BBBBBB', ?, ?, 1)", keys.idleKeyless, Date.now() + 600_000, keys.pinned, Date.now() + 600_000);
+    const r = cleanupExpired(backend.db);
+    assert.deepEqual([r.sessionsKeyless, r.sessionsKeyed, r.orphanTempKeys], [1, 1, 1]);
+    const left = backend.db.raw.prepare("SELECT apiKey FROM sessions ORDER BY apiKey").all().map((x) => x.apiKey);
+    assert.deepEqual(left, [keys.fresh, keys.liveKeyless, keys.pinned].sort(), "a host that heartbeats and a 200-day-old pin survive");
+    assert.deepEqual(backend.db.raw.prepare("SELECT temp_key FROM temp_keys").all().map((x) => x.temp_key), ["BBBBBB"], "the code of a surviving session stays");
+  } finally { await backend.close(); }
+});
+
+test("unsigned writes are limited per client address, and the limit is not the failure limit", async () => {
+  const { backend, base } = await start({ trustProxy: true });
+  try {
+    const mk = (i, ip) => post(base, "/api/session/create", { apiKey: `sk-${String(i).padStart(8, "0")}-qrstuvwx` }, { "x-real-ip": ip });
+    const codes = [];
+    for (let i = 0; i < 35; i++) codes.push((await mk(i, "203.0.113.70")).status);
+    assert.equal(codes.filter((c) => c === 200).length, 30, "30 creations a minute");
+    assert.equal(codes.filter((c) => c === 429).length, 5);
+    assert.equal((await mk(99, "203.0.113.71")).status, 200, "another address is unaffected");
+    assert.equal((await post(base, "/api/connect", { apiKey: "sk-zzzzzzzz-qrstuvwx" }, { "x-real-ip": "203.0.113.70" })).status, 404, "reads are not limited");
+  } finally { await backend.close(); }
+});
+
+test("a pairing code cannot be given an absurd lifetime", async () => {
+  const { backend, base } = await start();
+  try {
+    await post(base, "/api/session/create", { apiKey: HEAD });
+    for (const bad of [1e8, 1e12, 0, -5, "30", Infinity, null]) {
+      const r = await post(base, "/api/temp-key/create", { apiKey: HEAD, expiryMinutes: bad });
+      assert.equal(r.status, 400, `expiryMinutes ${JSON.stringify(bad)}`);
+    }
+    assert.equal(backend.db.raw.prepare("SELECT COUNT(*) AS n FROM temp_keys").get().n, 0, "nothing was stored");
+    const ok = await post(base, "/api/temp-key/create", { apiKey: HEAD, expiryMinutes: 30 });
+    assert.equal(ok.status, 200);
   } finally { await backend.close(); }
 });
 
