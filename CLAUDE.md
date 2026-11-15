@@ -64,6 +64,7 @@ npx eslint .                            # eslint-config-next; there is no other 
 # --backend adds the in-memory backend stand-in (VIBE_BACKEND_URL) so pairing tests run.
 node shared/tools/run-with-host.mjs --backend -- sh -c 'cd ios/VibeTransport && swift test'
 node shared/tools/sandbox-host.mjs      # keep a sandboxed host running instead
+node shared/tools/sandbox-cleanup.test.mjs   # the sandbox can remove a host that does not answer signals (port 2396)
 
 # Node-client interop run against a sandboxed host (41 checks, incl. the pairing check agreeing across Swift and the host)
 (cd ios/VibeProtocol && swift build)
@@ -89,6 +90,7 @@ Host and web suites are not all green, and were not upstream either: `docs/dev-s
 - Third-party Swift packages are pinned exactly in `ios/App/9Vibe.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved`. An app build rewrites `ios/VibeTransport/Package.resolved`; restore it before committing.
 - `-skipPackagePluginValidation` is needed for SwiftTerm's build plugin. SwiftTerm also needs Apple's Metal Toolchain component.
 - Keychain tests need a code-signed build (ad hoc is enough), so do not pass `CODE_SIGNING_ALLOWED=NO` for them.
+- New files under `ios/App/Sources` or `ios/App/Tests` are not in the committed `.xcodeproj` until it is regenerated with XcodeGen (build 2.46.0 as in `docs/ios-app.md`, then check the workspace `Package.resolved` is unchanged). New files inside a Swift package need nothing. If the app build says a type from a package "cannot be found in scope" although the package compiled it, the module copy in DerivedData `Build/Products` is stale: `xcodebuild clean` once.
 
 ## Architecture
 
@@ -116,7 +118,7 @@ A connection is a device's presence on the host, not a socket. Two carriers sit 
 ### Host
 
 - `host/cli/index.js` dispatches by argv into `cli/modes/` (tui, ui, tray, auto, headless, background). `cli/core/` is lifecycle and the local API; `cli/tunnel/` manages `cloudflared`; headless commands drive an already-running server through the local API.
-- `host/features/<name>/`: each feature registers handlers through its `*Socket.js`. `terminal/` keeps PTYs in a separate daemon over a unix socket so sessions survive host restarts, and numbers output with a contiguous `seq` (clients fill gaps with `requestGap`, check with `peekSeq`). `remote/` does dirty-tile capture with per-OS adapters (tunables in `REMOTE_CONFIG.js`). `fileExplorer/pathGuard.js` is the path jail. `mobile/` is Android mirroring through scrcpy; there is no iOS Simulator streaming.
+- `host/features/<name>/`: each feature registers handlers through its `*Socket.js`. `terminal/` keeps PTYs in a separate daemon over a unix socket so sessions survive host restarts, and numbers output with a contiguous `seq` (clients fill gaps with `requestGap`, check with `peekSeq`). `remote/` does dirty-tile capture with per-OS adapters (tunables in `REMOTE_CONFIG.js`). `fileExplorer/pathGuard.js` is a denylist (a few secret folders), not a jail; `getFileTree`, `searchFiles` and `watchDir` skip it (`shared/protocol.md` section 10). `mobile/` is Android mirroring through scrcpy; there is no iOS Simulator streaming.
 - `host/lib/constants.js` and `host/cli/config.js` hold the defaults that matter for isolation (port, state dir, package name, worker URL). `host/lib/integrations.js` gates writes into other tools' configs.
 - `host/ui/` is the host's own Vite/React UI.
 
@@ -129,7 +131,7 @@ A connection is a device's presence on the host, not a socket. Two carriers sit 
 ### iOS
 
 - `VibeProtocol`: pure Swift + CryptoKit. Tail seal, fp2, codec v1/v2 and reassembly, pairing-code parsing. No network, no UI. Also builds `vibe-protocol-cli` for interop runs.
-- `VibeTransport`: `HostConnection` (connect, seal, wait for approval, admitted), `TerminalSession`, `OutputSequencer`, `PairingFlow`, `BackendClient`. Only `SocketIOWire.swift` imports socket.io-client-swift; everything else talks to the `WireSocket` protocol. `HostEndpoint` (url, path, headers, compress) is where a relay gets swapped in. Reasons and risks: `docs/transport-decision.md`, `docs/relay-notes.md`.
+- `VibeTransport`: `HostConnection` (connect, seal, wait for approval, admitted), `TerminalSession`, `RemoteFiles` (read-only file browsing; it asks for the CURRENT connection on every call because the app replaces its `HostConnection` on each reconnect), `OutputSequencer`, `PairingFlow`, `BackendClient`. Only `SocketIOWire.swift` imports socket.io-client-swift; everything else talks to the `WireSocket` protocol. `HostEndpoint` (url, path, headers, compress) is where a relay gets swapped in. Reasons and risks: `docs/transport-decision.md`, `docs/relay-notes.md`.
 - `App`: SwiftUI, profiles on disk, TAIL in the Keychain, `HostSession` (reconnect back-off, foreground probe and catch-up), SwiftTerm terminal. `DevLaunch.swift` reads `VIBE_DEV_*` in Debug builds only.
 
 ## Conventions
