@@ -25,6 +25,7 @@
 - Mutations that turned tests red: ignoring the process clock; trusting a client `cf-connecting-ip`; believing `x-real-ip` from a non-loopback peer; skipping the IP check; skipping bind checks; deleting sessions by `lastAccessAt` only. Making `close()` non-idempotent did NOT go red (the database close is itself idempotent, so the guard is belt and braces).
 - The in-memory stub test still passes (10).
 - Keep-alive: one connection, a request, 12 s idle, a second request on the SAME connection returned 200 (the 10 s headers timeout does not cut an idle kept-alive connection).
+- iOS app suite against this backend (simulator iPhone 16e, iOS 26.2): 72 unit tests (1 skipped) and 16 UI tests, 0 failures, including the pairing UI tests that go through `/api/connect`.
 - The sandbox (`shared/tools/lib/sandbox.mjs`, `run-with-host.mjs --backend`) now runs THIS backend instead of the stand-in (`VIBE9_SANDBOX_STUB=1` for the old one). `ios/VibeTransport` `swift test` against it: 98 tests, 0 failures, live ones included.
 
 ## Found while doing it
@@ -50,6 +51,11 @@ Layout (nothing under `web/` is edited; the server holds only what the mounted r
 
 Verified live: the check above (7 steps); HTTPS certificate valid, http redirects to https (308); 65 failures each with a forged `x-real-ip` and `cf-connecting-ip` still hit the limit at 60 (5 x 429); after a reboot the backend, Caddy, fail2ban, the timer, swap and the firewall all came back and `https://9vibe.cc/api/health` answered 200; the hardening suite passes on the server (Linux, Node 26.13.1, as user `vibe`).
 NOT verified: from a phone or from mainland China (this Mac's network layer fakes every TCP connect, so an outside port scan from here is meaningless; the facts are `ss` showing 2310 and Caddy's admin port on 127.0.0.1 only, and ufw with no rule for them); load; certificate renewal (due in about 60 days, Caddy renews by itself, not seen yet); IPv6 (no AAAA record).
+
+## What a host and the clients ask of the backend (enumerated 2026-11-15)
+- Host: `session/create`, `session/update`, `session/heartbeat`, `session/delete`, `temp-key/create`, `temp-key/remove` (all mounted), plus two that are NOT: `GET /api/webrtc/turn-credentials` (only when a WebRTC offer arrives; the host treats a failure as "no TURN") and the signaling WebSocket `/signaling/ws/<head>` (the host retried 4 times in 40 s with back-off, then stopped; observed in a sandbox run, not a tight loop). Without them a host is reachable only over its tunnel/LAN address, never over RTC through the backend.
+- iOS app: only `POST /api/connect`. Web client: also `host-status`, `version`, `temp-key/remove`, and `iap/*`, `admin/*` (not mounted; there is also no web client served at 9vibe.cc).
+- The one-time-code QR the host shows encodes `https://9vibe.cc/login?k=<code>#<10-char code>`. The iOS scanner reads the part after `#`, so scanning inside the app works; opening that link in a phone browser shows the backend's 404 JSON, because 9vibe.cc serves the API only.
 
 ## Not done
 - Not tested: legacy encrypted-token path with `APP_SECRET`, behaviour under load, slow-body limits over a real proxy, Caddy itself (config above is from its docs, not run).
