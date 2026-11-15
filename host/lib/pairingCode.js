@@ -62,10 +62,15 @@ export function getActivePairing() {
   return s ? { tempKey: s.tempKey, tail: s.tail, expiresAt: s.expiresAt } : null;
 }
 
-/** Constant-time comparison for pairing tail (case-insensitive). */
-export function matchesPairingTail(tail) {
+const sameCode = (a, b) => String(a).trim().toUpperCase() === String(b).trim().toUpperCase();
+
+/** Constant-time comparison for pairing tail (case-insensitive). A presenter who names a code must name the LIVE one:
+ *  the tail is only compared for it. Otherwise a made-up code name would be a free guessing oracle, since a wrong guess
+ *  burns only the code it names. */
+export function matchesPairingTail(tail, presentedTempKey = null) {
   const s = readState();
   if (!s?.tail || !tail) return false;
+  if (presentedTempKey && !sameCode(presentedTempKey, s.tempKey)) return false;
 
   const a = Buffer.from(String(tail).toUpperCase(), "utf8");
   const b = Buffer.from(String(s.tail).toUpperCase(), "utf8");
@@ -77,11 +82,9 @@ export function matchesPairingTail(tail) {
 export function consumePairingTail(tail, presentedTempKey = null) {
   const s = readState();
   if (!s || !tail) return { match: false, burned: false };
+  // Another code's name gets no comparison at all (see matchesPairingTail): no match, nothing burned, nothing learned.
+  if (presentedTempKey && !sameCode(presentedTempKey, s.tempKey)) return { match: false, burned: false };
   if (matchesPairingTail(tail)) return { match: true, burned: false };
-
-  const namedThisCode = !presentedTempKey
-    || String(presentedTempKey).trim().toUpperCase() === String(s.tempKey).trim().toUpperCase();
-  if (!namedThisCode) return { match: false, burned: false };
 
   clearActivePairing();
   logger.warn("pairing tail mismatch — code killed here and at the Worker");

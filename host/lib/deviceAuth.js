@@ -142,7 +142,7 @@ export function admissionGate(deviceId, presented, { provenSocket = false, tempK
     const live = getActivePairing();
     logger.info(`[pair] device=${deviceId?.slice(0, 8)} presented=${presented === undefined ? "none" : String(presented).length + "ch"} ` +
       `liveCode=${live ? "yes" : "no"} liveTail=${live?.tail ? String(live.tail).length + "ch" : "none"} ` +
-      `match=${presented === undefined ? "n/a" : matchesPairingTail(String(presented))}`);
+      `match=${presented === undefined ? "n/a" : matchesPairingTail(String(presented), tempKey)}`);
   }
   if (isTailProofEnabled() || pairingSession) {
     const verdict = verdictOf(deviceId, keyHead);
@@ -150,7 +150,7 @@ export function admissionGate(deviceId, presented, { provenSocket = false, tempK
     if (verdict?.state === TAIL_VERDICT.rejected && presented === undefined) {
       return { step: "auth", decision: ADMISSION.reject, reason: verdict.reason };
     }
-    const matches = (t) => (pairingSession ? matchesPairingTail(t) : verifyKeyTail(t));
+    const matches = (t) => (pairingSession ? matchesPairingTail(t, tempKey) : verifyKeyTail(t));
     const proven = provenSocket
       || verdict?.state === TAIL_VERDICT.proven
       || (presented !== undefined && matches(presented));
@@ -189,6 +189,12 @@ export function presentedTailOf(auth, open) {
     return open(sealed) ?? null;
   }
   return auth?.keyTail;
+}
+
+// Pre-login check body: a sealed tail (keyTailSealed) wins over the plain one; unreadable seal gives null.
+export function tailOfVerifyBody(body, open) {
+  if (body?.keyTailSealed === undefined) return body?.tail;
+  return presentedTailOf({ keyTailSealed: body.keyTailSealed }, open);
 }
 
 // Handle proof over an open carrier (e.g. RTC data channel).

@@ -16,7 +16,8 @@ const KEY = "sk-abcd1234-qrstuvwx-mnpqrstu";
 const TAIL = "mnpqrstu";
 writeFileSync(join(home, ".9vibe", "keys.json"), JSON.stringify({ key: KEY }));
 
-const { admissionGate, submitTailProof, verifyPresentedTail } = await import("../lib/deviceAuth.js");
+const deviceAuthMod = await import("../lib/deviceAuth.js");
+const { admissionGate, submitTailProof, verifyPresentedTail } = deviceAuthMod;
 const { setActivePairing, clearActivePairing, generatePairingTail, matchesPairingTail } = await import("../lib/pairingCode.js");
 const { approveDevice, removeDevice, setAutoApprove, markDeviceRejected, clearRejectedDevice } = await import("../lib/deviceApproval.js");
 const { ADMISSION, TAIL_REJECT_REASON } = await import("../lib/transportConstants.js");
@@ -252,9 +253,10 @@ test("a refusal still stops a carrier that presents nothing", () => {
 test("asking the gate about a pairing code does not spend the code", () => {
   const tail = generatePairingTail();
   setActivePairing("ABC123", tail, Date.now() + 60000);
-  admissionGate("dev-look", "wrongwrong", { tempKey: "wrongwrong" });
-  admissionGate("dev-look", "wrongwrong", { tempKey: "wrongwrong" });
-  const r = admissionGate("dev-look2", tail, { tempKey: tail });
+  // A client names the LIVE code (the tail is not a code name). Wrong guesses at the gate do not burn it; only submitting does.
+  admissionGate("dev-look", "wrongwrong", { tempKey: "ABC123" });
+  admissionGate("dev-look", "wrongwrong", { tempKey: "ABC123" });
+  const r = admissionGate("dev-look2", tail, { tempKey: "ABC123" });
   assert.equal(r.step, "authz", "the right code still works");
   clearActivePairing();
 });
@@ -298,5 +300,49 @@ test("pre-login verification burns a one-time code on a wrong TAIL", () => {
   assert.equal(matchesPairingTail(tail), true, "a correct check leaves the code alive");
   assert.equal(verifyPresentedTail({ tail: "ZZ", tempKey: "ABC126" }).ok, false);
   assert.equal(matchesPairingTail(tail), false, "a wrong check burns the code");
+  clearActivePairing();
+});
+
+test("pre-login check body: a sealed tail is opened, a plain one passes through, an unreadable seal is null", () => {
+  const { tailOfVerifyBody } = deviceAuthMod;
+  const open = (s) => (s.ct === "good" ? "mnpqrstu" : null);
+  assert.equal(tailOfVerifyBody({ tail: "plain123" }, open), "plain123");
+  assert.equal(tailOfVerifyBody({ keyTailSealed: { ct: "good" } }, open), "mnpqrstu");
+  assert.equal(tailOfVerifyBody({ keyTailSealed: { ct: "bad" } }, open), null);
+  assert.equal(tailOfVerifyBody({ keyTailSealed: "not an object" }, open), null, "a malformed seal is refused, not read as plain");
+  assert.equal(tailOfVerifyBody({ keyTailSealed: { ct: "good" }, tail: "plain123" }, open), "mnpqrstu", "the sealed value wins");
+});
+
+// A pairing tail has 34 * 34 possible values and a wrong guess at the LIVE code burns it. That only holds if a caller who
+// names some OTHER code can learn nothing: it used to be compared first, so a made-up code name was a free guessing oracle.
+test("a made-up code name is not a free guess at the live pairing tail (pre-login check)", () => {
+  const tail = generatePairingTail();
+  setActivePairing("ABC127", tail, Date.now() + 60000);
+  assert.equal(verifyPresentedTail({ tail, tempKey: "STALE9" }).ok, false, "the RIGHT tail under another code's name is not accepted");
+  assert.equal(matchesPairingTail(tail), true, "and it burned nothing: the live code still works");
+  assert.equal(verifyPresentedTail({ tail: "ZZ", tempKey: "STALE9" }).ok, false);
+  assert.equal(matchesPairingTail(tail), true, "a wrong guess under another name burns nothing either");
+  assert.equal(verifyPresentedTail({ tail, tempKey: "abc127" }).ok, true, "the live code's own name is accepted in any case");
+  clearActivePairing();
+});
+
+test("a made-up code name is not a free guess at the live pairing tail (connection gate)", () => {
+  const tail = generatePairingTail();
+  setActivePairing("ABC128", tail, Date.now() + 60000);
+  approveDevice("dev-oracle");
+  const wrongName = admissionGate("dev-oracle", tail, { tempKey: "STALE9" });
+  assert.equal(wrongName.decision, ADMISSION.reject, "right tail, wrong code name: refused, so the answer carries no information");
+  assert.equal(wrongName.reason, TAIL_REJECT_REASON.mismatch);
+  assert.equal(admissionGate("dev-oracle2", "ZZ", { tempKey: "STALE9" }).reason, TAIL_REJECT_REASON.mismatch, "same answer as a wrong tail");
+  assert.equal(admissionGate("dev-oracle", tail, { tempKey: "ABC128" }).decision, ADMISSION.admit, "the live name with the right tail still gets in");
+  removeDevice("dev-oracle");
+  clearActivePairing();
+});
+
+test("naming the live code and guessing wrong still burns it (one try)", () => {
+  const tail = generatePairingTail();
+  setActivePairing("ABC129", tail, Date.now() + 60000);
+  assert.equal(verifyPresentedTail({ tail: tail === "ZZ" ? "YY" : "ZZ", tempKey: "ABC129" }).ok, false);
+  assert.equal(matchesPairingTail(tail), false, "the live code is gone after one wrong guess that named it");
   clearActivePairing();
 });
