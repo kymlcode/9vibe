@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 import VibeProtocol
 import XCTest
@@ -119,6 +120,118 @@ final class LiveHostTests: XCTestCase {
         do { try await conn.open(timeout: 3); XCTFail("nobody approved") } catch let e as HostError { XCTAssertEqual(e, .timeout) }
         XCTAssertTrue(seen.contains(.awaitingHostApproval), "states: \(seen)")
         conn.close()
+    }
+
+    // MARK: files
+
+    /// The contract RemoteFiles relies on, against the real handlers (they were read, never run, before this test).
+    func testFileBrowsingAgainstTheRealHost() async throws {
+        let h = try host()
+        let id = newDevice()
+        let conn = HostConnection(endpoint: h.endpoint, identity: id, credentials: credentials(h))
+        let approver = Task { await approve(id.deviceId, on: h) }
+        defer { approver.cancel() }
+        do { try await conn.open(timeout: 30) } catch { return XCTFail("open() threw \(error)") }
+        defer { conn.close() }
+        let rf = RemoteFiles(connection: { conn })
+
+        // Fixtures live in the sandbox: its HOME is the parent of the work dir, so ~/.ssh there is the host's real "sensitive" folder.
+        let fm = FileManager.default
+        let home = URL(fileURLWithPath: h.workdir).deletingLastPathComponent()
+        let dir = URL(fileURLWithPath: h.workdir).appendingPathComponent("files-fixture-\(UUID().uuidString.prefix(6))")
+        try fm.createDirectory(at: dir, withIntermediateDirectories: true)
+        func put(_ name: String, _ bytes: Data) throws { try bytes.write(to: dir.appendingPathComponent(name)) }
+        try put("empty.txt", Data())
+        try put("small.txt", Data("héllo\n世界 ✓\n".utf8))
+        try put("exactly64k.txt", Data(repeating: 0x61, count: 65_536))
+        try put("over64k.txt", Data(repeating: 0x61, count: 65_537))
+        try put("over1m.txt", Data(repeating: 0x61, count: 1_048_577))
+        try put("archive.zip", Data([0x50, 0x4B, 3, 4, 0, 0]))
+        try put("picture.png", Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0, 0, 0, 0x0D] + Array(repeating: 0, count: 32)))
+        try put(".hidden", Data("h".utf8))
+        try put(".env", Data("KEY=1".utf8))
+        try fm.createDirectory(at: dir.appendingPathComponent("a-folder"), withIntermediateDirectories: false)
+        try fm.createSymbolicLink(at: dir.appendingPathComponent("z-link-to-folder"), withDestinationURL: dir.appendingPathComponent("a-folder"))
+        // A named pipe: the host lists it as type "file" with size null. It must never be read (a read of a pipe never ends).
+        XCTAssertEqual(mkfifo(dir.appendingPathComponent("a-pipe").path, 0o644), 0, "mkfifo")
+        let many = dir.appendingPathComponent("many")
+        try fm.createDirectory(at: many, withIntermediateDirectories: false)
+        for i in 0..<301 { try Data().write(to: many.appendingPathComponent(String(format: "f%03d.txt", i))) }
+        let ssh = home.appendingPathComponent(".ssh")
+        try fm.createDirectory(at: ssh, withIntermediateDirectories: true)
+        try Data("not a real key".utf8).write(to: ssh.appendingPathComponent("id_fixture"))
+
+        // Home: no path at all.
+        let top = try await rf.list()
+        XCTAssertEqual(URL(fileURLWithPath: top.path).standardizedFileURL.path, home.standardizedFileURL.path, "no path = the host's home")
+        XCTAssertTrue(top.entries.contains { $0.name == "work" && $0.kind == .folder })
+        XCTAssertFalse(top.entries.contains { $0.name == ".ssh" }, "dot-folders are hidden by default")
+
+        // A folder: kinds, sizes, hidden handling, parent.
+        let l = try await rf.list(dir.path)
+        let byName = Dictionary(uniqueKeysWithValues: l.entries.map { ($0.name, $0) })
+        XCTAssertEqual(l.parent, h.workdir)
+        XCTAssertEqual(byName["small.txt"]?.kind, .file)
+        XCTAssertEqual(byName["small.txt"]?.size, "héllo\n世界 ✓\n".utf8.count, "size is bytes, not characters")
+        XCTAssertEqual(byName["empty.txt"]?.size, 0)
+        XCTAssertEqual(byName["archive.zip"]?.kind, .binary)
+        XCTAssertEqual(byName["picture.png"]?.kind, .file, "the host calls a .png a plain file")
+        XCTAssertEqual(byName["a-folder"]?.kind, .folder)
+        XCTAssertNil(byName["a-folder"]?.size)
+        XCTAssertEqual(byName["z-link-to-folder"]?.kind, .folder, "a link to a folder is a folder by type, wherever it sorts")
+        XCTAssertNil(byName[".hidden"], "hidden by default")
+        XCTAssertNotNil(byName[".env"], ".env is the host's one exception")
+        XCTAssertEqual(byName["a-pipe"]?.kind, .file, "the host calls a pipe a plain file")
+        XCTAssertNil(byName["a-pipe"]?.size, "with no size: that is how a client tells a pipe from a file")
+        XCTAssertEqual(byName["a-pipe"]?.canPreview, false)
+        XCTAssertNotNil(byName["small.txt"]?.modified)
+        XCTAssertLessThan(abs(byName["small.txt"]!.modified!.timeIntervalSinceNow), 300, "modified is epoch milliseconds")
+        let folderCount = l.entries.prefix { $0.kind == .folder }.count
+        XCTAssertGreaterThanOrEqual(folderCount, 1, "folders first")
+        let withHidden = try await rf.list(dir.path, showHidden: true)
+        XCTAssertTrue(withHidden.entries.contains { $0.name == ".hidden" })
+
+        // Truncation at 300, with the flag.
+        let big = try await rf.list(many.path)
+        XCTAssertEqual(big.entries.count, 300)
+        XCTAssertTrue(big.truncated)
+        XCTAssertFalse(l.truncated)
+
+        // Reading.
+        let small = try await rf.readText(dir.appendingPathComponent("small.txt").path)
+        XCTAssertEqual(small.content, "héllo\n世界 ✓\n")
+        let empty = try await rf.readText(dir.appendingPathComponent("empty.txt").path)
+        XCTAssertEqual(empty.content, "")
+        let edge = try await rf.readText(dir.appendingPathComponent("exactly64k.txt").path)
+        XCTAssertEqual(edge.content.utf8.count, 65_536, "64 KiB exactly still comes back in one reply")
+        await assertFails(.tooLarge(bytes: 65_537)) { _ = try await rf.readText(dir.appendingPathComponent("over64k.txt").path) }
+        await assertFails(.tooLarge(bytes: nil)) { _ = try await rf.readText(dir.appendingPathComponent("over1m.txt").path) }
+        await assertFails(.binary) { _ = try await rf.readText(dir.appendingPathComponent("archive.zip").path) }
+        await assertFails(.binary) { _ = try await rf.readText(dir.appendingPathComponent("picture.png").path) }
+        XCTAssertTrue(byName["over64k.txt"]?.canPreview == false && byName["exactly64k.txt"]?.canPreview == true, "the entry says so before any request")
+
+        // A pipe asked for anyway (a client that ignored `canPreview`): the host answers at once instead of blocking.
+        let t0 = Date()
+        await assertFails(.notAFile) { _ = try await rf.readText(dir.appendingPathComponent("a-pipe").path) }
+        XCTAssertLessThan(Date().timeIntervalSince(t0), 3, "refused, not read")
+        let stillAlive = try await rf.list(dir.path)
+        XCTAssertFalse(stillAlive.entries.isEmpty, "the host is still answering after being asked to read a pipe")
+
+        // Refusals.
+        await assertFails(.accessDenied) { _ = try await rf.list(ssh.path) }
+        await assertFails(.accessDenied) { _ = try await rf.readText(ssh.appendingPathComponent("id_fixture").path) }
+        await assertFails(.accessDenied) { _ = try await rf.list("~/.ssh") }
+        await assertFails(.notFound) { _ = try await rf.list(dir.appendingPathComponent("nope").path) }
+        await assertFails(.notFound) { _ = try await rf.readText(dir.appendingPathComponent("nope.txt").path) }
+        do { _ = try await rf.list(dir.appendingPathComponent("small.txt").path); XCTFail("a file is not a folder") }
+        catch { if case .host = error as? RemoteFiles.FileError {} else { XCTFail("expected the host's own message, got \(error)") } }
+        await assertFails(.notAFile) { _ = try await rf.readText(dir.path) }       // a folder is not a regular file either
+    }
+
+    private func assertFails(_ expected: RemoteFiles.FileError, file: StaticString = #filePath, line: UInt = #line,
+                             _ body: () async throws -> Void) async {
+        do { try await body(); XCTFail("expected \(expected)", file: file, line: line) }
+        catch { XCTAssertEqual(error as? RemoteFiles.FileError, expected, file: file, line: line) }
     }
 
     // MARK: the whole journey

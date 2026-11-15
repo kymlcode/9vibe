@@ -32,6 +32,11 @@ public final class FakeWire: WireSocket {
     public var noAckDelay: TimeInterval = 0.05
     /// Never fire the connect callback (an unreachable server).
     public var refuseConnect = false
+    /// Keep every answer back until `releaseHeldAcks` (to answer out of order, or after the user has moved on).
+    public var holdAcks = false
+    private var heldAcks: [() -> Void] = []
+    /// How many answers are being held.
+    public var heldAckCount: Int { heldAcks.count }
 
     public init() {}
 
@@ -72,7 +77,10 @@ public final class FakeWire: WireSocket {
         }
         emitted.append((event, items))
         onEmit?(event, items)
-        if let reply = ackReply?(event, items) {
+        if holdAcks {
+            let reply = ackReply?(event, items)
+            heldAcks.append { Task { @MainActor in completion(reply) } }
+        } else if let reply = ackReply?(event, items) {
             Task { @MainActor in completion(reply) }
         } else {
             let wait = min(timeout, noAckDelay)
@@ -81,6 +89,14 @@ public final class FakeWire: WireSocket {
                 completion(nil)
             }
         }
+    }
+
+    /// Answer held requests in the order given (indexes into the order they were asked); the rest stay held.
+    public func releaseHeldAcks(_ order: [Int]) {
+        let all = heldAcks
+        let release = Set(order)
+        heldAcks = all.enumerated().filter { !release.contains($0.offset) }.map(\.element)
+        for i in order where all.indices.contains(i) { all[i]() }
     }
 
     // MARK: driving the "host" side

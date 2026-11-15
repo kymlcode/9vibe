@@ -1,0 +1,159 @@
+import Foundation
+
+/// Read-only browsing of the computer's files (shared/protocol.md section 10): list a folder, read a small text file.
+///
+/// It holds a way to FIND the connection, not a connection: the app replaces its `HostConnection` on every reconnect,
+/// so an object bound to one would go stale after the first drop. Every call asks for the current one and fails with
+/// `FileError.notConnected` when there is none.
+///
+/// What it deliberately does not use: `getFileTree`, `watchDir` and `searchFiles`, which the host serves without its
+/// path check (the gap is recorded in shared/protocol.md section 10), and anything that writes. Names and contents are
+/// host strings: the UI shows them as plain text.
+@MainActor
+public struct RemoteFiles {
+    public enum Kind: Hashable, Sendable { case folder, file, binary }
+
+    public struct Entry: Hashable, Sendable, Identifiable {
+        public var name: String
+        /// Absolute path on the computer. Opaque here: never built or edited on the phone, always taken from a listing.
+        public var path: String
+        public var kind: Kind
+        /// Bytes; nil for a folder.
+        public var size: Int?
+        public var modified: Date?
+        public var id: String { path }
+
+        public init(name: String, path: String, kind: Kind, size: Int?, modified: Date?) {
+            self.name = name; self.path = path; self.kind = kind; self.size = size; self.modified = modified
+        }
+
+        /// A regular text file the host will return in one reply. `size` is nil for everything that is not a regular file
+        /// (the host sends `null` for pipes, sockets and devices, not only for folders): such an entry must never be read,
+        /// because a read of a pipe or /dev/random does not end and blocks the host.
+        public var canPreview: Bool {
+            guard kind == .file, let size else { return false }
+            return size <= RemoteFiles.previewLimit
+        }
+    }
+
+    public struct Listing: Equatable, Sendable {
+        public var path: String
+        public var parent: String
+        /// In the order the host sent them (folders first). Use `kind`, not position: a link to a folder is not sorted with folders.
+        public var entries: [Entry]
+        /// The host caps a listing (300 entries) and gives no way to ask for more.
+        public var truncated: Bool
+        /// At the top there is no parent: the host answers with the folder itself.
+        public var isTop: Bool { parent == path }
+    }
+
+    public struct TextFile: Equatable, Sendable {
+        public var path: String
+        public var content: String
+    }
+
+    public enum FileError: Error, Equatable {
+        case notConnected
+        case accessDenied
+        case notFound
+        case binary
+        /// A pipe, socket or device: the host refuses to read it.
+        case notAFile
+        /// Over what one reply can carry (64 KiB), or over the host's 1 MiB limit (`bytes` is nil then).
+        case tooLarge(bytes: Int?)
+        /// Any other host message, verbatim.
+        case host(String)
+    }
+
+    /// The largest text file the host sends in one reply (`CONTROL_RTC_MAX_BYTES`); above it the host answers with an empty
+    /// body and `streamInstead`, which is not an empty file.
+    public nonisolated static let previewLimit = 65_536
+
+    private let connection: @MainActor () -> HostConnection?
+
+    public init(connection: @escaping @MainActor () -> HostConnection?) { self.connection = connection }
+
+    /// `path == nil` lists the home folder. The host wants an OBJECT: a bare string is read as "no path" and lists home.
+    public func list(_ path: String? = nil, showHidden: Bool = false, timeout: TimeInterval = 15) async throws -> Listing {
+        var payload: [String: Any] = ["showHidden": showHidden]
+        if let path { payload["dirPath"] = path }
+        let dict = try await ask("getFiles", payload, timeout: timeout)
+        guard let current = dict["currentPath"] as? String, let parent = dict["parentPath"] as? String,
+              let rows = dict["files"] as? [[String: Any]] else { throw HostError.badReply("getFiles: \(dict)") }
+        return Listing(path: current, parent: parent, entries: rows.compactMap(Self.entry(from:)),
+                       truncated: dict["truncated"] as? Bool == true)
+    }
+
+    /// Reads one text file. Check `Entry.canPreview` first to avoid a round trip that can only fail.
+    public func readText(_ path: String, timeout: TimeInterval = 15) async throws -> TextFile {
+        let dict = try await ask("readFile", ["filePath": path], timeout: timeout)
+        if dict["streamInstead"] as? Bool == true { throw FileError.tooLarge(bytes: Self.int(dict["size"])) }
+        guard let content = dict["content"] as? String else { throw HostError.badReply("readFile: \(dict)") }
+        // The host tells binary files apart by extension only, so a .png or .pdf arrives as "text". It decodes as UTF-8
+        // with replacement characters; a NUL byte or a lot of replacement characters means it is not text.
+        if Self.looksBinary(content) { throw FileError.binary }
+        return TextFile(path: path, content: content)
+    }
+
+    // MARK: wire
+
+    private func ask(_ event: String, _ payload: [String: Any], timeout: TimeInterval) async throws -> [String: Any] {
+        guard let conn = connection() else { throw FileError.notConnected }
+        let reply = try await conn.request(event, payload, timeout: timeout)
+        guard let dict = reply as? [String: Any] else { throw HostError.badReply("\(event): \(reply)") }
+        guard dict["success"] as? Bool == true else {
+            throw Self.error(for: dict["error"] as? String ?? "")
+        }
+        return dict
+    }
+
+    /// The host reports failures as text; the strings below are the ones its handlers use, anything else is passed on as is.
+    nonisolated static func error(for message: String) -> FileError {
+        switch message {
+        case "Access denied": return .accessDenied
+        case "Directory not found", "File not found": return .notFound
+        case "Cannot open binary file": return .binary
+        case "Not a regular file": return .notAFile
+        default:
+            // Privacy protection (macOS Desktop, Documents, Downloads) and plain permissions come back as raw errno text.
+            if message.hasPrefix("EACCES") || message.hasPrefix("EPERM") { return .accessDenied }
+            if message.hasPrefix("File too large") { return .tooLarge(bytes: nil) }
+            return .host(message)
+        }
+    }
+
+    nonisolated static func entry(from row: [String: Any]) -> Entry? {
+        guard let name = row["name"] as? String, let path = row["path"] as? String else { return nil }
+        let kind: Kind
+        switch row["type"] as? String {
+        case "folder": kind = .folder
+        case "binary": kind = .binary
+        default: kind = .file
+        }
+        return Entry(name: name, path: path, kind: kind, size: int(row["size"]),
+                     modified: double(row["modified"]).map { Date(timeIntervalSince1970: $0 / 1000) })
+    }
+
+    nonisolated static func looksBinary(_ text: String) -> Bool {
+        var scalars = 0, replaced = 0
+        for u in text.unicodeScalars {
+            if u == "\u{0}" { return true }
+            scalars += 1
+            if u == "\u{FFFD}" { replaced += 1 }
+        }
+        return scalars > 0 && replaced * 20 > scalars       // more than 5 %
+    }
+
+    /// Socket.IO numbers arrive as Int, Double or NSNumber depending on the value.
+    nonisolated static func int(_ any: Any?) -> Int? {
+        if let i = any as? Int { return i }
+        if let d = any as? Double, d.isFinite { return Int(d) }
+        return nil
+    }
+
+    nonisolated static func double(_ any: Any?) -> Double? {
+        if let d = any as? Double { return d }
+        if let i = any as? Int { return Double(i) }
+        return nil
+    }
+}

@@ -65,6 +65,19 @@ public final class HostConnection {
         }
     }
 
+    /// Requests waiting for an answer. They are failed at once when the link goes away: the socket library would otherwise
+    /// keep each one until its own timeout (15 s for a folder listing), and then report "no answer" as if the host were slow.
+    private var pending: [UUID: (String) -> Void] = [:]
+
+    /// Requests waiting for an answer right now. For tests: a finished request must not stay in the table.
+    var pendingRequestCount: Int { pending.count }
+
+    private func failPending(_ reason: String) {
+        let all = pending
+        pending = [:]
+        for fail in all.values { fail(reason) }
+    }
+
     public func close() {
         switch state {
         case .closed, .rejected: break          // keep the more specific reason
@@ -73,6 +86,7 @@ public final class HostConnection {
         // Settle a pending open() with OUR reason first: tearing the socket down fires the library's disconnect
         // callback, which would otherwise win and report "io client disconnect".
         finishOpen(.failure(HostError.connectionLost("closed by client")))
+        failPending("closed by client")
         wire.disconnect()
     }
 
@@ -105,6 +119,7 @@ public final class HostConnection {
         default: state = .closed(reason.isEmpty ? "disconnected" : reason)
         }
         finishOpen(.failure(HostError.connectionLost(reason)))
+        failPending(reason.isEmpty ? "disconnected" : reason)
     }
 
     private func wireEvent(_ name: String, _ items: [Any]) {
@@ -167,8 +182,18 @@ public final class HostConnection {
     /// Send and wait for the host's acknowledgement (its first argument).
     public func request(_ event: String, _ payload: Any? = nil, timeout: TimeInterval = 10) async throws -> Any {
         guard state == .admitted else { throw HostError.notAdmitted }
-        let reply: [Any]? = await withCheckedContinuation { c in
-            wire.emitWithAck(event, payload.map { [$0] } ?? [], timeout: timeout) { c.resume(returning: $0) }
+        final class Once { var done = false }
+        let once = Once()
+        let id = UUID()
+        let reply: [Any]? = try await withCheckedThrowingContinuation { (c: CheckedContinuation<[Any]?, Error>) in
+            let finish: (Result<[Any]?, Error>) -> Void = { [weak self] result in
+                guard !once.done else { return }        // the answer and the drop can both arrive
+                once.done = true
+                self?.pending[id] = nil
+                c.resume(with: result)
+            }
+            pending[id] = { reason in finish(.failure(HostError.connectionLost(reason))) }
+            wire.emitWithAck(event, payload.map { [$0] } ?? [], timeout: timeout) { finish(.success($0)) }
         }
         guard let reply else { throw HostError.timeout }
         // An ack with no arguments is legal (some handlers call callback()); that is NSNull here.
