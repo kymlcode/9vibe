@@ -32,7 +32,7 @@ export async function switchHost(newKey, { currentKey: passedCurrent } = {}) {
   const resp = await fetch(API_ENDPOINTS.connect, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ apiKey: newKey })
+    body: JSON.stringify({ apiKey: headOf(newKey) })
   });
   if (!resp.ok) throw new Error("connect failed");
   const data = await resp.json();

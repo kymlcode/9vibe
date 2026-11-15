@@ -1,5 +1,6 @@
 import { getTrust } from "@/shared/transport/lib/deviceTrust";
 import { sealTail } from "@/shared/transport/lib/tailSeal";
+import { isAnchored } from "@/shared/transport/lib/connectTrust";
 
 /**
  * Handshake auth for one connect attempt.
@@ -43,14 +44,19 @@ export async function freshAuth(baseAuth = {}, connectionMode) {
   delete auth.keyTailSealed;
   if (!tail) return auth;
 
-  if (trust?.hostSealKey) {
-    const sealed = await sealTail(tail, trust.hostSealKey);
+  // The pinned key lives under the HEAD, while a pairing session's tail lives under the code: look for the
+  // key in both, or a pairing handshake sends its tail in clear although the host is pinned.
+  const sealKey = trust?.hostSealKey || byKey?.hostSealKey || byCode?.hostSealKey;
+  if (sealKey) {
+    const sealed = await sealTail(tail, sealKey);
     if (sealed) {
       auth.keyTailSealed = sealed;
       return auth;
     }
-    // Sealing failed — a browser without X25519, or a stored key that no longer
-    // imports. The tail still has to reach the host for this device to connect.
+    // Sealing failed — a browser without X25519, or a stored key that no longer imports. For a host that was
+    // never pinned the tail still goes, in clear, so the device can connect (as before). For a pinned host
+    // there is no tail at all: the connection fails and the person pairs again, rather than leaking it.
+    if (isAnchored(byKey)) return auth;
   }
   auth.keyTail = tail;
   return auth;

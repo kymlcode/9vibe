@@ -13,6 +13,7 @@ import { setTrust } from "@/shared/transport/lib/deviceTrust";
 import { useFleetStore } from "@/shared/stores/fleetStore";
 import { finishPairingLogin, armPairingSave } from "../lib/switchHost";
 import { parsePairingInput } from "../lib/parsePairingInput";
+import { connectTrustMessageKey } from "@/shared/transport/lib/connectTrust";
 
 // Add another machine: a pasted access key, or a pairing code read off the host's
 // screen. An access key carries its own TAIL, so it joins the fleet as a sibling
@@ -65,11 +66,12 @@ export default function AddHostModal({ onClose }) {
       // keys need an enrollment session — handled below via finishPairingLogin.
       if (isOneTime) armPairingSave(remember);
       const result = isOneTime
-        ? await authenticateWithToken(parsed.tempKey, true, parsed.tail)
+        ? await authenticateWithToken(parsed.tempKey, true, parsed.tail, parsed.fp2)
         : await authenticateWithApiKey(raw, { persistSession: false });
       if (!result?.success) {
-        setError(result?.error && result.error !== "wrong-key-tail"
-          ? result.error
+        const trustKey = connectTrustMessageKey(result?.error);
+        setError(trustKey ? t(trustKey)
+          : result?.error && result.error !== "wrong-key-tail" ? result.error
           : t("login.invalidKeyTail"));
         return false;
       }

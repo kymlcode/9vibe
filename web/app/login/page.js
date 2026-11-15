@@ -21,10 +21,11 @@ import { useGithub } from "@/features/codespace/hooks/useGithub";
 import { useSessionStorage, clearRememberedAuth } from "@/shared/hooks/useSessionStorage";
 import { buildCodespaceUrl } from "@/shared/constants/github";
 import { setTrust, withTail } from "@/shared/transport/lib/deviceTrust";
-import { LOGIN_ERROR_KEY, ONE_TIME_CODE_LENGTH, PENDING_SAVE_KEY } from "@/shared/constants/transport";
+import { LOGIN_ERROR_KEY, ONE_TIME_CODE_LENGTH, PENDING_SAVE_KEY, TAIL_REJECT_REASON } from "@/shared/constants/transport";
 import { headOf, tailOf, isLegacyApiKey } from "@/shared/utils/apiKey";
 import { isLoopbackOrigin } from "@/shared/utils/localOrigin";
 import { parsePairingInput } from "@/features/hosts/lib/parsePairingInput";
+import { connectTrustMessageKey, CONNECT_TRUST_ERROR } from "@/shared/transport/lib/connectTrust";
 import { finishPairingLogin, armPairingSave } from "@/features/hosts/lib/switchHost";
 import { AGENT_PORT } from "@/shared/constants/API";
 
@@ -63,8 +64,9 @@ function LoginContent() {
       if (stashed) return stashed;
       const parsed = parsePairingInput(window.location.hash) || parsePairingInput(window.location.search);
       if (parsed?.tempKey) {
-        sessionStorage.setItem("9vibe_url_pairing", parsed.tempKey + (parsed.tail || ""));
-        return parsed.tempKey + (parsed.tail || "");
+        const code = parsed.tempKey + (parsed.tail || "") + (parsed.fp2 || "");
+        sessionStorage.setItem("9vibe_url_pairing", code);
+        return code;
       }
     } catch {}
     return null;
@@ -97,9 +99,12 @@ function LoginContent() {
     setRememberKey(savedPreference !== "false");
     setSavedKeys(loadKeys());
     setIsHydrated(true);
-    if (sessionStorage.getItem(LOGIN_ERROR_KEY)) {
+    const loginError = sessionStorage.getItem(LOGIN_ERROR_KEY);
+    if (loginError) {
       sessionStorage.removeItem(LOGIN_ERROR_KEY);
       setTailRejected(true);
+      // A pinned host that could not open our sealed tail: its keys changed (reinstall) or something else answered.
+      if (loginError === TAIL_REJECT_REASON.sealUnreadable) setError(CONNECT_TRUST_ERROR.keysChanged);
     }
     if (githubToken) {
       setAuthTab("github");
@@ -135,7 +140,7 @@ function LoginContent() {
         })
         .catch(() => {});
     }
-  }, [loadKeys, githubToken, router, setAuth, searchParams]);
+  }, [loadKeys, githubToken, router, setAuth, setError, searchParams]);
 
   const handleConnectLocalServer = () => {
     if (!localServerKey) return;
@@ -181,7 +186,7 @@ function LoginContent() {
   const authenticateWithTempKey = useCallback(async (stashed) => {
     const parsed = parsePairingInput(stashed);
     armPairingSave(localStorage.getItem("9vibe_remember_key_preference") !== "false");
-    const result = await authenticateWithToken(parsed?.tempKey || stashed, true, parsed?.tail);
+    const result = await authenticateWithToken(parsed?.tempKey || stashed, true, parsed?.tail, parsed?.fp2);
     try { sessionStorage.removeItem("9vibe_url_pairing"); } catch {}
     if (result.success) {
       finishPairingLogin(parsed, {
@@ -219,7 +224,7 @@ function LoginContent() {
     const tail = isOneTime ? parsed.tail : tailOf(trimmedKey);
     if (isOneTime) armPairingSave(rememberKey);
     const result = isOneTime
-      ? await authenticateWithToken(parsed.tempKey, true, parsed.tail)
+      ? await authenticateWithToken(parsed.tempKey, true, parsed.tail, parsed.fp2)
       : await authenticateWithApiKey(trimmedKey);
     if (!result.success) return;
 
@@ -285,7 +290,7 @@ function LoginContent() {
     const parsed = parsePairingInput(scanned);
     if (!parsed?.tempKey) return false;
     armPairingSave(localStorage.getItem("9vibe_remember_key_preference") !== "false");
-    const result = await authenticateWithToken(parsed.tempKey, true, parsed.tail);
+    const result = await authenticateWithToken(parsed.tempKey, true, parsed.tail, parsed.fp2);
     if (!result.success) return false;
     finishPairingLogin(parsed, {
       remember: typeof window === "undefined" || localStorage.getItem("9vibe_remember_key_preference") !== "false"
@@ -488,6 +493,7 @@ function LoginContent() {
             {(error || tailRejected) && (
               <p className="mt-2 text-xs font-mono text-danger">
                 {error === "agent-offline" ? t("login.agentOffline")
+                  : connectTrustMessageKey(error) ? t(connectTrustMessageKey(error))
                   : error && error !== "wrong-key-tail" ? error
                   : t("login.invalidKeyTail")}
               </p>

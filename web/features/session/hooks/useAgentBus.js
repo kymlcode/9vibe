@@ -1,7 +1,8 @@
 import { useEffect, useState, useCallback, useRef } from "react";
 import { useBus } from "@/shared/hooks/useBus";
 import { useSessionStorage } from "@/shared/hooks/useSessionStorage";
-import { commitPendingKey, forgetRejectedTail } from "@/shared/transport/lib/deviceTrust";
+import { commitPendingKey, forgetRejectedTail, getTrust } from "@/shared/transport/lib/deviceTrust";
+import { isAnchored } from "@/shared/transport/lib/connectTrust";
 import { useTerminalStore } from "@/shared/stores/terminalStore";
 import { useConnectionStore } from "@/shared/stores/connectionStore";
 import { useVoiceStore } from "@/shared/stores/voiceStore";
@@ -194,11 +195,12 @@ export function useAgentBus() {
     });
 
     bus.on("device:tailRejected", (data) => {
-      // seal-unreadable = stale pin (agent rotated its host key): deviceTrust drops pin and retries.
-      if (data?.reason === TAIL_REJECT_REASON.sealUnreadable) return;
+      const auth = getAuth();
+      // seal-unreadable on a host that was never pinned: deviceTrust drops the stale key and retries with a plain tail.
+      // A PINNED host keeps its key (no downgrade), so retrying would send the same seal forever: end the session.
+      if (data?.reason === TAIL_REJECT_REASON.sealUnreadable && !isAnchored(getTrust(auth?.apiKey))) return;
       // Failed tail verification drops session and redirects to login with error reason.
       disconnectRef.current?.();
-      const auth = getAuth();
       forgetRejectedTail(auth?.apiKey);
       forgetRejectedTail(auth?.tempKey);
       sessionStorage.clear();

@@ -3,6 +3,7 @@
 import { CHANNELS, TAIL_REJECT_REASON, PENDING_SAVE_KEY, WANTS_SAVE_KEY, KEYS_CHANGED_EVENT } from "@/shared/constants/transport";
 import { debugLog } from "@/shared/utils/debugLog";
 import { hostFp2Of } from "./tailSeal";
+import { isAnchored } from "./connectTrust";
 
 const TRUST_KEY = "9vibe_device_trust";
 const PENDING_FP2_KEY = "9vibe_pending_fp2";
@@ -75,7 +76,8 @@ export async function pinHostKeysWithFp2(apiKey, hostKeys) {
   return true;
 }
 
-// Ephemeral fp2 from pairing code with TTL matching host code expiration.
+// Ephemeral fp2 from pairing code with TTL matching host code expiration. No caller today. Never pass the code's check
+// value here: it is keyed with the tail, and the debugLog lines below and in WebRtcProtocol print this value.
 export function setPendingFp2(fp2) {
   if (typeof window === "undefined") return;
   sessionStorage.setItem(PENDING_FP2_KEY, JSON.stringify({ fp2, exp: Date.now() + PENDING_FP2_TTL_MS }));
@@ -154,12 +156,16 @@ export function commitPendingKey() {
   } catch {}
 }
 
-// Drops rejected TAIL from trust store without altering saved keys.
+// Drops the rejected TAIL from the trust store; the pinned host keys stay, or a rejection arriving over the
+// tunnel would erase the pin and the next login would trust whatever keys the backend returns.
 export function forgetRejectedTail(apiKey) {
   if (typeof window === "undefined" || !apiKey) return;
   try {
     const map = readTrustMap();
-    delete map[apiKey];
+    if (!map[apiKey]) return;
+    const { tail, ...keep } = map[apiKey];
+    if (Object.keys(keep).length) map[apiKey] = keep;
+    else delete map[apiKey];
     writeTrustMap(map);
   } catch {}
 }
@@ -219,8 +225,11 @@ export function handleDeviceAuthEvent(pm, event, data) {
     return true;
   }
   if (event === "device:tailRejected") {
-    // Reset hostSealKey on unreadable seal so reconnect can fallback to plain tail.
-    if (data?.reason === TAIL_REJECT_REASON.sealUnreadable) setTrust(apiKey, { hostSealKey: null });
+    // Unreadable seal: fall back to a plain tail, but never for a pinned host. Whoever terminates the tunnel
+    // can send this reason, and a plain retry would hand them the tail; the person pairs again instead.
+    if (data?.reason === TAIL_REJECT_REASON.sealUnreadable && !isAnchored(getTrust(apiKey))) {
+      setTrust(apiKey, { hostSealKey: null });
+    }
     return true;
   }
   return false;

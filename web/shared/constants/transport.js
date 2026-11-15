@@ -126,7 +126,7 @@ export const SIGNALING_ERRORS = {
 // Wire format — mirrored in agent/lib/transportConstants.js.
 export const TAIL_REJECT_REASON = {
   mismatch: "mismatch",              // wrong key — final, stop retrying
-  sealUnreadable: "seal-unreadable", // our pinned sealing key is stale — drop it and retry plain
+  sealUnreadable: "seal-unreadable", // host cannot open our sealed tail: an unpinned host gets a plain retry, a pinned one ends the session
   timeout: "proof-timeout"           // we never proved in time
 };
 

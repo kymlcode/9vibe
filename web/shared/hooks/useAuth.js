@@ -3,6 +3,8 @@ import { useRouter } from "next/navigation";
 import { API_ENDPOINTS, TUNNEL_VERIFY_RETRY_MAX, TUNNEL_VERIFY_RETRY_INTERVAL_MS, TUNNEL_VERIFY_TIMEOUT_MS, CONNECT_TIMEOUT_MS, LOCAL_HOST_STATE } from "@/shared/constants/API";
 import { headOf, tailOf } from "@/shared/utils/apiKey";
 import { setTrust } from "@/shared/transport/lib/deviceTrust";
+import { connectTrustDeps } from "@/shared/transport/lib/connectTrustDeps";
+import { acceptConnectResponse, connectRequestBody, CONNECT_TRUST_ERROR } from "@/shared/transport/lib/connectTrust";
 import { isLocalHostNetwork, isLoopbackOrigin, hostOriginFrom } from "@/shared/utils/localOrigin";
 
 // Marker string localized by the login page.
@@ -23,13 +25,18 @@ export async function verifyServerConnection(tunnelUrl, apiKey, timeout = TUNNEL
 
 // Pre-verify TAIL with host over tunnel; returns null if unreachable.
 export async function verifyKeyWithHost(tunnelUrl, { tail, tempKey }, timeout = TUNNEL_VERIFY_TIMEOUT_MS) {
+  return postVerifyKey(tunnelUrl, { tail: tail || null, tempKey: tempKey || null }, timeout);
+}
+
+// Body is { tail, tempKey } (plain) or { keyTailSealed, tempKey } (sealed to a verified host key).
+export async function postVerifyKey(tunnelUrl, body, timeout = TUNNEL_VERIFY_TIMEOUT_MS) {
   try {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), timeout);
     const res = await fetch(`${tunnelUrl}/api/verify-key`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ tail: tail || null, tempKey: tempKey || null }),
+      body: JSON.stringify(body),
       signal: controller.signal
     });
     clearTimeout(timer);
@@ -55,6 +62,8 @@ async function fetchHostState() {
     return null;
   }
 }
+
+const CONNECT_TRUST_DEPS = connectTrustDeps(postVerifyKey);
 
 export function useAuth() {
   const [loading, setLoading] = useState(false);
@@ -114,7 +123,7 @@ export function useAuth() {
         response = await fetch(API_ENDPOINTS.connect, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ ...credentials, apiKey: headOf(credentials.apiKey) }),
+          body: JSON.stringify(connectRequestBody(credentials)),
           signal: controller.signal
         });
       } catch (e) {
@@ -132,22 +141,18 @@ export function useAuth() {
 
       const apiKey = headOf(credentials.apiKey || data.apiKey);
 
-      // Store host public/seal keys from session for E2E encryption.
-      if (data.hostKeys?.x) {
-        setTrust(apiKey, { hostSealKey: data.hostKeys.x, hostPubKey: data.hostKeys.ed || null });
-      }
-
-      // Best-effort TAIL pre-verification directly against host.
-      const tail = credentials.tail || tailOf(credentials.apiKey || "");
-      if (data.tunnelUrl && (tail || credentials.tempKey)) {
-        const verdict = await verifyKeyWithHost(data.tunnelUrl, {
-          tail,
-          tempKey: credentials.tempKey || null
-        });
-        if (verdict === false) {
-          setError(WRONG_KEY_MESSAGE);
-          return { success: false, wrongTail: true };
-        }
+      // Host keys come from the backend: accept them only as connectTrust.js decides (FP2 / pin), then
+      // pre-verify the TAIL against the host, sealed whenever the key is verified.
+      const accepted = await acceptConnectResponse({
+        head: apiKey,
+        tempKey: credentials.tempKey || null,
+        tail: credentials.tail || tailOf(credentials.apiKey || ""),
+        fp2: credentials.fp2 || null,
+        data
+      }, CONNECT_TRUST_DEPS);
+      if (!accepted.ok) {
+        setError(accepted.error);
+        return { success: false, error: accepted.error, wrongTail: accepted.error === CONNECT_TRUST_ERROR.wrongTail };
       }
 
       if (persistSession) {
@@ -173,9 +178,9 @@ export function useAuth() {
     }
   }, [router, setAuth]);
 
-  const authenticateWithToken = useCallback(async (token, isTempKey = false, tail = null, opts) => {
+  const authenticateWithToken = useCallback(async (token, isTempKey = false, tail = null, fp2 = null, opts) => {
     if (isTempKey) {
-      return authenticate({ token, tempKey: token, tail }, opts);
+      return authenticate({ token, tempKey: token, tail, fp2 }, opts);
     }
     return authenticate({ token }, opts);
   }, [authenticate]);
