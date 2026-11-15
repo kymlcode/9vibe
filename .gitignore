@@ -121,3 +121,8 @@ web/.staticBuild/
 xcuserdata/
 DerivedData/
 *.xcuserstate
+
+# self-hosted backend database files
+*.sqlite
+*.sqlite-shm
+*.sqlite-wal

@@ -52,6 +52,9 @@ node shared/tools/run-tests.mjs . host --only sealedTail      # one test file (s
 #   (cd host && node test/sealedTail.test.mjs)
 #   (cd web  && node --import ./test/loader-alias.mjs test/tailSealInterop.test.mjs)
 
+# Self-hosted backend (no Cloudflare): the web/app/api routes on SQLite, docs/backend-selfhost.md
+node backend/test/backend.test.mjs && node backend/test/hardening.test.mjs
+
 npx eslint .                            # eslint-config-next; there is no other lint step
 
 # Swift packages (macOS host)
