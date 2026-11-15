@@ -1,0 +1,5 @@
+[Unit]
+Description=Back up the 9Vibe backend database
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/9vibe-backup

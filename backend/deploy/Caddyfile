@@ -1,0 +1,6 @@
+9vibe.cc {
+	encode zstd gzip
+	reverse_proxy 127.0.0.1:2310 {
+		header_up X-Real-IP {remote_host}
+	}
+}

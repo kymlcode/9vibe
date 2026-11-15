@@ -64,7 +64,7 @@ npx eslint .                            # eslint-config-next; there is no other 
 
 # Anything that needs a real host: starts one in a sandbox, exports VIBE_HOST_URL, VIBE_HEAD,
 # VIBE_TAIL, VIBE_HOST_X25519, VIBE_HOST_ED25519, VIBE_WORKDIR, runs the command, tears down.
-# --backend adds the in-memory backend stand-in (VIBE_BACKEND_URL) so pairing tests run.
+# --backend adds the self-hosted backend (VIBE_BACKEND_URL; VIBE9_SANDBOX_STUB=1 picks the in-memory stand-in) so pairing tests run.
 node shared/tools/run-with-host.mjs --backend -- sh -c 'cd ios/VibeTransport && swift test'
 node shared/tools/sandbox-host.mjs      # keep a sandboxed host running instead
 node shared/tools/sandbox-cleanup.test.mjs   # the sandbox can remove a host that does not answer signals (port 2396)
@@ -129,7 +129,7 @@ A connection is a device's presence on the host, not a socket. Two carriers sit 
 
 - `web/app/api/` is the backend (Worker + D1): `session/*`, `temp-key/*`, `connect`, `webrtc/turn-credentials`. `web/hotRoutes.js` and `web/durable-objects/SignalingDO.js` are injected into the OpenNext build by `web/scripts/inject*.mjs`. Schema changes go in `web/migrations/NNN_*.sql`.
 - `web/features/<domain>/` mirrors the host features; `web/shared/` holds Zustand stores, transport, i18n, theme and UI components.
-- `shared/tools/backend-stub.mjs` is an in-memory stand-in for this backend that imports the real validators from `web/shared/utils`, so changing those changes the stub.
+- `backend/` is the self-hosted version of that backend (the same routes on SQLite, deployed at https://9vibe.cc; `docs/backend-selfhost.md`). `shared/tools/backend-stub.mjs` is an older in-memory stand-in that imports the real validators from `web/shared/utils`, so changing those changes the stub.
 
 ### iOS
 

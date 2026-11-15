@@ -1,0 +1,26 @@
+[Unit]
+Description=9Vibe pairing backend (self-hosted)
+After=network.target
+
+[Service]
+User=vibe
+Group=vibe
+WorkingDirectory=/opt/9vibe/app
+EnvironmentFile=/etc/9vibe/backend.env
+ExecStart=/opt/node/current/bin/node --disable-warning=ExperimentalWarning /opt/9vibe/app/backend/index.js
+Restart=always
+RestartSec=2
+NoNewPrivileges=true
+ProtectSystem=strict
+ReadWritePaths=/var/lib/9vibe
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectControlGroups=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+MemoryMax=600M
+TasksMax=200
+
+[Install]
+WantedBy=multi-user.target

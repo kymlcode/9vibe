@@ -1,7 +1,7 @@
 // Run any command against a sandboxed REAL host, then tear everything down.
 // usage: node shared/tools/run-with-host.mjs [--port 2399] [--backend] -- <command> [args...]
-//   --backend  also run the in-memory backend stand-in and turn the host's remote access ON against it (no tunnel, nothing leaves
-//              this machine); adds VIBE_BACKEND_URL. The stub is told the host's own local URL as its "tunnel".
+//   --backend  also run the self-hosted backend (backend/, in-memory SQLite; VIBE9_SANDBOX_STUB=1 picks the old stand-in) and turn the host's remote access ON against it (no tunnel, nothing leaves
+//              this machine); adds VIBE_BACKEND_URL. The backend is told the host's own local URL as its "tunnel".
 // The command inherits these variables:
 //   VIBE_HOST_URL  VIBE_HEAD  VIBE_TAIL  VIBE_HOST_X25519 (raw 32 bytes, base64)  VIBE_HOST_ED25519  VIBE_WORKDIR
 // Exit code = the command's, or 1 if the sandbox could not be cleaned or the real home changed.
