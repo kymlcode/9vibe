@@ -51,7 +51,7 @@ export function portInUse(port) {
  * @param {object} o
  * @param {number} o.port
  * @param {boolean} [o.lan] listen on every interface so another device (a phone) can reach it. Default false: loopback only.
- * @param {boolean} [o.backend] also run the in-memory backend stand-in (shared/tools/backend-stub.mjs) on a free loopback port and
+ * @param {boolean} [o.backend] also run the self-hosted backend (backend/, in-memory SQLite; VIBE9_SANDBOX_STUB=1 picks the stand-in shared/tools/backend-stub.mjs) on a free loopback port and
  *   point the host at it with remote access ON. The host still starts no tunnel and reaches nothing outside this machine: the
  *   stub is told the host's own local URL as its "tunnel". Call `await sb.startBackend()` BEFORE `sb.startHost()`.
  */
@@ -100,8 +100,14 @@ export function createSandbox({ port, lan = false, backend = false }) {
     get BACKEND_URL() { return stub ? `http://127.0.0.1:${stub.port}` : null; },
     async startBackend() {
       if (!backend) throw new Error("createSandbox({ backend: true }) is required");
-      const { createBackendStub } = await import("../backend-stub.mjs");
-      stub = createBackendStub({});
+      // The self-hosted backend (the real web/app/api routes on SQLite) by default; VIBE9_SANDBOX_STUB=1 picks the in-memory stand-in.
+      if (process.env.VIBE9_SANDBOX_STUB === "1") {
+        const { createBackendStub } = await import("../backend-stub.mjs");
+        stub = createBackendStub({});
+      } else {
+        const { createBackend } = await import("../../../backend/createBackend.js");
+        stub = createBackend({ dbFile: ":memory:" });
+      }
       stub.port = await stub.listen(0, "127.0.0.1");
       // The host boots from this file: step READY plus a permanent key is what a host with remote access already set up has.
       fs.mkdirSync(path.join(STATE, "state"), { recursive: true });

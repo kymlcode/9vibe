@@ -99,6 +99,8 @@ public struct BackendClient: Sendable {
             default: throw BackendError.badReply("HTTP \(http.statusCode)")
             }
         }
+        // The real backend answers 200 with a null address for a computer that is registered but has not published one yet.
+        if let json, json["apiKey"] is String, json["tunnelUrl"] is NSNull { throw BackendError.notReady }
         guard let json, let urlText = json["tunnelUrl"] as? String, let head = json["apiKey"] as? String else {
             throw BackendError.badReply("missing tunnelUrl or apiKey")
         }

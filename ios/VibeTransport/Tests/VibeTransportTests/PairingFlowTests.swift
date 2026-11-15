@@ -155,6 +155,14 @@ final class PairingFlowTests: XCTestCase {
         }
     }
 
+    func testRegisteredComputerWithoutAddressIsNotReady() async throws {
+        // What the real /api/connect answers before the host has published an address (the in-memory stand-in said 503).
+        let body: [String: Any?] = ["tunnelUrl": nil, "apiKey": Self.head, "tempKey": nil, "localIp": nil, "hostKeys": nil]
+        let backend = FakeBackend.client { _ in (200, try! JSONSerialization.data(withJSONObject: body.mapValues { $0 ?? NSNull() })) }
+        do { _ = try await backend.resolve(apiKeyHead: Self.head); XCTFail() }
+        catch { XCTAssertEqual(error as? BackendError, .notReady) }
+    }
+
     func testNoAnswerIsUnreachable() async throws {
         let backend = FakeBackend.client { _ in throw URLError(.notConnectedToInternet) }
         do { _ = try await backend.resolve(apiKeyHead: Self.head); XCTFail() }

@@ -24,9 +24,12 @@
 - `node backend/test/hardening.test.mjs`: 8 tests pass (proxy IP trust, body limit, malformed input, 404/405/CORS, host-status and version, D1 bind rules, close and WAL files, stale-session cleanup, migration rollback), from an independent review of the first version.
 - Mutations that turned tests red: ignoring the process clock; trusting a client `cf-connecting-ip`; believing `x-real-ip` from a non-loopback peer; skipping the IP check; skipping bind checks; deleting sessions by `lastAccessAt` only. Making `close()` non-idempotent did NOT go red (the database close is itself idempotent, so the guard is belt and braces).
 - The in-memory stub test still passes (10).
+- Keep-alive: one connection, a request, 12 s idle, a second request on the SAME connection returned 200 (the 10 s headers timeout does not cut an idle kept-alive connection).
+- The sandbox (`shared/tools/lib/sandbox.mjs`, `run-with-host.mjs --backend`) now runs THIS backend instead of the stand-in (`VIBE9_SANDBOX_STUB=1` for the old one). `ios/VibeTransport` `swift test` against it: 98 tests, 0 failures, live ones included.
 
 ## Found while doing it
-- **The stub differs from the real route.** For a session that has no tunnel yet, the real `/api/connect` answers 200 with `tunnelUrl: null` and the host keys (for RTC-first clients); the stub answers 503 "Server not ready". The stub is NOT corrected yet; the iOS tests that pair through it rely on the 503. Decide before touching it.
+- **The stub differed from the real route.** For a session that has no tunnel yet, the real `/api/connect` answers 200 with `tunnelUrl: null` and the host keys (for RTC-first clients); the stub answered 503 "Server not ready". The iOS `BackendClient` only knew the 503 and would have shown "bad reply" against the real backend; it now maps the null address to `notReady` (test `testRegisteredComputerWithoutAddressIsNotReady`, red without the fix). The web client (`connectTrust.js`) already skips key verification when there is no `tunnelUrl`. The stub itself is unchanged.
+- **The session purge drops pins.** Deleting a session idle for 30 days also deletes its registered `hostPublicKey`; that HEAD is then first-come again (the host re-registers on its next start). Upstream never deleted sessions.
 - **The base schema was never in the upstream repo** (migrations start with `ALTER TABLE`). `schema/000_base.sql` is reconstructed from the columns the code uses; not compared with a real D1 dump.
 
 ## Known differences from Workers/Next (left as they are)
