@@ -10,6 +10,8 @@ import { CONTROL_RTC_MAX_BYTES } from "../../../lib/transportConstants.js";
 import { isSensitivePath } from "../pathGuard.js";
 
 function isIgnoredDir(name) { return IGNORED_DIRS.includes(name); }
+// Pipes, sockets and devices report size 0 and never reach EOF: reading one blocks the whole host (one event loop).
+const NOT_REGULAR_FILE = "Not a regular file";
 function isBinaryFile(filename) {
   return BINARY_EXTENSIONS.includes(path.extname(filename).toLowerCase());
 }
@@ -309,6 +311,7 @@ export function setupFileHandlers(socket) {
       if (isSensitivePath(filePath)) return callback({ success: false, error: "Access denied" });
       if (!fs.existsSync(filePath)) return callback({ success: false, error: "File not found" });
       const stat = fs.statSync(filePath);
+      if (!stat.isFile()) return callback({ success: false, error: NOT_REGULAR_FILE });
       if (stat.size > MAX_FILE_SIZE) return callback({ success: false, error: `File too large (${formatSize(stat.size)}). Max ${formatSize(MAX_FILE_SIZE)}` });
       if (isBinaryFile(filePath)) return callback({ success: false, error: "Cannot open binary file" });
       // RTC control DC caps at CONTROL_RTC_MAX_BYTES — large text must stream via file DC.
@@ -326,6 +329,7 @@ export function setupFileHandlers(socket) {
       if (isSensitivePath(filePath)) return callback({ success: false, error: "Access denied" });
       if (!fs.existsSync(filePath)) return callback({ success: false, error: "File not found" });
       const stat = fs.statSync(filePath);
+      if (!stat.isFile()) return callback({ success: false, error: NOT_REGULAR_FILE });
       const ext = path.extname(filePath).toLowerCase().slice(1);
       const mime = MIME_BY_EXT[ext] || "application/octet-stream";
       const isImage = mime.startsWith("image/");
@@ -363,6 +367,7 @@ export function setupFileHandlers(socket) {
       if (isSensitivePath(filePath)) return callback({ success: false, error: "Access denied" });
       if (!fs.existsSync(filePath)) return callback({ success: false, error: "File not found" });
       const stat = fs.statSync(filePath);
+      if (!stat.isFile()) return callback({ success: false, error: NOT_REGULAR_FILE });
       if (stat.size > MAX_IMAGE_RAW_SIZE) return callback({ success: false, error: `Image too large (${formatSize(stat.size)}). Max ${formatSize(MAX_IMAGE_RAW_SIZE)}` });
       const buffer = fs.readFileSync(filePath);
       const scaled = await scaleImageBuffer(buffer, filePath);
