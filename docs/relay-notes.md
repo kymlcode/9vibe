@@ -1,3 +1,5 @@
+> Status 2026-11-16: the relay exists (`docs/relay-design.md`). This file stays as the list of what a relay must preserve.
+
 # Notes for the domestic relay (starting point, not a design)
 
 Why it is needed: the host exposes its WebSocket carrier through a `cloudflared` account-less quick tunnel (`trycloudflare.com`), which upstream itself rate-limits and which is not reliable from mainland China (shared/protocol.md section 0). The user plans to move to a relay in China; this lists what such a relay must preserve, from the code and the live runs.

@@ -13,8 +13,12 @@ for dir in backend web/app/api web/shared web/migrations; do
 done
 $SSH "$HOST" 'set -eu
   chown -R root:root /opt/9vibe/staging; chmod -R go-w /opt/9vibe/staging
-  out=$(sudo -u vibe env HOME=/var/lib/9vibe /opt/node/current/bin/node /opt/9vibe/staging/backend/test/hardening.test.mjs 2>&1) && status=0 || status=$?
-  echo "$out" | grep -E "^(ℹ|#) (pass|fail)" || true
+  status=0
+  for t in hardening relay; do
+    out=$(sudo -u vibe env HOME=/var/lib/9vibe /opt/node/current/bin/node --test-timeout=60000 /opt/9vibe/staging/backend/test/$t.test.mjs 2>&1) && code=0 || code=$?
+    echo "$t: $(echo "$out" | grep -E "^(ℹ|#) (pass|fail)" | tr "\n" " ")"
+    [ "$code" -eq 0 ] || status=$code
+  done
   if [ "$status" -ne 0 ]; then echo "tests FAILED on the server (exit $status): nothing was deployed" >&2; exit 1; fi
   for dir in backend web/app/api web/shared web/migrations; do rsync -a --delete /opt/9vibe/staging/$dir/ /opt/9vibe/app/$dir/; done
   chown -R root:root /opt/9vibe/app; chmod -R go-w /opt/9vibe/app

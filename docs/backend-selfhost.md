@@ -47,7 +47,8 @@ Layout (nothing under `web/` is edited; the server holds only what the mounted r
 - `9vibe-backend.service` runs as user `vibe` (no login shell, `ProtectSystem=strict`, only `/var/lib/9vibe` writable, 600 MB memory cap, restarts on failure), listening on 127.0.0.1:2310. Config and `APP_SECRET`: `/etc/9vibe/backend.env` (root:vibe, 640).
 - Caddy 2.6.2 (Ubuntu package) terminates TLS (Let's Encrypt, obtained on first start) and proxies with `header_up X-Real-IP {remote_host}`; `/etc/caddy/Caddyfile` is the block shown above.
 - `9vibe-backup.timer`: a consistent copy of the database every night at about 03:30 in `/var/backups/9vibe`, last 7 kept (same disk: protects against a bad deploy or a corrupted file, not against losing the server).
-- Update: `shared/tools/deploy-backend.sh` uploads to `/opt/9vibe/staging`, runs the hardening tests there as `vibe`, and only if they pass copies to `/opt/9vibe/app` and restarts (proved: a deliberately failing test made the script exit 1 and left the live files and the service untouched). It uploads the working tree, not a commit.
+- `ws` 8.23.0 is a runtime dependency on the server (pinned in `/opt/9vibe/app/package.json`, installed with `npm install --ignore-scripts`).
+- Update: `shared/tools/deploy-backend.sh` uploads to `/opt/9vibe/staging`, runs the hardening and relay suites there as `vibe`, and only if they pass copies to `/opt/9vibe/app` and restarts (proved: a deliberately failing test made the script exit 1 and left the live files and the service untouched). It uploads the working tree, not a commit.
 - Restore: `systemctl stop 9vibe-backend`; remove any `backend.sqlite-wal` and `-shm`; copy a file from `/var/backups/9vibe` to `/var/lib/9vibe/backend.sqlite`; `chown vibe:vibe`, `chmod 600`; `systemctl start 9vibe-backend`. The backup script refuses to run (and rotates nothing) when the database is missing or empty; it runs as `vibe` with `-readonly`.
 - Check: `node shared/tools/backend-live-check.mjs https://9vibe.cc` registers a throwaway session with the host's own client code, mints a code, resolves it, deletes the session.
 
@@ -64,5 +65,5 @@ NOT verified: from a phone or from mainland China (this Mac's network layer fake
 - Not mounted: `/api/admin/*`, `/api/iap/*`, `/api/ota/*`, `/api/cleanup` (the interval in `index.js` replaces it), `/api/webrtc/turn-credentials` (the iOS client treats an empty answer as STUN-only).
 - No signaling room (the Durable Object): `/api/connect` always sees "no agent on the relay", so a host that is only reachable over RTC is not found. Fine while hosts publish a tunnel/relay URL.
 - Not run under load; `node:sqlite` is marked experimental by Node.
-- No relay yet: the backend only brokers pairing. A host still has to publish a reachable address (today a cloudflared tunnel or a LAN address).
+- The relay (`backend/relay/`, `docs/relay-design.md`) runs inside this backend. A host that publishes the backend's own origin is reached through it; the signaling WebSocket and TURN are still not served.
 - The routes' module-level caches (10 s tunnel cache) live in one process only: run exactly one backend process per database.
