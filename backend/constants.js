@@ -45,3 +45,31 @@ export const ROUTE_FILES = {
   "/api/host-status": "host-status",
   "/api/version": "version",
 };
+
+// ---- relay (docs/relay-design.md) ----
+export const RELAY_HOST_PATH = "/relay/host";
+export const RELAY_DATA_PATH = "/relay/data";
+export const RELAY_CLIENT_PATHS = new Set(["/socket.io", "/socket.io/"]);
+export const RELAY_HEAD_HEADER = "x-9vibe-head";
+export const RELAY_HEAD_QUERY = "h";
+// A key HEAD only (sk-xxxxxxxx-xxxxxxxx): a value that also carries a TAIL is refused, never routed or logged.
+export const RELAY_HEAD_PATTERN = /^sk-[a-z0-9]{8}-[a-np-z1-9]{8}$/;
+export const RELAY_LABEL = "9vibe-relay-v1";
+export const RELAY_NONCE_BYTES = 32;
+export const RELAY_HELLO_TIMEOUT_MS = 10_000;
+export const RELAY_PAIR_TIMEOUT_MS = 10_000;
+// The host's Socket.IO accepts 100 MB per message; the relay is deliberately smaller (tiles and file chunks are far below it).
+export const RELAY_MAX_PAYLOAD = 16 * 1024 * 1024;
+export const RELAY_MAX_PENDING_PER_HEAD = 8;
+export const RELAY_MAX_LEGS_PER_HEAD = 16;
+export const RELAY_MAX_LEGS_PER_ADDRESS = 8;
+export const RELAY_NEW_CONNECTIONS = { limit: 30, windowMs: 60_000 };
+export const RELAY_EARLY_FRAMES_MAX = 64;
+export const RELAY_PING_INTERVAL_MS = 25_000;
+export const RELAY_PONG_TIMEOUT_MS = 20_000;
+// Pause the sender when the receiver has this much queued, resume below the low mark.
+export const RELAY_HIGH_WATER_BYTES = 4 * 1024 * 1024;
+export const RELAY_LOW_WATER_BYTES = 1024 * 1024;
+export const RELAY_BACKPRESSURE_POLL_MS = 20;
+export const RELAY_CLOSE = { badAuth: 4401, noHost: 4404, replaced: 4409, tooMany: 4429, tryAgain: 1013 };
+export const RELAY_DEFLATE = { threshold: 1024, zlibDeflateOptions: { level: 1 }, serverNoContextTakeover: true, clientNoContextTakeover: true, concurrencyLimit: 10 };

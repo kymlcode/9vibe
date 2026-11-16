@@ -1,0 +1,394 @@
+// The relay hub over real sockets: a fake host (control + data legs), fake clients, no code from host/ (it runs on the server).
+// Run: node backend/test/relay.test.mjs
+import assert from "node:assert/strict";
+import crypto from "node:crypto";
+import { test } from "node:test";
+import { WebSocket } from "ws";
+import { createBackend } from "../createBackend.js";
+import { cacheKeys, invalidateCache } from "../../web/shared/utils/db.js";
+
+const HEAD_A = "sk-abcd1234-qrstuvwx";
+const HEAD_B = "sk-wxyz5678-mnpqrstu";
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+function newIdentity() {
+  const { publicKey, privateKey } = crypto.generateKeyPairSync("ed25519");
+  return { privateKey, pub: publicKey.export({ type: "spki", format: "der" }).subarray(-32).toString("base64") };
+}
+// Written out by hand, not imported from the relay: if the label or the framing drifts in the hub, this test goes red.
+const proof = (id, head, nonce) => crypto.sign(null, Buffer.from(`9vibe-relay-v1|${head.length}:${head}${nonce.length}:${nonce}`), id.privateKey).toString("base64");
+
+async function startRelay({ trustProxy = false, overrides = {} } = {}) {
+  const backend = createBackend({ dbFile: ":memory:", trustProxy, relayOverrides: overrides });
+  const port = await backend.listen(0);
+  const register = (head, identity, { keyless = false } = {}) => backend.db.raw
+    .prepare("INSERT OR REPLACE INTO sessions (machineId, apiKey, hostPublicKey) VALUES (?, ?, ?)").run(head.split("-")[1], head, keyless ? null : identity.pub);
+  return { backend, port, base: `ws://127.0.0.1:${port}`, register };
+}
+
+const opened = (ws) => new Promise((resolve, reject) => { ws.once("open", resolve); ws.once("error", reject); ws.once("unexpected-response", (_q, res) => reject(Object.assign(new Error(`HTTP ${res.statusCode}`), { status: res.statusCode }))); });
+const closed = (ws) => new Promise((resolve) => ws.once("close", (code, reason) => resolve({ code, reason: reason.toString() })));
+const nextMessage = (ws) => new Promise((resolve) => ws.once("message", (data, isBinary) => resolve({ data, isBinary })));
+// The next frame that matches (a host sends its greeting first; the test waits for the one it is about).
+const waitFor = (ws, match) => new Promise((resolve) => { const on = (d, b) => { if (match(d.toString())) { ws.off("message", on); resolve({ data: d, isBinary: b }); } }; ws.on("message", on); });
+const statusOf = (ws) => new Promise((resolve) => { ws.once("unexpected-response", (_q, res) => resolve(res.statusCode)); ws.once("open", () => resolve(101)); ws.once("error", () => resolve(0)); });
+
+// A host: authenticates its control leg and answers each "open" by dialling a data leg, which then behaves like the local
+// Socket.IO server (sends a greeting first, then echoes with a prefix).
+async function startHost(relay, head, identity, { answer = true, wrongSig = false, onData } = {}) {
+  const control = new WebSocket(`${relay.base}/relay/host`);
+  const opens = [];
+  const legs = [];
+  const ready = new Promise((resolve, reject) => {
+    control.on("message", (raw) => {
+      const msg = JSON.parse(raw.toString());
+      if (msg.t === "challenge") {
+        const sig = wrongSig ? proof(newIdentity(), head, msg.nonce) : proof(identity, head, msg.nonce);
+        control.send(JSON.stringify({ t: "hello", head, sig }));
+      } else if (msg.t === "ready") resolve(true);
+      else if (msg.t === "open") {
+        opens.push(msg);
+        if (answer) legs.push(openLeg(msg.id));
+      }
+    });
+    control.once("close", (code, reason) => reject(Object.assign(new Error(`control closed ${code}`), { code, reason: reason.toString() })));
+    control.once("error", reject);
+  });
+  function openLeg(id) {
+    const leg = new WebSocket(`${relay.base}/relay/data?id=${id}`);
+    leg.on("open", () => leg.send(`0{"sid":"${id.slice(0, 6)}"}`));
+    leg.on("message", (data, isBinary) => {
+      if (onData) return onData(leg, data, isBinary);
+      leg.send(isBinary ? data : `echo:${data}`, { binary: isBinary });
+    });
+    leg.on("error", () => {});
+    return leg;
+  }
+  await ready;
+  return { control, opens, legs, openLeg, stop: () => { control.terminate(); legs.forEach((l) => l.terminate()); } };
+}
+
+const connectClient = (relay, head, extra = {}) => new WebSocket(`${relay.base}/socket.io/?EIO=4&transport=websocket`, { headers: { "x-9vibe-head": head, ...extra } });
+
+test("frames cross both ways with their type and order intact, including a large binary frame", async () => {
+  const relay = await startRelay();
+  const id = newIdentity();
+  relay.register(HEAD_A, id);
+  const host = await startHost(relay, HEAD_A, id);
+  const client = connectClient(relay, HEAD_A);
+  try {
+    const greeting = await nextMessage(client);
+    assert.equal(greeting.isBinary, false, "the greeting the host sent first is a text frame");
+    assert.match(greeting.data.toString(), /^0\{"sid"/);
+    const got = [];
+    client.on("message", (d, b) => got.push([b, d.toString()]));
+    for (let i = 0; i < 200; i++) client.send(`m${i}`);
+    client.send(Buffer.from([1, 2, 3, 255]));
+    const big = crypto.randomBytes(5 * 1024 * 1024);
+    client.send(big);
+    while (got.length < 202) await sleep(10);
+    assert.deepEqual(got.slice(0, 200).map(([b, t]) => [b, t]), Array.from({ length: 200 }, (_, i) => [false, `echo:m${i}`]), "200 text frames in order");
+    assert.equal(got[200][0], true, "binary stays binary");
+    assert.deepEqual([...Buffer.from(got[200][1], "utf8")].length > 0, true);
+    assert.equal(got[201][0], true);
+  } finally { client.terminate(); host.stop(); await relay.backend.close(); }
+});
+
+test("a 5 MB binary frame arrives byte for byte", async () => {
+  const relay = await startRelay();
+  const id = newIdentity();
+  relay.register(HEAD_A, id);
+  const host = await startHost(relay, HEAD_A, id);
+  const client = connectClient(relay, HEAD_A);
+  try {
+    await nextMessage(client);
+    const big = crypto.randomBytes(5 * 1024 * 1024);
+    client.send(big);
+    const echoed = await nextMessage(client);
+    assert.equal(echoed.isBinary, true);
+    assert.ok(crypto.timingSafeEqual(echoed.data, big));
+  } finally { client.terminate(); host.stop(); await relay.backend.close(); }
+});
+
+test("a close on either side reaches the other with the same code", async () => {
+  const relay = await startRelay();
+  const id = newIdentity();
+  relay.register(HEAD_A, id);
+  const host = await startHost(relay, HEAD_A, id);
+  try {
+    const c1 = connectClient(relay, HEAD_A);
+    await nextMessage(c1);
+    const leg1 = host.legs[0];
+    const legClosed = closed(leg1);
+    c1.close(4001, "bye");
+    assert.equal((await legClosed).code, 4001);
+
+    const c2 = connectClient(relay, HEAD_A);
+    await nextMessage(c2);
+    const clientClosed = closed(c2);
+    host.legs[1].close(4002, "host done");
+    assert.equal((await clientClosed).code, 4002);
+  } finally { host.stop(); await relay.backend.close(); }
+});
+
+test("routing: no host is 503, a bad or tail-bearing HEAD is 400, and the query form works", async () => {
+  const relay = await startRelay();
+  const id = newIdentity();
+  relay.register(HEAD_A, id);
+  try {
+    assert.equal(await statusOf(connectClient(relay, HEAD_A)), 503, "no host attached");
+    assert.equal(await statusOf(new WebSocket(`${relay.base}/socket.io/?EIO=4&transport=websocket`)), 400, "no head");
+    assert.equal(await statusOf(connectClient(relay, "sk-abcd1234-qrstuvwx-mnpqrstu")), 400, "a key that carries a TAIL is refused, never routed");
+    assert.equal(await statusOf(connectClient(relay, "garbage")), 400);
+    const host = await startHost(relay, HEAD_A, id);
+    const viaQuery = new WebSocket(`${relay.base}/socket.io/?EIO=4&transport=websocket&h=${HEAD_A}`);
+    assert.match((await nextMessage(viaQuery)).data.toString(), /^0\{/);
+    viaQuery.terminate(); host.stop();
+    assert.equal(await statusOf(new WebSocket(`${relay.base}/nope`)), 404);
+  } finally { await relay.backend.close(); }
+});
+
+test("the control leg: a wrong signature, an unknown HEAD and a row with no host key are all refused", async () => {
+  const relay = await startRelay();
+  const id = newIdentity();
+  relay.register(HEAD_A, id);
+  relay.register(HEAD_B, id, { keyless: true });
+  try {
+    await assert.rejects(startHost(relay, HEAD_A, id, { wrongSig: true }), { code: 4401 });
+    await assert.rejects(startHost(relay, "sk-zzzz0000-qrstuvwx", id), { code: 4404 });
+    await assert.rejects(startHost(relay, HEAD_B, id), { code: 4404 });
+    const ok = await startHost(relay, HEAD_A, id);
+    assert.equal(relay.backend.hub.presence(HEAD_A), true);
+    ok.stop();
+  } finally { await relay.backend.close(); }
+});
+
+test("a signature made for one challenge does not work on the next connection (no replay), nor under the session label", async () => {
+  const relay = await startRelay();
+  const id = newIdentity();
+  relay.register(HEAD_A, id);
+  try {
+    const first = new WebSocket(`${relay.base}/relay/host`);
+    const challenge1 = await new Promise((r) => first.once("message", (m) => r(JSON.parse(m.toString()))));
+    const captured = proof(id, HEAD_A, challenge1.nonce);
+    first.terminate();
+    const second = new WebSocket(`${relay.base}/relay/host`);
+    await new Promise((r) => second.once("message", r));
+    second.send(JSON.stringify({ t: "hello", head: HEAD_A, sig: captured }));
+    assert.equal((await closed(second)).code, 4401, "a replayed proof is refused");
+
+    // The same key signing under the session-mutation label must not be accepted as a relay proof.
+    const third = new WebSocket(`${relay.base}/relay/host`);
+    const c3 = await new Promise((r) => third.once("message", (m) => r(JSON.parse(m.toString()))));
+    const wrongLabel = crypto.sign(null, Buffer.from(`9vibe-session-v1|${HEAD_A.length}:${HEAD_A}${c3.nonce.length}:${c3.nonce}`), id.privateKey).toString("base64");
+    third.send(JSON.stringify({ t: "hello", head: HEAD_A, sig: wrongLabel }));
+    assert.equal((await closed(third)).code, 4401);
+    assert.equal(relay.backend.hub.presence(HEAD_A), false);
+  } finally { await relay.backend.close(); }
+});
+
+test("a newer authenticated control leg replaces the old one, and the old one's waiting clients are dropped", async () => {
+  const relay = await startRelay();
+  const id = newIdentity();
+  relay.register(HEAD_A, id);
+  const first = await startHost(relay, HEAD_A, id, { answer: false });
+  try {
+    const waiting = connectClient(relay, HEAD_A);
+    await opened(waiting);
+    const waitingClosed = closed(waiting);
+    const firstClosed = closed(first.control);
+    const second = await startHost(relay, HEAD_A, id);
+    assert.equal((await firstClosed).code, 4409);
+    assert.equal((await waitingClosed).code, 1013, "a client that was waiting on the old host is told to retry");
+    const fresh = connectClient(relay, HEAD_A);
+    assert.match((await nextMessage(fresh)).data.toString(), /^0\{/, "the new host serves new clients");
+    fresh.terminate(); second.stop();
+  } finally { first.stop(); await relay.backend.close(); }
+});
+
+test("data legs: unknown, malformed and reused ids are refused, and one host's data never reaches another HEAD's client", async () => {
+  const relay = await startRelay();
+  const idA = newIdentity(), idB = newIdentity();
+  relay.register(HEAD_A, idA);
+  relay.register(HEAD_B, idB);
+  const hostA = await startHost(relay, HEAD_A, idA, { answer: false, onData: (leg, data) => leg.send(`A-saw:${data}`) });
+  const hostB = await startHost(relay, HEAD_B, idB, { answer: false, onData: (leg, data) => leg.send(`B-saw:${data}`) });
+  try {
+    assert.equal(await statusOf(new WebSocket(`${relay.base}/relay/data?id=${"0".repeat(32)}`)), 404);
+    assert.equal(await statusOf(new WebSocket(`${relay.base}/relay/data?id=nope`)), 404);
+    const cA = connectClient(relay, HEAD_A);
+    await opened(cA);
+    const cB = connectClient(relay, HEAD_B);
+    await opened(cB);
+    while (hostA.opens.length < 1 || hostB.opens.length < 1) await sleep(5);
+    assert.equal(await statusOf(new WebSocket(`${relay.base}/relay/data?id=${hostA.opens[0].id}`)), 101, "the id works once");
+    assert.equal(await statusOf(new WebSocket(`${relay.base}/relay/data?id=${hostA.opens[0].id}`)), 404, "and only once");
+    const dataB = hostB.openLeg(hostB.opens[0].id);
+    await opened(dataB);
+    cB.send("hello-from-B-client");
+    assert.equal((await waitFor(cB, (t) => t.startsWith("B-saw:"))).data.toString(), "B-saw:hello-from-B-client");
+    cA.terminate(); cB.terminate();
+  } finally { hostA.stop(); hostB.stop(); await relay.backend.close(); }
+});
+
+test("a host that never dials back: the waiting client is closed after the pair timeout", async () => {
+  const relay = await startRelay({ overrides: { pairMs: 300 } });
+  const id = newIdentity();
+  relay.register(HEAD_A, id);
+  const host = await startHost(relay, HEAD_A, id, { answer: false });
+  try {
+    const c = connectClient(relay, HEAD_A);
+    await opened(c);
+    const t0 = Date.now();
+    const { code } = await closed(c);
+    assert.equal(code, 1013);
+    assert.ok(Date.now() - t0 < 2000);
+    assert.equal(relay.backend.hub.stats().pairTimeouts, 1);
+    assert.equal(relay.backend.hub.stats().pending, 0, "nothing is left waiting");
+  } finally { host.stop(); await relay.backend.close(); }
+});
+
+test("caps: waiting opens per HEAD, live legs per address, and new connections per minute per address", async () => {
+  const relay = await startRelay({ trustProxy: true });
+  const id = newIdentity();
+  relay.register(HEAD_A, id);
+  const asClient = (ip) => connectClient(relay, HEAD_A, { "x-real-ip": ip });
+  try {
+    // 8 waiting opens per HEAD (the host never answers); the ninth is refused. Spread over addresses so only the HEAD cap applies.
+    const silent = await startHost(relay, HEAD_A, id, { answer: false });
+    const waiting = [];
+    for (let i = 0; i < 8; i++) { const c = asClient(`198.51.100.${i + 1}`); await opened(c); waiting.push(c); }
+    assert.equal(await statusOf(asClient("198.51.100.99")), 503, "ninth waiting open on one HEAD");
+    waiting.forEach((c) => c.terminate()); silent.stop();
+    await sleep(100);
+
+    // 8 live legs from one address; the ninth is 429. A different address is unaffected.
+    const host = await startHost(relay, HEAD_A, id);
+    const live = [];
+    for (let i = 0; i < 8; i++) { const c = asClient("203.0.113.5"); await nextMessage(c); live.push(c); }
+    assert.equal(await statusOf(asClient("203.0.113.5")), 429, "ninth live leg from one address");
+    const other = asClient("203.0.113.6");
+    await nextMessage(other);
+    live.push(other);
+    live.forEach((c) => c.terminate()); host.stop();
+    await sleep(100);
+
+    // 30 new connections a minute per address (counted even when they are refused for another reason).
+    let last = 0;
+    for (let i = 0; i < 40; i++) last = await statusOf(asClient("192.0.2.77"));
+    assert.equal(last, 429);
+  } finally { await relay.backend.close(); }
+});
+
+test("per-HEAD cap on live legs is 16, whatever the addresses", async () => {
+  const relay = await startRelay({ trustProxy: true });
+  const id = newIdentity();
+  relay.register(HEAD_A, id);
+  const host = await startHost(relay, HEAD_A, id);
+  const live = [];
+  try {
+    for (let i = 0; i < 16; i++) { const c = connectClient(relay, HEAD_A, { "x-real-ip": `198.51.100.${i + 1}` }); await nextMessage(c); live.push(c); }
+    assert.equal(await statusOf(connectClient(relay, HEAD_A, { "x-real-ip": "198.51.100.200" })), 503);
+    live[0].terminate();
+    await sleep(150);
+    const again = connectClient(relay, HEAD_A, { "x-real-ip": "198.51.100.201" });
+    await nextMessage(again);
+    live.push(again);
+  } finally { live.forEach((c) => c.terminate()); host.stop(); await relay.backend.close(); }
+});
+
+test("the open message carries the client's address (from the proxy header), and an untrusted header is not believed", async () => {
+  const relay = await startRelay({ trustProxy: true });
+  const id = newIdentity();
+  relay.register(HEAD_A, id);
+  const host = await startHost(relay, HEAD_A, id);
+  try {
+    const c = connectClient(relay, HEAD_A, { "x-real-ip": "198.51.100.42", "cf-connecting-ip": "6.6.6.6" });
+    await nextMessage(c);
+    assert.equal(host.opens[0].ip, "198.51.100.42");
+    c.terminate();
+  } finally { host.stop(); await relay.backend.close(); }
+});
+
+test("a frame over the size limit closes the connection with 1009", async () => {
+  const relay = await startRelay({ overrides: { maxPayload: 1024 } });
+  const id = newIdentity();
+  relay.register(HEAD_A, id);
+  const host = await startHost(relay, HEAD_A, id);
+  try {
+    const c = connectClient(relay, HEAD_A);
+    await nextMessage(c);
+    const gone = closed(c);
+    c.send(Buffer.alloc(4096));
+    assert.equal((await gone).code, 1009);
+  } finally { host.stop(); await relay.backend.close(); }
+});
+
+test("back-pressure: a host that stops reading makes the relay pause the client, and nothing is lost when it resumes", async () => {
+  const relay = await startRelay();
+  const id = newIdentity();
+  relay.register(HEAD_A, id);
+  let received = 0;
+  const host = await startHost(relay, HEAD_A, id, { onData: (leg, data) => { received += data.length; } });
+  try {
+    const c = connectClient(relay, HEAD_A);
+    await nextMessage(c);
+    const leg = host.legs[0];
+    leg.pause();                                   // the host side stops reading: TCP backs up behind it
+    const chunk = crypto.randomBytes(1024 * 1024);   // incompressible: the legs deflate, so a constant fill would never back up
+    const total = 160;                             // 160 MB offered
+    for (let i = 0; i < total; i++) { c.send(chunk); if (c.bufferedAmount > 8 * chunk.length) await sleep(5); }
+    const deadline = Date.now() + 5000;
+    while (relay.backend.hub.stats().pauses === 0 && Date.now() < deadline) await sleep(20);
+    assert.ok(relay.backend.hub.stats().pauses > 0, "the relay paused the sender instead of buffering without limit");
+    assert.ok(process.memoryUsage().rss < 900 * 1024 * 1024, "memory stays bounded");
+    leg.resume();
+    const end = Date.now() + 30_000;
+    while (received < total * chunk.length && Date.now() < end) await sleep(50);
+    assert.equal(received, total * chunk.length, "every byte arrived");
+  } finally { host.stop(); await relay.backend.close(); }
+});
+
+test("/api/connect: a host that stopped beating is offline unless its control leg is attached; without an address it is 200 with a null one", async () => {
+  const relay = await startRelay();
+  const id = newIdentity();
+  relay.register(HEAD_A, id);
+  const http = `http://127.0.0.1:${relay.port}`;
+  const connect = async () => { const r = await fetch(`${http}/api/connect`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ apiKey: HEAD_A }) }); return { status: r.status, json: await r.json() }; };
+  const sql = (q, ...p) => relay.backend.db.raw.prepare(q).run(...p);
+  try {
+    const noAddress = await connect();
+    assert.equal(noAddress.status, 200, "the real route: registered, no address yet");
+    assert.equal(noAddress.json.tunnelUrl, null);
+
+    sql("UPDATE sessions SET tunnelUrl = 'https://9vibe.cc', agentSeenAt = datetime('now', '-10 minutes') WHERE apiKey = ?", HEAD_A);
+    invalidateCache(cacheKeys.tunnel(HEAD_A));           // connect caches a resolved address for 10 s, as on the Worker
+    const stale = await connect();
+    assert.deepEqual([stale.status, stale.json.error], [503, "agent-offline"], "no heartbeat for 10 minutes and nothing on the relay");
+
+    const host = await startHost(relay, HEAD_A, id);
+    const rescued = await connect();
+    assert.equal(rescued.status, 200, "a stale heartbeat is rescued by a live control leg (the room probe answers)");
+    assert.equal(rescued.json.tunnelUrl, "https://9vibe.cc");
+    host.stop();
+    await sleep(100);
+    assert.equal((await connect()).status, 503, "and it goes away with the control leg");
+  } finally { await relay.backend.close(); }
+});
+
+test("a plain HTTP request to the relay paths does not crash anything, and shutdown ends open legs at once", async () => {
+  const relay = await startRelay();
+  const id = newIdentity();
+  relay.register(HEAD_A, id);
+  const host = await startHost(relay, HEAD_A, id);
+  const c = connectClient(relay, HEAD_A);
+  await nextMessage(c);
+  assert.equal((await fetch(`http://127.0.0.1:${relay.port}/relay/host`)).status, 404);
+  assert.equal((await fetch(`http://127.0.0.1:${relay.port}/relay/data?id=${"a".repeat(32)}`)).status, 404);
+  const gone = closed(c);
+  const t0 = Date.now();
+  await relay.backend.close();
+  await gone;
+  assert.ok(Date.now() - t0 < 2000, "legs are terminated on shutdown, not left to time out");
+  host.stop();
+});

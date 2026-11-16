@@ -4,14 +4,15 @@ import path from "node:path";
 import { registerHooks } from "node:module";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { contextStorage } from "./cloudflareContext.js";
-import net from "node:net";
 import {
-  CONNECTIONS_CHECK_INTERVAL_MS, DEFAULT_BIND_HOST, HEADERS_TIMEOUT_MS, KEEP_ALIVE_TIMEOUT_MS, LIMITED_WRITE_ROUTES, LOOPBACK_ADDRESSES,
-  MAX_BODY_BYTES, MAX_TEMP_KEY_MINUTES, PROXY_IP_HEADER, REQUEST_TIMEOUT_MS, ROUTE_ENV_KEYS, ROUTE_FILES, ROUTE_IP_HEADER, SHUTDOWN_GRACE_MS,
+  CONNECTIONS_CHECK_INTERVAL_MS, DEFAULT_BIND_HOST, HEADERS_TIMEOUT_MS, KEEP_ALIVE_TIMEOUT_MS, LIMITED_WRITE_ROUTES,
+  MAX_BODY_BYTES, MAX_TEMP_KEY_MINUTES, REQUEST_TIMEOUT_MS, ROUTE_ENV_KEYS, ROUTE_FILES, ROUTE_IP_HEADER, SHUTDOWN_GRACE_MS,
 } from "./constants.js";
+import { clientIpOf } from "./clientIp.js";
 import { openDatabase } from "./d1Sqlite.js";
 import { resolve } from "./loaderHooks.js";
 import { migrate } from "./migrate.js";
+import { createRelayHub } from "./relay/hub.js";
 import { createWriteLimiter } from "./writeLimiter.js";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -20,11 +21,11 @@ registerHooks({ resolve });
 const ROUTES_DIR = path.join(HERE, "..", "web", "app", "api");
 const loadRoute = (name) => import(pathToFileURL(path.join(ROUTES_DIR, name, "route.js")).href);
 
-// Presence probe used by /api/connect. There is no signaling room yet, so no agent is ever "on the relay".
-const noSignalingDo = {
+// What /api/connect asks the Durable Object's room: is an agent present? Here: is a host attached to the relay.
+const presenceRoom = (hub) => ({
   idFromName: (name) => name,
-  get: () => ({ fetch: async () => Response.json({ agentPresent: false }) }),
-};
+  get: (apiHead) => ({ fetch: async () => Response.json({ agentPresent: hub.presence(apiHead) }) }),
+});
 
 async function readBody(req) {
   const chunks = [];
@@ -37,28 +38,21 @@ async function readBody(req) {
   return Buffer.concat(chunks);
 }
 
-// The client IP the routes rate-limit on. A client-sent cf-connecting-ip is never believed. With trustProxy, x-real-ip is
-// believed only from a loopback peer (the proxy on this machine) and only if it is an IP; a loopback peer without a valid
-// one is a proxy misconfiguration (all clients would share one bucket), so it is refused.
-export function clientIpOf(req, trustProxy) {
-  const peer = req.socket.remoteAddress || "unknown";
-  if (!trustProxy || !LOOPBACK_ADDRESSES.has(peer)) return peer;
-  const proxied = req.headers[PROXY_IP_HEADER];
-  if (typeof proxied !== "string" || !net.isIP(proxied)) throw Object.assign(new Error("proxy did not set a valid x-real-ip"), { status: 400 });
-  return proxied;
-}
+export { clientIpOf } from "./clientIp.js";
 
 /**
  * @param {object} o
  * @param {string} o.dbFile SQLite file path, or ":memory:"
  * @param {boolean} [o.trustProxy] read the client IP from x-real-ip (set it only behind a proxy that overwrites that header)
  * @param {object} [o.env] values for ROUTE_ENV_KEYS (APP_SECRET, BUILD_VERSION, ...)
+ * @param {object} [o.relayOverrides] tests only: { helloMs, pairMs, maxPayload }
  */
-export function createBackend({ dbFile, trustProxy = false, env = {} }) {
+export function createBackend({ dbFile, trustProxy = false, env = {}, relayOverrides = {} }) {
   const db = openDatabase(dbFile);
   migrate(db);
   const writeLimiter = createWriteLimiter();
-  const routeEnv = { DB: db, SIGNALING_DO: noSignalingDo };
+  const hub = createRelayHub({ db, trustProxy, overrides: relayOverrides });
+  const routeEnv = { DB: db, SIGNALING_DO: presenceRoom(hub) };
   for (const key of ROUTE_ENV_KEYS) if (env[key] !== undefined) routeEnv[key] = env[key];
 
   async function handle(req, res) {
@@ -100,11 +94,13 @@ export function createBackend({ dbFile, trustProxy = false, env = {} }) {
       sendError(res, e.status || 500, e.status ? e.message : "Internal error");
     });
   });
+  server.on("upgrade", (req, socket, head) => hub.handleUpgrade(req, socket, head));
   let closing = null;
 
   return {
     db,
     server,
+    hub,
     listen: (port = 0, host = DEFAULT_BIND_HOST) => new Promise((resolve, reject) => {
       server.once("error", reject);
       server.listen(port, host, () => {
@@ -114,6 +110,7 @@ export function createBackend({ dbFile, trustProxy = false, env = {} }) {
     }),
     // Idempotent; drops connections still open after a grace period so one slow client cannot hold shutdown.
     close: () => (closing ??= new Promise((resolve) => {
+      hub.close();
       const timer = setTimeout(() => server.closeAllConnections(), SHUTDOWN_GRACE_MS);
       server.close(() => { clearTimeout(timer); db.close(); resolve(); });
       server.closeIdleConnections();
