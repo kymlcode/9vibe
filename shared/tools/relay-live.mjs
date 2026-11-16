@@ -40,7 +40,8 @@ try {
   const deadline = Date.now() + 20000;
   while (!relayLog.includes("RELAY_UP") && Date.now() < deadline) await sleep(100);
   check("spawnQuickTunnel (relay branch) resolves with the backend origin and a child", relayLog.includes(`RELAY_UP ${sb.BACKEND_URL} function`), relayLog.slice(-400));
-  check("the backend sees the host on the relay", sb.stub.hub.presence(HEAD));
+  // spawnQuickTunnel resolves at once now; the control leg comes up a moment later.
+  check("the backend sees the host on the relay", !!(await (async () => { const end = Date.now() + 15000; while (Date.now() < end) { if (sb.stub.hub.presence(HEAD)) return true; await sleep(50); } return false; })()), `${JSON.stringify(sb.stub.hub.stats())} child log: ${relayLog.slice(-300)}`);
 
   const apiCall = async (route, body) => (await fetch(`${sb.URL}${route}`, body ? { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) } : {})).json();
   const events = [];
