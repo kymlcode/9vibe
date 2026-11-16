@@ -10,10 +10,11 @@ case "$KEY_DIR/" in "$ROOT"/*) echo "refusing: the API key file is inside the re
 [ -r "$ASC_KEY_PATH" ] || { echo "cannot read $ASC_KEY_PATH" >&2; exit 2; }
 OUT="$(mktemp -d /tmp/9vibe-testflight.XXXXXX)"
 AUTH="-allowProvisioningUpdates -authenticationKeyPath $ASC_KEY_PATH -authenticationKeyID $ASC_KEY_ID -authenticationKeyIssuerID $ASC_ISSUER_ID"
-echo "archiving into $OUT ..."
-# shellcheck disable=SC2086
+echo "archiving (unsigned) into $OUT ..."
+# Archived UNSIGNED on purpose: automatic signing would first want a development profile, which needs a registered device, and
+# TestFlight does not. The distribution signing happens in the export step below, through the API key.
 xcodebuild archive -project "$ROOT/ios/App/9Vibe.xcodeproj" -scheme VibeApp -configuration Release \
-  -destination 'generic/platform=iOS' -archivePath "$OUT/9Vibe.xcarchive" -skipPackagePluginValidation $AUTH
+  -destination 'generic/platform=iOS' -archivePath "$OUT/9Vibe.xcarchive" -skipPackagePluginValidation CODE_SIGNING_ALLOWED=NO
 echo "uploading ..."
 # shellcheck disable=SC2086
 xcodebuild -exportArchive -archivePath "$OUT/9Vibe.xcarchive" -exportPath "$OUT/export" \
