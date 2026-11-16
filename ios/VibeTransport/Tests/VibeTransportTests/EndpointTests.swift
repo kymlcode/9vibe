@@ -28,8 +28,12 @@ final class EndpointTests: XCTestCase {
         XCTAssertTrue(HostEndpoint.resolved(address: URL(string: "https://9vibe.cc")!, backend: nil, apiKeyHead: head).extraHeaders.isEmpty)
     }
 
-    func testOnlyTheHeadIsEverSent() {
-        let e = HostEndpoint.resolved(address: URL(string: "https://9vibe.cc")!, backend: URL(string: "https://9vibe.cc")!, apiKeyHead: head)
-        XCTAssertFalse(e.extraHeaders.values.contains { $0.split(separator: "-").count > 3 }, "a key with a TAIL must never reach a header")
+    func testOnlyAKeyHeadIsEverSent() {
+        let backend = URL(string: "https://9vibe.cc")!
+        let relay = { (value: String) in HostEndpoint.resolved(address: backend, backend: backend, apiKeyHead: value).extraHeaders }
+        XCTAssertEqual(relay(head), ["x-9vibe-head": head])
+        for bad in ["\(head)-mnpqrstu", "sk-abcd1234-qrstuvwx\n", " \(head)", "garbage", "", "sk-ABCD1234-qrstuvwx", "sk-abcd1234-qrstuvw0", "sk-abcd1234-qrstuvwxy"] {
+            XCTAssertTrue(relay(bad).isEmpty, "\(bad.debugDescription) must not become a header")
+        }
     }
 }

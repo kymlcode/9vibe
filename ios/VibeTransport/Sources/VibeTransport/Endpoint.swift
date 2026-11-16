@@ -20,8 +20,13 @@ public struct HostEndpoint: Equatable, Sendable {
     /// The endpoint for an address a backend resolved. When that address IS the backend's own origin, the backend is the
     /// relay and needs the HEAD to find the host; a tunnel or a LAN address gets no extra header.
     public static func resolved(address: URL, backend: URL?, apiKeyHead: String) -> HostEndpoint {
-        guard let backend, Self.sameOrigin(address, backend) else { return HostEndpoint(url: address) }
+        guard let backend, Self.sameOrigin(address, backend), Self.isKeyHead(apiKeyHead) else { return HostEndpoint(url: address) }
         return HostEndpoint(url: address, extraHeaders: [relayHeadHeader: apiKeyHead])
+    }
+
+    /// Exactly `sk-xxxxxxxx-xxxxxxxx`: a value that also carries the TAIL (the device secret) never becomes a header.
+    static func isKeyHead(_ text: String) -> Bool {
+        text.range(of: "^sk-[a-z0-9]{8}-[a-np-z1-9]{8}$", options: .regularExpression) != nil
     }
 
     static func sameOrigin(_ a: URL, _ b: URL) -> Bool {
