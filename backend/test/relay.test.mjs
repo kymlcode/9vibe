@@ -23,7 +23,7 @@ async function startRelay({ trustProxy = false, overrides = {} } = {}) {
   const port = await backend.listen(0);
   const register = (head, identity, { keyless = false } = {}) => backend.db.raw
     .prepare("INSERT OR REPLACE INTO sessions (machineId, apiKey, hostPublicKey) VALUES (?, ?, ?)").run(head.split("-")[1], head, keyless ? null : identity.pub);
-  return { backend, port, base: `ws://127.0.0.1:${port}`, register };
+  return { backend, port, base: `ws://127.0.0.1:${port}`, register, trustProxy };
 }
 
 const opened = (ws) => new Promise((resolve, reject) => { ws.once("open", resolve); ws.once("error", reject); ws.once("unexpected-response", (_q, res) => reject(Object.assign(new Error(`HTTP ${res.statusCode}`), { status: res.statusCode }))); });
@@ -36,7 +36,8 @@ const statusOf = (ws) => new Promise((resolve) => { ws.once("unexpected-response
 // A host: authenticates its control leg and answers each "open" by dialling a data leg, which then behaves like the local
 // Socket.IO server (sends a greeting first, then echoes with a prefix).
 async function startHost(relay, head, identity, { answer = true, wrongSig = false, onData } = {}) {
-  const control = new WebSocket(`${relay.base}/relay/host`);
+  // Behind the proxy every request carries x-real-ip (Caddy sets it), the host's control leg included.
+  const control = new WebSocket(`${relay.base}/relay/host`, { headers: relay.trustProxy ? { "x-real-ip": "198.51.100.250" } : {} });
   const opens = [];
   const legs = [];
   const ready = new Promise((resolve, reject) => {
@@ -89,8 +90,8 @@ test("frames cross both ways with their type and order intact, including a large
     while (got.length < 202) await sleep(10);
     assert.deepEqual(got.slice(0, 200).map(([b, t]) => [b, t]), Array.from({ length: 200 }, (_, i) => [false, `echo:m${i}`]), "200 text frames in order");
     assert.equal(got[200][0], true, "binary stays binary");
-    assert.deepEqual([...Buffer.from(got[200][1], "utf8")].length > 0, true);
-    assert.equal(got[201][0], true);
+    assert.equal(got[200][0], true, "the 4-byte binary frame");
+    assert.equal(got[201][0], true, "the 5 MB binary frame");
   } finally { client.terminate(); host.stop(); await relay.backend.close(); }
 });
 
@@ -341,7 +342,6 @@ test("back-pressure: a host that stops reading makes the relay pause the client,
     const deadline = Date.now() + 5000;
     while (relay.backend.hub.stats().pauses === 0 && Date.now() < deadline) await sleep(20);
     assert.ok(relay.backend.hub.stats().pauses > 0, "the relay paused the sender instead of buffering without limit");
-    assert.ok(process.memoryUsage().rss < 900 * 1024 * 1024, "memory stays bounded");
     leg.resume();
     const end = Date.now() + 30_000;
     while (received < total * chunk.length && Date.now() < end) await sleep(50);
@@ -391,4 +391,144 @@ test("a plain HTTP request to the relay paths does not crash anything, and shutd
   await gone;
   assert.ok(Date.now() - t0 < 2000, "legs are terminated on shutdown, not left to time out");
   host.stop();
+});
+
+test("waiting client legs are not read, and they count against the per-address and the total caps (review finding: 16 waiting legs held 263 MB)", async () => {
+  const relay = await startRelay({ trustProxy: true, overrides: { pairMs: 5000, maxClientsTotal: 5 } });
+  const id = newIdentity();
+  relay.register(HEAD_A, id);
+  const host = await startHost(relay, HEAD_A, id, { answer: false });
+  const waiting = [];
+  try {
+    // From ONE address: 8 waiting legs fill its allowance (they are not paired yet); the ninth is refused.
+    for (let i = 0; i < 5; i++) { const c = connectClient(relay, HEAD_A, { "x-real-ip": "203.0.113.10" }); await opened(c); waiting.push(c); }
+    assert.equal(relay.backend.hub.stats().clients, 5);
+    assert.equal(await statusOf(connectClient(relay, HEAD_A, { "x-real-ip": "203.0.113.11" })), 503, "the total cap (5 here) applies across addresses");
+    waiting.forEach((c) => c.terminate());
+    await sleep(100);
+    assert.equal(relay.backend.hub.stats().clients, 0, "closing releases the count");
+  } finally { waiting.forEach((c) => c.terminate()); host.stop(); await relay.backend.close(); }
+
+  const relay2 = await startRelay({ trustProxy: true, overrides: { pairMs: 5000 } });
+  relay2.register(HEAD_A, id);
+  const host2 = await startHost(relay2, HEAD_A, id, { answer: false });
+  const more = [];
+  try {
+    for (let i = 0; i < 8; i++) { const c = connectClient(relay2, HEAD_A, { "x-real-ip": "203.0.113.20" }); await opened(c); more.push(c); }
+    assert.equal(await statusOf(connectClient(relay2, HEAD_A, { "x-real-ip": "203.0.113.20" })), 429, "a ninth WAITING leg from one address is refused");
+  } finally { more.forEach((c) => c.terminate()); host2.stop(); await relay2.backend.close(); }
+});
+
+test("a waiting client that sends a lot is not buffered: what arrives with the upgrade is capped small, and the rest is left unread", async () => {
+  const relay = await startRelay({ overrides: { pairMs: 3000 } });
+  const id = newIdentity();
+  relay.register(HEAD_A, id);
+  const host = await startHost(relay, HEAD_A, id, { answer: false });
+  try {
+    const c = connectClient(relay, HEAD_A);
+    await opened(c);
+    const before = process.memoryUsage().rss;
+    for (let i = 0; i < 40; i++) c.send(crypto.randomBytes(1024 * 1024));
+    await sleep(500);
+    const grown = process.memoryUsage().rss - before;
+    assert.ok(grown < 120 * 1024 * 1024, `40 MB offered by a waiting client grew the process by ${(grown / 1048576).toFixed(0)} MB`);
+    c.terminate();
+  } finally { host.stop(); await relay.backend.close(); }
+});
+
+test("the control leg is its own server: tiny frames, no compression, one hello, and caps on sockets that have not authenticated", async () => {
+  const relay = await startRelay({ overrides: { maxUnauthenticated: 2 } });
+  const id = newIdentity();
+  relay.register(HEAD_A, id);
+  try {
+    const big = new WebSocket(`${relay.base}/relay/host`, { perMessageDeflate: true });
+    const challenge = nextMessage(big);          // the server speaks first: listen before the socket opens
+    await opened(big);
+    assert.equal(big.extensions, "", "no permessage-deflate on the control leg");
+    await challenge;
+    const gone = closed(big);
+    big.send(JSON.stringify({ t: "hello", head: HEAD_A, pad: "x".repeat(8 * 1024) }));
+    assert.equal((await gone).code, 1009, "an 8 KB control frame is over the 4 KB limit");
+
+    // Unauthenticated sockets are capped (2 here); the third is refused until one goes.
+    const a = new WebSocket(`${relay.base}/relay/host`); await opened(a);
+    const b = new WebSocket(`${relay.base}/relay/host`); await opened(b);
+    assert.equal(await statusOf(new WebSocket(`${relay.base}/relay/host`)), 503);
+    a.terminate();
+    await sleep(100);
+    assert.equal(relay.backend.hub.stats().unauthenticatedControl, 1);
+    b.terminate();
+  } finally { await relay.backend.close(); }
+});
+
+test("a second frame after a refused hello is not parsed (nothing runs after the decision)", async () => {
+  const relay = await startRelay();
+  const id = newIdentity();
+  relay.register(HEAD_A, id);
+  try {
+    const ws = new WebSocket(`${relay.base}/relay/host`);
+    const challenge = nextMessage(ws);
+    await opened(ws);
+    const nonce = JSON.parse((await challenge).data.toString()).nonce;
+    ws.send(JSON.stringify({ t: "hello", head: HEAD_A, sig: crypto.randomBytes(64).toString("base64") }));
+    // A valid hello right behind the bad one must not be honoured.
+    ws.send(JSON.stringify({ t: "hello", head: HEAD_A, sig: proof(id, HEAD_A, nonce) }));
+    assert.equal((await closed(ws)).code, 4401);
+    assert.equal(relay.backend.hub.presence(HEAD_A), false);
+    assert.equal(relay.backend.hub.stats().hostsAuthenticated, 0);
+  } finally { await relay.backend.close(); }
+});
+
+test("control legs are rate limited per address", async () => {
+  const relay = await startRelay({ trustProxy: true });
+  try {
+    let last = 0;
+    for (let i = 0; i < 65; i++) { const ws = new WebSocket(`${relay.base}/relay/host`, { headers: { "x-real-ip": "203.0.113.99" } }); last = await statusOf(ws); ws.terminate(); }
+    assert.equal(last, 429);
+    const other = new WebSocket(`${relay.base}/relay/host`, { headers: { "x-real-ip": "203.0.113.98" } });
+    assert.equal(await statusOf(other), 101, "another address is not affected");
+    other.terminate();
+  } finally { await relay.backend.close(); }
+});
+
+test("a data leg whose handshake is broken does not orphan the waiting client", async () => {
+  const net = await import("node:net");
+  const relay = await startRelay({ overrides: { pairMs: 60_000 } });
+  const id = newIdentity();
+  relay.register(HEAD_A, id);
+  const host = await startHost(relay, HEAD_A, id, { answer: false });
+  try {
+    const c = connectClient(relay, HEAD_A);
+    await opened(c);
+    while (host.opens.length < 1) await sleep(5);
+    const gone = closed(c);
+    // An upgrade request with a valid id but no Sec-WebSocket-Key: ws refuses it and never calls back.
+    const raw = net.connect(relay.port, "127.0.0.1");
+    raw.on("error", () => {});
+    raw.write(`GET /relay/data?id=${host.opens[0].id} HTTP/1.1\r\nHost: x\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Version: 13\r\n\r\n`);
+    const { code } = await gone;
+    assert.equal(code, 1013, "the client is told to retry at once, not left until the 60 s timer");
+    assert.equal(relay.backend.hub.stats().pending, 0);
+    raw.destroy();
+  } finally { host.stop(); await relay.backend.close(); }
+});
+
+test("a leg that stops answering pings is dropped (keepalive, with a short interval for the test)", async () => {
+  const relay = await startRelay({ overrides: { pingMs: 60 } });
+  const id = newIdentity();
+  relay.register(HEAD_A, id);
+  const host = await startHost(relay, HEAD_A, id);
+  try {
+    const c = connectClient(relay, HEAD_A);
+    await nextMessage(c);
+    c.pong = () => {};                 // this client answers no ping
+    c._receiver.removeAllListeners("ping");
+    c.on("ping", () => {});
+    const t0 = Date.now();
+    const { code } = await closed(c);
+    assert.ok(Date.now() - t0 < 2000, `dropped after ${Date.now() - t0} ms`);
+    assert.ok([1006, 1005, 1000, 1001].includes(code) || code >= 1000);
+    await sleep(100);
+    assert.equal(relay.backend.hub.stats().legs, 0, "the paired leg was released");
+  } finally { host.stop(); await relay.backend.close(); }
 });

@@ -19,6 +19,7 @@ import { shutdownAll } from "./lifecycle.js";
 import { runWebUpdate } from "../utils/updateChecker.js";
 import { restartServer } from "./lifecycle.js";
 import { WORKER_URL, POLL, DELAYS } from "../config.js";
+import { stopRelayTunnel } from "../tunnel/relayTunnel.js";
 
 export function setupCmdPoller(getActiveTunnel, setActiveTunnel, apiKey, getServerManager) {
   let busy = false;
@@ -62,6 +63,8 @@ async function handleStop(getActiveTunnel, setActiveTunnel, apiKey) {
     setActiveTunnel(null);
     logger.info("Tunnel stopped");
   }
+  // The relay can be attached without a tunnel object in hand (a start that gave up waiting dropped it): stop means detached.
+  stopRelayTunnel();
   // Nothing remote can reach us now — the Worker must stop handing out this key,
   // including the 300s grace window it would otherwise keep it alive for.
   if (apiKey) await markRemoteOffline(apiKey);

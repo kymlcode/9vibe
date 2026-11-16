@@ -1,5 +1,6 @@
 import { TUNNEL_HEALTH, SERVER_PORT } from "../../lib/constants.js";
 import { probeTunnelOnce, flushWinDns } from "./dnsProbe.js";
+import { isRelayUp, relayEnabled } from "../tunnel/relayTunnel.js";
 import { createLogger } from "../../lib/logger.js";
 import { HEALTH_FLAP_STABLE_CHECKS } from "../config.js";
 import { resolveLocalHost } from "../core/localApi.js";
@@ -40,7 +41,8 @@ async function runCheck() {
 }
 
 async function runCheckInner() {
-  const res = await probeTunnelOnce(currentUrl);
+  // Relay mode: healthy means the control leg is authenticated, not that a public DNS server can resolve the backend.
+  const res = relayEnabled() ? { ok: isRelayUp() } : await probeTunnelOnce(currentUrl);
   const status = res.ok ? "healthy" : "unreachable";
 
   // Flap debounce: only commit transition after status stays stable across N consecutive checks

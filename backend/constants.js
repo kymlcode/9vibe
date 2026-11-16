@@ -64,9 +64,19 @@ export const RELAY_MAX_PENDING_PER_HEAD = 8;
 export const RELAY_MAX_LEGS_PER_HEAD = 16;
 export const RELAY_MAX_LEGS_PER_ADDRESS = 8;
 export const RELAY_NEW_CONNECTIONS = { limit: 30, windowMs: 60_000 };
-export const RELAY_EARLY_FRAMES_MAX = 64;
+// A client leg that is waiting for its host is not read at all (paused); this only bounds what was already buffered with the upgrade.
+export const RELAY_EARLY_FRAMES_MAX = 16;
+export const RELAY_EARLY_BYTES_MAX = 64 * 1024;
+// A leg that has not answered the previous ping by the next tick is dropped: 25 to 50 s for a dead connection.
 export const RELAY_PING_INTERVAL_MS = 25_000;
-export const RELAY_PONG_TIMEOUT_MS = 20_000;
+// Control frames are tiny JSON ({hello}); nothing a host sends needs more.
+export const RELAY_CONTROL_MAX_PAYLOAD = 4 * 1024;
+export const RELAY_CONTROL_NEW_CONNECTIONS = { limit: 60, windowMs: 60_000 };
+export const RELAY_MAX_UNAUTHENTICATED_CONTROL = 64;
+// Waiting plus paired client legs, in total and per address. Waiting legs are not read, so this bounds memory.
+export const RELAY_MAX_CLIENT_LEGS_TOTAL = 512;
+// A closing leg whose partner is paused or silent is cut after this long instead of lingering for the close handshake.
+export const RELAY_LINGER_TERMINATE_MS = 2000;
 // Pause the sender when the receiver has this much queued, resume below the low mark.
 export const RELAY_HIGH_WATER_BYTES = 4 * 1024 * 1024;
 export const RELAY_LOW_WATER_BYTES = 1024 * 1024;

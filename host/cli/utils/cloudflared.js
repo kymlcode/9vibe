@@ -12,7 +12,7 @@ const logger = createLogger("tunnel");
 import { RETRY_CONFIG, SERVER_PORT } from "../../lib/constants.js";
 import { probeTunnelOnce } from "./dnsProbe.js";
 import { setLastStatus } from "./tunnelHealth.js";
-import { isRelayUp, relayEnabled, spawnRelayTunnel, stopRelayTunnel } from "../tunnel/relayTunnel.js";
+import { relayEnabled, spawnRelayTunnel, stopRelayTunnel } from "../tunnel/relayTunnel.js";
 
 // Tunnel-only network probe params (not retry-related)
 const TUNNEL_CONFIG = {
@@ -670,8 +670,9 @@ export function killCloudflared() {
 }
 
 // Check if a managed tunnel is currently running with an active URL.
+// The relay is deliberately not counted: spawning it again is idempotent, and the caller that asks (the background retry loop) must
+// still run its follow-up, which publishes the address and moves the UI to READY.
 export function hasLiveTunnel() {
-  if (isRelayUp()) return true;
   if (!activeTunnelUrl) return false;
   const pid = readPid("cloudflared");
   return !!pid && isAlive(pid);

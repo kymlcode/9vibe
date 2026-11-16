@@ -5,7 +5,7 @@ import { WORKER_URL } from "../config.js";
 import { signRelayChallenge } from "../../lib/hostKey.js";
 import { headOf } from "../utils/apiKey.js";
 import { loadKey } from "../utils/state.js";
-import { RELAY_READY_TIMEOUT_MS, TUNNEL_MODE_CLOUDFLARED, TUNNEL_MODE_ENV } from "./constants.js";
+import { TUNNEL_MODE_CLOUDFLARED, TUNNEL_MODE_ENV } from "./constants.js";
 import { createRelayClient } from "./relayClient.js";
 
 let client = null;
@@ -13,6 +13,7 @@ let child = null;
 
 export const relayEnabled = () => process.env[TUNNEL_MODE_ENV] !== TUNNEL_MODE_CLOUDFLARED;
 export const isRelayUp = () => !!client?.isUp();
+export const relayState = () => client?.state() ?? null;
 
 // What callers expect of a tunnel process: kill(), killed, exitCode, pid. There is no process here.
 class RelayChild extends EventEmitter {
@@ -39,17 +40,21 @@ export function stopRelayTunnel() {
 
 const currentHead = () => headOf(loadKey().key) || null;
 
-/** Same contract as spawnQuickTunnel: resolves once the host is reachable, rejects (and cleans up) when it is not. */
-export async function spawnRelayTunnel(localPort, { relayWs = WORKER_URL.replace(/^http/, "ws"), tunnelUrl = new URL(WORKER_URL).origin, timeoutMs = RELAY_READY_TIMEOUT_MS } = {}) {
+/**
+ * Same contract as spawnQuickTunnel, except that it resolves at once: the relay reconnects by itself, with its own back-off of
+ * 1 to 30 s, so a slow or unreachable backend must not be turned into a failed spawn (callers answer a failure with the
+ * trycloudflare retry loop, which waits minutes). Readiness is a separate question: waitRelayUp().
+ */
+export function spawnRelayTunnel(localPort, { relayWs = WORKER_URL.replace(/^http/, "ws"), tunnelUrl = new URL(WORKER_URL).origin, timing } = {}) {
   if (!client) {
-    client = createRelayClient({ relayUrl: new URL(relayWs).origin, localPort, getHead: currentHead, sign: signRelayChallenge });
+    client = createRelayClient({ relayUrl: new URL(relayWs).origin, localPort, getHead: currentHead, sign: signRelayChallenge, timing });
     child = new RelayChild();
   }
-  try {
-    await client.waitReady(timeoutMs);
-  } catch (e) {
-    stopRelayTunnel();
-    throw e;
-  }
-  return { child, tunnelUrl };
+  return Promise.resolve({ child, tunnelUrl });
+}
+
+/** True once the control leg is authenticated, false when it is not within `timeoutMs` (the client keeps trying either way). */
+export function waitRelayUp(timeoutMs) {
+  if (!client) return Promise.resolve(false);
+  return client.waitReady(timeoutMs).then(() => true, () => false);
 }

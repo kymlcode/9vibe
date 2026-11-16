@@ -6,7 +6,7 @@ import { createLogger } from "../../lib/logger.js";
 import {
   RELAY_BACKPRESSURE_POLL_MS, RELAY_BRIDGE_MAX_PAYLOAD, RELAY_BRIDGE_MAX_QUEUED_FRAMES, RELAY_BRIDGE_OPEN_TIMEOUT_MS, RELAY_CLOSE,
   RELAY_CONTROL_MAX_PAYLOAD, RELAY_FALLBACK_ADDRESS, RELAY_HANDSHAKE_TIMEOUT_MS, RELAY_HIGH_WATER_BYTES, RELAY_ID_PATTERN,
-  RELAY_LOCAL_PATH, RELAY_LOW_WATER_BYTES, RELAY_MAX_BRIDGES, RELAY_PATHS, RELAY_PING_INTERVAL_MS, RELAY_PONG_TIMEOUT_MS,
+  RELAY_KEY_WATCH_MS, RELAY_LOCAL_PATH, RELAY_LOW_WATER_BYTES, RELAY_MAX_BRIDGES, RELAY_PATHS, RELAY_PING_INTERVAL_MS,
   RELAY_RECONNECT, RELAY_UPSTREAM_DEFLATE,
 } from "./constants.js";
 
@@ -23,6 +23,8 @@ function closeWith(ws, code, reason) {
 function forward(from, to, label, abort) {
   const waiting = [];
   let waitingBytes = 0;
+  let poll = null;
+  from.once("close", () => clearInterval(poll));
   from.on("message", (data, isBinary) => {
     if (to.readyState === WebSocket.CONNECTING) {
       waitingBytes += data.length;
@@ -34,13 +36,12 @@ function forward(from, to, label, abort) {
     to.send(data, { binary: isBinary }, (err) => { if (err) to.terminate(); });
     if (to.bufferedAmount <= RELAY_HIGH_WATER_BYTES || from.isPaused) return;
     from.pause();
-    const poll = setInterval(() => {
+    poll = setInterval(() => {
       if (to.readyState === WebSocket.OPEN && to.bufferedAmount > RELAY_LOW_WATER_BYTES) return;
       clearInterval(poll);
       if (from.readyState === WebSocket.OPEN) from.resume();
     }, RELAY_BACKPRESSURE_POLL_MS);
     poll.unref();
-    from.once("close", () => clearInterval(poll));
   });
   to.on("open", () => {
     for (const [data, isBinary] of waiting) to.send(data, { binary: isBinary });
@@ -55,8 +56,9 @@ function forward(from, to, label, abort) {
  * @param {() => string|null} o.getHead the key HEAD (asked on every attempt: the key can change)
  * @param {(head: string, nonce: string) => string} o.sign Ed25519 proof over the relay challenge
  * @param {object} [o.timing] tests only: overrides of RELAY_RECONNECT
+ * @param {object} [o.controlHeaders] tests only: extra headers on the control leg (a reverse proxy sets x-real-ip in production)
  */
-export function createRelayClient({ relayUrl, localPort, getHead, sign, timing = {} }) {
+export function createRelayClient({ relayUrl, localPort, getHead, sign, timing = {}, controlHeaders = {} }) {
   const reconnect = { ...RELAY_RECONNECT, ...timing };
   const bridges = new Set();
   let control = null;
@@ -64,6 +66,7 @@ export function createRelayClient({ relayUrl, localPort, getHead, sign, timing =
   let pingTimer = null;
   let stopped = false;
   let up = false;
+  let connectedHead = null;
   let attempt = 0;
   let lastError = "";
   const readyWaiters = new Set();
@@ -81,8 +84,8 @@ export function createRelayClient({ relayUrl, localPort, getHead, sign, timing =
     const delay = base * (1 - reconnect.jitter * Math.random());
     attempt++;
     if (afterCode === RELAY_CLOSE.replaced) logger.warn("another host process is using this key; waiting before taking the relay back");
+    // Not unref'd: a host that is only waiting for the relay must not exit while it waits.
     retryTimer = setTimeout(() => { retryTimer = null; connect(); }, delay);
-    retryTimer.unref?.();
   }
 
   function connect() {
@@ -92,7 +95,8 @@ export function createRelayClient({ relayUrl, localPort, getHead, sign, timing =
       lastError = "no key yet";
       return scheduleReconnect();
     }
-    const ws = new WebSocket(`${relayUrl}${RELAY_PATHS.control}`, { perMessageDeflate: false, handshakeTimeout: RELAY_HANDSHAKE_TIMEOUT_MS, maxPayload: RELAY_CONTROL_MAX_PAYLOAD });
+    connectedHead = head;
+    const ws = new WebSocket(`${relayUrl}${RELAY_PATHS.control}`, { perMessageDeflate: false, handshakeTimeout: RELAY_HANDSHAKE_TIMEOUT_MS, maxPayload: RELAY_CONTROL_MAX_PAYLOAD, headers: controlHeaders });
     control = ws;
     let alive = true;
     ws.on("pong", () => { alive = true; });
@@ -116,7 +120,7 @@ export function createRelayClient({ relayUrl, localPort, getHead, sign, timing =
       if (!alive) return ws.terminate();
       alive = false;
       ws.ping();
-    }, RELAY_PING_INTERVAL_MS + RELAY_PONG_TIMEOUT_MS);
+    }, RELAY_PING_INTERVAL_MS);
     pingTimer.unref?.();
     ws.on("error", (e) => { lastError = e.message; });
     ws.on("close", (code, reason) => {
@@ -169,6 +173,16 @@ export function createRelayClient({ relayUrl, localPort, getHead, sign, timing =
     local.on("error", () => local.terminate());
   }
 
+  // Follow the key: a regenerated key has a new HEAD, and the backend routes by the HEAD the control leg proved. The old leg is
+  // cut and the next attempt signs for the new one. Live bridges are left alone; their clients hold the retired key anyway.
+  const keyWatch = setInterval(() => {
+    const now = getHead();
+    if (!now || !control || now === connectedHead) return;
+    logger.info("the key changed; re-registering the relay under the new key");
+    control.terminate();
+  }, reconnect.keyWatchMs ?? RELAY_KEY_WATCH_MS);
+  keyWatch.unref?.();
+
   connect();
 
   return {
@@ -179,8 +193,8 @@ export function createRelayClient({ relayUrl, localPort, getHead, sign, timing =
       if (up) return Promise.resolve();
       return new Promise((resolve, reject) => {
         const waiter = { resolve: () => { clearTimeout(timer); resolve(); }, reject };
+        // Not unref'd: the rejection must still happen when nothing else keeps the process alive.
         const timer = setTimeout(() => { readyWaiters.delete(waiter); reject(new Error(`relay not reachable: ${lastError || "no answer"}`)); }, timeoutMs);
-        timer.unref?.();
         readyWaiters.add(waiter);
       });
     },
@@ -190,6 +204,7 @@ export function createRelayClient({ relayUrl, localPort, getHead, sign, timing =
       up = false;
       clearTimeout(retryTimer);
       clearInterval(pingTimer);
+      clearInterval(keyWatch);
       for (const w of readyWaiters) w.reject(new Error("relay stopped"));
       readyWaiters.clear();
       if (control) control.terminate();

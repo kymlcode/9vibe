@@ -10,8 +10,10 @@ export const RELAY_ID_PATTERN = /^[0-9a-f]{32}$/;
 export const RELAY_READY_TIMEOUT_MS = 30_000;
 export const RELAY_RECONNECT = { baseMs: 1000, maxMs: 30_000, replacedMs: 60_000, jitter: 0.5 };
 export const RELAY_CLOSE = { replaced: 4409 };
+// A control leg that has not answered the previous ping by the next tick is dead: 25 to 50 s.
 export const RELAY_PING_INTERVAL_MS = 25_000;
-export const RELAY_PONG_TIMEOUT_MS = 20_000;
+// The key can change under a running host (regenerate); the relay must follow it, as the backend only knows the HEAD it was told.
+export const RELAY_KEY_WATCH_MS = 5000;
 export const RELAY_HANDSHAKE_TIMEOUT_MS = 15_000;
 export const RELAY_CONTROL_MAX_PAYLOAD = 64 * 1024;
 

@@ -38,7 +38,7 @@ async function setup({ trustProxy = false, getHead = () => HEAD } = {}) {
     ws.send('0{"sid":"local"}');
     ws.on("message", (d, isBinary) => ws.send(isBinary ? d : `echo:${d}`, { binary: isBinary }));
   });
-  const relay = createRelayClient({ relayUrl: `ws://127.0.0.1:${port}`, localPort: local.address().port, getHead, sign: hostKey.signRelayChallenge, timing: FAST });
+  const relay = createRelayClient({ relayUrl: `ws://127.0.0.1:${port}`, localPort: local.address().port, getHead, sign: hostKey.signRelayChallenge, timing: FAST, controlHeaders: trustProxy ? { "x-real-ip": "198.51.100.250" } : {} });
   const stop = async () => { relay.stop(); local.close(); for (const c of local.clients) c.terminate(); await backend.close(); };
   return { backend, port, local, seen, relay, stop };
 }
@@ -236,4 +236,85 @@ test("a flood of open requests is capped, and every bridge is torn down by stop(
     assert.equal(t.relay.state().bridges, 0);
     for (const c of clients) assert.notEqual(c.readyState, WebSocket.OPEN, "clients are dropped when the host stops");
   } finally { await t.stop(); }
+});
+
+test("the key changes under a running host (regenerate): the relay follows to the new HEAD and the old one goes away", async () => {
+  const NEW_HEAD = "sk-wxyz5678-mnpqrstu";
+  let head = HEAD;
+  const t = await setup({ getHead: () => head });
+  try {
+    t.backend.db.raw.prepare("INSERT INTO sessions (machineId, apiKey, hostPublicKey) VALUES (?, ?, ?)").run("wxyz5678", NEW_HEAD, hostKey.getHostPublicKeyB64());
+    t.relay.stop();
+    const relay = createRelayClient({ relayUrl: `ws://127.0.0.1:${t.port}`, localPort: t.local.address().port, getHead: () => head, sign: hostKey.signRelayChallenge, timing: { ...FAST, keyWatchMs: 30 } });
+    await relay.waitReady(3000);
+    assert.equal(t.backend.hub.presence(HEAD), true);
+    assert.equal(t.backend.hub.presence(NEW_HEAD), false);
+    head = NEW_HEAD;
+    const deadline = Date.now() + 3000;
+    while (!t.backend.hub.presence(NEW_HEAD) && Date.now() < deadline) await sleep(10);
+    assert.equal(t.backend.hub.presence(NEW_HEAD), true, "registered under the new key");
+    assert.equal(t.backend.hub.presence(HEAD), false, "and gone from the old one");
+    const c = new WebSocket(`ws://127.0.0.1:${t.port}/socket.io/?EIO=4&transport=websocket`, { headers: { "x-9vibe-head": NEW_HEAD } });
+    assert.equal((await next(c)).text, '0{"sid":"local"}', "a client with the new key is served");
+    c.terminate(); relay.stop();
+  } finally { await t.stop(); }
+});
+
+test("a slow or unreachable backend is not a failed start: spawn resolves at once, readiness says false, and the relay connects by itself later", async () => {
+  const relayTunnel = await import("../cli/tunnel/relayTunnel.js");
+  const { waitForTunnelReady } = await import("../cli/tunnel/readiness.js");
+  fs.writeFileSync(path.join(HOME, ".9vibe", "keys.json"), JSON.stringify({ machineId: "abcd1234", key: `${HEAD}-mnpqrstu`, name: "Default" }));
+  // A port with nothing behind it: reserve one, release it, and bring the backend up on it later.
+  const probe = new WebSocketServer({ host: "127.0.0.1", port: 0 });
+  await new Promise((r) => probe.once("listening", r));
+  const port = probe.address().port;
+  await new Promise((r) => probe.close(r));
+  const local = new WebSocketServer({ host: "127.0.0.1", port: 0 });
+  await new Promise((r) => local.once("listening", r));
+  let backend;
+  try {
+    const t0 = Date.now();
+    const result = await relayTunnel.spawnRelayTunnel(local.address().port, { relayWs: `ws://127.0.0.1:${port}`, tunnelUrl: `http://127.0.0.1:${port}`, timing: FAST });
+    assert.ok(Date.now() - t0 < 500, "spawn does not wait for the relay");
+    assert.equal(typeof result.child.kill, "function");
+    assert.equal(result.tunnelUrl, `http://127.0.0.1:${port}`);
+    assert.equal(relayTunnel.isRelayUp(), false);
+    assert.equal(await waitForTunnelReady(result.tunnelUrl, { timeoutMs: 300 }), false, "readiness: not up within the time");
+
+    backend = createBackend({ dbFile: ":memory:" });
+    await backend.listen(port);
+    backend.db.raw.prepare("INSERT INTO sessions (machineId, apiKey, hostPublicKey) VALUES (?, ?, ?)").run("abcd1234", HEAD, hostKey.getHostPublicKeyB64());
+    assert.equal(await waitForTunnelReady(result.tunnelUrl, { timeoutMs: 5000 }), true, "readiness: true once the control leg is authenticated, with no DNS lookup involved");
+    assert.equal(relayTunnel.isRelayUp(), true);
+    // The same client is returned again (singleton), so a retry loop that spawns again does no harm.
+    const again = await relayTunnel.spawnRelayTunnel(local.address().port, { relayWs: `ws://127.0.0.1:${port}` });
+    assert.equal(again.child, result.child);
+    // Stop means detached, whatever the callers still hold.
+    const gone = new Promise((r) => result.child.once("exit", r));
+    relayTunnel.stopRelayTunnel();
+    await gone;
+    assert.equal(relayTunnel.isRelayUp(), false);
+    assert.equal(result.child.killed, true);
+    const deadline = Date.now() + 2000;
+    while (backend.hub.presence(HEAD) && Date.now() < deadline) await sleep(10);
+    assert.equal(backend.hub.presence(HEAD), false, "the backend sees the host leave");
+  } finally { relayTunnel.stopRelayTunnel(); local.close(); await backend?.close(); }
+});
+
+test("the relay's timers keep a process alive until it has connected or given up (a process with nothing else running must not exit silently)", async () => {
+  const { spawn } = await import("node:child_process");
+  const script = `
+    import { createRelayClient } from ${JSON.stringify(path.resolve("cli/tunnel/relayClient.js"))};
+    const c = createRelayClient({ relayUrl: "ws://127.0.0.1:1", localPort: 1, getHead: () => "${HEAD}", sign: () => "x", timing: { baseMs: 20, maxMs: 40, jitter: 0, replacedMs: 40 } });
+    try { await c.waitReady(600); console.log("UNEXPECTED-READY"); } catch (e) { console.log("REJECTED:" + e.message.slice(0, 40)); }
+    c.stop();`;
+  const out = await new Promise((resolve) => {
+    const child = spawn(process.execPath, ["--input-type=module", "-e", script], { env: { PATH: process.env.PATH, HOME, VIBE9_HOME: path.join(HOME, ".9vibe") } });
+    let text = "";
+    child.stdout.on("data", (d) => { text += d; });
+    child.stderr.on("data", (d) => { text += d; });
+    child.on("exit", (code) => resolve({ code, text }));
+  });
+  assert.match(out.text, /REJECTED:relay not reachable/, `the process reached its own rejection instead of exiting silently: ${out.text.slice(0, 200)}`);
+  assert.equal(out.code, 0);
 });

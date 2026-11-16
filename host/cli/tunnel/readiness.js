@@ -3,8 +3,12 @@ import { flushWinDns, resolveTunnelDns } from "../utils/dnsProbe.js";
 import { updateProgressDesc } from "../utils/tui.js";
 import { pushUiState } from "../core/localApi.js";
 import { HEALTH_CHECK } from "../config.js";
+import { relayEnabled, waitRelayUp } from "./relayTunnel.js";
 
 export async function waitForTunnelReady(tunnelUrl, opts = {}) {
+  // The relay's address is the backend itself, and what matters is the authenticated control leg, not a DNS lookup of the
+  // backend through public resolvers (1.1.1.1 and 8.8.8.8 are unreliable in the regions this exists for).
+  if (relayEnabled()) return waitRelayUp(opts.timeoutMs ?? HEALTH_CHECK.timeoutMs);
   const intervalMs = opts.intervalMs ?? HEALTH_CHECK.intervalMs;
   const timeoutMs = opts.timeoutMs ?? HEALTH_CHECK.timeoutMs;
   const healthUrl = `${tunnelUrl}/api/health`;
