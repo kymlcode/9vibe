@@ -245,6 +245,8 @@ test("a host that never dials back: the waiting client is closed after the pair 
     assert.equal(code, 1013);
     assert.ok(Date.now() - t0 < 2000);
     assert.equal(relay.backend.hub.stats().pairTimeouts, 1);
+    const settle = Date.now() + 2000;
+    while (relay.backend.hub.stats().pending !== 0 && Date.now() < settle) await sleep(10);
     assert.equal(relay.backend.hub.stats().pending, 0, "nothing is left waiting");
   } finally { host.stop(); await relay.backend.close(); }
 });
@@ -535,6 +537,9 @@ test("a data leg whose handshake is broken does not orphan the waiting client", 
     raw.write(`GET /relay/data?id=${host.opens[0].id} HTTP/1.1\r\nHost: x\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Version: 13\r\n\r\n`);
     const { code } = await gone;
     assert.equal(code, 1013, "the client is told to retry at once, not left until the 60 s timer");
+    // The client sees the close frame before the server's own close event has run: wait for the bookkeeping, do not race it.
+    const settle = Date.now() + 2000;
+    while (relay.backend.hub.stats().pending !== 0 && Date.now() < settle) await sleep(10);
     assert.equal(relay.backend.hub.stats().pending, 0);
     raw.destroy();
   } finally { host.stop(); await relay.backend.close(); }
