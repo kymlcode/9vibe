@@ -419,20 +419,47 @@ test("waiting client legs are not read, and they count against the per-address a
   } finally { more.forEach((c) => c.terminate()); host2.stop(); await relay2.backend.close(); }
 });
 
-test("a waiting client that sends a lot is not buffered: what arrives with the upgrade is capped small, and the rest is left unread", async () => {
-  const relay = await startRelay({ overrides: { pairMs: 3000 } });
+test("a waiting client is not read: what it sends meanwhile (frames, and a big frame sent together with the upgrade) is held and delivered intact after pairing", async () => {
+  const net = await import("node:net");
+  const relay = await startRelay({ overrides: { pairMs: 10_000 } });
   const id = newIdentity();
   relay.register(HEAD_A, id);
-  const host = await startHost(relay, HEAD_A, id, { answer: false });
+  const seen = [];
+  const host = await startHost(relay, HEAD_A, id, { answer: false, onData: (leg, data, isBinary) => seen.push([isBinary, data.length, data.toString().slice(0, 12)]) });
   try {
+    // 1. Forty small frames while the host has not answered. Were they read, a bounded queue would drop the connection.
     const c = connectClient(relay, HEAD_A);
     await opened(c);
-    const before = process.memoryUsage().rss;
-    for (let i = 0; i < 40; i++) c.send(crypto.randomBytes(1024 * 1024));
-    await sleep(500);
-    const grown = process.memoryUsage().rss - before;
-    assert.ok(grown < 120 * 1024 * 1024, `40 MB offered by a waiting client grew the process by ${(grown / 1048576).toFixed(0)} MB`);
+    for (let i = 0; i < 40; i++) c.send(`early-${i}`);
+    await sleep(150);
+    assert.equal(c.readyState, WebSocket.OPEN, "still connected while waiting");
+    while (host.opens.length < 1) await sleep(5);
+    host.openLeg(host.opens[0].id);
+    const deadline = Date.now() + 3000;
+    while (seen.length < 40 && Date.now() < deadline) await sleep(10);
+    assert.deepEqual(seen.slice(0, 40).map((x) => x[2]), Array.from({ length: 40 }, (_, i) => `early-${i}`), "all 40 arrive, in order");
     c.terminate();
+    seen.length = 0;
+
+    // 2. A 300 KB frame written in the same TCP chunk as the upgrade request: it arrives as the handshake's `head`.
+    const key = crypto.randomBytes(16).toString("base64");
+    const mask = crypto.randomBytes(4);
+    const body = Buffer.alloc(300_000, 0x61);
+    const masked = Buffer.from(body.map((b, i) => b ^ mask[i % 4]));
+    const hdr = Buffer.from([0x81, 0xff, 0, 0, 0, 0, (body.length >> 24) & 255, (body.length >> 16) & 255, (body.length >> 8) & 255, body.length & 255]);
+    const raw = net.connect(relay.port, "127.0.0.1");
+    raw.on("error", () => {});
+    let closedEarly = false;
+    raw.on("close", () => { closedEarly = true; });
+    raw.write(Buffer.concat([Buffer.from(`GET /socket.io/?EIO=4&transport=websocket HTTP/1.1\r\nHost: x\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: ${key}\r\nx-9vibe-head: ${HEAD_A}\r\n\r\n`), hdr, mask, masked]));
+    while (host.opens.length < 2) await sleep(5);
+    await sleep(200);
+    assert.equal(closedEarly, false, "not dropped for what it sent while waiting");
+    host.openLeg(host.opens[1].id);
+    const end = Date.now() + 3000;
+    while (!seen.some((x) => x[1] === 300_000) && Date.now() < end) await sleep(10);
+    assert.ok(seen.some((x) => x[1] === 300_000 && x[2] === "aaaaaaaaaaaa"), "the whole 300 KB frame arrives intact after pairing");
+    raw.destroy();
   } finally { host.stop(); await relay.backend.close(); }
 });
 

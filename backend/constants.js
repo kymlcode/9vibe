@@ -64,9 +64,6 @@ export const RELAY_MAX_PENDING_PER_HEAD = 8;
 export const RELAY_MAX_LEGS_PER_HEAD = 16;
 export const RELAY_MAX_LEGS_PER_ADDRESS = 8;
 export const RELAY_NEW_CONNECTIONS = { limit: 30, windowMs: 60_000 };
-// A client leg that is waiting for its host is not read at all (paused); this only bounds what was already buffered with the upgrade.
-export const RELAY_EARLY_FRAMES_MAX = 16;
-export const RELAY_EARLY_BYTES_MAX = 64 * 1024;
 // A leg that has not answered the previous ping by the next tick is dropped: 25 to 50 s for a dead connection.
 export const RELAY_PING_INTERVAL_MS = 25_000;
 // Control frames are tiny JSON ({hello}); nothing a host sends needs more.

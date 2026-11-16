@@ -5,7 +5,7 @@ import { WebSocket, WebSocketServer } from "ws";
 import { clientIpOf } from "../clientIp.js";
 import {
   RELAY_BACKPRESSURE_POLL_MS, RELAY_CLIENT_PATHS, RELAY_CLOSE, RELAY_CONTROL_MAX_PAYLOAD, RELAY_CONTROL_NEW_CONNECTIONS, RELAY_DATA_PATH,
-  RELAY_DEFLATE, RELAY_EARLY_BYTES_MAX, RELAY_EARLY_FRAMES_MAX, RELAY_HEAD_HEADER, RELAY_HEAD_PATTERN, RELAY_HEAD_QUERY,
+  RELAY_DEFLATE, RELAY_HEAD_HEADER, RELAY_HEAD_PATTERN, RELAY_HEAD_QUERY,
   RELAY_HELLO_TIMEOUT_MS, RELAY_HIGH_WATER_BYTES, RELAY_HOST_PATH, RELAY_LINGER_TERMINATE_MS, RELAY_LOW_WATER_BYTES,
   RELAY_MAX_CLIENT_LEGS_TOTAL, RELAY_MAX_LEGS_PER_ADDRESS, RELAY_MAX_LEGS_PER_HEAD, RELAY_MAX_PAYLOAD, RELAY_MAX_PENDING_PER_HEAD,
   RELAY_MAX_UNAUTHENTICATED_CONTROL, RELAY_NEW_CONNECTIONS, RELAY_PAIR_TIMEOUT_MS, RELAY_PING_INTERVAL_MS,
@@ -84,7 +84,7 @@ export function createRelayHub({ db, trustProxy = false, now = Date.now, overrid
   const clientsByAddress = new Map(); // waiting plus paired client legs
   let clientsTotal = 0;
   let unauthenticatedControl = 0;
-  const stats = { paired: 0, pairTimeouts: 0, hostsAuthenticated: 0, rejected: 0, pauses: 0, earlyDrops: 0 };
+  const stats = { paired: 0, pairTimeouts: 0, hostsAuthenticated: 0, rejected: 0, pauses: 0 };
 
   const dropPending = (host, id) => {
     host.pending.delete(id);
@@ -161,19 +161,11 @@ export function createRelayHub({ db, trustProxy = false, now = Date.now, overrid
       clientsTotal++;
       bump(clientsByAddress, ip, 1);
       client.once("close", () => { clientsTotal--; bump(clientsByAddress, ip, -1); });
-      // Until the host has answered, nothing is read from this client: its data stays in the kernel's bounded buffer, not in
-      // our memory. Whatever arrived together with the upgrade is queued under a small limit.
+      // Until the host has answered, nothing is read from this client (not even what arrived together with the upgrade): its
+      // data waits in the kernel's bounded buffer, not in our memory, and is delivered once the data leg is paired.
       client.pause();
-      const early = [];
-      let earlyBytes = 0;
-      const queueEarly = (data, isBinary) => {
-        earlyBytes += data.length;
-        if (early.length >= RELAY_EARLY_FRAMES_MAX || earlyBytes > RELAY_EARLY_BYTES_MAX) { stats.earlyDrops++; return client.terminate(); }
-        early.push([data, isBinary]);
-      };
-      client.on("message", queueEarly);
       client.on("error", () => client.terminate());
-      const pend = { client, id, early, queueEarly, ip, apiHead, claimed: false };
+      const pend = { client, id, ip, apiHead, claimed: false };
       pend.timer = setTimeout(() => {
         dropPending(host, id);
         stats.pairTimeouts++;
@@ -208,11 +200,8 @@ export function createRelayHub({ db, trustProxy = false, now = Date.now, overrid
       keepAlive(dataLeg, cfg.pingMs);
       bump(legsByHead, pend.apiHead, 1);
       stats.paired++;
-      client.off("message", pend.queueEarly);
       copyFrames(client, dataLeg, () => stats.pauses++);
       copyFrames(dataLeg, client, () => stats.pauses++);
-      for (const [data, isBinary] of pend.early) dataLeg.send(data, { binary: isBinary });
-      pend.early.length = 0;
       let done = false;
       const finish = (code, reason) => {
         if (done) return;
