@@ -1,0 +1,200 @@
+// The host's side of the relay (docs/relay-design.md): one authenticated control leg to the backend, and for each client the
+// backend announces, a bridge between a data leg to the backend and the host's own Socket.IO on loopback.
+import net from "node:net";
+import WebSocket from "ws";
+import { createLogger } from "../../lib/logger.js";
+import {
+  RELAY_BACKPRESSURE_POLL_MS, RELAY_BRIDGE_MAX_PAYLOAD, RELAY_BRIDGE_MAX_QUEUED_FRAMES, RELAY_BRIDGE_OPEN_TIMEOUT_MS, RELAY_CLOSE,
+  RELAY_CONTROL_MAX_PAYLOAD, RELAY_FALLBACK_ADDRESS, RELAY_HANDSHAKE_TIMEOUT_MS, RELAY_HIGH_WATER_BYTES, RELAY_ID_PATTERN,
+  RELAY_LOCAL_PATH, RELAY_LOW_WATER_BYTES, RELAY_MAX_BRIDGES, RELAY_PATHS, RELAY_PING_INTERVAL_MS, RELAY_PONG_TIMEOUT_MS,
+  RELAY_RECONNECT, RELAY_UPSTREAM_DEFLATE,
+} from "./constants.js";
+
+const logger = createLogger("relay");
+const RESERVED_CLOSE_CODES = new Set([1004, 1005, 1006, 1015]);
+const closeCodeFor = (code) => (Number.isInteger(code) && ((code >= 1000 && code <= 1014 && !RESERVED_CLOSE_CODES.has(code)) || (code >= 3000 && code <= 4999)) ? code : 1000);
+
+function closeWith(ws, code, reason) {
+  if (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING) ws.close(closeCodeFor(code), String(reason || "").slice(0, 100));
+}
+
+// One direction of a bridge. Text stays text and binary stays binary. Frames that arrive before the other side is open are
+// kept (bounded); a slow receiver pauses the sender instead of filling memory.
+function forward(from, to, label, abort) {
+  const waiting = [];
+  let waitingBytes = 0;
+  from.on("message", (data, isBinary) => {
+    if (to.readyState === WebSocket.CONNECTING) {
+      waitingBytes += data.length;
+      if (waiting.length >= RELAY_BRIDGE_MAX_QUEUED_FRAMES || waitingBytes > RELAY_BRIDGE_MAX_PAYLOAD) return abort(`${label}: too much data before the other side opened`);
+      waiting.push([data, isBinary]);
+      return;
+    }
+    if (to.readyState !== WebSocket.OPEN) return;
+    to.send(data, { binary: isBinary }, (err) => { if (err) to.terminate(); });
+    if (to.bufferedAmount <= RELAY_HIGH_WATER_BYTES || from.isPaused) return;
+    from.pause();
+    const poll = setInterval(() => {
+      if (to.readyState === WebSocket.OPEN && to.bufferedAmount > RELAY_LOW_WATER_BYTES) return;
+      clearInterval(poll);
+      if (from.readyState === WebSocket.OPEN) from.resume();
+    }, RELAY_BACKPRESSURE_POLL_MS);
+    poll.unref();
+    from.once("close", () => clearInterval(poll));
+  });
+  to.on("open", () => {
+    for (const [data, isBinary] of waiting) to.send(data, { binary: isBinary });
+    waiting.length = 0;
+  });
+}
+
+/**
+ * @param {object} o
+ * @param {string} o.relayUrl ws:// or wss:// origin of the backend
+ * @param {number} o.localPort the host's own server
+ * @param {() => string|null} o.getHead the key HEAD (asked on every attempt: the key can change)
+ * @param {(head: string, nonce: string) => string} o.sign Ed25519 proof over the relay challenge
+ * @param {object} [o.timing] tests only: overrides of RELAY_RECONNECT
+ */
+export function createRelayClient({ relayUrl, localPort, getHead, sign, timing = {} }) {
+  const reconnect = { ...RELAY_RECONNECT, ...timing };
+  const bridges = new Set();
+  let control = null;
+  let retryTimer = null;
+  let pingTimer = null;
+  let stopped = false;
+  let up = false;
+  let attempt = 0;
+  let lastError = "";
+  const readyWaiters = new Set();
+
+  const setUp = (value) => {
+    up = value;
+    if (!value) return;
+    for (const w of readyWaiters) w.resolve();
+    readyWaiters.clear();
+  };
+
+  function scheduleReconnect(afterCode) {
+    if (stopped || retryTimer) return;
+    const base = afterCode === RELAY_CLOSE.replaced ? reconnect.replacedMs : Math.min(reconnect.maxMs, reconnect.baseMs * 2 ** Math.min(attempt, 10));
+    const delay = base * (1 - reconnect.jitter * Math.random());
+    attempt++;
+    if (afterCode === RELAY_CLOSE.replaced) logger.warn("another host process is using this key; waiting before taking the relay back");
+    retryTimer = setTimeout(() => { retryTimer = null; connect(); }, delay);
+    retryTimer.unref?.();
+  }
+
+  function connect() {
+    if (stopped) return;
+    const head = getHead();
+    if (!head) {
+      lastError = "no key yet";
+      return scheduleReconnect();
+    }
+    const ws = new WebSocket(`${relayUrl}${RELAY_PATHS.control}`, { perMessageDeflate: false, handshakeTimeout: RELAY_HANDSHAKE_TIMEOUT_MS, maxPayload: RELAY_CONTROL_MAX_PAYLOAD });
+    control = ws;
+    let alive = true;
+    ws.on("pong", () => { alive = true; });
+    ws.on("message", (raw, isBinary) => {
+      if (isBinary) return;
+      alive = true;
+      let msg;
+      try { msg = JSON.parse(raw.toString("utf8")); } catch { return; }
+      if (msg.t === "challenge" && typeof msg.nonce === "string") {
+        ws.send(JSON.stringify({ t: "hello", head, sig: sign(head, msg.nonce) }));
+      } else if (msg.t === "ready") {
+        attempt = 0;
+        lastError = "";
+        setUp(true);
+        logger.info("relay control leg is up");
+      } else if (msg.t === "open") {
+        openBridge(msg);
+      }
+    });
+    pingTimer = setInterval(() => {
+      if (!alive) return ws.terminate();
+      alive = false;
+      ws.ping();
+    }, RELAY_PING_INTERVAL_MS + RELAY_PONG_TIMEOUT_MS);
+    pingTimer.unref?.();
+    ws.on("error", (e) => { lastError = e.message; });
+    ws.on("close", (code, reason) => {
+      clearInterval(pingTimer);
+      if (control === ws) control = null;
+      setUp(false);
+      if (code !== 1000) lastError = lastError || `closed ${code} ${reason.toString()}`.trim();
+      if (!stopped) logger.warn(`relay control leg closed (${code}); retrying`);
+      scheduleReconnect(code);
+    });
+  }
+
+  function openBridge({ id, ip }) {
+    if (typeof id !== "string" || !RELAY_ID_PATTERN.test(id)) return;
+    if (bridges.size >= RELAY_MAX_BRIDGES) return logger.warn("too many relayed connections; ignoring an open request");
+    // cf-connecting-ip is how this host tells a remote socket from its own UI (isTunnel in transport/server.js): it must always be there.
+    const address = typeof ip === "string" && net.isIP(ip) ? ip : RELAY_FALLBACK_ADDRESS;
+    const upstream = new WebSocket(`${relayUrl}${RELAY_PATHS.data}?id=${id}`, { perMessageDeflate: RELAY_UPSTREAM_DEFLATE, maxPayload: RELAY_BRIDGE_MAX_PAYLOAD });
+    const local = new WebSocket(`ws://127.0.0.1:${localPort}${RELAY_LOCAL_PATH}`, {
+      headers: { "cf-connecting-ip": address, "x-forwarded-for": address },
+      perMessageDeflate: false,
+      maxPayload: RELAY_BRIDGE_MAX_PAYLOAD,
+    });
+    const bridge = { upstream, local };
+    bridges.add(bridge);
+    let done = false;
+    const finish = (code, reason) => {
+      if (done) return;
+      done = true;
+      clearTimeout(openTimer);
+      bridges.delete(bridge);
+      closeWith(upstream, code, reason);
+      closeWith(local, code, reason);
+    };
+    const abort = (why) => {
+      logger.debug(`bridge aborted: ${why}`);
+      upstream.terminate();
+      local.terminate();
+      finish(1011, why);
+    };
+    const openTimer = setTimeout(() => abort("a leg did not open in time"), RELAY_BRIDGE_OPEN_TIMEOUT_MS);
+    openTimer.unref?.();
+    forward(upstream, local, "client to host", abort);
+    forward(local, upstream, "host to client", abort);
+    upstream.on("open", () => { if (local.readyState === WebSocket.OPEN) clearTimeout(openTimer); });
+    local.on("open", () => { if (upstream.readyState === WebSocket.OPEN) clearTimeout(openTimer); });
+    upstream.on("close", (code, reason) => finish(code, reason.toString()));
+    local.on("close", (code, reason) => finish(code, reason.toString()));
+    upstream.on("error", () => upstream.terminate());
+    local.on("error", () => local.terminate());
+  }
+
+  connect();
+
+  return {
+    isUp: () => up,
+    state: () => ({ up, attempt, lastError, bridges: bridges.size }),
+    /** Resolves when the control leg is authenticated; rejects after `timeoutMs` (with the last error) or when stopped. */
+    waitReady(timeoutMs) {
+      if (up) return Promise.resolve();
+      return new Promise((resolve, reject) => {
+        const waiter = { resolve: () => { clearTimeout(timer); resolve(); }, reject };
+        const timer = setTimeout(() => { readyWaiters.delete(waiter); reject(new Error(`relay not reachable: ${lastError || "no answer"}`)); }, timeoutMs);
+        timer.unref?.();
+        readyWaiters.add(waiter);
+      });
+    },
+    stop() {
+      if (stopped) return;
+      stopped = true;
+      up = false;
+      clearTimeout(retryTimer);
+      clearInterval(pingTimer);
+      for (const w of readyWaiters) w.reject(new Error("relay stopped"));
+      readyWaiters.clear();
+      if (control) control.terminate();
+      for (const b of bridges) { b.upstream.terminate(); b.local.terminate(); }
+      bridges.clear();
+    },
+  };
+}

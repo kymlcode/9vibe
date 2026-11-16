@@ -110,6 +110,16 @@ export function sessionMutationAuth(fields) {
   return { ts, sig: signSessionMutation({ ...fields, ts }) };
 }
 
+// Proof for the relay control leg (docs/relay-design.md). A label of its own and length-prefixed fields: a session-mutation
+// signature can never be replayed as a relay proof, nor the other way round. The backend mints a fresh nonce per connection.
+const RELAY_PROOF_PREFIX = "9vibe-relay-v1";
+
+export function signRelayChallenge(head, nonce) {
+  const field = (v) => `${String(v).length}:${v}`;
+  const payload = `${RELAY_PROOF_PREFIX}|${field(head)}${field(nonce)}`;
+  return crypto.sign(null, Buffer.from(payload, "utf8"), load().privateKey).toString("base64");
+}
+
 export function verifySig(publicKeyB64, message, sigB64) {
   try {
     const spki = Buffer.concat([ED25519_SPKI_PREFIX, Buffer.from(publicKeyB64, "base64")]);

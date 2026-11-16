@@ -12,6 +12,7 @@ const logger = createLogger("tunnel");
 import { RETRY_CONFIG, SERVER_PORT } from "../../lib/constants.js";
 import { probeTunnelOnce } from "./dnsProbe.js";
 import { setLastStatus } from "./tunnelHealth.js";
+import { isRelayUp, relayEnabled, spawnRelayTunnel, stopRelayTunnel } from "../tunnel/relayTunnel.js";
 
 // Tunnel-only network probe params (not retry-related)
 const TUNNEL_CONFIG = {
@@ -281,7 +282,9 @@ async function downloadFile(url, dest, onProgress) {
   });
 }
 
-export async function ensureCloudflared(onProgress) {
+// `force` is for the paths that need the binary itself; without it the relay tunnel needs no download (GitHub is slow or blocked in China).
+export async function ensureCloudflared(onProgress, { force = false } = {}) {
+  if (!force && relayEnabled()) return null;
   if (!fs.existsSync(BIN_DIR)) {
     fs.mkdirSync(BIN_DIR, { recursive: true });
   }
@@ -383,7 +386,9 @@ function parseQuickTunnelUrl(message) {
 }
 
 export async function spawnQuickTunnel(localPort, onUrlUpdate = null, onRestart = null) {
-  const binaryPath = await ensureCloudflared();
+  // The relay reconnects by itself and its address never rotates, so it needs neither callback.
+  if (relayEnabled()) return spawnRelayTunnel(localPort);
+  const binaryPath = await ensureCloudflared(undefined, { force: true });
 
   // Sweep leftover cloudflared processes from previous runs.
   sweepStaleTunnels(binaryPath);
@@ -499,7 +504,7 @@ export async function spawnQuickTunnel(localPort, onUrlUpdate = null, onRestart 
 }
 
 export async function spawnCloudflared(tunnelToken, onRestart = null) {
-  const binaryPath = await ensureCloudflared();
+  const binaryPath = await ensureCloudflared(undefined, { force: true });
 
   if (onRestart) restartCallback = onRestart;
   currentRestartArg = tunnelToken;
@@ -634,6 +639,7 @@ function killCloudflaredByPort(port) {
 }
 
 export function killCloudflared() {
+  stopRelayTunnel();
   if (killInFlight) return;
   killInFlight = true;
   try {
@@ -665,6 +671,7 @@ export function killCloudflared() {
 
 // Check if a managed tunnel is currently running with an active URL.
 export function hasLiveTunnel() {
+  if (isRelayUp()) return true;
   if (!activeTunnelUrl) return false;
   const pid = readPid("cloudflared");
   return !!pid && isAlive(pid);

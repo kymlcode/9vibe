@@ -206,6 +206,8 @@ export function createRelayHub({ db, trustProxy = false, now = Date.now, overrid
       }
       return onClient(req, socket, head, url, ip);
     },
+    /** Cut a host's control leg (a network drop as the host sees it). Its waiting clients are told to retry. */
+    dropHost: (apiHead) => hosts.get(apiHead)?.ws.terminate(),
     /** Is a host attached for this HEAD? (what /api/connect asks the signaling room) */
     presence: (apiHead) => hosts.get(apiHead)?.ws.readyState === WebSocket.OPEN,
     stats: () => ({ ...stats, hosts: hosts.size, pending: [...hosts.values()].reduce((n, h) => n + h.pending.size, 0), legs: [...legsByHead.values()].reduce((n, v) => n + v, 0) }),
