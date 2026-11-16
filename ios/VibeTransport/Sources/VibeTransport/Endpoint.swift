@@ -14,6 +14,22 @@ public struct HostEndpoint: Equatable, Sendable {
     /// permessage-deflate. The host offers it; turn off when a relay mishandles it.
     public var compress: Bool
 
+    /// Header a relay routes by (docs/relay-design.md). The key HEAD is routing data, not a secret; the TAIL never goes here.
+    public static let relayHeadHeader = "x-9vibe-head"
+
+    /// The endpoint for an address a backend resolved. When that address IS the backend's own origin, the backend is the
+    /// relay and needs the HEAD to find the host; a tunnel or a LAN address gets no extra header.
+    public static func resolved(address: URL, backend: URL?, apiKeyHead: String) -> HostEndpoint {
+        guard let backend, Self.sameOrigin(address, backend) else { return HostEndpoint(url: address) }
+        return HostEndpoint(url: address, extraHeaders: [relayHeadHeader: apiKeyHead])
+    }
+
+    static func sameOrigin(_ a: URL, _ b: URL) -> Bool {
+        guard let ah = a.host?.lowercased(), let bh = b.host?.lowercased() else { return false }
+        let port = { (u: URL) in u.port ?? (u.scheme?.lowercased() == "https" ? 443 : 80) }
+        return ah == bh && port(a) == port(b) && a.scheme?.lowercased() == b.scheme?.lowercased()
+    }
+
     public init(url: URL, path: String = "/socket.io", extraHeaders: [String: String] = [:], compress: Bool = true) {
         self.url = url
         self.path = path

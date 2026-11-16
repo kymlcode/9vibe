@@ -135,7 +135,7 @@ final class HostSession {
             guard mine == attempt, phase == .connecting else { return }     // the user left while the backend was answering
         }
 
-        let endpoint = HostEndpoint(url: address)
+        let endpoint = HostEndpoint.resolved(address: address, backend: profile.backendURL, apiKeyHead: profile.apiKeyHead)
         let credentials = Credentials(apiKeyHead: profile.apiKeyHead, tail: tail, pinnedHostX25519: profile.hostX25519,
                                       tempKey: profile.pendingTempKey)
         let conn = HostConnection(endpoint: endpoint, identity: DeviceIdentity(deviceId: deviceId), credentials: credentials,
