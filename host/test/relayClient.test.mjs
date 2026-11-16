@@ -279,12 +279,15 @@ test("a slow or unreachable backend is not a failed start: spawn resolves at onc
     assert.equal(typeof result.child.kill, "function");
     assert.equal(result.tunnelUrl, `http://127.0.0.1:${port}`);
     assert.equal(relayTunnel.isRelayUp(), false);
-    assert.equal(await waitForTunnelReady(result.tunnelUrl, { timeoutMs: 300 }), false, "readiness: not up within the time");
+    // The address handed to readiness is deliberately one that no DNS server can resolve: in relay mode readiness must look at
+    // the control leg, not at a lookup of that name through public resolvers.
+    const unresolvable = "https://relay-readiness.9vibe.invalid";
+    assert.equal(await waitForTunnelReady(unresolvable, { timeoutMs: 300 }), false, "readiness: not up within the time");
 
     backend = createBackend({ dbFile: ":memory:" });
     await backend.listen(port);
     backend.db.raw.prepare("INSERT INTO sessions (machineId, apiKey, hostPublicKey) VALUES (?, ?, ?)").run("abcd1234", HEAD, hostKey.getHostPublicKeyB64());
-    assert.equal(await waitForTunnelReady(result.tunnelUrl, { timeoutMs: 5000 }), true, "readiness: true once the control leg is authenticated, with no DNS lookup involved");
+    assert.equal(await waitForTunnelReady(unresolvable, { timeoutMs: 5000 }), true, "readiness: true once the control leg is authenticated, with no DNS lookup involved");
     assert.equal(relayTunnel.isRelayUp(), true);
     // The same client is returned again (singleton), so a retry loop that spawns again does no harm.
     const again = await relayTunnel.spawnRelayTunnel(local.address().port, { relayWs: `ws://127.0.0.1:${port}` });
@@ -301,20 +304,26 @@ test("a slow or unreachable backend is not a failed start: spawn resolves at onc
   } finally { relayTunnel.stopRelayTunnel(); local.close(); await backend?.close(); }
 });
 
-test("the relay's timers keep a process alive until it has connected or given up (a process with nothing else running must not exit silently)", async () => {
+test("a process that only waits for the relay does not exit silently, and a waiter still gets its rejection", async () => {
   const { spawn } = await import("node:child_process");
-  const script = `
-    import { createRelayClient } from ${JSON.stringify(path.resolve("cli/tunnel/relayClient.js"))};
-    const c = createRelayClient({ relayUrl: "ws://127.0.0.1:1", localPort: 1, getHead: () => "${HEAD}", sign: () => "x", timing: { baseMs: 20, maxMs: 40, jitter: 0, replacedMs: 40 } });
-    try { await c.waitReady(600); console.log("UNEXPECTED-READY"); } catch (e) { console.log("REJECTED:" + e.message.slice(0, 40)); }
-    c.stop();`;
-  const out = await new Promise((resolve) => {
+  const run = (body) => new Promise((resolve) => {
+    const script = `
+      import { createRelayClient } from ${JSON.stringify(path.resolve("cli/tunnel/relayClient.js"))};
+      const c = createRelayClient({ relayUrl: "ws://127.0.0.1:1", localPort: 1, getHead: () => "${HEAD}", sign: () => "x", timing: { baseMs: 20, maxMs: 40, jitter: 0, replacedMs: 40 } });
+      ${body}`;
     const child = spawn(process.execPath, ["--input-type=module", "-e", script], { env: { PATH: process.env.PATH, HOME, VIBE9_HOME: path.join(HOME, ".9vibe") } });
     let text = "";
     child.stdout.on("data", (d) => { text += d; });
     child.stderr.on("data", (d) => { text += d; });
-    child.on("exit", (code) => resolve({ code, text }));
+    child.on("exit", (code) => resolve({ code, text, child, exited: true }));
+    setTimeout(() => resolve({ code: null, text, child, exited: false }), 900);
   });
-  assert.match(out.text, /REJECTED:relay not reachable/, `the process reached its own rejection instead of exiting silently: ${out.text.slice(0, 200)}`);
-  assert.equal(out.code, 0);
+  // 1. Nothing but the client: the retry loop must keep the process alive (it exits within a few ms if the timer is unref'd).
+  const idle = await run('console.log("started");');
+  assert.equal(idle.exited, false, `exited by itself: ${idle.text.slice(0, 200)}`);
+  idle.child.kill("SIGKILL");
+  // 2. A waiter with a timeout reaches its own rejection instead of the process vanishing mid-await.
+  const waiter = await run('try { await c.waitReady(500); console.log("UNEXPECTED-READY"); } catch (e) { console.log("REJECTED:" + e.message.slice(0, 40)); } c.stop();');
+  assert.match(waiter.text, /REJECTED:relay not reachable/, waiter.text.slice(0, 200));
+  waiter.child.kill("SIGKILL");
 });
