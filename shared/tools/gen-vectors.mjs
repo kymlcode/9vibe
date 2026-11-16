@@ -146,7 +146,29 @@ const pairingCheck = typeof pairingCheckOf === "function" ? (() => {
   return { label: PAIRING_CHECK_LABEL, rows };
 })() : null;
 
+// Relay control-leg proof (docs/relay-design.md): Ed25519 over "9vibe-relay-v1|<len>:<head><len>:<nonce>". Ed25519 is
+// deterministic, so the file is stable. The payload is written here from the SPEC, not by calling the host or backend code:
+// both of them are checked against it (host/test/relayClient.test.mjs, backend/test/relay.test.mjs).
+const relayEdPriv = privOf(ED25519_PKCS8, seed("vector-host-ed25519"));
+const relayField = (v) => `${String(v).length}:${v}`;
+const relaySign = (label, head, nonce) => crypto.sign(null, Buffer.from(`${label}|${relayField(head)}${relayField(nonce)}`, "utf8"), relayEdPriv).toString("base64");
+const relayHead = "sk-abcd1234-qrstuvwx";
+const relayNonce = crypto.createHash("sha256").update("vector-relay-nonce").digest().toString("base64url");
+const relayProof = {
+  label: "9vibe-relay-v1",
+  ed: edPub.toString("base64"),
+  rows: [
+    { name: "valid", head: relayHead, nonce: relayNonce, sig: relaySign("9vibe-relay-v1", relayHead, relayNonce), valid: true },
+    { name: "another head", head: "sk-wxyz5678-mnpqrstu".slice(0, 20), nonce: relayNonce, sig: relaySign("9vibe-relay-v1", relayHead, relayNonce), valid: false },
+    { name: "another nonce", head: relayHead, nonce: relayNonce.slice(1) + "A", sig: relaySign("9vibe-relay-v1", relayHead, relayNonce), valid: false },
+    { name: "signed under the session-mutation label", head: relayHead, nonce: relayNonce, sig: relaySign("9vibe-session-v1", relayHead, relayNonce), valid: false },
+    { name: "fields not length-prefixed", head: relayHead, nonce: relayNonce, sig: crypto.sign(null, Buffer.from(`9vibe-relay-v1|${relayHead}${relayNonce}`, "utf8"), relayEdPriv).toString("base64"), valid: false },
+    { name: "empty signature", head: relayHead, nonce: relayNonce, sig: "", valid: false },
+  ],
+};
+
 mkdirSync(outDir, { recursive: true });
+writeFileSync(path.join(outDir, "relayproof.json"), JSON.stringify(relayProof, null, 1) + "\n");
 if (pairingCheck) writeFileSync(path.join(outDir, "pairingcheck.json"), JSON.stringify(pairingCheck, null, 1) + "\n");
 writeFileSync(path.join(outDir, "pairing.json"), JSON.stringify(pairing, null, 1) + "\n");
 writeFileSync(path.join(outDir, "apikeys.json"), JSON.stringify({ rows }, null, 1) + "\n");

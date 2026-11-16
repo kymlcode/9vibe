@@ -1,0 +1,48 @@
+{
+ "label": "9vibe-relay-v1",
+ "ed": "OXQv3PvxH0DgfDOV3BxGEnJ1ulEmU+Y++I58ZpXuX5g=",
+ "rows": [
+  {
+   "name": "valid",
+   "head": "sk-abcd1234-qrstuvwx",
+   "nonce": "BLHCqUxqQOYakZNAPmNwNLdsq-W8o_z4Op7-niZO_no",
+   "sig": "3+nwQ4sW73zAuNDg+v6IFAFbBlb18n2BOM8CTbSJrvmu4OKD2kybMtsZl2wPXkdSnqeC3Vqjk3LSXCO/hY67AQ==",
+   "valid": true
+  },
+  {
+   "name": "another head",
+   "head": "sk-wxyz5678-mnpqrstu",
+   "nonce": "BLHCqUxqQOYakZNAPmNwNLdsq-W8o_z4Op7-niZO_no",
+   "sig": "3+nwQ4sW73zAuNDg+v6IFAFbBlb18n2BOM8CTbSJrvmu4OKD2kybMtsZl2wPXkdSnqeC3Vqjk3LSXCO/hY67AQ==",
+   "valid": false
+  },
+  {
+   "name": "another nonce",
+   "head": "sk-abcd1234-qrstuvwx",
+   "nonce": "LHCqUxqQOYakZNAPmNwNLdsq-W8o_z4Op7-niZO_noA",
+   "sig": "3+nwQ4sW73zAuNDg+v6IFAFbBlb18n2BOM8CTbSJrvmu4OKD2kybMtsZl2wPXkdSnqeC3Vqjk3LSXCO/hY67AQ==",
+   "valid": false
+  },
+  {
+   "name": "signed under the session-mutation label",
+   "head": "sk-abcd1234-qrstuvwx",
+   "nonce": "BLHCqUxqQOYakZNAPmNwNLdsq-W8o_z4Op7-niZO_no",
+   "sig": "SGNtmozOMw6LUD6HE4aYpWe5w22+My+1+CwFvvQmXPjXsWJ5DHSfHUANgYyutZD0irXA5qUIwlhRb/VsrGgACA==",
+   "valid": false
+  },
+  {
+   "name": "fields not length-prefixed",
+   "head": "sk-abcd1234-qrstuvwx",
+   "nonce": "BLHCqUxqQOYakZNAPmNwNLdsq-W8o_z4Op7-niZO_no",
+   "sig": "NN5jhMKip/4wzB2t/9abZIbGuRaIj5PNgmkV23eJPO3VXIiJ2Ebvl/WFRHXIXokxi1zA9OBRFCxKnnGpkKdhBQ==",
+   "valid": false
+  },
+  {
+   "name": "empty signature",
+   "head": "sk-abcd1234-qrstuvwx",
+   "nonce": "BLHCqUxqQOYakZNAPmNwNLdsq-W8o_z4Op7-niZO_no",
+   "sig": "",
+   "valid": false
+  }
+ ]
+}

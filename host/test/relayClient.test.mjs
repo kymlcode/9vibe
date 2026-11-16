@@ -61,6 +61,18 @@ test("the host's proof is accepted by the backend, and a client reaches the loca
   } finally { await t.stop(); }
 });
 
+test("the host's relay proof is exactly the spec payload (label, length-prefixed head and nonce), checked without any backend code", async () => {
+  const crypto = await import("node:crypto");
+  const nonce = crypto.randomBytes(32).toString("base64url");
+  const sig = hostKey.signRelayChallenge(HEAD, nonce);
+  const spki = Buffer.concat([Buffer.from("302a300506032b6570032100", "hex"), Buffer.from(hostKey.getHostPublicKeyB64(), "base64")]);
+  const key = crypto.createPublicKey({ key: spki, format: "der", type: "spki" });
+  const spec = `9vibe-relay-v1|${HEAD.length}:${HEAD}${nonce.length}:${nonce}`;
+  assert.equal(crypto.verify(null, Buffer.from(spec, "utf8"), key, Buffer.from(sig, "base64")), true);
+  const asMutation = `9vibe-session-v1|${HEAD.length}:${HEAD}${nonce.length}:${nonce}`;
+  assert.equal(crypto.verify(null, Buffer.from(asMutation, "utf8"), key, Buffer.from(sig, "base64")), false, "not valid under the session label");
+});
+
 test("the local connection uses a FIXED path and ALWAYS carries cf-connecting-ip (the host's marker for 'not this machine')", async () => {
   const t = await setup({ trustProxy: true });
   try {
