@@ -126,3 +126,8 @@ DerivedData/
 *.sqlite
 *.sqlite-shm
 *.sqlite-wal
+
+# App Store Connect API keys and signing material never belong in the repo
+*.p8
+*.p12
+*.mobileprovision
