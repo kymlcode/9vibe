@@ -90,6 +90,19 @@ final class HostSessionTests: XCTestCase {
         XCTAssertNotNil(s.activeTerminalID)
     }
 
+    func testTheDeviceCodeIsWhatTheComputerShowsWhenItAsks() throws {
+        XCTAssertEqual(HostSession.deviceCode(for: "ios-d64327b0-7ae9-401d-8a37-03e7f063a041"), "ios-d64327b0")
+        XCTAssertEqual(HostSession.deviceCode(for: "ios-ab"), "ios-ab")
+        // Same length as the host's prompt (host/lib/constants.js), read from the source so a change on one side is caught.
+        // Reads the source tree at its build-time path: works in the Simulator, not on a device or a test-only CI machine.
+        let constants = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .appendingPathComponent("../../../host/lib/constants.js").standardizedFileURL
+        let js = try String(contentsOf: constants, encoding: .utf8)
+        let match = try XCTUnwrap(js.range(of: #"DEVICE_ID_DISPLAY_CHARS = (\d+);"#, options: .regularExpression))
+        let digits = js[match].filter(\.isNumber)
+        XCTAssertEqual(Int(digits), HostSession.deviceCodeLength)
+    }
+
     func testWaitingForThePersonAtTheComputer() async throws {
         let world = World(); world.admit = false
         let store = InMemorySecretStore(); try store.set("mnpqrstu", for: profile.secretAccount)

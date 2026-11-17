@@ -11,6 +11,14 @@ final class EndpointTests: XCTestCase {
         XCTAssertEqual(e.path, "/socket.io")
     }
 
+    // Starscream sets RSV1 on PONG/close once deflate is negotiated and ws servers refuse it (docs/relay-design.md).
+    func testCompressionIsOffForEveryKindOfEndpoint() {
+        let backend = URL(string: "https://9vibe.cc")!
+        XCTAssertFalse(HostEndpoint(url: backend).compress)
+        XCTAssertFalse(HostEndpoint.resolved(address: backend, backend: backend, apiKeyHead: head).compress, "relay")
+        XCTAssertFalse(HostEndpoint.resolved(address: URL(string: "https://abc.trycloudflare.com")!, backend: backend, apiKeyHead: head).compress, "tunnel")
+    }
+
     func testCaseAndDefaultPortAreTheSameOrigin() {
         let e = HostEndpoint.resolved(address: URL(string: "https://9VIBE.cc:443")!, backend: URL(string: "https://9vibe.cc")!, apiKeyHead: head)
         XCTAssertEqual(e.extraHeaders["x-9vibe-head"], head)

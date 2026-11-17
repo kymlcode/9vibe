@@ -88,6 +88,17 @@ final class AppUITests: XCTestCase {
     /// the (ephemeral) app is a new device, so "the first approved device" in the host's list is somebody else's.
     private var lastApprovedDeviceId: String?
 
+    /// The device id the host lists as waiting, without approving it.
+    private func pendingDeviceId(timeout: TimeInterval = 20) throws -> String {
+        let end = Date().addingTimeInterval(timeout)
+        while Date() < end {
+            let list = (try api("GET", "api/device/pending")?["pending"] as? [[String: Any]]) ?? []
+            if let id = list.first?["deviceId"] as? String { return id }
+            Thread.sleep(forTimeInterval: 0.3)
+        }
+        return ""
+    }
+
     private func approvePendingDevice(timeout: TimeInterval = 20) throws -> Bool {
         let end = Date().addingTimeInterval(timeout)
         while Date() < end {
@@ -249,6 +260,11 @@ final class AppUITests: XCTestCase {
         let app = launch(try devEnvironment())
         XCTAssertTrue(waitForStatus(app, containing: "Waiting for approval"), "status was: \(status(app))")
         shot("10-waiting-for-approval")
+        // Before approving (approval replaces this screen): it shows the code the computer shows (DEVICE_ID_DISPLAY_CHARS = 12).
+        let pending = try pendingDeviceId()
+        let shown = String(pending.prefix(12))
+        XCTAssertEqual(shown.count, 12, "the host listed the device as pending: \(pending)")
+        XCTAssertTrue(status(app).contains(shown), "waiting screen shows \(shown); status was: \(status(app))")
         XCTAssertTrue(try approvePendingDevice(), "the host listed the device as pending and accepted the approval")
 
         let terminal = app.descendants(matching: .any)["terminal"]

@@ -131,6 +131,9 @@ export const LOG_CONFIG = {
 
 // Tail size for "View Logs" history (TUI + Web UI)
 export const LOG_TAIL_LINES = 60;
+// How much of a device id is shown to the person approving it. The iOS app shows the same prefix on its waiting screen
+// (ios/App/Sources/Model/HostSession.swift deviceCode) so the two can be compared; 8 chars left only 4 random hex digits.
+export const DEVICE_ID_DISPLAY_CHARS = 12;
 
 // Connection step states (UI progress tracking)
 export const STEP = {

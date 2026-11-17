@@ -55,6 +55,11 @@ Host: `node shared/tools/phone-test-host.mjs` (the CLI's own start path in a san
 - **Found and fixed: "connecting" every ~28 s through the relay.** Each client leg lived ~25.4 s (host log: relay leg closed first, 1000). Cause: Starscream 4.0.8 sets RSV1 on its PONG once permessage-deflate is negotiated, `ws` refuses it and the relay's 25 s ping cut the leg (docs/relay-design.md). The relay no longer negotiates compression with clients (deployed 2026-11-17). After the fix: 5 minutes idle, 0 closes in the host log and 0 "connecting" seen on the phone. Longer idle, lock screen, background and network switches were NOT tested.
 - Not verified: the camera (QR) path, the local-network prompt, cellular data.
 
+### 0.1.1 (2026-11-18): compression off, device code on the waiting screen
+- `HostEndpoint.compress` defaults to false; `EndpointTests.testCompressionIsOffForEveryKindOfEndpoint`; transport suite 104/104 against a sandboxed live host.
+- "Waiting for approval" shows the first 12 characters of the device id (`ios-` + 8 hex), the same prefix the computer now shows on every approval prompt and device list (host TUI, headless `devices`, host UI, web workspace popup and dashboard: `DEVICE_ID_DISPLAY_CHARS`). It tells your phone from another device asking at the same time; it is not a security check (the id is client-chosen).
+- Verified: app and both test targets compile (`build-for-testing`, generic simulator). NOT run: the app unit and UI tests (the simulator failed to install the test runner, "Invalid device state", with the Mac's disk 99% full), the new UI assertion, anything on the phone yet.
+
 ## NOT verified (do not assume these work)
 - **On a real iPhone, beyond the run above** (one iPhone, the relay path only; no iPad): not inspected whether the Keychain item really has the device-only class (the app works across relaunches, which is all that was seen), not the local-network permission prompt, not plain http to a real LAN address (only loopback), not the data-protection class on the profile file (the simulator cannot report it; the device-only test is skipped here), not performance or battery on real hardware.
 - Real mobile networks: background suspension (the simulator does not suspend sockets like iOS does), Wi-Fi to cellular handover, half-open sockets, `wss` through a tunnel or relay, mainland China.

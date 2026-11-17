@@ -11,7 +11,9 @@ public struct HostEndpoint: Equatable, Sendable {
     public var path: String
     /// Extra HTTP headers on the WebSocket upgrade (a relay access token, for example).
     public var extraHeaders: [String: String]
-    /// permessage-deflate. The host offers it; turn off when a relay mishandles it.
+    /// permessage-deflate. Off by default: Starscream 4.0.8 marks its PONG and close frames as compressed (RSV1) once
+    /// deflate is negotiated, which `ws` servers refuse, so a relay's keepalive ping cut the link every ~25 s
+    /// (docs/relay-design.md). The relay no longer negotiates it either; this covers a host reached directly or by tunnel.
     public var compress: Bool
 
     /// Header a relay routes by (docs/relay-design.md). The key HEAD is routing data, not a secret; the TAIL never goes here.
@@ -35,7 +37,7 @@ public struct HostEndpoint: Equatable, Sendable {
         return ah == bh && port(a) == port(b) && a.scheme?.lowercased() == b.scheme?.lowercased()
     }
 
-    public init(url: URL, path: String = "/socket.io", extraHeaders: [String: String] = [:], compress: Bool = true) {
+    public init(url: URL, path: String = "/socket.io", extraHeaders: [String: String] = [:], compress: Bool = false) {
         self.url = url
         self.path = path
         self.extraHeaders = extraHeaders

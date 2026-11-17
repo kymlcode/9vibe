@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef } from "react";
 import { usePendingDeviceStore } from "@/features/session/stores/pendingDeviceStore";
 import { isHostEnvironment } from "@/shared/utils/localOrigin";
+import { DEVICE_ID_DISPLAY_CHARS } from "@/shared/constants/API";
 
 const PENDING_POLL_MS = 3000;
 
@@ -81,7 +82,7 @@ export default function PendingDeviceApprovalModal() {
           <span className="text-sm font-semibold" style={{ color: "var(--text-main)" }}>New Device Connection</span>
         </div>
         <div className="flex flex-col gap-1 text-xs" style={{ color: "var(--text-muted)" }}>
-          <span>Device: <span style={{ color: "var(--text-main)" }}>{pendingDevice.deviceId?.slice(0, 8)}...</span></span>
+          <span>Device: <span style={{ color: "var(--text-main)" }}>{pendingDevice.deviceId?.slice(0, DEVICE_ID_DISPLAY_CHARS)}...</span></span>
           <span>IP: <span style={{ color: "var(--text-main)" }}>{pendingDevice.ip}</span></span>
         </div>
         <div className="flex gap-2">

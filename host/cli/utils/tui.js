@@ -2,7 +2,7 @@ import readline from "readline";
 import http from "http";
 import { openPermissionPane } from "./permissions.js";
 import { computeDelay } from "./backoff.js";
-import { RETRY_CONFIG, NPM_INSTALL_SPEC } from "../../lib/constants.js";
+import { RETRY_CONFIG, NPM_INSTALL_SPEC, DEVICE_ID_DISPLAY_CHARS } from "../../lib/constants.js";
 import { resolveLocalHost } from "../core/localApi.js";
 
 export { openPermissionPane };
@@ -301,7 +301,7 @@ export function confirm(message) {
 
 export function showDeviceApproval(deviceId, ip) {
   return new Promise((resolve) => {
-    const shortId = deviceId ? deviceId.slice(0, 8) : "unknown";
+    const shortId = deviceId ? deviceId.slice(0, DEVICE_ID_DISPLAY_CHARS) : "unknown";
     const w = W();
 
     // Save existing keypress listeners to restore after prompt

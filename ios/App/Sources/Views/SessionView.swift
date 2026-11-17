@@ -36,7 +36,8 @@ struct SessionView: View {
             StatusView(symbol: nil, title: "Connecting to \(session.profile.name)…", detail: nil, retry: nil)
         case .awaitingApproval:
             StatusView(symbol: "lock.shield", title: "Waiting for approval",
-                       detail: "On your computer, allow this device to connect.", retry: nil)
+                       detail: "On your computer, allow this device to connect.", retry: nil,
+                       code: (label: "Your computer shows this device as", value: session.deviceCode))
         case .failed(let failure):
             StatusView(symbol: "exclamationmark.triangle", title: "Could not connect",
                        detail: Self.message(for: failure), retry: { Task { await session.retry() } })
@@ -68,6 +69,8 @@ private struct StatusView: View {
     let title: LocalizedStringKey
     let detail: LocalizedStringKey?
     let retry: (() -> Void)?
+    /// A value the person compares with what the computer shows (the device code on the approval prompt).
+    var code: (label: LocalizedStringKey, value: String)? = nil
 
     var body: some View {
         VStack(spacing: 14) {
@@ -77,6 +80,10 @@ private struct StatusView: View {
                 if let symbol { Image(systemName: symbol).font(.system(size: 44)).foregroundStyle(.secondary) } else { ProgressView().controlSize(.large) }
                 Text(title).font(.headline).multilineTextAlignment(.center)
                 if let detail { Text(detail).font(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.center) }
+                if let code {
+                    Text(code.label).font(.footnote).foregroundStyle(.secondary)
+                    Text(verbatim: code.value).font(.system(.title3, design: .monospaced)).textSelection(.enabled)
+                }
                 if symbol == "lock.shield" { ProgressView() }
             }
             .accessibilityElement(children: .combine)

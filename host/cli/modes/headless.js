@@ -4,6 +4,7 @@ import { showBanner } from "../utils/tui.js";
 import { apiGet, apiPost, isServerRunning } from "../core/localApi.js";
 import { cmdBrowser } from "./browserCmd.js";
 import { WORKER_URL } from "../config.js";
+import { DEVICE_ID_DISPLAY_CHARS } from "../../lib/constants.js";
 
 // Headless CLI: drive the host over its localhost API without the interactive TUI.
 // Reuses existing endpoints so server-only (SSH, no TTY) hosts can manage keys/devices.
@@ -90,7 +91,7 @@ async function cmdApprove(socketId) {
     const pending = d.pending || [];
     if (!pending.length) { console.log(chalk.gray("\nNo pending devices\n")); return; }
     console.log(chalk.white(`\nPending devices (${pending.length}):`));
-    for (const p of pending) console.log("  " + chalk.cyan(p.socketId) + chalk.gray(`  ${p.deviceId?.slice(0, 8) || ""}  ${p.ip || ""}`));
+    for (const p of pending) console.log("  " + chalk.cyan(p.socketId) + chalk.gray(`  ${p.deviceId?.slice(0, DEVICE_ID_DISPLAY_CHARS) || ""}  ${p.ip || ""}`));
     console.log(chalk.gray("\nApprove with: ") + chalk.cyan("9vibe approve <socketId>") + "\n");
     return;
   }

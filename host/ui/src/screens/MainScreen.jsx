@@ -3,7 +3,7 @@ import QRCard from "../components/QRCard";
 import ConfirmPopup from "../components/ConfirmPopup";
 import SettingsMenu from "../components/SettingsMenu";
 import { useI18n } from "../i18n";
-import { UPDATE_UI } from "../lib/constants";
+import { UPDATE_UI, DEVICE_ID_DISPLAY_CHARS } from "../lib/constants";
 
 const getPermissionMeta = (t) => ({
   screenRecording: { label: t("remote.screenRecording"), icon: "screenshot_monitor", desc: t("remote.captureScreen") },
@@ -313,7 +313,7 @@ const STATUS_META = {
 const deviceIcon = (name) => (/mac|book|laptop|pc|windows|desktop|linux/i.test(name || "") ? "laptop_mac" : "smartphone");
 
 function ClientItem({ client, onRemove, onApprove, onLabel }) {
-  const shortId = `${client.deviceId.slice(0, 8)}...`;
+  const shortId = `${client.deviceId.slice(0, DEVICE_ID_DISPLAY_CHARS)}...`;
   const name = client.label || shortId;
   const meta = STATUS_META[client.status] || STATUS_META.offline;
   const isPending = client.status === "pending";
@@ -778,10 +778,10 @@ export default function MainScreen({
       {deviceToRemove && (
         <ConfirmPopup
           message={deviceToRemove.status === "online"
-            ? `Disconnect and remove device ${deviceToRemove.deviceId.slice(0, 8)}...? The client will be disconnected and need approval again next time.`
+            ? `Disconnect and remove device ${deviceToRemove.deviceId.slice(0, DEVICE_ID_DISPLAY_CHARS)}...? The client will be disconnected and need approval again next time.`
             : deviceToRemove.status === "pending"
-              ? `Remove pending device ${deviceToRemove.deviceId.slice(0, 8)}...? It will need a fresh approval request to connect again.`
-              : `Remove device ${deviceToRemove.deviceId.slice(0, 8)}...? It will need approval again next time.`}
+              ? `Remove pending device ${deviceToRemove.deviceId.slice(0, DEVICE_ID_DISPLAY_CHARS)}...? It will need a fresh approval request to connect again.`
+              : `Remove device ${deviceToRemove.deviceId.slice(0, DEVICE_ID_DISPLAY_CHARS)}...? It will need approval again next time.`}
           confirmLabel={deviceToRemove.status === "online" ? "Disconnect & Remove" : "Remove"}
           confirmDanger
           onConfirm={() => { onDeviceRemove?.(deviceToRemove); setDeviceToRemove(null); }}
@@ -791,7 +791,7 @@ export default function MainScreen({
 
       {deviceToLabel && (
         <ConfirmPopup
-          message={`Name for device ${deviceToLabel.deviceId.slice(0, 8)}...`}
+          message={`Name for device ${deviceToLabel.deviceId.slice(0, DEVICE_ID_DISPLAY_CHARS)}...`}
           confirmLabel="Save"
           inputValue={labelInput}
           inputPlaceholder="e.g. My MacBook"
@@ -809,7 +809,7 @@ export default function MainScreen({
               <span className="text-sm font-semibold" style={{ color: "var(--text-main)" }}>New Device Connection</span>
             </div>
             <div className="flex flex-col gap-1 text-xs" style={{ color: "var(--text-muted)" }}>
-              <span>Device: <span style={{ color: "var(--text-main)" }}>{pendingDevice.deviceId?.slice(0, 8)}...</span></span>
+              <span>Device: <span style={{ color: "var(--text-main)" }}>{pendingDevice.deviceId?.slice(0, DEVICE_ID_DISPLAY_CHARS)}...</span></span>
               <span>IP: <span style={{ color: "var(--text-main)" }}>{pendingDevice.ip}</span></span>
             </div>
             <div className="flex gap-2">

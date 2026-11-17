@@ -13,6 +13,10 @@ export const DOCS_URL = "https://docs.9vibe.cc/";
 // SERVER_PORT — the two runtimes share no module, only this number.
 export const AGENT_PORT = 2308;
 
+// Shown prefix of a device id when the host asks a person to allow it. Mirrors host/lib/constants.js
+// DEVICE_ID_DISPLAY_CHARS and the iOS waiting screen (HostSession.deviceCode), which shows the same prefix.
+export const DEVICE_ID_DISPLAY_CHARS = 12;
+
 // The host on this machine, addressed directly. A local page talks to it
 // cross-origin rather than through a dev-server rewrite: proxying would reach the
 // host with a rewritten Host, which defeats its DNS-rebinding guard and exposes

@@ -25,4 +25,4 @@ Possible (Socket.IO v4 over `URLSessionWebSocketTask` is ~400 lines for the subs
 5. `SocketData` only: values that are not String/number/Data/Array/Dictionary are refused (debug assertion).
 
 ## Moving to a domestic relay
-Everything that varies is in `HostEndpoint` (`url`, `path`, `extraHeaders`, `compress`): point `url` at the relay, put its access token in `extraHeaders`, turn `compress` off if the relay mishandles permessage-deflate. If the relay speaks something other than Socket.IO, implement `WireSocket` for it. See `docs/relay-notes.md` for what the relay must preserve (the host currently reaches clients through a Cloudflare quick tunnel).
+Everything that varies is in `HostEndpoint` (`url`, `path`, `extraHeaders`, `compress`): point `url` at the relay, put its access token in `extraHeaders`, `compress` is off by default since 0.1.1 (Starscream sets RSV1 on PONG under permessage-deflate, docs/relay-design.md). If the relay speaks something other than Socket.IO, implement `WireSocket` for it. See `docs/relay-notes.md` for what the relay must preserve (the host currently reaches clients through a Cloudflare quick tunnel).

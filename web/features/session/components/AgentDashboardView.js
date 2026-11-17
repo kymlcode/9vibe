@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import ConfirmDialog from "@/shared/components/ui/ConfirmDialog";
 import PromptDialog from "@/shared/components/ui/PromptDialog";
 import { isHostEnvironment } from "@/shared/utils/localOrigin";
-import { HOMEPAGE_URL } from "@/shared/constants/API";
+import { HOMEPAGE_URL, DEVICE_ID_DISPLAY_CHARS } from "@/shared/constants/API";
 import { usePendingDeviceStore } from "@/features/session/stores/pendingDeviceStore";
 import { APP_STORE_URL, PLAY_STORE_URL } from "@/features/landing/constants/landingConfig";
 import "./agentDashboard.css";
@@ -288,7 +288,7 @@ const STATUS_META = {
 const deviceIcon = (name) => (/mac|book|laptop|pc|windows|desktop|linux/i.test(name || "") ? "laptop_mac" : "smartphone");
 
 function ClientItem({ client, onRemove, onApprove, onLabel }) {
-  const shortId = `${client.deviceId.slice(0, 8)}...`;
+  const shortId = `${client.deviceId.slice(0, DEVICE_ID_DISPLAY_CHARS)}...`;
   const name = client.label || shortId;
   const meta = STATUS_META[client.status] || STATUS_META.offline;
   const isPending = client.status === "pending";
@@ -950,17 +950,17 @@ export default function AgentDashboardView() {
         title="Remove device?"
         message={deviceToRemove
           ? (deviceToRemove.status === "online"
-            ? `Disconnect and remove device ${deviceToRemove.deviceId.slice(0, 8)}...? The client will be disconnected and need approval again next time.`
+            ? `Disconnect and remove device ${deviceToRemove.deviceId.slice(0, DEVICE_ID_DISPLAY_CHARS)}...? The client will be disconnected and need approval again next time.`
             : deviceToRemove.status === "pending"
-              ? `Remove pending device ${deviceToRemove.deviceId.slice(0, 8)}...? It will need a fresh approval request to connect again.`
-              : `Remove device ${deviceToRemove.deviceId.slice(0, 8)}...? It will need approval again next time.`)
+              ? `Remove pending device ${deviceToRemove.deviceId.slice(0, DEVICE_ID_DISPLAY_CHARS)}...? It will need a fresh approval request to connect again.`
+              : `Remove device ${deviceToRemove.deviceId.slice(0, DEVICE_ID_DISPLAY_CHARS)}...? It will need approval again next time.`)
           : ""}
         confirmText={deviceToRemove?.status === "online" ? "Disconnect & Remove" : "Remove"}
       />
       {deviceToLabel && (
         <PromptDialog
           title="Rename device"
-          placeholder={`Name for device ${deviceToLabel.deviceId.slice(0, 8)}...`}
+          placeholder={`Name for device ${deviceToLabel.deviceId.slice(0, DEVICE_ID_DISPLAY_CHARS)}...`}
           value={deviceToLabel.draft}
           onChange={(value) => setDeviceToLabel((d) => (d ? { ...d, draft: value } : d))}
           onSubmit={() => { handleDeviceLabel(deviceToLabel.deviceId, (deviceToLabel.draft || "").trim()); setDeviceToLabel(null); }}

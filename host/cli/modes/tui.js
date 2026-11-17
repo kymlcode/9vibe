@@ -1,7 +1,7 @@
 import chalk from "chalk";
 import { getHostPublicKeyB64, getHostX25519PublicKeyB64 } from "../../lib/hostKey.js";
 import readline from "readline";
-import { browserFetch, SERVER_PORT, STEP, LOG_TAIL_LINES } from "../../lib/constants.js";
+import { browserFetch, SERVER_PORT, STEP, LOG_TAIL_LINES, DEVICE_ID_DISPLAY_CHARS } from "../../lib/constants.js";
 import { LOG_FILE_PATH, readRecentLogs, createLogger } from "../../lib/logger.js";
 
 const logger = createLogger("mode");
@@ -466,7 +466,7 @@ async function tuiDevicesMenu() {
     const items = [
       { label: `Auto-approve new devices: ${autoOn ? chalk.green("ON") : chalk.gray("OFF")}`, action: "toggle" },
       ...devices.map((d) => {
-        const short = d.deviceId.slice(0, 8);
+        const short = d.deviceId.slice(0, DEVICE_ID_DISPLAY_CHARS);
         const date = d.approvedAt ? new Date(d.approvedAt).toLocaleString() : "unknown";
         return { label: `${short}...  ${chalk.dim(date)}`, action: "remove", deviceId: d.deviceId };
       }),
@@ -483,7 +483,7 @@ async function tuiDevicesMenu() {
       continue;
     }
     if (sel.action === "remove") {
-      const confirmed = await tuiConfirm(chalk.yellow(`Remove device ${sel.deviceId.slice(0, 8)}...?`));
+      const confirmed = await tuiConfirm(chalk.yellow(`Remove device ${sel.deviceId.slice(0, DEVICE_ID_DISPLAY_CHARS)}...?`));
       if (confirmed) await apiPost("/api/device/remove", { deviceId: sel.deviceId });
     }
   }

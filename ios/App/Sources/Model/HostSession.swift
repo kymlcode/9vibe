@@ -70,6 +70,12 @@ final class HostSession {
     var afterFirstJoin: (() -> Void)?
 
     @ObservationIgnored private let deviceId: String
+    /// What the computer shows when it asks to allow this device (host/lib/constants.js DEVICE_ID_DISPLAY_CHARS), so the
+    /// person can tell this phone from another device asking at the same time. Not a security check: the id is chosen by
+    /// the client and sent in the clear; only someone who already holds the key's TAIL reaches the prompt at all.
+    var deviceCode: String { Self.deviceCode(for: deviceId) }
+    static let deviceCodeLength = 12
+    static func deviceCode(for deviceId: String) -> String { String(deviceId.prefix(deviceCodeLength)) }
     @ObservationIgnored private let secrets: SecretStore
     @ObservationIgnored private let makeWire: (HostEndpoint) -> WireSocket?
     @ObservationIgnored private let makeBackend: (URL) -> BackendClient

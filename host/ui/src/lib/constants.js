@@ -8,6 +8,9 @@ export const UPDATE_UI = { startDelayMs: 3000, pollMs: 2000, timeoutMs: 90000 };
 // Reserved deviceId for the trusted local UI (mirrors agent/lib/constants.js)
 export const LOCAL_UI_DEVICE_ID = "local-ui";
 
+// Shown prefix of a device id (mirrors host/lib/constants.js DEVICE_ID_DISPLAY_CHARS and the iOS waiting screen)
+export const DEVICE_ID_DISPLAY_CHARS = 12;
+
 // Input attachments sent via OS clipboard on the host (mirrors web terminalConfig.js)
 export const MAX_ATTACHMENT_SIZE = 5 * 1024 * 1024; // 5MB per attachment
 export const MAX_ATTACHMENTS = 5; // cap concurrent attachments per send

@@ -221,6 +221,17 @@
         }
       }
     },
+    "Your computer shows this device as": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "电脑上显示的本机编号"
+          }
+        }
+      }
+    },
     "Waiting for approval": {
       "extractionState": "manual",
       "localizations": {
