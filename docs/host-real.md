@@ -18,6 +18,12 @@ shared/tools/host-real.sh stop      # stop the host, Vite, its Chrome, and last 
 
 Quitting the menu (or Ctrl-C) stops the host but leaves the terminal daemon running on purpose: the next start reattaches and open terminals come back. `stop` is what ends them.
 
+## The web page on port 2308
+
+`http://localhost:2308` redirects to `/workspace`, which answers `{"error":"Not found"}` in a source checkout: the web workspace (Next.js, `web/`) is only there after `node scripts/buildWebStatic.mjs`, which writes `web/out` (the host serves it from there). Use the older host dashboard instead: **`http://localhost:2308/logs`** (devices, approvals, logs). Approvals also appear in the Terminal window.
+
+Building the workspace fails today (2026-11-18): `web/scripts/patchIos15Regex.mjs` (upstream's, for iOS 15 Safari) expects `mdast-util-gfm-autolink-literal` 2.0.1, our lockfile has 2.1.0 (upstream never committed a lockfile), and in 2.1.0 the word-boundary check lives only in the lookbehinds the patch removes, so it cannot simply be re-pointed. An npm `overrides` pin to 2.0.1 did not take (npm kept 2.1.0, then dropped the package when its lock entry was removed); reverted. Open item.
+
 ## What it sets, and why
 
 - Your real `HOME`, state in `~/.9vibe` (`VIBE9_HOME` fixed to it).
