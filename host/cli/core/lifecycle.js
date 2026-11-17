@@ -27,7 +27,8 @@ export function killProcessOnPort(port) {
     if (process.platform === "win32") {
       execSync(`for /f "tokens=5" %a in ('netstat -aon ^| findstr :${port}') do taskkill /F /PID %a`, { stdio: "ignore", windowsHide: true });
     } else {
-      execSync(`lsof -ti:${port} | xargs kill -9 2>/dev/null || true`, { stdio: "ignore" });
+      // Listener only: plain `lsof -ti:<port>` also lists every client of the port (a browser tab, this CLI's own SSE link).
+      execSync(`lsof -ti tcp:${port} -sTCP:LISTEN | xargs kill -9 2>/dev/null || true`, { stdio: "ignore" });
     }
   } catch {}
 }

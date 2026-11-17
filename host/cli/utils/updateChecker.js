@@ -37,7 +37,8 @@ function cleanupBeforeUpdate() {
     if (process.platform === "win32") {
       execSync(`for /f "tokens=5" %a in ('netstat -aon ^| findstr :${SERVER_PORT}') do taskkill /F /PID %a`, { stdio: "ignore", windowsHide: true });
     } else {
-      execSync(`lsof -ti:${SERVER_PORT} | xargs kill -9 2>/dev/null || true`, { stdio: "ignore" });
+      // Listener only: plain `lsof -ti:<port>` also lists every client of the port (a browser tab, an ssh to a remote :2308).
+      execSync(`lsof -ti tcp:${SERVER_PORT} -sTCP:LISTEN | xargs kill -9 2>/dev/null || true`, { stdio: "ignore" });
     }
   } catch {}
 
@@ -265,7 +266,7 @@ for name in cloudflared agent; do
 done
 
 # Safety net: kill anything still bound to our server port.
-lsof -ti:${SERVER_PORT} | xargs kill -9 2>/dev/null || true
+lsof -ti tcp:${SERVER_PORT} -sTCP:LISTEN | xargs kill -9 2>/dev/null || true
 sleep 2
 
 echo "🔄 Installing new version..."
@@ -513,7 +514,7 @@ for name in cloudflared agent; do
     rm -f "$f"
   fi
 done
-lsof -ti:${SERVER_PORT} | xargs kill -9 2>/dev/null || true
+lsof -ti tcp:${SERVER_PORT} -sTCP:LISTEN | xargs kill -9 2>/dev/null || true
 sleep 2
 
 # Loading gate holds the port so webview reloads show "updating", not black
@@ -539,7 +540,7 @@ if [ "$NEWVER" != "${latest}" ]; then
 fi
 
 # Free the port for the new agent (kills the loading gate)
-lsof -ti:${SERVER_PORT} | xargs kill -9 2>/dev/null || true
+lsof -ti tcp:${SERVER_PORT} -sTCP:LISTEN | xargs kill -9 2>/dev/null || true
 sleep 1
 
 rm -f "${lock}"
