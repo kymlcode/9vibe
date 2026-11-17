@@ -29,7 +29,7 @@ Quitting the menu (or Ctrl-C) stops the host but leaves the terminal daemon runn
 
 ## What it refuses, and what it never touches
 
-- Refuses without a Terminal window (approvals happen at the keyboard), when the host itself (CLI, server, Vite) is already running, when `~/.9vibe/.env` or `host/.env` exists (either would fill in variables over the choices above), and when anything uses port 2308 or listens on 5173 (the host kills the listener of 2308 at start; the script names what is there instead).
+- Refuses without a Terminal window (approvals happen at the keyboard), when the host itself (CLI, server, Vite) is already running, when `~/.9vibe/.env` or `host/.env` exists (either would fill in variables over the choices above), and when something else listens on port 2308 or 5173 (the host kills the listener of 2308 at start; the script names it instead). A browser tab still connected to `localhost:2308` (the menu's Open Web UI) does not block a start: the host kills listeners only.
 - Removes `~/.9vibe/pids/agent.pid`, `pids/cloudflared.pid` and the legacy `cloudflared.pid` when they do not name one of its processes (the host signals that pid at start without checking).
 - Clears inherited variables that would move things or change the machine id (`VIBE9_SIGNALING_DO_URL`, `VIBE9_BROWSER_PROFILES_DIR`, `MACHINE_ID_SALT`, `NODE_OPTIONS`, ...).
 - Picks its processes by exact script path, the node ones also by `HOME` in their environment (with or without a trailing slash), Chrome only when the program is Chrome and its profile is under `~/.9vibe/browser-profiles/`: upstream 9remote (`~/.9remote`, port 2208, its cloudflared), sandboxed test hosts from this checkout, and editors or shells that mention the repo are not stopped. Known limits: paths with spaces, node started with extra flags, and a process that fakes `HOME=` inside another environment variable.
@@ -41,7 +41,7 @@ Quitting the menu (or Ctrl-C) stops the host but leaves the terminal daemon runn
 - Start reached the menu with QR and a 30-minute key; relay control leg up; 2308 on 127.0.0.1 only.
 - `status` and `stop` with a different HOME saw and touched nothing; `stop` with the right HOME stopped CLI, server, daemon and Vite.
 - After an ordinary quit (TERM to the CLI) only the daemon was left, a new start was accepted and reused the same daemon; HOME with and without a trailing slash found the same processes.
-- Refused: a second start while the host ran, a start without a terminal, a start while 2308 was taken.
+- Refused: a second start while the host ran, a start without a terminal, a start while something listened on 2308. Not refused (2026-11-18): a start while another process only held a client connection to 2308.
 - Survived: a shell mentioning the repo path, a shell carrying `--user-data-dir=<state>/browser-profiles/x`, a sandboxed host on 2396, upstream 9remote. A stale `agent.pid` naming an unrelated process was removed and that process survived.
 - `stop` launched as a child of a stand-in daemon (a node process at the daemon path) printed the warning and the daemon got SIGTERM.
 

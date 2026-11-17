@@ -99,10 +99,11 @@ esac
 for f in "$STATE/.env" "$REPO/host/.env"; do
   [ -f "$f" ] && { echo "refusing: $f exists and could override the settings this script fixes. Move it away first." >&2; exit 1; }
 done
-# Everything on these ports would be killed by the host (2308) or would take the UI's port (5173): it must all be gone.
-busy=$(lsof -nP -ti:"$PORT" 2>/dev/null || true; lsof -nP -iTCP:"$VITE_PORT" -sTCP:LISTEN -t 2>/dev/null || true)
+# The host kills whatever LISTENS on 2308 at start, and Vite needs 5173: refuse if something else listens there.
+# Clients of 2308 (a browser tab on localhost:2308 still retrying) are harmless: the host kills listeners only.
+busy=$(lsof -nP -iTCP:"$PORT" -sTCP:LISTEN -t 2>/dev/null || true; lsof -nP -iTCP:"$VITE_PORT" -sTCP:LISTEN -t 2>/dev/null || true)
 if [ -n "$busy" ]; then
-  echo "refusing: ports $PORT/$VITE_PORT are in use by (close these first, e.g. a browser tab on localhost:$PORT):" >&2
+  echo "refusing: something else listens on port $PORT or $VITE_PORT (the host would kill it, or its UI cannot start):" >&2
   show $(echo "$busy" | sort -u) >&2; exit 1
 fi
 clean_pid_files
