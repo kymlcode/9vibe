@@ -167,8 +167,8 @@ export function createRelayClient({ relayUrl, localPort, getHead, sign, timing =
     forward(local, upstream, "host to client", abort);
     upstream.on("open", () => { if (local.readyState === WebSocket.OPEN) clearTimeout(openTimer); });
     local.on("open", () => { if (upstream.readyState === WebSocket.OPEN) clearTimeout(openTimer); });
-    upstream.on("close", (code, reason) => finish(code, reason.toString()));
-    local.on("close", (code, reason) => finish(code, reason.toString()));
+    upstream.on("close", (code, reason) => { if (!done && !stopped) logger.debug(`bridge: relay leg closed first (${code} ${reason.toString().replace(/\s+/g, " ")})`); finish(code, reason.toString()); });
+    local.on("close", (code, reason) => { if (!done && !stopped) logger.debug(`bridge: local leg closed first (${code} ${reason.toString().replace(/\s+/g, " ")})`); finish(code, reason.toString()); });
     upstream.on("error", () => upstream.terminate());
     local.on("error", () => local.terminate());
   }

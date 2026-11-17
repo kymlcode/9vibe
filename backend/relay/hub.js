@@ -71,9 +71,12 @@ function closeThenCut(ws, code, reason) {
 // `overrides` exists for tests (short timeouts, a small payload limit); production passes none.
 export function createRelayHub({ db, trustProxy = false, now = Date.now, overrides = {} } = {}) {
   const cfg = { helloMs: RELAY_HELLO_TIMEOUT_MS, pairMs: RELAY_PAIR_TIMEOUT_MS, maxPayload: RELAY_MAX_PAYLOAD, maxUnauthenticated: RELAY_MAX_UNAUTHENTICATED_CONTROL, maxClientsTotal: RELAY_MAX_CLIENT_LEGS_TOTAL, pingMs: RELAY_PING_INTERVAL_MS, ...overrides };
-  // Relayed traffic: big frames, compressed. Control legs are a different server on purpose: tiny frames, no compression, so an
+  // Host data legs: big frames, compressed. Control legs are a different server on purpose: tiny frames, no compression, so an
   // unauthenticated socket can neither make the relay decompress a large frame nor share its zlib job limit with relayed traffic.
   const wss = new WebSocketServer({ noServer: true, maxPayload: cfg.maxPayload, perMessageDeflate: RELAY_DEFLATE });
+  // Client legs never negotiate compression: Starscream 4.0.8 (iOS) sets RSV1 on its PONG once it is negotiated, ws refuses that
+  // ("RSV1 must be clear") and our 25 s ping would cut the phone's leg every 25 s. Terminal text is small, tiles are already WebP/JPEG.
+  const clientWss = new WebSocketServer({ noServer: true, maxPayload: cfg.maxPayload, perMessageDeflate: false });
   const controlWss = new WebSocketServer({ noServer: true, maxPayload: RELAY_CONTROL_MAX_PAYLOAD, perMessageDeflate: false });
   const newConnections = createWriteLimiter(RELAY_NEW_CONNECTIONS, now);
   const newControlConnections = createWriteLimiter(RELAY_CONTROL_NEW_CONNECTIONS, now);
@@ -156,7 +159,7 @@ export function createRelayHub({ db, trustProxy = false, now = Date.now, overrid
       return reject(socket, 503, "Service Unavailable");
     }
 
-    wss.handleUpgrade(req, socket, head, (client) => {
+    clientWss.handleUpgrade(req, socket, head, (client) => {
       const id = crypto.randomBytes(16).toString("hex");
       clientsTotal++;
       bump(clientsByAddress, ip, 1);
@@ -263,9 +266,11 @@ export function createRelayHub({ db, trustProxy = false, now = Date.now, overrid
       legs: [...legsByHead.values()].reduce((n, v) => n + v, 0),
     }),
     close() {
-      for (const client of wss.clients) client.terminate();
+      for (const client of clientWss.clients) client.terminate();
+      for (const leg of wss.clients) leg.terminate();
       for (const ws of controlWss.clients) ws.terminate();
       hosts.clear();
+      clientWss.close();
       wss.close();
       controlWss.close();
     },

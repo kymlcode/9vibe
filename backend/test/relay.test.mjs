@@ -395,6 +395,21 @@ test("a plain HTTP request to the relay paths does not crash anything, and shutd
   host.stop();
 });
 
+test("shutdown also ends a client leg that is still waiting for its host", async () => {
+  const relay = await startRelay({ overrides: { pairMs: 30_000 } });
+  const id = newIdentity();
+  relay.register(HEAD_A, id);
+  const host = await startHost(relay, HEAD_A, id, { answer: false });
+  const c = connectClient(relay, HEAD_A);
+  await opened(c);
+  const gone = closed(c);
+  const t0 = Date.now();
+  await relay.backend.close();
+  await gone;
+  assert.ok(Date.now() - t0 < 2000, "a waiting client is terminated on shutdown, not left until its pair timer");
+  host.stop();
+});
+
 test("waiting client legs are not read, and they count against the per-address and the total caps (review finding: 16 waiting legs held 263 MB)", async () => {
   const relay = await startRelay({ trustProxy: true, overrides: { pairMs: 5000, maxClientsTotal: 5 } });
   const id = newIdentity();
@@ -463,6 +478,27 @@ test("a waiting client is not read: what it sends meanwhile (frames, and a big f
     assert.ok(seen.some((x) => x[1] === 300_000 && x[2] === "aaaaaaaaaaaa"), "the whole 300 KB frame arrives intact after pairing");
     raw.destroy();
   } finally { host.stop(); await relay.backend.close(); }
+});
+
+// Starscream 4.0.8 (the iOS app's WebSocket library) marks its PONG frame as compressed once permessage-deflate is negotiated;
+// `ws` refuses it ("RSV1 must be clear") and the relay's 25 s ping then kills the phone's leg every 25 s. So: no compression with clients.
+test("a client leg never negotiates permessage-deflate, a host data leg still does, and compression-free clients still get big frames", async () => {
+  const relay = await startRelay();
+  const id = newIdentity();
+  relay.register(HEAD_A, id);
+  const host = await startHost(relay, HEAD_A, id);
+  const client = new WebSocket(`${relay.base}/socket.io/?EIO=4&transport=websocket`, { headers: { "x-9vibe-head": HEAD_A }, perMessageDeflate: true });
+  try {
+    const greeting = nextMessage(client);
+    await opened(client);
+    assert.equal(client.extensions, "", "a client that asks for permessage-deflate is not given it");
+    await greeting;
+    assert.ok(host.legs[0].extensions.includes("permessage-deflate"), "the host's data leg keeps compression");
+    const big = Buffer.alloc(300_000, "a");
+    client.send(big);
+    const echoed = await nextMessage(client);
+    assert.ok(echoed.isBinary && echoed.data.equals(big), "a 300 KB compressible frame crosses intact");
+  } finally { client.terminate(); host.stop(); await relay.backend.close(); }
 });
 
 test("the control leg is its own server: tiny frames, no compression, one hello, and caps on sockets that have not authenticated", async () => {

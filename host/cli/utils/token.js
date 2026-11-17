@@ -6,7 +6,7 @@ import { headOf } from "./apiKey.js";
 import { setActivePairing, getActivePairing, generatePairingTail } from "../../lib/pairingCode.js";
 
 const logger = createLogger("session");
-const TEMP_KEY_EXPIRY_MINUTES = 10;
+const TEMP_KEY_EXPIRY_MINUTES = 30;
 
 /**
  * Create temp key on Worker for API key.
