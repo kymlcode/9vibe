@@ -10,39 +10,67 @@ const PLATFORM_DEFAULTS = {
 const platformCfg = PLATFORM_DEFAULTS[process.platform] || PLATFORM_DEFAULTS.linux;
 
 // Mac capture backend: node-screenshots takes ~30 s per frame on macOS 26 (see docs/host-real.md).
-// VIBE9_MAC_CAPTURE=nodescreenshots forces the old path for debugging.
-const MAC_CAPTURE_BACKEND = process.env.VIBE9_MAC_CAPTURE?.toLowerCase() === "nodescreenshots"
-  ? "nodeScreenshots"
-  : "screencapture";
+// VIBE9_MAC_CAPTURE=nodescreenshots forces the old path for debugging; VIBE9_MAC_RAMDISK=0 keeps screencapture but
+// writes frames to the real disk (PNG) instead of a RAM disk. An unknown value keeps the default (logged once).
+const MAC_CAPTURE_VALUES = { screencapture: "screencapture", nodescreenshots: "nodeScreenshots" };
+const macCaptureEnv = process.env.VIBE9_MAC_CAPTURE?.toLowerCase();
+const macCaptureKnown = macCaptureEnv !== undefined && Object.hasOwn(MAC_CAPTURE_VALUES, macCaptureEnv);
+const MAC_CAPTURE_BACKEND = macCaptureKnown ? MAC_CAPTURE_VALUES[macCaptureEnv] : "screencapture";
+const MAC_CAPTURE_ENV_INVALID = macCaptureEnv !== undefined && macCaptureEnv !== "" && !macCaptureKnown;
+const MAC_RAMDISK_ENABLED = process.env.VIBE9_MAC_RAMDISK !== "0";
 
 export const REMOTE_CONFIG = {
   pipeline: {
     captureLib: platformCfg.capture,
     // darwin only: "screencapture" (/usr/sbin/screencapture, ~0.1 s) | "nodeScreenshots".
     macCaptureBackend: MAC_CAPTURE_BACKEND,
+    macCaptureEnvInvalid: MAC_CAPTURE_ENV_INVALID,
     macCapture: {
       binary: "/usr/sbin/screencapture",
       // Uncompressed TIFF decodes fastest in sharp and is lossless (PNG ~4x slower, sharp has no BMP).
       // It is 31 MB per frame, so it only goes through the RAM disk; frames written to the real disk use diskImageFormat.
       imageFormat: "tiff",
       diskImageFormat: "png",
-      ramDisk: {
-        enabled: true,
-        sizeMb: 256,
-        volumeName: "vibe9cap",
-        mountPrefix: "vibe9-ram-",
-        commandTimeoutMs: 15000,
-        hdiutilBinary: "/usr/bin/hdiutil",
-        newfsBinary: "/sbin/newfs_hfs",
-        mountBinary: "/sbin/mount",
-        umountBinary: "/sbin/umount"
-      },
+      frameFileMode: 0o600,
       timeoutMs: 5000,
       killGraceMs: 1000,
-      // Consecutive failures after which screencapture is no longer tried (fallback only).
+      // Consecutive failures of one display after which it is not tried for a while (the call falls back instead).
       failureLimit: 3,
+      // Cool-down before the next try of a failing display: starts at retryInitialMs, doubles up to retryMaxMs.
+      retryInitialMs: 30000,
+      retryMaxMs: 300000,
+      // A display whose captured size did not match its monitor is left on node-screenshots for this long.
+      unmappableTtlMs: 60000,
       tempDirPrefix: "vibe9-cap-",
-      staleTempMs: 60000
+      staleTempMs: 60000,
+      ramDisk: {
+        enabled: MAC_RAMDISK_ENABLED,
+        sizeMb: 256,
+        sectorBytes: 512,
+        volumeName: "vibe9cap",
+        mountPrefix: "vibe9-ram-",
+        stateSuffix: ".dev",
+        // vibe9-ram-<pid>-<random>.dev: one per RAM disk, names the device so a killed host's disk can be found again.
+        stateNamePattern: "^vibe9-ram-(\\d+)-([A-Za-z0-9]+)\\.dev$",
+        devicePattern: "^/dev/disk\\d+$",
+        stateFileMaxBytes: 256,
+        mountOptions: "nobrowse,noatime",
+        noIndexFileName: ".metadata_never_index",
+        // The volume is detached this long after the last capture finished (stream stopped or client gone).
+        idleDetachMs: 15000,
+        // Whole first-capture setup (attach, format, mount, verify) must finish in this time, else PNG on disk.
+        setupTimeoutMs: 10000,
+        commandTimeoutMs: 3000,
+        commandMaxBuffer: 8 * 1024 * 1024,
+        // After a failed setup (or an ejected volume) the RAM disk is not tried again for this long.
+        setupRetryMs: 60000,
+        hdiutilBinary: "/usr/bin/hdiutil",
+        plutilBinary: "/usr/bin/plutil",
+        newfsBinary: "/sbin/newfs_hfs",
+        mountBinary: "/sbin/mount",
+        umountBinary: "/sbin/umount",
+        signals: ["SIGTERM", "SIGINT", "SIGHUP"]
+      }
     },
     inputFormat: platformCfg.inputFormat,
     tileSize: platformCfg.tileSize,

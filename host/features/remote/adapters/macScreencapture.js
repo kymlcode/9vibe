@@ -1,12 +1,20 @@
 // macOS capture through /usr/sbin/screencapture. node-screenshots needs ~30 s per frame on macOS 26.
 // Returns the same { buffer, width, height, channels, format } as captureFull (raw RGBA, pixel size).
 import { execFile as nodeExecFile } from "node:child_process";
+import crypto from "node:crypto";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { REMOTE_CONFIG } from "../REMOTE_CONFIG.js";
 import { remoteLog } from "../utils/remoteLog.js";
-import { createRamDiskStore } from "./macFrameStore.js";
+import { getRamDiskStore } from "./macFrameStore.js";
+
+const FRAME_NAME_BYTES = 6;
+
+// Same identity MonitorManager uses (a Monitor id changes per run, and a pinned handle can go stale).
+export function monitorIdentity(m) {
+  return `${m.name()}|${m.width()}x${m.height()}|${m.x()},${m.y()}|scale=${m.scaleFactor()}`;
+}
 
 // Pixel size of a node-screenshots Monitor; darwin dims are points, TileManager multiplies by scaleFactor.
 export function expectedPixelSize(monitor) {
@@ -14,29 +22,33 @@ export function expectedPixelSize(monitor) {
   return { width: Math.round(monitor.width() * scale), height: Math.round(monitor.height() * scale) };
 }
 
-// screencapture -D number (1 = main display) for a monitor, or null when it cannot be proven.
-// A non-primary display is only mapped by list position when no other display has the same pixel
-// size, so a wrong number always shows up as a size mismatch instead of the wrong screen.
-export function resolveDisplayNumber(monitor, listMonitors) {
-  if (monitor.isPrimary()) return 1;
-  const monitors = listMonitors();
-  const index = monitors.findIndex((m) => m.id() === monitor.id());
-  if (index < 0) return null;
-  const want = expectedPixelSize(monitor);
-  const ambiguous = monitors.some((m) => {
-    if (m.id() === monitor.id()) return false;
+// screencapture -D number for a monitor of a FRESH Monitor.all() list, or null when it cannot be told apart.
+// -D 1 is the main display (the same CGDisplayIsMain notion as isPrimary()); the others follow in list order, so with one
+// secondary display its number is 2 by definition. With more displays the order is not verified, so a display is only
+// mapped when no other display has the same pixel size: a wrong number then shows up as a size mismatch.
+export function resolveDisplayNumber(monitor, fresh) {
+  const identity = monitorIdentity(monitor);
+  const entry = fresh.find((m) => monitorIdentity(m) === identity);
+  if (!entry) return null;
+  if (entry.isPrimary()) return 1;
+  const want = expectedPixelSize(entry);
+  const twin = fresh.some((m) => {
+    if (m === entry) return false;
     const size = expectedPixelSize(m);
     return size.width === want.width && size.height === want.height;
   });
-  return ambiguous ? null : index + 1;
+  if (twin) return null;
+  const secondaries = fresh.filter((m) => !m.isPrimary());
+  return 2 + secondaries.indexOf(entry);
 }
 
 // ignoreIcc: keep the stored pixel values (what node-screenshots returns); sharp would otherwise convert to sRGB.
+// depth uchar: a 16-bit TIFF must not turn into 16-bit raw data.
 async function decodeToRgba(file) {
   const { default: sharp } = await import("sharp");
   const { data, info } = await sharp(file, { sequentialRead: true, ignoreIcc: true })
     .ensureAlpha()
-    .raw()
+    .raw({ depth: "uchar" })
     .toBuffer({ resolveWithObject: true });
   return { buffer: data, width: info.width, height: info.height, channels: info.channels };
 }
@@ -80,78 +92,118 @@ export function createMacCapture(deps = {}) {
   const decode = deps.decode ?? decodeToRgba;
   const log = deps.log ?? remoteLog;
   const tmpRoot = deps.tmpdir ?? os.tmpdir();
+  const now = deps.now ?? (() => Date.now());
+  const uid = deps.uid ?? process.getuid?.();
   const isEnabledByConfig = deps.isEnabled ?? (() => REMOTE_CONFIG.pipeline.macCaptureBackend === "screencapture");
+  const store = "store" in deps ? deps.store : (config.ramDisk?.enabled ? getRamDiskStore() : null);
 
-  const store = config.ramDisk?.enabled ? (deps.store ?? createRamDiskStore(config.ramDisk, { tmpdir: tmpRoot })) : null;
-  let storeResult;
-
-  // { dir } of the RAM disk, or null (logged once) when it cannot be made: frames then go through the disk.
-  async function getStore() {
-    if (!store) return null;
-    storeResult ??= store.get().catch((err) => {
-      log.warn(`screencapture RAM disk unavailable (${safeReason(err)}); frames go through the disk as ${config.diskImageFormat}`);
-      return null;
-    });
-    return storeResult;
+  if (deps.envInvalid ?? REMOTE_CONFIG.pipeline.macCaptureEnvInvalid) {
+    log.warn("VIBE9_MAC_CAPTURE has an unknown value; using the default (screencapture). Known: screencapture, nodescreenshots");
   }
 
-  let consecutiveFailures = 0;
-  let disabled = false;
   let swept = false;
-  // Monitor ids whose captured size did not match the expected size (display numbering differs).
-  const unmappable = new Set();
+  const warned = new Set();
+  const warnOnce = (kind, message) => {
+    if (warned.has(kind)) return;
+    warned.add(kind);
+    log.warn(message);
+  };
+  // Per display number: consecutive failures and the cool-down before the next try.
+  const displays = new Map();
+  // Monitor identity -> time until which its captured size is not trusted (display numbering differs).
+  const unmappable = new Map();
   const slots = new Map();
+  const fallbackFlights = new Map();
 
-  function active() {
-    return isEnabledByConfig() && !disabled;
+  const displayState = (n) => {
+    if (!displays.has(n)) displays.set(n, { failures: 0, backoffMs: 0, disabledUntil: 0 });
+    return displays.get(n);
+  };
+
+  function recordFailure(n, reason) {
+    const state = displayState(n);
+    state.failures += 1;
+    log.warn(`screencapture failed (display ${n}, ${state.failures}/${config.failureLimit}): ${reason}`);
+    if (state.failures < config.failureLimit) return;
+    state.backoffMs = state.backoffMs ? Math.min(state.backoffMs * 2, config.retryMaxMs) : config.retryInitialMs;
+    state.disabledUntil = now() + state.backoffMs;
+    log.warn(`screencapture paused for display ${n} for ${Math.round(state.backoffMs / 1000)} s; using node-screenshots meanwhile (slow on macOS 26)`);
   }
 
-  function recordFailure(reason) {
-    consecutiveFailures += 1;
-    log.warn(`screencapture failed (${consecutiveFailures}/${config.failureLimit}): ${reason}`);
-    if (consecutiveFailures < config.failureLimit || disabled) return;
-    disabled = true;
-    log.warn("screencapture disabled after repeated failures; using node-screenshots (slow on macOS 26)");
+  function recordSuccess(n) {
+    const state = displayState(n);
+    state.failures = 0;
+    state.backoffMs = 0;
+    state.disabledUntil = 0;
   }
 
-  // Removes leftover private dirs of a previous host that was killed mid-capture.
+  // Removes leftover private dirs of a previous host that was killed mid-capture (disk fallback path only).
   async function sweepStale() {
     if (swept) return;
     swept = true;
-    const names = await fs.readdir(tmpRoot).catch(() => []);
-    const uid = process.getuid?.();
+    let names = [];
+    try {
+      names = await fs.readdir(tmpRoot);
+    } catch (err) {
+      warnOnce("temp-list", `screencapture temp sweep could not list the temp dir (${safeReason(err)})`);
+      return;
+    }
     for (const name of names) {
       if (!name.startsWith(config.tempDirPrefix)) continue;
       const dir = path.join(tmpRoot, name);
-      const st = await fs.lstat(dir).catch(() => null);
-      if (!st || !st.isDirectory() || st.uid !== uid) continue;
-      if (Date.now() - st.mtimeMs < config.staleTempMs) continue;
-      await fs.rm(dir, { recursive: true, force: true }).catch(() => {});
+      try {
+        const st = await fs.lstat(dir);
+        if (!st.isDirectory() || st.uid !== uid) continue;
+        if (now() - st.mtimeMs < config.staleTempMs) continue;
+        await fs.rm(dir, { recursive: true, force: true });
+      } catch (err) {
+        warnOnce(`temp-${safeReason(err)}`, `screencapture temp sweep skipped an entry (${safeReason(err)})`);
+      }
+    }
+  }
+
+  async function removeQuietly(target, options) {
+    try {
+      await fs.rm(target, { force: true, ...options });
+    } catch (err) {
+      warnOnce(`cleanup-${safeReason(err)}`, `screencapture temp cleanup failed (${safeReason(err)})`);
     }
   }
 
   async function grab(displayNumber) {
-    const ram = await getStore();
-    // RAM disk: the mount point is 0700 and holds one frame per display. Disk: a fresh mkdtemp dir (0700) per capture.
-    const dir = ram ? ram.dir : await fs.mkdtemp(path.join(tmpRoot, config.tempDirPrefix));
-    const format = ram ? config.imageFormat : (config.diskImageFormat ?? config.imageFormat);
-    const file = path.join(dir, `frame-${displayNumber}.${format}`);
+    let lease = null;
+    if (store) {
+      try { lease = await store.lease(); } catch { /* the store logged it; the frame goes through a private temp dir */ }
+    }
+    // RAM disk: a 0700 mount point. Disk: a fresh mkdtemp dir (0700) per capture, PNG so it stays small.
+    const dir = lease ? lease.dir : await fs.mkdtemp(path.join(tmpRoot, config.tempDirPrefix));
+    const format = lease ? config.imageFormat : config.diskImageFormat;
+    // A unique name per capture: a child that outlives its timeout cannot write into the next capture's file.
+    const file = path.join(dir, `frame-${displayNumber}-${crypto.randomBytes(FRAME_NAME_BYTES).toString("hex")}.${format}`);
     try {
-      if (!ram) await fs.chmod(dir, 0o700);
+      if (!lease) await fs.chmod(dir, 0o700);
       // -x no sound, -r no dpi metadata, no -C so the cursor is not captured.
       const args = ["-x", "-r", "-t", format, "-D", String(displayNumber), file];
       await runScreencapture({
         execFile, binary: config.binary, args, timeoutMs: config.timeoutMs, killGraceMs: config.killGraceMs
       });
+      // screencapture creates the file with the umask; the directory (0700) is what keeps others out in the meantime.
+      await fs.chmod(file, config.frameFileMode).catch((err) => { if (err.code !== "ENOENT") throw err; });
       const stat = await fs.stat(file).catch(() => null);
       if (!stat || stat.size === 0) throw new CaptureError("screencapture produced no image");
-      const img = await decode(file);
+      let img;
+      try {
+        img = await decode(file);
+      } finally {
+        // The pixels are in memory now; the file goes right away.
+        await removeQuietly(file);
+      }
       if (!img?.buffer?.length || !img.width || !img.height || img.channels !== 4) throw new CaptureError("screencapture image is empty");
       if (img.buffer.length !== img.width * img.height * 4) throw new CaptureError("screencapture image size is inconsistent");
       return img;
     } finally {
-      const removal = ram ? fs.rm(file, { force: true }) : fs.rm(dir, { recursive: true, force: true });
-      await removal.catch((err) => log.warn(`screencapture temp cleanup failed (${safeReason(err)})`));
+      await removeQuietly(lease ? file : dir, lease ? {} : { recursive: true });
+      lease?.done();
     }
   }
 
@@ -177,46 +229,65 @@ export function createMacCapture(deps = {}) {
   }
 
   async function run(displayNumber) {
-    if (!active()) return null;
+    if (!isEnabledByConfig()) return null;
     await sweepStale();
     try {
       const img = await grab(displayNumber);
-      consecutiveFailures = 0;
+      recordSuccess(displayNumber);
       return img;
     } catch (err) {
-      recordFailure(safeReason(err));
+      recordFailure(displayNumber, safeReason(err));
       return null;
     }
   }
 
+  // The node-screenshots fallback takes ~30 s: callers arriving during one share its result instead of starting more.
+  function sharedFallback(key, fallback) {
+    const running = fallbackFlights.get(key);
+    if (running) return running;
+    const p = Promise.resolve().then(fallback).finally(() => {
+      if (fallbackFlights.get(key) === p) fallbackFlights.delete(key);
+    });
+    fallbackFlights.set(key, p);
+    return p;
+  }
+
   // fallback: () => Promise<result>, the node-screenshots path; used at most once per call.
-  // monitors: () => Monitor[], only called for a non-primary display.
+  // monitors: () => Monitor[], a fresh listing (called on every capture, ~1 ms).
   async function capture({ monitor, monitors, fallback }) {
-    if (!active()) return fallback();
-    let displayNumber;
+    if (!isEnabledByConfig()) return fallback();
+    let identity;
     let expected;
+    let displayNumber;
     try {
+      identity = monitorIdentity(monitor);
       expected = expectedPixelSize(monitor);
-      displayNumber = unmappable.has(monitor.id()) ? null : resolveDisplayNumber(monitor, monitors);
+      displayNumber = resolveDisplayNumber(monitor, monitors());
     } catch (err) {
-      recordFailure(`monitor lookup (${safeReason(err)})`);
-      return fallback();
+      recordFailure(0, `monitor lookup (${safeReason(err)})`);
+      return sharedFallback(identity ?? "unknown", fallback);
     }
-    if (displayNumber === null) return fallback();
+    const untrustedUntil = unmappable.get(identity) ?? 0;
+    if (untrustedUntil && untrustedUntil <= now()) unmappable.delete(identity);
+    if (displayNumber === null || untrustedUntil > now()) return sharedFallback(identity, fallback);
+    if (displayState(displayNumber).disabledUntil > now()) return sharedFallback(identity, fallback);
     const img = await singleFlight(displayNumber);
-    if (!img) return fallback();
+    if (!img) return sharedFallback(identity, fallback);
     if (img.width !== expected.width || img.height !== expected.height) {
-      unmappable.add(monitor.id());
-      log.warn(`screencapture display ${displayNumber} is ${img.width}x${img.height}, expected ${expected.width}x${expected.height}; using node-screenshots for this display`);
-      return fallback();
+      unmappable.set(identity, now() + config.unmappableTtlMs);
+      log.warn(`screencapture display ${displayNumber} is ${img.width}x${img.height}, expected ${expected.width}x${expected.height}; using node-screenshots for this display for a while`);
+      return sharedFallback(identity, fallback);
     }
     return { buffer: img.buffer, width: img.width, height: img.height, channels: 4, format: inputFormat };
   }
 
   return {
     capture,
-    isActive: active,
-    _state: () => ({ consecutiveFailures, disabled, unmappable: [...unmappable] })
+    isActive: isEnabledByConfig,
+    _state: () => ({
+      displays: Object.fromEntries([...displays].map(([n, s]) => [n, { ...s }])),
+      unmappable: [...unmappable.keys()]
+    })
   };
 }
 
