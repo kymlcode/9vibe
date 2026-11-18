@@ -337,7 +337,7 @@ public final class RemoteDesktopSession {
 
     /// Sends the release for a button that is down, if the link allows; otherwise it stays owed.
     private func releaseHeld() {
-        guard let h = held, let conn = connection(), conn.state == .admitted else { return }
+        guard let h = held, let conn = connection() else { return }
         do {
             try conn.send("mouse-release", Self.point(h.x, h.y, ["button": h.button.rawValue]))
             held = nil
