@@ -23,7 +23,20 @@ export const REMOTE_CONFIG = {
     macCapture: {
       binary: "/usr/sbin/screencapture",
       // Uncompressed TIFF decodes fastest in sharp and is lossless (PNG ~4x slower, sharp has no BMP).
+      // It is 31 MB per frame, so it only goes through the RAM disk; frames written to the real disk use diskImageFormat.
       imageFormat: "tiff",
+      diskImageFormat: "png",
+      ramDisk: {
+        enabled: true,
+        sizeMb: 256,
+        volumeName: "vibe9cap",
+        mountPrefix: "vibe9-ram-",
+        commandTimeoutMs: 15000,
+        hdiutilBinary: "/usr/bin/hdiutil",
+        newfsBinary: "/sbin/newfs_hfs",
+        mountBinary: "/sbin/mount",
+        umountBinary: "/sbin/umount"
+      },
       timeoutMs: 5000,
       killGraceMs: 1000,
       // Consecutive failures after which screencapture is no longer tried (fallback only).

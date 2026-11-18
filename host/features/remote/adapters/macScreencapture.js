@@ -6,8 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import { REMOTE_CONFIG } from "../REMOTE_CONFIG.js";
 import { remoteLog } from "../utils/remoteLog.js";
-
-const TIFF_FILE_NAME = "frame.tiff";
+import { createRamDiskStore } from "./macFrameStore.js";
 
 // Pixel size of a node-screenshots Monitor; darwin dims are points, TileManager multiplies by scaleFactor.
 export function expectedPixelSize(monitor) {
@@ -83,6 +82,19 @@ export function createMacCapture(deps = {}) {
   const tmpRoot = deps.tmpdir ?? os.tmpdir();
   const isEnabledByConfig = deps.isEnabled ?? (() => REMOTE_CONFIG.pipeline.macCaptureBackend === "screencapture");
 
+  const store = config.ramDisk?.enabled ? (deps.store ?? createRamDiskStore(config.ramDisk, { tmpdir: tmpRoot })) : null;
+  let storeResult;
+
+  // { dir } of the RAM disk, or null (logged once) when it cannot be made: frames then go through the disk.
+  async function getStore() {
+    if (!store) return null;
+    storeResult ??= store.get().catch((err) => {
+      log.warn(`screencapture RAM disk unavailable (${safeReason(err)}); frames go through the disk as ${config.diskImageFormat}`);
+      return null;
+    });
+    return storeResult;
+  }
+
   let consecutiveFailures = 0;
   let disabled = false;
   let swept = false;
@@ -119,13 +131,15 @@ export function createMacCapture(deps = {}) {
   }
 
   async function grab(displayNumber) {
-    // mkdtemp creates the directory with mode 0700; the frame never exists outside it.
-    const dir = await fs.mkdtemp(path.join(tmpRoot, config.tempDirPrefix));
+    const ram = await getStore();
+    // RAM disk: the mount point is 0700 and holds one frame per display. Disk: a fresh mkdtemp dir (0700) per capture.
+    const dir = ram ? ram.dir : await fs.mkdtemp(path.join(tmpRoot, config.tempDirPrefix));
+    const format = ram ? config.imageFormat : (config.diskImageFormat ?? config.imageFormat);
+    const file = path.join(dir, `frame-${displayNumber}.${format}`);
     try {
-      await fs.chmod(dir, 0o700);
-      const file = path.join(dir, TIFF_FILE_NAME);
+      if (!ram) await fs.chmod(dir, 0o700);
       // -x no sound, -r no dpi metadata, no -C so the cursor is not captured.
-      const args = ["-x", "-r", "-t", config.imageFormat, "-D", String(displayNumber), file];
+      const args = ["-x", "-r", "-t", format, "-D", String(displayNumber), file];
       await runScreencapture({
         execFile, binary: config.binary, args, timeoutMs: config.timeoutMs, killGraceMs: config.killGraceMs
       });
@@ -136,7 +150,8 @@ export function createMacCapture(deps = {}) {
       if (img.buffer.length !== img.width * img.height * 4) throw new CaptureError("screencapture image size is inconsistent");
       return img;
     } finally {
-      await fs.rm(dir, { recursive: true, force: true }).catch((err) => log.warn(`screencapture temp cleanup failed (${safeReason(err)})`));
+      const removal = ram ? fs.rm(file, { force: true }) : fs.rm(dir, { recursive: true, force: true });
+      await removal.catch((err) => log.warn(`screencapture temp cleanup failed (${safeReason(err)})`));
     }
   }
 
