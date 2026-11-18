@@ -474,6 +474,27 @@ final class RemoteDesktopTests: XCTestCase {
         XCTAssertTrue(wire1.emitted("mouse-click").isEmpty)
     }
 
+    func testStartingOnANewConnectionWithoutBeingToldTheOldOneDiedStillDropsTheOld() async throws {
+        let wire1 = FakeWire.admitting(), wire2 = FakeWire.admitting()
+        func make(_ wire: FakeWire) async throws -> HostConnection {
+            let c = HostConnection(endpoint: endpoint, identity: DeviceIdentity(deviceId: "d"),
+                                   credentials: Credentials(apiKeyHead: "sk-abcd1234-qrstuvwx", tail: "mnpqrstu"), wire: wire)
+            try await c.open(timeout: 2)
+            return c
+        }
+        var current = try await make(wire1)
+        let session = RemoteDesktopSession(connection: { current }, timing: fast())
+        var batches = 0
+        session.onBatch = { _ in batches += 1 }
+        try session.start(viewerWidth: 390, dpr: 3)
+        current = try await make(wire2)
+        try session.start(viewerWidth: 390, dpr: 3)
+        wire1.deliver("tiles-bin-v2", [frame(1, tiles: [tile()])])
+        XCTAssertEqual(batches, 0, "the connection that was replaced is no longer listened to")
+        wire2.deliver("tiles-bin-v2", [frame(2, tiles: [tile()])])
+        XCTAssertEqual(batches, 1)
+    }
+
     func testStartingTwiceOnTheSameConnectionDoesNotDoubleDeliver() async throws {
         let (session, _, wire) = try await started()
         try session.start(viewerWidth: 390, dpr: 3)
