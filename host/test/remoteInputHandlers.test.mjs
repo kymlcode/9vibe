@@ -317,6 +317,16 @@ await test("press, scroll and drag-select are ordered behind queued text too", a
     "moveMouse", "mouseToggle", "moveMouse", "mouseToggle"]);
 });
 
+await test("a drag selection while a button is held does not press a second one", async () => {
+  const { log, connect } = rig();
+  const a = connect("A", "phone");
+  a.fire("mouse-press", { x: 1, y: 1, button: "right" });
+  a.fire("mouse-drag-select", { startX: 1, startY: 1, endX: 5, endY: 5 });
+  await settle();
+  eq(toggles(log), ["down right"], "no extra down or up");
+  eq(kinds(log, "dragMouse"), []);
+});
+
 await test("a mouse move never overtakes a click sent before it, and only the newest waiting move is kept", async () => {
   const { log, connect } = rig({ slowTypeMs: 12 });                  // typing blocks, so the actions behind it really wait
   const a = connect("A", "phone");
