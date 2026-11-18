@@ -242,6 +242,23 @@ await test("C13 a failed shared run does not strand later callers", async () => 
   assert(b.width === 8, "second caller got a real frame");
 });
 
+await test("C13b a throwing fallback rejects its caller only, the queued caller still captures", async () => {
+  let n = 0;
+  const h = makeHarness((call) => {
+    n += 1;
+    if (n === 1) return setTimeout(() => call.done(Object.assign(new Error("x"), { code: 1 })), 10);
+    writeOk(call);
+  });
+  let failedOnce = false;
+  const fallback = async () => { if (!failedOnce) { failedOnce = true; throw new Error("node-screenshots down"); } return { fallback: true }; };
+  const first = h.mc.capture({ monitor: TINY, monitors: [TINY], fallback });
+  const second = h.mc.capture({ monitor: TINY, monitors: [TINY], fallback });
+  const [a, b] = await Promise.allSettled([first, second]);
+  eq(a.status, "rejected");
+  eq(b.status, "fulfilled");
+  assert(b.value.width === 8, "queued caller got a real frame");
+});
+
 await test("C14 real sharp decode: TIFF with and without alpha becomes exact RGBA", async () => {
   const w = 5, h = 3;
   const rgba = Buffer.alloc(w * h * 4);
