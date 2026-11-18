@@ -6,7 +6,9 @@ import Foundation
 /// Everything that arrives here is untrusted bytes. The rules, each pinned by a test:
 /// - the size is fixed up front and checked against the phone's own limit BEFORE anything is allocated;
 /// - a frame for another id, or too short to carry a header, or with no payload, is ignored;
-/// - a frame that would end past the declared size is a violation (the host is not allowed to send more than it declared);
+/// - bytes past the declared size are never kept: a frame that starts inside the file but ends past it (the file grew
+///   while it was being sent: the host declares `stat.size`, then reads the file to its end) is cut at `size`, and a frame
+///   that starts at or past `size` is ignored (it is not counted as activity, so a host that only sends those stalls out);
 /// - frames may arrive in any order and more than once: the first bytes written at a position win, so a repeated or
 ///   overlapping frame can neither corrupt nor double-count;
 /// - the buffer is never written outside `0..<size`, and the bookkeeping is bounded (`maxRanges`).
@@ -14,8 +16,6 @@ public struct DownloadAssembler {
     public enum Violation: Error, Equatable {
         /// The declared size is negative or over the limit.
         case badSize(Int)
-        /// A frame for this download reaches past the declared size.
-        case outOfBounds(offset: Int, length: Int)
         /// So many separate pieces that the bookkeeping would grow without bound.
         case tooFragmented
     }
@@ -61,8 +61,9 @@ public struct DownloadAssembler {
 
     public mutating func accept(_ frame: Data) throws -> Outcome {
         guard let f = Self.parse(frame), f.id == id, !f.payload.isEmpty else { return .ignored }
-        let end = f.offset + f.payload.count          // Int is 64-bit here: a u32 offset plus a frame cannot overflow
-        guard end <= size else { throw Violation.outOfBounds(offset: f.offset, length: f.payload.count) }
+        guard f.offset < size else { return .ignored }
+        // Int is 64-bit here: a u32 offset plus a frame cannot overflow. Past `size` nothing is kept.
+        let end = min(f.offset + f.payload.count, size)
 
         // Only the parts not held yet are written (first write wins).
         var gaps: [Range<Int>] = []
@@ -140,13 +141,18 @@ final class FileDownloadSession {
     private var lastActivity = Date()
     private var giveUpAt: Date?
     private var lastReported = 0
+    /// The host has said it is finished with our id (nothing left to stop).
+    private var hostDone = false
 
     // Held until the acknowledgement names the id.
     private var earlyFrames: [Data] = []
     private var earlyBytes = 0
     private var earlyDone: Set<UInt32> = []
     private var earlyErrors: [UInt32: String] = [:]
-    private static let earlyLimit = 4 * 1024 * 1024
+    /// Both bounds apply: payload bytes held (the normal case is a few 64 KiB frames) and the number of frames (a
+    /// stream of tiny ones must not grow an array).
+    static let earlyByteLimit = 4 * 1024 * 1024
+    static let earlyFrameLimit = 128
     private static let earlyIdLimit = 64
     /// How long after the host says "done" the missing bytes are waited for.
     private static let doneGrace: TimeInterval = 2
@@ -207,9 +213,15 @@ final class FileDownloadSession {
         // The user may have left while the host was answering: it has already started sending, so stop it.
         if finished || cancelled { sendCancel(id); finish(.failure(CancellationError())); return }
         // `size` is null for a folder, which the host starts zipping as soon as it has answered. Never ask for that.
-        guard let size = RemoteFiles.int(dict["size"]) else {
+        if dict["size"] == nil || dict["size"] is NSNull {
             sendCancel(id)
             finish(.failure(RemoteFiles.FileError.notAFile))
+            return
+        }
+        // Anything else that is not a whole number that fits an Int (1e300, NaN, "12") is a broken answer, not a folder.
+        guard let size = RemoteFiles.int(dict["size"]) else {
+            sendCancel(id)
+            finish(.failure(HostError.badReply("download:start: \(dict)")))
             return
         }
         guard size >= 0, size <= limit else {
@@ -226,6 +238,7 @@ final class FileDownloadSession {
         self.assembler = assembler
         fileName = dict["fileName"] as? String ?? ""
         lastActivity = Date()
+        hostDone = earlyDone.contains(id)
         // A file with no bytes sends no frames: nothing to wait for.
         if assembler.isComplete { succeed(); return }
         startWatchdog()
@@ -243,9 +256,14 @@ final class FileDownloadSession {
     private func frame(_ items: [Any]) {
         guard !finished, let data = items.first as? Data else { return }
         if assembler == nil {
-            // Before the acknowledgement: keep it for the right id, within a bound (anything beyond is lost, and the
-            // watchdog then ends the transfer instead of the buffer growing).
-            if earlyBytes + data.count <= Self.earlyLimit { earlyFrames.append(data); earlyBytes += data.count }
+            // Before the acknowledgement the id is unknown. Keep only what could be ours: a well-formed frame, not one
+            // of a download this connection already told the host to stop, within both bounds (anything beyond is
+            // lost, and the watchdog then ends the transfer instead of the buffer growing).
+            guard let f = DownloadAssembler.parse(data), !f.payload.isEmpty,
+                  !connection.abandonedDownloadIds.contains(f.id),
+                  earlyFrames.count < Self.earlyFrameLimit, earlyBytes + f.payload.count <= Self.earlyByteLimit else { return }
+            earlyFrames.append(data)
+            earlyBytes += f.payload.count
             return
         }
         process(data)
@@ -285,6 +303,7 @@ final class FileDownloadSession {
     }
 
     private func hostSaidDone() {
+        hostDone = true
         // Every byte present would have ended the transfer already: the host believes it sent everything and some is missing.
         if giveUpAt == nil { giveUpAt = Date().addingTimeInterval(Self.doneGrace) }
     }
@@ -319,12 +338,16 @@ final class FileDownloadSession {
     }
 
     private func sendCancel(_ id: UInt32) {
+        connection.noteAbandoned(downloadId: id)
         // Best effort: if the link is already gone the host has stopped by itself.
         try? connection.send("download:cancel", ["downloadId": Int(id)])
     }
 
     private func succeed() {
         guard let a = assembler else { return }
+        // The file may still be growing on the computer (or be a pseudo-file that never ends): we have what was declared,
+        // so tell the host to stop unless it already said it was done.
+        if let id, !hostDone { sendCancel(id) }
         finish(.success(RemoteFiles.Download(path: path, fileName: fileName, data: a.bytes)))
     }
 

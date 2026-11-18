@@ -143,30 +143,40 @@ struct FileTextView: View {
     let model: FilesModel
     @State private var state: FilesModel.ViewState = .loading
     @State private var job: Task<Void, Never>?
+    @State private var control = RemoteFiles.OpenControl()
 
     var body: some View {
         content
             .navigationTitle(entry.name)
             .navigationBarTitleDisplayMode(.inline)
             .task { start() }
-            .onDisappear { job?.cancel() }
+            .onDisappear { control.leave(); job?.cancel() }
     }
 
     private func start() {
+        control.leave()                           // an older run for this screen has nobody to show its result to
         job?.cancel()
+        let mine = RemoteFiles.OpenControl()
+        control = mine
         // A file that will be downloaded shows its progress bar and Cancel from the start, not after the first bytes.
         if let size = entry.size, entry.isImage || !entry.canPreview { state = .downloading(received: 0, total: size) } else { state = .loading }
         job = Task {
-            let result = await model.load(entry) { received, total in
+            let result = await model.load(entry, control: mine) { received, total in
+                guard control === mine else { return }
                 switch state {
                 case .loading, .downloading: state = .downloading(received: received, total: total)
                 default: break
                 }
             }
-            // A task cancelled because the view went away must not write into a state it no longer owns.
-            if Task.isCancelled && result != .cancelled { return }
+            // Only a screen that went away (or was restarted) has no use for the result: a Cancel tap is an answer too.
+            guard !mine.leftScreen else { return }
             state = result
         }
+    }
+
+    private func cancelTapped() {
+        control.cancel()
+        job?.cancel()
     }
 
     @ViewBuilder
@@ -215,7 +225,7 @@ struct FileTextView: View {
                 .accessibilityIdentifier("file-progress")
             Text("\(ByteCountFormatter.string(fromByteCount: Int64(received), countStyle: .file)) of \(ByteCountFormatter.string(fromByteCount: Int64(total), countStyle: .file))")
                 .font(.footnote).foregroundStyle(.secondary).monospacedDigit()
-            Button("Cancel", role: .cancel) { job?.cancel() }
+            Button("Cancel", role: .cancel) { cancelTapped() }
                 .buttonStyle(.bordered).accessibilityIdentifier("file-cancel")
         }
         .padding(28).frame(maxWidth: 420).frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -231,11 +241,11 @@ struct FileTextView: View {
 /// Plain text in pieces: the pieces are built lazily, so half a megabyte does not stall the screen. No markup, no links.
 private struct TextBody: View {
     let preview: RemoteFiles.TextPreview
-    private let pieces: [String]
+    private let pieces: [RemoteFiles.TextPiece]
 
     init(preview: RemoteFiles.TextPreview) {
         self.preview = preview
-        pieces = FilesModel.chunks(of: preview.text)
+        pieces = RemoteFiles.textPieces(of: preview.text)
     }
 
     var body: some View {
@@ -250,7 +260,7 @@ private struct TextBody: View {
                             .accessibilityIdentifier("file-truncated")
                     }
                     ForEach(Array(pieces.enumerated()), id: \.offset) { _, piece in
-                        Text(verbatim: piece)
+                        Text(verbatim: piece.text)
                             .font(.system(.footnote, design: .monospaced))
                             .textSelection(.enabled)
                             .frame(maxWidth: .infinity, alignment: .leading)

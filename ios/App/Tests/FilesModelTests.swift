@@ -355,6 +355,7 @@ final class FilesModelTests: XCTestCase {
         wire.deliver("file-bin", [frame(77, 0, Data(repeating: 0x61, count: 1000))])
         task.cancel()
         let state = await task.value
+        for _ in 0..<20 { await Task.yield() }          // the answer may still be on its way; the host is told when its id is known
         XCTAssertEqual(state, .cancelled)
         XCTAssertEqual(wire.emitted("download:cancel").count, 1)
     }
@@ -376,14 +377,26 @@ final class FilesModelTests: XCTestCase {
         XCTAssertEqual(FilesModel.failure(for: RemoteFiles.FileError.badTransfer("x")), .transferFailed)
     }
 
-    func testChunksKeepEveryLineAndEveryCharacter() {
-        let text = (0..<1000).map { "line \($0) 世界" }.joined(separator: "\n")
-        let pieces = FilesModel.chunks(of: text, lines: 200)
-        XCTAssertEqual(pieces.count, 5)
-        XCTAssertEqual(pieces.joined(separator: "\n"), text, "pieces are separated by the line break that was between them")
-        XCTAssertEqual(FilesModel.chunks(of: "").count, 1, "an empty text is one empty piece")
-        XCTAssertEqual(FilesModel.chunks(of: "a\n\nb\n").joined(separator: "\n"), "a\n\nb\n", "blank lines and a final newline survive")
-        let cut = FilesModel.chunks(of: String(repeating: "x", count: 10_000), maxLine: 4000)
-        XCTAssertEqual(cut.joined().count, 10_000)
+    func testACancelTapEndsInCancelledEvenWhenTheWorkAlreadyFinished() async throws {
+        let bytes = try png(64, 48)
+        let (m, _) = try await fileHost(["/p.png": bytes])
+        let control = RemoteFiles.OpenControl()
+        let task = Task { await m.load(self.entry("p.png", size: bytes.count), control: control) }
+        control.cancel()
+        let state = await task.value
+        XCTAssertEqual(state, .cancelled, "the picture arrived and decoded, but the person pressed Cancel: the screen must leave the progress state")
+        XCTAssertFalse(control.leftScreen, "a Cancel tap is shown (a Retry screen), unlike leaving, whose result is dropped")
+    }
+
+    func testTheOpenedResultsMapToScreenStates() {
+        XCTAssertEqual(FilesModel.viewState(.unavailable(.tooLarge(bytes: 7))), .unavailable(.tooLarge(bytes: 7)))
+        XCTAssertEqual(FilesModel.viewState(.unavailable(.binary)), .unavailable(.binary))
+        XCTAssertEqual(FilesModel.viewState(.unavailable(.notAFile)), .unavailable(.notAFile))
+        XCTAssertEqual(FilesModel.viewState(.cancelled), .cancelled)
+        XCTAssertEqual(FilesModel.viewState(.failed(RemoteFiles.FileError.badImage)), .failed(.badImage))
+        XCTAssertEqual(FilesModel.viewState(.failed(HostError.timeout)), .failed(.timedOut))
+        XCTAssertEqual(FilesModel.viewState(.failed(RemoteFiles.FileError.accessDenied)), .failed(.accessDenied))
+        let preview = RemoteFiles.TextPreview(text: "x", shownBytes: 1, totalBytes: 1)
+        XCTAssertEqual(FilesModel.viewState(.text(preview)), .loaded(.text(preview)))
     }
 }

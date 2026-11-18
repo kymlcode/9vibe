@@ -40,3 +40,49 @@ extension RemoteFiles {
         return end                                             // four continuation bytes in a row: invalid anyway, nothing to keep whole
     }
 }
+
+extension RemoteFiles {
+    /// A piece of a long text, small enough for one `Text` view.
+    public struct TextPiece: Equatable, Sendable {
+        public var text: String
+        /// A line break follows this piece in the original (false for a piece that ends where a very long line was cut,
+        /// and for the last piece).
+        public var endsLine: Bool
+    }
+
+    /// Cuts `text` into pieces of at most `maxLines` lines AND at most `maxChars` characters each, so a lazy stack never
+    /// has to lay out one huge `Text` (half a megabyte on one line is one `Text` otherwise). A line longer than
+    /// `maxChars` is cut into several pieces. Nothing is added or lost: concatenating every piece's `text` plus "\n"
+    /// where `endsLine` is true gives `text` back exactly. An empty text is one empty piece.
+    public nonisolated static func textPieces(of text: String, maxLines: Int = 200, maxChars: Int = 8000) -> [TextPiece] {
+        precondition(maxLines >= 1 && maxChars >= 1)
+        var out: [TextPiece] = []
+        var current = ""
+        var currentLines = 0
+        var currentChars = 0
+        for line in text.split(separator: "\n", omittingEmptySubsequences: false) {
+            let n = line.count
+            // The newline before this line is the one between pieces when it starts a new piece.
+            if currentLines > 0, currentLines >= maxLines || currentChars + 1 + n > maxChars {
+                out.append(TextPiece(text: current, endsLine: true))
+                current = ""; currentLines = 0; currentChars = 0
+            }
+            if n > maxChars {
+                var rest = line[...]
+                while rest.count > maxChars {
+                    let cut = rest.index(rest.startIndex, offsetBy: maxChars)
+                    out.append(TextPiece(text: String(rest[..<cut]), endsLine: false))
+                    rest = rest[cut...]
+                }
+                current = String(rest); currentLines = 1; currentChars = rest.count
+                continue
+            }
+            if currentLines > 0 { current += "\n"; currentChars += 1 }
+            current += line
+            currentChars += n
+            currentLines += 1
+        }
+        out.append(TextPiece(text: current, endsLine: false))
+        return out
+    }
+}
