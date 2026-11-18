@@ -482,7 +482,8 @@ final class RemoteDesktopTests: XCTestCase {
             try await c.open(timeout: 2)
             return c
         }
-        var current = try await make(wire1)
+        let first = try await make(wire1)             // kept alive: an app that still holds the old connection must not feed the session
+        var current = first
         let session = RemoteDesktopSession(connection: { current }, timing: fast())
         var batches = 0
         session.onBatch = { _ in batches += 1 }
@@ -493,6 +494,7 @@ final class RemoteDesktopTests: XCTestCase {
         XCTAssertEqual(batches, 0, "the connection that was replaced is no longer listened to")
         wire2.deliver("tiles-bin-v2", [frame(2, tiles: [tile()])])
         XCTAssertEqual(batches, 1)
+        withExtendedLifetime(first) {}
     }
 
     func testStartingTwiceOnTheSameConnectionDoesNotDoubleDeliver() async throws {
