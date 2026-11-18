@@ -1,0 +1,315 @@
+import Foundation
+
+// Pure rules for turning touches and keys into what the computer receives. They live here, not in the views, so
+// `swift test` covers them: a mistake in any of them clicks, types or scrolls on a real computer.
+
+// MARK: text
+
+/// Text from the phone's keyboard, split into what the computer should TYPE and what it should PRESS.
+///
+/// The host types `type-text` as is, and its own filter keeps Tab, LF and CR: a pasted "\r\n" (one Character in Swift) or a
+/// dictated line break would press Return in the middle of a text. Here every line break becomes one Enter key press, a Tab
+/// becomes a Tab key press, and every other control character is dropped.
+public enum KeyText {
+    public enum Piece: Equatable, Sendable {
+        case text(String)
+        /// A robotjs key name: `enter` or `tab`.
+        case key(String)
+    }
+
+    public static func pieces(from text: String) -> [Piece] {
+        var pieces: [Piece] = []
+        var buffer = String.UnicodeScalarView()
+        func flush() {
+            if !buffer.isEmpty { pieces.append(.text(String(buffer))); buffer = String.UnicodeScalarView() }
+        }
+        var previousWasCR = false
+        for scalar in text.unicodeScalars {
+            defer { previousWasCR = scalar == "\r" }
+            switch scalar {
+            case "\r":
+                flush(); pieces.append(.key("enter"))
+            case "\n":
+                if previousWasCR { continue }                  // the LF of a CR LF
+                flush(); pieces.append(.key("enter"))
+            case "\u{2028}", "\u{2029}":
+                flush(); pieces.append(.key("enter"))
+            case "\t":
+                flush(); pieces.append(.key("tab"))
+            default:
+                if scalar.value < 0x20 || (0x7F...0x9F).contains(scalar.value) { continue }
+                buffer.append(scalar)
+            }
+        }
+        flush()
+        return pieces
+    }
+}
+
+/// What a hardware keyboard reports as characters, as robotjs key names (a control character is not a key name).
+public enum HardwareKeyName {
+    public static func name(forCharacters characters: String) -> String? {
+        switch characters {
+        case "\u{8}", "\u{7F}": return "backspace"
+        case "\r", "\n", "\u{3}": return "enter"
+        case "\t": return "tab"
+        case "\u{1B}": return "escape"
+        case " ": return "space"
+        default: return nil
+        }
+    }
+}
+
+// MARK: modifiers
+
+/// A modifier tapped on the phone's key row waits for the next key, and not for ever. It is used up by that key, it
+/// lapses after `lifetime`, and the owner clears it when the keyboard is hidden, the app leaves the foreground or the
+/// connection is replaced. Time is passed in, so the rules are tested without waiting.
+public struct ModifierLatch: Equatable, Sendable {
+    public typealias Modifier = RemoteDesktopSession.Modifier
+
+    public static let defaultLifetime: TimeInterval = 8
+    public let lifetime: TimeInterval
+    private var latched: Set<Modifier> = []
+    private var armedAt: TimeInterval = 0
+
+    public init(lifetime: TimeInterval = ModifierLatch.defaultLifetime) { self.lifetime = lifetime }
+
+    /// Arm or disarm one. Arming restarts the clock for all of them.
+    public mutating func toggle(_ modifier: Modifier, now: TimeInterval) {
+        expire(now: now)
+        if latched.contains(modifier) { latched.remove(modifier) } else { latched.insert(modifier); armedAt = now }
+    }
+
+    /// Armed right now (in the order the host receives them).
+    public func armed(now: TimeInterval) -> [Modifier] {
+        guard now - armedAt < lifetime else { return [] }
+        return Self.order.filter(latched.contains)
+    }
+
+    public func isArmed(_ modifier: Modifier, now: TimeInterval) -> Bool { armed(now: now).contains(modifier) }
+
+    /// What the next key is sent with; clears the latch.
+    public mutating func consume(now: TimeInterval) -> [Modifier] {
+        let result = armed(now: now)
+        latched = []
+        return result
+    }
+
+    @discardableResult
+    public mutating func expire(now: TimeInterval) -> Bool {
+        guard !latched.isEmpty, now - armedAt >= lifetime else { return false }
+        latched = []
+        return true
+    }
+
+    public mutating func clear() { latched = [] }
+    public var isEmpty: Bool { latched.isEmpty }
+
+    public static let order: [Modifier] = [.control, .command, .alt, .shift]
+}
+
+/// A key and the modifiers it is sent with.
+public struct KeyChord: Equatable, Sendable {
+    public var key: String
+    public var modifiers: [RemoteDesktopSession.Modifier]
+}
+
+/// What the phone's quick keys and sticky modifiers may send. One-tap and armed-then-tap combinations that close a window,
+/// quit an app, log out, empty or trash things, or reboot are refused here: they are a tap away from a slip of the finger.
+/// The system keyboard and a hardware keyboard are NOT filtered by this (the person types what they type).
+public enum QuickKeyPolicy {
+    public typealias Modifier = RemoteDesktopSession.Modifier
+
+    /// Cmd+Q, Cmd+W, Ctrl+Cmd+Q (lock) and Cmd+Shift+Q (log out), Cmd+Opt+Esc (force quit), Cmd+Backspace and Cmd+Delete
+    /// (move to trash), Cmd+Opt+Backspace (delete), Cmd+Opt+Shift+Backspace (empty the trash), Ctrl+Opt+Delete.
+    public static func isRefused(key: String, modifiers: [Modifier]) -> Bool {
+        let k = key.lowercased()
+        let mods = Set(modifiers)
+        if mods.contains(.command) {
+            if k == "q" || k == "w" { return true }
+            if k == "backspace" || k == "delete" { return true }
+            if k == "escape" && mods.contains(.alt) { return true }
+        }
+        if mods.contains(.control) && mods.contains(.alt) && (k == "delete" || k == "backspace") { return true }
+        return false
+    }
+
+    /// The key as the host should get it, or nil when it is refused. Shift plus a letter is sent as the capital: the host
+    /// types a single character as text, and `shift` alone would give the lower case letter.
+    public static func chord(key: String, modifiers: [Modifier]) -> KeyChord? {
+        guard !key.isEmpty, !isRefused(key: key, modifiers: modifiers) else { return nil }
+        let ordered = ModifierLatch.order.filter(Set(modifiers).contains)
+        var sent = key
+        if ordered.contains(.shift), key.count == 1, key.first?.isLetter == true { sent = key.uppercased() }
+        return KeyChord(key: sent, modifiers: ordered)
+    }
+}
+
+// MARK: touch
+
+/// Numbers for the gestures. Taps and long presses are judged by what the finger did, not by what UIKit's recognisers allow
+/// (a tap recogniser accepts a finger that rested for a second, and a long press that crept 11 points).
+public enum TouchPolicy {
+    /// A tap: the finger stayed within this many points...
+    public static let tapSlop = 12.0
+    /// ...and was down for less than this many seconds. A finger that rests and lifts clicks nothing.
+    public static let tapMaxDuration = 0.3
+    public static let doubleTapWindow = 0.28
+    public static let doubleTapSlop = 30.0
+    /// Press and hold: the finger must be still (within this many points) for `longPressDuration` before a drag can arm.
+    public static let longPressDuration = 0.45
+    public static let longPressSlop = 6.0
+    /// After arming, the button goes down only when the finger moves this far: holding and lifting presses nothing.
+    public static let dragStartSlop = 4.0
+    /// Two fingers: the distance between them changing this much is a pinch, the pair moving together this far is a scroll.
+    public static let pinchThreshold = 14.0
+    public static let scrollThreshold = 10.0
+    /// A scroll only begins after two fingers have been down this long, so a third finger that lands a moment later makes it a pan.
+    public static let scrollMinHold = 0.12
+
+    public static func isTap(movement: Double, duration: Double) -> Bool {
+        movement.isFinite && duration.isFinite && movement < tapSlop && duration >= 0 && duration < tapMaxDuration
+    }
+}
+
+/// One tap, or two close together: a double click must not be preceded by a single click, so the single click waits for the window.
+public struct TapSequencer: Sendable {
+    public enum Outcome: Equatable, Sendable {
+        /// Wait `TouchPolicy.doubleTapWindow`, then call `windowEnded(token:)`; click if it says so.
+        case deferSingle(token: Int)
+        case double
+    }
+    private var pending: (token: Int, time: Double, x: Double, y: Double)?
+    private var counter = 0
+
+    public init() {}
+
+    public mutating func tap(x: Double, y: Double, time: Double) -> Outcome {
+        if let p = pending, time - p.time <= TouchPolicy.doubleTapWindow,
+           ((x - p.x) * (x - p.x) + (y - p.y) * (y - p.y)).squareRoot() <= TouchPolicy.doubleTapSlop {
+            pending = nil
+            return .double
+        }
+        counter += 1
+        pending = (counter, time, x, y)
+        return .deferSingle(token: counter)
+    }
+
+    /// True when this token's tap is still alone: send the single click now.
+    public mutating func windowEnded(token: Int) -> Bool {
+        guard let p = pending, p.token == token else { return false }
+        pending = nil
+        return true
+    }
+
+    public mutating func cancel() { pending = nil }
+}
+
+/// Press and hold, then drag. The button goes down on the first real movement after the hold, not at the hold itself, so
+/// a finger that rests and lifts clicks nothing and a finger that is not moving never starts dragging by accident.
+public struct LongPressDrag: Equatable, Sendable {
+    public enum Action: Equatable, Sendable {
+        case press
+        /// Movement in the same unit the caller feeds in (points).
+        case move(dx: Double, dy: Double)
+        case release
+    }
+    public private(set) var armed = false
+    public private(set) var pressed = false
+    private var sx = 0.0, sy = 0.0
+
+    public init() {}
+
+    public mutating func fired() { armed = true; pressed = false; sx = 0; sy = 0 }
+
+    /// A movement of the finger since the last call.
+    public mutating func moved(dx: Double, dy: Double) -> [Action] {
+        guard armed, dx.isFinite, dy.isFinite else { return [] }
+        if pressed { return [.move(dx: dx, dy: dy)] }
+        sx += dx; sy += dy
+        guard (sx * sx + sy * sy).squareRoot() >= TouchPolicy.dragStartSlop else { return [] }
+        pressed = true
+        let total = Action.move(dx: sx, dy: sy)
+        return [.press, total]
+    }
+
+    /// The finger lifted or the gesture was cancelled: let go if (and only if) the button is down.
+    public mutating func ended() -> [Action] {
+        defer { armed = false; pressed = false; sx = 0; sy = 0 }
+        return pressed ? [.release] : []
+    }
+}
+
+/// Two fingers: a scroll, a pinch, or not decided yet. Once decided it stays decided until the fingers lift. While the
+/// answer is "pinch" or "undecided" nothing is sent to the computer: no scroll and no mouse move.
+public struct TwoFingerGesture: Sendable {
+    public enum Intent: Equatable, Sendable { case undecided, scroll, pinch }
+    public private(set) var intent: Intent = .undecided
+    private let d0: Double
+    private let x0: Double, y0: Double
+    private let t0: Double
+
+    public init(distance: Double, centroidX: Double, centroidY: Double, time: Double) {
+        d0 = distance; x0 = centroidX; y0 = centroidY; t0 = time
+    }
+
+    public mutating func update(distance: Double, centroidX: Double, centroidY: Double, time: Double) -> Intent {
+        guard intent == .undecided else { return intent }
+        if abs(distance - d0) >= TouchPolicy.pinchThreshold {
+            intent = .pinch
+        } else {
+            let travel = ((centroidX - x0) * (centroidX - x0) + (centroidY - y0) * (centroidY - y0)).squareRoot()
+            if travel >= TouchPolicy.scrollThreshold, time - t0 >= TouchPolicy.scrollMinHold { intent = .scroll }
+        }
+        return intent
+    }
+}
+
+/// Finger travel in points becomes scroll steps for the host: nothing until `threshold`, then travel times `multiplier`
+/// (the web client's `edgeScrollThreshold` and `edgeScrollMultiplier`).
+public struct ScrollAccumulator: Sendable {
+    public var threshold = 15.0
+    public var multiplier = 1.5
+    private var accumulated = 0.0
+
+    public init() {}
+
+    /// A signed step to send (the sign is the travel direction), or nil while below the threshold.
+    public mutating func add(_ delta: Double) -> Int? {
+        guard delta.isFinite else { return nil }
+        let total = accumulated + delta
+        guard abs(total) >= threshold else { accumulated = total; return nil }
+        accumulated = 0
+        let amount = max(1, Int((abs(total) * multiplier).rounded()))
+        return total > 0 ? amount : -amount
+    }
+
+    public mutating func reset() { accumulated = 0 }
+}
+
+/// A point on the picture as percent of the screen. The picture sits in a window with black margins: a point in the margin
+/// is not on the screen, and clicking the nearest edge pixel for it (the Apple menu, the Dock) is never what was meant.
+public enum ScreenMapping {
+    /// nil when the picture has no size yet, or the point is outside it (unless `clamped`).
+    public static func percent(x: Double, y: Double, width: Double, height: Double, clamped: Bool = false) -> (x: Double, y: Double)? {
+        guard x.isFinite, y.isFinite, width.isFinite, height.isFinite, width > 0, height > 0 else { return nil }
+        if !clamped, x < 0 || y < 0 || x > width || y > height { return nil }
+        return (min(max(x / width * 100, 0), 100), min(max(y / height * 100, 0), 100))
+    }
+}
+
+// MARK: numbers from the host
+
+/// Every number from the host is untrusted: a huge, fractional or non-finite one must become "no number", never a trap.
+public enum WireNumber {
+    public static func int(_ any: Any?, in range: ClosedRange<Int>) -> Int? {
+        guard let value = RemoteFiles.int(any), range.contains(value) else { return nil }
+        return value
+    }
+
+    public static func double(_ any: Any?, in range: ClosedRange<Double>) -> Double? {
+        guard let value = RemoteFiles.double(any), range.contains(value) else { return nil }
+        return value
+    }
+}

@@ -11,12 +11,19 @@ import Foundation
 /// screen, not pixels. Nothing here has an ack: the host answers with separate events, and a host that cannot capture
 /// the screen (no Screen Recording / Accessibility permission, headless) often says nothing at all, which is why a
 /// stream that shows no tile in time becomes `.unavailable(.noFrames)`.
+///
+/// INPUT IS REFUSED, silently and with nothing sent, unless the screen is showing (`state == .streaming`, a first tile
+/// has arrived): a tap on a picture that is not there would click wherever the coordinates happen to point. The one
+/// exception is letting go of a mouse button this session pressed, which is always allowed and, when the link is gone,
+/// is owed to the next connection (`start` sends it first).
 @MainActor
 public final class RemoteDesktopSession {
     public enum State: Equatable, Sendable {
         case idle
         /// Asked to stream; nothing has been drawn yet.
         case waitingForHost
+        /// Still nothing after `Timing.slowHint`. NOT a failure: the computer may be slow, or may lack the permission.
+        case stillWaiting
         case streaming
         case unavailable(Reason)
     }
@@ -63,7 +70,8 @@ public final class RemoteDesktopSession {
     public struct Timing: Sendable {
         /// Minimum gap between two `mouse-move` events (the host drops moves within 8 ms of each other).
         public var moveInterval: TimeInterval = 1.0 / 60
-        /// Minimum gap after a `type-text` (the host drops a call within 100 ms of the last one).
+        /// Minimum gap after a `type-text`. Not needed for correctness: the host queues text and key presses per client
+        /// and types them in order, never dropping one. It only keeps a long paste from arriving as one burst.
         public var typeTextInterval: TimeInterval = 0.15
         /// Minimum gap after a `key-press` (the host drops the same key within 10 ms).
         public var keyInterval: TimeInterval = 0.03
@@ -71,15 +79,21 @@ public final class RemoteDesktopSession {
         public var ackCoalesce: TimeInterval = 1.0 / 60
         /// With no tile yet after this long, ask for a full frame once.
         public var noFrameRetry: TimeInterval = 2.5
-        /// With no tile yet after this long, give up waiting and report `.unavailable(.noFrames)`.
-        public var noFrameTimeout: TimeInterval = 8
-        /// Once the host has announced a screen size (so it is capturing) the first tile gets this long, counted from that announcement.
-        public var slowHostGrace: TimeInterval = 60
+        /// With no tile yet after this long, tell the person we are still waiting (`.stillWaiting`; not a failure).
+        public var slowHint: TimeInterval = 10
+        /// With no tile yet after this long, report `.unavailable(.noFrames)`. A tile that arrives later still works.
+        public var noFrameTimeout: TimeInterval = 60
         public init() {}
     }
 
     /// The host truncates `type-text` at 1000 UTF-16 units; stay well under it.
     public nonisolated static let textChunkLimit = 500
+
+    /// Sleeps for the given seconds. Replaceable so tests drive time by hand.
+    public typealias Sleeper = @Sendable (TimeInterval) async throws -> Void
+    public nonisolated static let realSleep: Sleeper = { seconds in
+        try await Task.sleep(nanoseconds: UInt64(max(seconds, 0) * 1_000_000_000))
+    }
 
     public private(set) var state: State = .idle {
         didSet { if state != oldValue { onStateChange?(state) } }
@@ -103,11 +117,16 @@ public final class RemoteDesktopSession {
     private let connection: @MainActor () -> HostConnection?
     private let timing: Timing
     private let clock: () -> TimeInterval
+    private let sleep: Sleeper
     private var bound: HostConnection?
     private var subscriptions: [HostConnection.Subscription] = []
     private var started = false
     private var sawFrame = false
+    /// Tiles that arrive before the host has announced the screen they belong to are from a previous stream or monitor.
+    private var awaitingScreen = false
     private var noFrameTask: Task<Void, Never>?
+    private var focus: (zoom: Double, viewerWidth: Double, dpr: Double) = (1, 0, 1)
+    private weak var owner: AnyObject?
 
     private var pendingAck: Double?
     private var ackTask: Task<Void, Never>?
@@ -115,6 +134,8 @@ public final class RemoteDesktopSession {
     private var lastMoveSent: TimeInterval = -.infinity
     private var pendingMove: (x: Double, y: Double)?
     private var moveTask: Task<Void, Never>?
+    /// A button this session pressed and the host may still think is down. It survives a lost connection: the next
+    /// `start` releases it before anything else.
     private var held: (button: Button, x: Double, y: Double)?
 
     private enum KeyAction { case text(String), key(String, [Modifier]) }
@@ -124,23 +145,44 @@ public final class RemoteDesktopSession {
     private var lastKeyGap: TimeInterval = 0
 
     public init(connection: @escaping @MainActor () -> HostConnection?, timing: Timing = Timing(),
-                clock: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }) {
+                clock: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime },
+                sleep: @escaping Sleeper = RemoteDesktopSession.realSleep) {
         self.connection = connection
         self.timing = timing
         self.clock = clock
+        self.sleep = sleep
+    }
+
+    // MARK: ownership
+
+    /// A screen takes the session over. Only the current owner may end it, so an older screen that closes late cannot
+    /// stop the stream or clear the callbacks of a newer one.
+    public func begin(owner: AnyObject) { self.owner = owner }
+
+    public func isOwner(_ candidate: AnyObject) -> Bool { owner === candidate }
+
+    /// Stops and clears the callbacks, but only for the current owner; anyone else is ignored.
+    public func end(owner candidate: AnyObject) {
+        guard owner === candidate else { return }
+        stop()
+        owner = nil
+        onBatch = nil; onStateChange = nil; onScreen = nil; onReset = nil; onMonitors = nil
     }
 
     // MARK: lifecycle
 
     /// Ask the host to stream. `viewerWidth` is the view's width in points and `dpr` the screen scale: the host picks
     /// how sharp to encode from them (`set-focus`). Safe to call again (after a reconnect, or coming back to the
-    /// foreground): the host restarts with a full frame.
+    /// foreground): the host restarts with a full frame. A mouse button still owed a release goes first.
     public func start(viewerWidth: Double, dpr: Double) throws {
         let conn = try current()
         bind(to: conn)
         started = true
         sawFrame = false
+        awaitingScreen = true
+        focus = (1, viewerWidth, dpr)
         state = .waitingForHost
+        releaseHeld()
         // Order matters: the size first (the host also re-sends the monitor list with it), then the quality profile, then frames.
         try conn.send("get-screen-dimensions")
         try conn.send("set-focus", Self.focusPayload(zoom: 1, viewerWidth: viewerWidth, dpr: dpr))
@@ -150,6 +192,8 @@ public final class RemoteDesktopSession {
 
     /// The view is zoomed or resized: the host re-picks the encoding sharpness (it only changes when the tier does).
     public func setViewport(zoom: Double, viewerWidth: Double, dpr: Double) throws {
+        guard started else { return }
+        focus = (zoom, viewerWidth, dpr)
         try current().send("set-focus", Self.focusPayload(zoom: zoom, viewerWidth: viewerWidth, dpr: dpr))
     }
 
@@ -162,15 +206,18 @@ public final class RemoteDesktopSession {
     public func boostStream() throws { try current().send("boost-stream") }
 
     public func selectMonitor(_ index: Int) throws {
+        guard (0...Self.maxMonitorIndex).contains(index) else { return }
+        releaseHeld()
         try current().send("select_monitor", ["index": index])
         sawFrame = false
-        if started { state = .waitingForHost; armNoFrameTimer() }
+        if started { awaitingScreen = true; state = .waitingForHost; armNoFrameTimer() }
     }
 
-    /// Stop streaming and let go of the connection. A button still held on the computer is released first.
+    /// Stop streaming and let go of the connection. A button still held on the computer is released first (or owed, when
+    /// the link is already gone).
     public func stop() {
         if started {
-            if let held { try? send("mouse-release", Self.point(held.x, held.y, ["button": held.button.rawValue])) }
+            releaseHeld()
             // Best effort: the link may already be gone, and the host stops streaming when the socket closes anyway.
             try? send("stop-streaming")
         }
@@ -178,7 +225,8 @@ public final class RemoteDesktopSession {
         state = .idle
     }
 
-    /// The link went away (the app reconnects with a new connection and calls `start` again). Nothing can be sent now.
+    /// The link went away (the app reconnects with a new connection and calls `start` again). Nothing can be sent now;
+    /// a button that was down stays owed.
     public func connectionLost() {
         guard started else { return }
         halt()
@@ -187,7 +235,7 @@ public final class RemoteDesktopSession {
 
     private func halt() {
         started = false
-        held = nil
+        awaitingScreen = false
         noFrameTask?.cancel(); noFrameTask = nil
         ackTask?.cancel(); ackTask = nil
         pendingAck = nil
@@ -208,9 +256,9 @@ public final class RemoteDesktopSession {
         pendingAck = max(pendingAck ?? timestamp, timestamp)
         guard timing.ackCoalesce > 0 else { flushAck(); return }
         guard ackTask == nil else { return }
-        let wait = timing.ackCoalesce
+        let (wait, sleep) = (timing.ackCoalesce, self.sleep)
         ackTask = Task { [weak self] in
-            try? await Task.sleep(nanoseconds: UInt64(wait * 1_000_000_000))
+            try? await sleep(wait)
             guard !Task.isCancelled else { return }
             self?.ackTask = nil
             self?.flushAck()
@@ -218,7 +266,7 @@ public final class RemoteDesktopSession {
     }
 
     private func flushAck() {
-        guard let ts = pendingAck else { return }
+        guard started, let ts = pendingAck else { return }
         pendingAck = nil
         // The exact f64 the host sent: it releases every in-flight frame with a timestamp up to it.
         try? send("tile-ack", ["ts": ts])
@@ -226,10 +274,15 @@ public final class RemoteDesktopSession {
 
     // MARK: mouse
 
+    /// The connection input may go to, nil (refuse, send nothing) while the screen is not showing.
+    private func inputConnection() throws -> HostConnection? {
+        guard started, state == .streaming, screen != nil else { return nil }
+        return try current()
+    }
+
     /// Move the pointer. At most one event per `moveInterval`; the last position of a burst still goes out.
     public func moveMouse(x: Double, y: Double) throws {
-        _ = try current()
-        guard Self.finite(x, y) else { return }
+        guard try inputConnection() != nil, Self.finite(x, y) else { return }
         let (px, py) = (Self.percent(x), Self.percent(y))
         let wait = lastMoveSent + timing.moveInterval - clock()
         if wait <= 0 && moveTask == nil {
@@ -239,8 +292,9 @@ public final class RemoteDesktopSession {
         }
         pendingMove = (px, py)
         guard moveTask == nil else { return }
+        let sleep = self.sleep
         moveTask = Task { [weak self] in
-            try? await Task.sleep(nanoseconds: UInt64(max(wait, 0.001) * 1_000_000_000))
+            try? await sleep(max(wait, 0.001))
             guard !Task.isCancelled, let self else { return }
             self.moveTask = nil
             self.flushMove()
@@ -248,7 +302,7 @@ public final class RemoteDesktopSession {
     }
 
     private func flushMove() {
-        guard let move = pendingMove else { return }
+        guard started, state == .streaming, let move = pendingMove else { pendingMove = nil; return }
         pendingMove = nil
         lastMoveSent = clock()
         try? send("mouse-move", ["x": move.x, "y": move.y])
@@ -263,15 +317,32 @@ public final class RemoteDesktopSession {
 
     /// Hold a button down at a point; moves while it is held drag (host side). Pair every press with a release.
     public func press(x: Double, y: Double, button: Button = .left) throws {
-        guard Self.finite(x, y) else { return }
-        try pointerEvent("mouse-press", Self.point(x, y, ["button": button.rawValue]))
+        guard held == nil, Self.finite(x, y) else { return }
+        // Recorded BEFORE it is sent: a press that fails half way must still be released.
+        guard try inputConnection() != nil else { return }
         held = (button, Self.percent(x), Self.percent(y))
+        do { try pointerEvent("mouse-press", Self.point(x, y, ["button": button.rawValue])) } catch { held = nil; throw error }
     }
 
+    /// Let go of the button this session pressed. Allowed whatever the state; when the connection is gone the release is
+    /// owed and goes out first thing after the next `start`. Does nothing when no button is down.
     public func release(x: Double, y: Double, button: Button = .left) throws {
-        guard Self.finite(x, y) else { return }
-        try pointerEvent("mouse-release", Self.point(x, y, ["button": button.rawValue]))
-        held = nil
+        guard let h = held else { return }
+        let at = Self.finite(x, y) ? (Self.percent(x), Self.percent(y)) : (h.x, h.y)
+        held = (h.button, at.0, at.1)
+        moveTask?.cancel(); moveTask = nil
+        pendingMove = nil
+        releaseHeld()
+    }
+
+    /// Sends the release for a button that is down, if the link allows; otherwise it stays owed.
+    private func releaseHeld() {
+        guard let h = held, let conn = connection(), conn.state == .admitted else { return }
+        do {
+            try conn.send("mouse-release", Self.point(h.x, h.y, ["button": h.button.rawValue]))
+            held = nil
+            lastMoveSent = clock()
+        } catch {}                                                   // the link failed between the check and the send: still owed
     }
 
     public func dragSelect(startX: Double, startY: Double, endX: Double, endY: Double) throws {
@@ -282,14 +353,15 @@ public final class RemoteDesktopSession {
 
     /// `amount` is the host's scroll units (it uses 60 when omitted).
     public func scroll(_ direction: ScrollDirection, amount: Int? = nil) throws {
+        guard let conn = try inputConnection() else { return }
         var payload: [String: Any] = ["direction": direction.rawValue]
         if let amount { payload["amount"] = amount }
-        try current().send("scroll", payload)
+        try conn.send("scroll", payload)
     }
 
     /// Events that carry their own position replace a move still waiting its turn.
     private func pointerEvent(_ event: String, _ payload: [String: Any]) throws {
-        let conn = try current()
+        guard let conn = try inputConnection() else { return }
         moveTask?.cancel(); moveTask = nil
         pendingMove = nil
         try conn.send(event, payload)
@@ -302,27 +374,45 @@ public final class RemoteDesktopSession {
     /// `end`, `pageup`, `pagedown`, `f1`..`f12`, `space`) or a single character. With a modifier other than shift a
     /// single character is a shortcut (`c` + `command`); without one the host types it as text.
     public func press(key: String, modifiers: [Modifier] = []) throws {
-        guard !key.isEmpty else { return }
+        guard !key.isEmpty, try inputConnection() != nil else { return }
         try enqueue(.key(key, modifiers))
     }
 
-    /// Typed text. Long text is cut into chunks and paced, and text typed in quick succession is merged into one call,
-    /// because the host drops a `type-text` that follows another within 100 ms. Order against `press(key:)` is kept.
+    /// Typed text. A line break is sent as an Enter key press and a tab as a Tab key press (`KeyText`); other control
+    /// characters are dropped. Long text is cut into chunks and paced. The host types text and keys in the order they
+    /// arrive and never drops one, so the order against `press(key:)` is kept and the pacing is only courtesy.
     public func typeText(_ text: String) throws {
-        guard !text.isEmpty else { return }
-        _ = try current()
+        guard !text.isEmpty, try inputConnection() != nil else { return }
+        for piece in KeyText.pieces(from: text) {
+            switch piece {
+            case .key(let name): try enqueue(.key(name, []))
+            case .text(let string): for chunk in Self.chunks(of: string) { try enqueue(.text(chunk)) }
+            }
+        }
+    }
+
+    /// Pieces of at most `textChunkLimit` UTF-16 units, never cutting a character. One character that is longer than the
+    /// limit by itself (a stack of combining marks) is cut between its scalars.
+    nonisolated static func chunks(of text: String) -> [String] {
+        var result: [String] = []
         var chunk = ""
         var units = 0
-        for character in text {
-            let n = String(character).utf16.count
-            if units + n > Self.textChunkLimit, !chunk.isEmpty {
-                try enqueue(.text(chunk))
-                chunk = ""; units = 0
-            }
-            chunk.append(character)
+        func add(_ piece: String) {
+            let n = piece.utf16.count
+            if units + n > textChunkLimit, !chunk.isEmpty { result.append(chunk); chunk = ""; units = 0 }
+            chunk += piece
             units += n
         }
-        if !chunk.isEmpty { try enqueue(.text(chunk)) }
+        for character in text {
+            let s = String(character)
+            if s.utf16.count > textChunkLimit {
+                for scalar in s.unicodeScalars { add(String(scalar)) }
+            } else {
+                add(s)
+            }
+        }
+        if !chunk.isEmpty { result.append(chunk) }
+        return result
     }
 
     private func enqueue(_ action: KeyAction) throws {
@@ -339,10 +429,12 @@ public final class RemoteDesktopSession {
 
     private func pumpKeyboard() {
         while let next = keyQueue.first {
+            guard started, state == .streaming else { keyQueue = []; return }
             let wait = lastKeySent + lastKeyGap - clock()
             if wait > 0 {
+                let sleep = self.sleep
                 keyTask = Task { [weak self] in
-                    try? await Task.sleep(nanoseconds: UInt64(wait * 1_000_000_000))
+                    try? await sleep(wait)
                     guard !Task.isCancelled, let self else { return }
                     self.keyTask = nil
                     self.pumpKeyboard()
@@ -396,43 +488,48 @@ public final class RemoteDesktopSession {
 
     // MARK: host events
 
-    private func handleScreen(_ items: [Any]) {
-        guard started, let d = items.first as? [String: Any], let w = RemoteFiles.int(d["width"]),
-              let h = RemoteFiles.int(d["height"]), (1...Self.maxCanvasEdge).contains(w), (1...Self.maxCanvasEdge).contains(h) else { return }
-        let info = ScreenInfo(width: w, height: h,
-                              tileWidth: RemoteFiles.int(d["tileWidth"]) ?? 0, tileHeight: RemoteFiles.int(d["tileHeight"]) ?? 0,
-                              tileCount: RemoteFiles.int(d["tileCount"]) ?? 0,
-                              scaleFactor: RemoteFiles.double(d["scaleFactor"]) ?? 1,
-                              originalWidth: RemoteFiles.int(d["originalWidth"]) ?? w,
-                              originalHeight: RemoteFiles.int(d["originalHeight"]) ?? h)
-        screen = info
-        onScreen?(info)
-        // The host answered with a real screen size, so it IS capturing (a host that cannot capture reports no size): the
-        // first tile is only slow (measured: 30 s per capture on macOS 26 with node-screenshots 0.2.8). Keep waiting longer.
-        guard !sawFrame else { return }
-        if state == .unavailable(.noFrames) { state = .waitingForHost }
-        armNoFrameTimer(afterScreen: true)
-    }
-
     /// The largest capture edge accepted (8K is 7680); beyond that the number is garbage, not a screen.
     public nonisolated static let maxCanvasEdge = 16_384
+    /// The host lists a handful of monitors; an index beyond this is garbage.
+    public nonisolated static let maxMonitorIndex = 255
+
+    private func handleScreen(_ items: [Any]) {
+        guard started, let d = items.first as? [String: Any],
+              let w = WireNumber.int(d["width"], in: 1...Self.maxCanvasEdge),
+              let h = WireNumber.int(d["height"], in: 1...Self.maxCanvasEdge) else { return }
+        let info = ScreenInfo(width: w, height: h,
+                              tileWidth: WireNumber.int(d["tileWidth"], in: 0...Self.maxCanvasEdge) ?? 0,
+                              tileHeight: WireNumber.int(d["tileHeight"], in: 0...Self.maxCanvasEdge) ?? 0,
+                              tileCount: WireNumber.int(d["tileCount"], in: 0...1_000_000) ?? 0,
+                              scaleFactor: WireNumber.double(d["scaleFactor"], in: 0...16) ?? 1,
+                              originalWidth: WireNumber.int(d["originalWidth"], in: 1...Self.maxCanvasEdge) ?? w,
+                              originalHeight: WireNumber.int(d["originalHeight"], in: 1...Self.maxCanvasEdge) ?? h)
+        screen = info
+        awaitingScreen = false
+        onScreen?(info)
+        // A screen size alone proves nothing about capture: the host answers with its monitor's metadata even when the
+        // capture itself fails. Only a tile ends the waiting.
+    }
 
     private func handleMonitors(_ items: [Any]) {
         guard let d = items.first as? [String: Any], let rows = d["list"] as? [[String: Any]] else { return }
-        monitors = rows.compactMap { row in
-            guard let index = RemoteFiles.int(row["index"]) else { return nil }
-            return Monitor(index: index, name: row["name"] as? String ?? "", width: RemoteFiles.int(row["width"]) ?? 0,
-                           height: RemoteFiles.int(row["height"]) ?? 0, x: RemoteFiles.int(row["x"]) ?? 0,
-                           y: RemoteFiles.int(row["y"]) ?? 0, scale: RemoteFiles.double(row["scale"]) ?? 1,
+        monitors = rows.prefix(Self.maxMonitorIndex + 1).compactMap { row in
+            guard let index = WireNumber.int(row["index"], in: 0...Self.maxMonitorIndex) else { return nil }
+            return Monitor(index: index, name: String((row["name"] as? String ?? "").prefix(80)),
+                           width: WireNumber.int(row["width"], in: 0...Self.maxCanvasEdge) ?? 0,
+                           height: WireNumber.int(row["height"], in: 0...Self.maxCanvasEdge) ?? 0,
+                           x: WireNumber.int(row["x"], in: -1_000_000...1_000_000) ?? 0,
+                           y: WireNumber.int(row["y"], in: -1_000_000...1_000_000) ?? 0,
+                           scale: WireNumber.double(row["scale"], in: 0...16) ?? 1,
                            primary: row["primary"] as? Bool == true)
         }
-        activeMonitorIndex = RemoteFiles.int(d["activeIndex"])
+        activeMonitorIndex = WireNumber.int(d["activeIndex"], in: 0...Self.maxMonitorIndex)
         onMonitors?()
     }
 
     private func handleFrameMeta(_ items: [Any]) {
         guard started else { return }
-        if let index = RemoteFiles.int((items.first as? [String: Any])?["monitorIndex"]) {
+        if let index = WireNumber.int((items.first as? [String: Any])?["monitorIndex"], in: 0...Self.maxMonitorIndex) {
             activeMonitorIndex = index
             onMonitors?()
         }
@@ -447,6 +544,12 @@ public final class RemoteDesktopSession {
             if batch.skipped > 0 { acknowledge(timestamp: batch.timestamp) }
             return
         }
+        if awaitingScreen {
+            // From before the host announced this screen (the stream before a restart, the monitor before a switch): painting
+            // it would put the old picture on the new canvas. Acked, so the host does not stall waiting for it.
+            acknowledge(timestamp: batch.timestamp)
+            return
+        }
         if state != .streaming {
             noFrameTask?.cancel(); noFrameTask = nil
             sawFrame = true
@@ -459,7 +562,9 @@ public final class RemoteDesktopSession {
     /// `start-streaming` that arrived before the handlers existed was lost.
     private func handleRemoteReady() {
         guard started, !sawFrame, let conn = bound, conn === connection() else { return }
+        awaitingScreen = true
         try? conn.send("get-screen-dimensions")
+        try? conn.send("set-focus", Self.focusPayload(zoom: focus.zoom, viewerWidth: focus.viewerWidth, dpr: focus.dpr))
         try? conn.send("start-streaming")
     }
 
@@ -471,24 +576,29 @@ public final class RemoteDesktopSession {
 
     private func handleScreenError(_ items: [Any]) {
         guard started, !sawFrame else { return }
-        let text = (items.first as? [String: Any])?["error"] as? String ?? ""
+        let text = String(((items.first as? [String: Any])?["error"] as? String ?? "").prefix(200))
         handleUnavailable(.captureFailed(text))
     }
 
-    private func armNoFrameTimer(afterScreen: Bool = false) {
+    /// Waiting for the first tile: ask for a full frame once (`noFrameRetry`), say "still waiting" (`slowHint`), give up
+    /// (`noFrameTimeout`). A tile that arrives after giving up still brings the screen up.
+    private func armNoFrameTimer() {
         noFrameTask?.cancel()
-        let (retry, timeout, grace) = (timing.noFrameRetry, timing.noFrameTimeout, timing.slowHostGrace)
+        let (retry, hint, timeout, sleep) = (timing.noFrameRetry, timing.slowHint, timing.noFrameTimeout, self.sleep)
         noFrameTask = Task { [weak self] in
-            if afterScreen {
-                try? await Task.sleep(nanoseconds: UInt64(grace * 1_000_000_000))
-            } else {
-                try? await Task.sleep(nanoseconds: UInt64(retry * 1_000_000_000))
-                guard !Task.isCancelled, let self, self.started, !self.sawFrame else { return }
-                try? self.requestFullFrame()
-                try? await Task.sleep(nanoseconds: UInt64(max(timeout - retry, 0) * 1_000_000_000))
+            @MainActor func waiting(_ me: RemoteDesktopSession?) -> RemoteDesktopSession? {
+                guard !Task.isCancelled, let me, me.started, !me.sawFrame else { return nil }
+                return me
             }
-            guard !Task.isCancelled, let self, self.started, !self.sawFrame else { return }
-            self.state = .unavailable(.noFrames)
+            try? await sleep(retry)
+            guard let a = waiting(self) else { return }
+            try? a.requestFullFrame()
+            try? await sleep(max(hint - retry, 0))
+            guard let b = waiting(self) else { return }
+            b.state = .stillWaiting
+            try? await sleep(max(timeout - hint, 0))
+            guard let c = waiting(self) else { return }
+            c.state = .unavailable(.noFrames)
         }
     }
 

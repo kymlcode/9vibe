@@ -145,32 +145,59 @@ final class RemoteDesktopTests: XCTestCase {
 
     // MARK: session helpers
 
-    /// Pacing short enough to wait for in a test.
-    func fast() -> RemoteDesktopSession.Timing {
-        var t = RemoteDesktopSession.Timing()
-        t.moveInterval = 0.05; t.typeTextInterval = 0.06; t.keyInterval = 0.02; t.ackCoalesce = 0
-        t.noFrameRetry = 0.05; t.noFrameTimeout = 0.12
-        return t
+    /// Everything a session test needs: the session, its connection, the scripted host and time that moves only when told.
+    struct Rig {
+        let session: RemoteDesktopSession
+        let conn: HostConnection
+        let wire: FakeWire
+        let clock: ManualClock
     }
 
-    func admitted(timing: RemoteDesktopSession.Timing? = nil) async throws -> (RemoteDesktopSession, HostConnection, FakeWire) {
+    func newConnection(_ wire: FakeWire) async throws -> HostConnection {
+        let c = HostConnection(endpoint: endpoint, identity: DeviceIdentity(deviceId: "d"),
+                               credentials: Credentials(apiKeyHead: "sk-abcd1234-qrstuvwx", tail: "mnpqrstu"), wire: wire)
+        try await c.open(timeout: 2)
+        return c
+    }
+
+    func admitted(timing: RemoteDesktopSession.Timing = RemoteDesktopSession.Timing()) async throws -> Rig {
         let wire = FakeWire.admitting()
-        let conn = HostConnection(endpoint: endpoint, identity: DeviceIdentity(deviceId: "d"),
-                                  credentials: Credentials(apiKeyHead: "sk-abcd1234-qrstuvwx", tail: "mnpqrstu"), wire: wire)
-        try await conn.open(timeout: 2)
-        let session = RemoteDesktopSession(connection: { conn }, timing: timing ?? fast())
-        return (session, conn, wire)
+        let conn = try await newConnection(wire)
+        let clock = ManualClock()
+        let session = RemoteDesktopSession(connection: { conn }, timing: timing, clock: { clock.now },
+                                           sleep: { seconds in try await clock.sleep(seconds) })
+        return Rig(session: session, conn: conn, wire: wire, clock: clock)
     }
 
-    func started(timing: RemoteDesktopSession.Timing? = nil) async throws -> (RemoteDesktopSession, HostConnection, FakeWire) {
-        let r = try await admitted(timing: timing)
-        try r.0.start(viewerWidth: 390, dpr: 3)
-        return r
+    /// Asked to stream; the host has said nothing yet.
+    func started(timing: RemoteDesktopSession.Timing = RemoteDesktopSession.Timing()) async throws -> Rig {
+        let rig = try await admitted(timing: timing)
+        try rig.session.start(viewerWidth: 390, dpr: 3)
+        return rig
+    }
+
+    func dims(_ width: Int = 3456, _ height: Int = 2234) -> [Any] {
+        [["width": width, "height": height, "tileWidth": 278, "tileHeight": 278, "tileCount": 117, "scaleFactor": 0.34,
+          "originalWidth": 1728, "originalHeight": 1117] as [String: Any]]
+    }
+
+    /// The screen is showing: size announced, first tile arrived. Input is allowed from here on.
+    func streaming(timing: RemoteDesktopSession.Timing = RemoteDesktopSession.Timing()) async throws -> Rig {
+        let rig = try await started(timing: timing)
+        rig.wire.deliver("screen-dimensions", dims())
+        rig.wire.deliver("tiles-bin-v2", [frame(1, tiles: [tile()])])
+        XCTAssertEqual(rig.session.state, .streaming)
+        return rig
     }
 
     /// What the client sent after admission, by name.
     func sent(_ wire: FakeWire) -> [String] {
         wire.emitted.map(\.event).filter { !["caps", "device:clientReady"].contains($0) }
+    }
+
+    /// Everything the client sent that is not part of starting the stream.
+    func afterStart(_ wire: FakeWire) -> [String] {
+        sent(wire).filter { !["get-screen-dimensions", "set-focus", "start-streaming"].contains($0) }
     }
 
     func payload(_ wire: FakeWire, _ event: String, _ n: Int = 0, file: StaticString = #filePath, line: UInt = #line) -> NSDictionary {
@@ -187,327 +214,606 @@ final class RemoteDesktopTests: XCTestCase {
         XCTAssertEqual(payload(wire, event, n, file: file, line: line), expected as NSDictionary, file: file, line: line)
     }
 
-    func pause(_ seconds: Double) async { try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000)) }
-
     // MARK: start / stop
 
     func testStartSendsDimensionsThenFocusThenStreaming() async throws {
-        let (session, _, wire) = try await admitted()
-        XCTAssertEqual(session.state, .idle)
-        try session.start(viewerWidth: 390, dpr: 3)
-        XCTAssertEqual(sent(wire), ["get-screen-dimensions", "set-focus", "start-streaming"])
-        assertPayload(wire, "set-focus", ["rect": NSNull(), "zoom": 1, "viewerWidth": 390, "dpr": 3])
-        XCTAssertEqual(session.state, .waitingForHost)
+        let r = try await admitted()
+        XCTAssertEqual(r.session.state, .idle)
+        try r.session.start(viewerWidth: 390, dpr: 3)
+        XCTAssertEqual(sent(r.wire), ["get-screen-dimensions", "set-focus", "start-streaming"])
+        assertPayload(r.wire, "set-focus", ["rect": NSNull(), "zoom": 1, "viewerWidth": 390, "dpr": 3])
+        XCTAssertEqual(r.session.state, .waitingForHost)
     }
 
-    func testStartWithoutAnAdmittedConnectionThrowsAndSendsNothing() async throws {
-        let session = RemoteDesktopSession(connection: { nil }, timing: fast())
+    func testStartWithoutAnAdmittedConnectionThrowsAndTheWireSeesNothing() async throws {
+        // A real connection that is not admitted: the wire exists, so "nothing was sent" is something that can be observed.
+        let wire = FakeWire.requiringApproval().wire
+        let conn = HostConnection(endpoint: endpoint, identity: DeviceIdentity(deviceId: "d"),
+                                  credentials: Credentials(apiKeyHead: "sk-abcd1234-qrstuvwx", tail: "mnpqrstu"), wire: wire)
+        let session = RemoteDesktopSession(connection: { conn }, sleep: { _ in })
         XCTAssertThrowsError(try session.start(viewerWidth: 390, dpr: 3)) { XCTAssertEqual($0 as? HostError, .notAdmitted) }
         XCTAssertEqual(session.state, .idle)
-        XCTAssertThrowsError(try session.click(x: 1, y: 1))
-        XCTAssertThrowsError(try session.typeText("x"))
+        XCTAssertTrue(wire.emitted.isEmpty, "nothing reached the wire: \(wire.emitted.map(\.event))")
+        XCTAssertTrue(wire.droppedEmits.isEmpty)
+        let none = RemoteDesktopSession(connection: { nil }, sleep: { _ in })
+        XCTAssertThrowsError(try none.start(viewerWidth: 390, dpr: 3))
     }
 
     func testStopSendsStopStreamingAndIgnoresLaterFrames() async throws {
-        let (session, _, wire) = try await started()
+        let r = try await streaming()
         var batches = 0
-        session.onBatch = { _ in batches += 1 }
-        wire.deliver("tiles-bin-v2", [frame(1, tiles: [tile()])])
+        r.session.onBatch = { _ in batches += 1 }
+        r.wire.deliver("tiles-bin-v2", [frame(2, tiles: [tile()])])
         XCTAssertEqual(batches, 1)
-        session.stop()
-        XCTAssertEqual(sent(wire).last, "stop-streaming")
-        XCTAssertEqual(session.state, .idle)
-        wire.deliver("tiles-bin-v2", [frame(2, tiles: [tile()])])
+        r.session.stop()
+        XCTAssertEqual(sent(r.wire).last, "stop-streaming")
+        XCTAssertEqual(r.session.state, .idle)
+        r.wire.deliver("tiles-bin-v2", [frame(3, tiles: [tile()])])
         XCTAssertEqual(batches, 1, "a frame that arrives after stop is dropped")
-        session.acknowledge(timestamp: 2)
-        XCTAssertTrue(wire.emitted("tile-ack").isEmpty, "and not acknowledged")
+        r.session.acknowledge(timestamp: 3)
+        await r.clock.advance(1)
+        XCTAssertTrue(r.wire.emitted("tile-ack").isEmpty, "and not acknowledged")
     }
 
     func testStopReleasesAHeldButtonFirst() async throws {
-        let (session, _, wire) = try await started()
-        try session.press(x: 20, y: 30, button: .left)
-        session.stop()
-        let order = sent(wire)
-        XCTAssertEqual(Array(order.suffix(3)), ["mouse-press", "mouse-release", "stop-streaming"])
-        assertPayload(wire, "mouse-release", ["x": 20.0, "y": 30.0, "button": "left"])
+        let r = try await streaming()
+        try r.session.press(x: 20, y: 30, button: .left)
+        r.session.stop()
+        XCTAssertEqual(Array(sent(r.wire).suffix(3)), ["mouse-press", "mouse-release", "stop-streaming"])
+        assertPayload(r.wire, "mouse-release", ["x": 20.0, "y": 30.0, "button": "left"])
     }
 
     func testStopWithoutAHeldButtonSendsNoRelease() async throws {
-        let (session, _, wire) = try await started()
-        try session.press(x: 1, y: 1); try session.release(x: 1, y: 1)
-        session.stop()
-        XCTAssertEqual(wire.emitted("mouse-release").count, 1, "only the one the caller sent")
+        let r = try await streaming()
+        try r.session.press(x: 1, y: 1); try r.session.release(x: 1, y: 1)
+        r.session.stop()
+        XCTAssertEqual(r.wire.emitted("mouse-release").count, 1, "only the one the caller sent")
     }
 
-    func testStopWhenTheLinkIsGoneDoesNotThrow() async throws {
-        let (session, _, wire) = try await started()
-        wire.drop()
-        session.stop()
-        XCTAssertEqual(session.state, .idle)
+    func testStopWhenTheLinkIsGoneSendsNothingAndDoesNotThrow() async throws {
+        let r = try await streaming()
+        r.wire.drop()
+        XCTAssertEqual(r.conn.state, .closed("transport close"))
+        let before = r.wire.emitted.count
+        r.session.stop()
+        XCTAssertEqual(r.session.state, .idle)
+        XCTAssertEqual(r.wire.emitted.count, before, "nothing was emitted into the dead link")
+        XCTAssertTrue(r.wire.droppedEmits.isEmpty, "and nothing was even attempted: \(r.wire.droppedEmits)")
     }
 
     func testConnectionLostGoesIdleAndSendsNothing() async throws {
-        let (session, _, wire) = try await started()
-        let before = wire.emitted.count
+        let r = try await streaming()
+        let before = r.wire.emitted.count
+        r.session.connectionLost()
+        XCTAssertEqual(r.session.state, .idle)
+        XCTAssertEqual(r.wire.emitted.count, before)
+    }
+
+    // MARK: input is refused unless the screen is showing
+
+    /// Every way of acting on the computer, tried at once; the wire must see none of them.
+    func tryEverything(_ s: RemoteDesktopSession) throws {
+        try s.click(x: 50, y: 50)
+        try s.click(x: 50, y: 50, button: .left, double: true)
+        try s.click(x: 50, y: 50, button: .right)
+        try s.press(x: 50, y: 50)
+        try s.release(x: 50, y: 50)
+        try s.dragSelect(startX: 1, startY: 1, endX: 9, endY: 9)
+        try s.moveMouse(x: 50, y: 50)
+        try s.scroll(.down, amount: 60)
+        try s.typeText("hello")
+        try s.press(key: "enter")
+        try s.press(key: "c", modifiers: [.command])
+    }
+
+    func inputEvents(_ wire: FakeWire) -> [String] {
+        sent(wire).filter { ["mouse-click", "mouse-press", "mouse-release", "mouse-drag-select", "mouse-move", "scroll", "type-text", "key-press"].contains($0) }
+    }
+
+    func testNoInputBeforeStart() async throws {
+        let r = try await admitted()
+        try tryEverything(r.session)
+        await r.clock.advance(1)
+        XCTAssertEqual(sent(r.wire), [], "nothing at all reached the wire")
+    }
+
+    func testNoInputWhileWaitingForTheHost() async throws {
+        let r = try await started()
+        try tryEverything(r.session)
+        await r.clock.advance(0.5)
+        XCTAssertEqual(inputEvents(r.wire), [])
+    }
+
+    func testNoInputWhenOnlyTheScreenSizeArrived() async throws {
+        let r = try await started()
+        r.wire.deliver("screen-dimensions", dims())
+        try tryEverything(r.session)
+        await r.clock.advance(0.5)
+        XCTAssertEqual(inputEvents(r.wire), [], "a size is not a picture")
+    }
+
+    func testNoInputWhileStillWaitingOrUnavailable() async throws {
+        let r = try await started()
+        r.wire.deliver("screen-dimensions", dims())
+        await r.clock.advance(11)
+        XCTAssertEqual(r.session.state, .stillWaiting)
+        try tryEverything(r.session)
+        await r.clock.advance(60)
+        XCTAssertEqual(r.session.state, .unavailable(.noFrames))
+        try tryEverything(r.session)
+        await r.clock.advance(1)
+        XCTAssertEqual(inputEvents(r.wire), [])
+    }
+
+    func testInputWorksOnceTheFirstTileHasArrived() async throws {
+        let r = try await started()
+        r.wire.deliver("screen-dimensions", dims())
+        r.wire.deliver("tiles-bin-v2", [frame(1, tiles: [tile()])])
+        try r.session.click(x: 50, y: 50)
+        XCTAssertEqual(r.wire.emitted("mouse-click").count, 1)
+    }
+
+    func testNoInputAfterStop() async throws {
+        let r = try await streaming()
+        r.session.stop()
+        try r.session.click(x: 50, y: 50)
+        try r.session.typeText("text")
+        try r.session.press(key: "enter")
+        try r.session.scroll(.up)
+        await r.clock.advance(1)
+        XCTAssertEqual(inputEvents(r.wire), [])
+    }
+
+    func testNoInputAfterTheConnectionIsLost() async throws {
+        let r = try await streaming()
+        r.session.connectionLost()
+        try tryEverything(r.session)
+        XCTAssertEqual(inputEvents(r.wire), [])
+    }
+
+    func testNoInputUntilTheNewMonitorShowsItsFirstTile() async throws {
+        let r = try await streaming()
+        try r.session.selectMonitor(1)
+        try r.session.click(x: 50, y: 50)
+        try r.session.typeText("x")
+        XCTAssertEqual(inputEvents(r.wire), [])
+        r.wire.deliver("screen-dimensions", dims(2560, 1440))
+        try r.session.click(x: 50, y: 50)
+        XCTAssertEqual(inputEvents(r.wire), [], "still no picture of the new monitor")
+        r.wire.deliver("tiles-bin-v2", [frame(5, tiles: [tile()])])
+        try r.session.click(x: 50, y: 50)
+        XCTAssertEqual(inputEvents(r.wire), ["mouse-click"])
+    }
+
+    func testAnUnreadableFrameDoesNotCountAsAPicture() async throws {
+        let r = try await started()
+        r.wire.deliver("screen-dimensions", dims())
+        r.wire.deliver("tiles-bin-v2", [Data([1, 2, 3])])
+        r.wire.deliver("tiles-bin-v2", [frame(1, tiles: [tile(w: 0)])])
+        try r.session.click(x: 50, y: 50)
+        XCTAssertEqual(inputEvents(r.wire), [])
+    }
+
+    func testStrayInputQueuedBehindPacingIsNotSentAfterTheScreenLeaves() async throws {
+        let r = try await streaming()
+        try r.session.press(key: "a", modifiers: [.command])
+        try r.session.press(key: "b", modifiers: [.command])          // waits for the pacing gap
+        XCTAssertEqual(r.wire.emitted("key-press").count, 1)
+        try r.session.selectMonitor(1)                                // the picture is gone
+        await r.clock.advance(1)
+        XCTAssertEqual(r.wire.emitted("key-press").count, 1, "the waiting key is not typed into a screen nobody sees")
+    }
+
+    // MARK: a button down when the link breaks
+
+    func testAButtonHeldWhenTheLinkBreaksIsReleasedFirstOnTheNewConnection() async throws {
+        let wire1 = FakeWire.admitting(), wire2 = FakeWire.admitting()
+        var current = try await newConnection(wire1)
+        let clock = ManualClock()
+        let session = RemoteDesktopSession(connection: { current }, clock: { clock.now }, sleep: { try await clock.sleep($0) })
+        try session.start(viewerWidth: 390, dpr: 3)
+        wire1.deliver("screen-dimensions", dims()); wire1.deliver("tiles-bin-v2", [frame(1, tiles: [tile()])])
+        try session.press(x: 20, y: 30, button: .right)
+        wire1.drop()
         session.connectionLost()
-        XCTAssertEqual(session.state, .idle)
-        XCTAssertEqual(wire.emitted.count, before)
+        XCTAssertEqual(wire1.emitted("mouse-release").count, 0, "the old link is dead: nothing could be sent")
+
+        current = try await newConnection(wire2)
+        try session.start(viewerWidth: 390, dpr: 3)
+        XCTAssertEqual(sent(wire2), ["mouse-release", "get-screen-dimensions", "set-focus", "start-streaming"], "the release comes first")
+        assertPayload(wire2, "mouse-release", ["x": 20.0, "y": 30.0, "button": "right"])
+        try session.start(viewerWidth: 390, dpr: 3)
+        XCTAssertEqual(wire2.emitted("mouse-release").count, 1, "owed once")
+    }
+
+    func testAGestureThatEndsWhileTheLinkIsDownOwesTheReleaseToo() async throws {
+        let wire1 = FakeWire.admitting(), wire2 = FakeWire.admitting()
+        var current = try await newConnection(wire1)
+        let clock = ManualClock()
+        let session = RemoteDesktopSession(connection: { current }, clock: { clock.now }, sleep: { try await clock.sleep($0) })
+        try session.start(viewerWidth: 390, dpr: 3)
+        wire1.deliver("screen-dimensions", dims()); wire1.deliver("tiles-bin-v2", [frame(1, tiles: [tile()])])
+        try session.press(x: 5, y: 6)
+        wire1.drop()                                             // the finger is still down when the connection dies...
+        try session.release(x: 7, y: 8)                          // ...and lifts: no link, nothing thrown, nothing sent
+        XCTAssertEqual(wire1.emitted("mouse-release").count, 0)
+        current = try await newConnection(wire2)
+        try session.start(viewerWidth: 390, dpr: 3)
+        XCTAssertEqual(sent(wire2).first, "mouse-release")
+        assertPayload(wire2, "mouse-release", ["x": 7.0, "y": 8.0, "button": "left"])
+    }
+
+    func testStopWithTheLinkGoneKeepsTheReleaseOwed() async throws {
+        let wire1 = FakeWire.admitting(), wire2 = FakeWire.admitting()
+        var current = try await newConnection(wire1)
+        let clock = ManualClock()
+        let session = RemoteDesktopSession(connection: { current }, clock: { clock.now }, sleep: { try await clock.sleep($0) })
+        try session.start(viewerWidth: 390, dpr: 3)
+        wire1.deliver("screen-dimensions", dims()); wire1.deliver("tiles-bin-v2", [frame(1, tiles: [tile()])])
+        try session.press(x: 5, y: 6)
+        wire1.drop()
+        session.stop()
+        current = try await newConnection(wire2)
+        try session.start(viewerWidth: 390, dpr: 3)
+        XCTAssertEqual(sent(wire2).first, "mouse-release")
+    }
+
+    func testReleaseWithNothingHeldSendsNothingAndASecondPressWhileHeldIsIgnored() async throws {
+        let r = try await streaming()
+        try r.session.release(x: 1, y: 1)
+        XCTAssertEqual(r.wire.emitted("mouse-release").count, 0)
+        try r.session.press(x: 1, y: 1)
+        try r.session.press(x: 2, y: 2, button: .right)
+        XCTAssertEqual(r.wire.emitted("mouse-press").count, 1)
+    }
+
+    func testChangingMonitorWhileDraggingReleasesTheButtonFirst() async throws {
+        let r = try await streaming()
+        try r.session.press(x: 5, y: 6)
+        try r.session.selectMonitor(1)
+        XCTAssertEqual(Array(sent(r.wire).suffix(3)), ["mouse-press", "mouse-release", "select_monitor"])
     }
 
     // MARK: frames and acks
 
     func testFirstFrameMakesItStreamingAndDeliversTheBatch() async throws {
-        let (session, _, wire) = try await started()
+        let r = try await started()
         var states: [RemoteDesktopSession.State] = []
-        session.onStateChange = { states.append($0) }
+        r.session.onStateChange = { states.append($0) }
         var got: [TileBatch] = []
-        session.onBatch = { got.append($0) }
-        wire.deliver("tiles-bin-v2", [frame(42, tiles: [tile(index: 9, x: 128, y: 0, image: [1, 2])])])
+        r.session.onBatch = { got.append($0) }
+        r.wire.deliver("screen-dimensions", dims())
+        r.wire.deliver("tiles-bin-v2", [frame(42, tiles: [tile(index: 9, x: 128, y: 0, image: [1, 2])])])
         XCTAssertEqual(states, [.streaming])
         XCTAssertEqual(got.count, 1)
         XCTAssertEqual(got.first?.timestamp, 42)
         XCTAssertEqual(got.first?.tiles.first?.x, 128)
-        wire.deliver("tiles-bin-v2", [frame(43, tiles: [tile()])])
+        r.wire.deliver("tiles-bin-v2", [frame(43, tiles: [tile()])])
         XCTAssertEqual(states, [.streaming], "no second state change")
         XCTAssertEqual(got.count, 2)
     }
 
+    func testTilesBeforeTheScreenIsAnnouncedAreDroppedButAcknowledged() async throws {
+        let r = try await started()
+        var batches = 0
+        r.session.onBatch = { _ in batches += 1 }
+        r.wire.deliver("tiles-bin-v2", [frame(77, tiles: [tile()])])      // the stream before the restart, still in flight
+        XCTAssertEqual(batches, 0)
+        XCTAssertEqual(r.session.state, .waitingForHost)
+        await r.clock.advance(0.1)
+        assertPayload(r.wire, "tile-ack", ["ts": 77.0])
+        r.wire.deliver("screen-dimensions", dims())
+        r.wire.deliver("tiles-bin-v2", [frame(78, tiles: [tile()])])
+        XCTAssertEqual(batches, 1)
+    }
+
+    func testAfterAMonitorSwitchOldTilesAreNotPaintedOntoTheNewCanvas() async throws {
+        let r = try await streaming()
+        var batches = 0
+        r.session.onBatch = { _ in batches += 1 }
+        try r.session.selectMonitor(1)
+        r.wire.deliver("tiles-bin-v2", [frame(10, tiles: [tile()])])      // sent before the host switched
+        XCTAssertEqual(batches, 0)
+        r.wire.deliver("screen-dimensions", dims(2560, 1440))
+        r.wire.deliver("frame_meta", [["monitorIndex": 1, "captureW": 2560, "captureH": 1440] as [String: Any]])
+        r.wire.deliver("tiles-bin-v2", [frame(11, tiles: [tile()])])
+        XCTAssertEqual(batches, 1)
+    }
+
     func testAcknowledgeEmitsTheBatchTimestampExactly() async throws {
-        let (session, _, wire) = try await started()
+        var t = RemoteDesktopSession.Timing(); t.ackCoalesce = 0
+        let r = try await started(timing: t)
         let ts = 1_763_459_000_123.456
-        session.onBatch = { session.acknowledge(timestamp: $0.timestamp) }
-        wire.deliver("tiles-bin-v2", [frame(ts, tiles: [tile()])])
-        XCTAssertEqual(wire.emitted("tile-ack").count, 1)
-        let ack = payload(wire, "tile-ack")
+        r.session.onBatch = { r.session.acknowledge(timestamp: $0.timestamp) }
+        r.wire.deliver("screen-dimensions", dims())
+        r.wire.deliver("tiles-bin-v2", [frame(ts, tiles: [tile()])])
+        XCTAssertEqual(r.wire.emitted("tile-ack").count, 1)
+        let ack = payload(r.wire, "tile-ack")
         XCTAssertEqual((ack["ts"] as? Double)?.bitPattern, ts.bitPattern)
         XCTAssertEqual(ack.allKeys.count, 1)
     }
 
     func testAcksCloseTogetherAreMergedIntoTheNewestTimestamp() async throws {
-        var t = fast(); t.ackCoalesce = 0.05
-        let (session, _, wire) = try await started(timing: t)
-        session.acknowledge(timestamp: 100)
-        session.acknowledge(timestamp: 300)
-        session.acknowledge(timestamp: 200)
-        XCTAssertTrue(wire.emitted("tile-ack").isEmpty, "held until the coalescing window ends")
-        await pause(0.15)
-        XCTAssertEqual(wire.emitted("tile-ack").count, 1)
-        assertPayload(wire, "tile-ack", ["ts": 300.0])
-        session.acknowledge(timestamp: 400)
-        await pause(0.15)
-        assertPayload(wire, "tile-ack", ["ts": 400.0], 1)
+        let r = try await streaming()
+        r.session.acknowledge(timestamp: 100)
+        r.session.acknowledge(timestamp: 300)
+        r.session.acknowledge(timestamp: 200)
+        XCTAssertTrue(r.wire.emitted("tile-ack").isEmpty, "held until the coalescing window ends")
+        await r.clock.advance(0.02)
+        XCTAssertEqual(r.wire.emitted("tile-ack").count, 1)
+        assertPayload(r.wire, "tile-ack", ["ts": 300.0])
+        r.session.acknowledge(timestamp: 400)
+        await r.clock.advance(0.02)
+        assertPayload(r.wire, "tile-ack", ["ts": 400.0], 1)
     }
 
     func testAFrameWithOnlyUnusableTilesIsStillAcknowledged() async throws {
-        let (session, _, wire) = try await started()
+        let r = try await started()
+        r.wire.deliver("screen-dimensions", dims())
         var batches = 0
-        session.onBatch = { _ in batches += 1 }
-        wire.deliver("tiles-bin-v2", [frame(77, tiles: [tile(w: 0)])])
+        r.session.onBatch = { _ in batches += 1 }
+        r.wire.deliver("tiles-bin-v2", [frame(77, tiles: [tile(w: 0)])])
         XCTAssertEqual(batches, 0)
-        assertPayload(wire, "tile-ack", ["ts": 77.0])
-        XCTAssertEqual(session.state, .waitingForHost, "nothing was drawn, so nothing is streaming yet")
+        await r.clock.advance(0.02)
+        assertPayload(r.wire, "tile-ack", ["ts": 77.0])
+        XCTAssertEqual(r.session.state, .waitingForHost, "nothing was drawn, so nothing is streaming yet")
     }
 
     func testAnEmptyFrameIsNotAcknowledged() async throws {
-        let (_, _, wire) = try await started()
-        wire.deliver("tiles-bin-v2", [frame(5, tiles: [])])
-        XCTAssertTrue(wire.emitted("tile-ack").isEmpty)
+        let r = try await streaming()
+        r.wire.deliver("tiles-bin-v2", [frame(5, tiles: [])])
+        await r.clock.advance(0.1)
+        XCTAssertTrue(r.wire.emitted("tile-ack").isEmpty)
     }
 
     func testHostileFramesAreCountedAndIgnored() async throws {
-        let (session, _, wire) = try await started()
+        let r = try await started()
+        r.wire.deliver("screen-dimensions", dims())
         var batches = 0
-        session.onBatch = { _ in batches += 1 }
-        wire.deliver("tiles-bin-v2", [Data([1, 2, 3])])                      // too short
-        wire.deliver("tiles-bin-v2", [Data(le32(0xFFFF_FFFF) + be64(1))])    // absurd tile count
-        wire.deliver("tiles-bin-v2", ["not binary"])                          // wrong type
-        wire.deliver("tiles-bin-v2", [])                                      // nothing at all
+        r.session.onBatch = { _ in batches += 1 }
+        r.wire.deliver("tiles-bin-v2", [Data([1, 2, 3])])                      // too short
+        r.wire.deliver("tiles-bin-v2", [Data(le32(0xFFFF_FFFF) + be64(1))])    // absurd tile count
+        r.wire.deliver("tiles-bin-v2", ["not binary"])                          // wrong type
+        r.wire.deliver("tiles-bin-v2", [])                                      // nothing at all
         XCTAssertEqual(batches, 0)
-        XCTAssertEqual(session.malformedFrames, 2)
-        XCTAssertEqual(session.state, .waitingForHost)
+        XCTAssertEqual(r.session.malformedFrames, 2)
+        XCTAssertEqual(r.session.state, .waitingForHost)
     }
 
     func testFrameAsByteArrayIsAcceptedToo() async throws {
-        let (session, _, wire) = try await started()
+        let r = try await started()
+        r.wire.deliver("screen-dimensions", dims())
         var got = 0
-        session.onBatch = { _ in got += 1 }
-        wire.deliver("tiles-bin-v2", [[UInt8](frame(1, tiles: [tile()]))])
+        r.session.onBatch = { _ in got += 1 }
+        r.wire.deliver("tiles-bin-v2", [[UInt8](frame(1, tiles: [tile()]))])
         XCTAssertEqual(got, 1)
     }
 
-    // MARK: screen, monitors
+    // MARK: screen, monitors, and numbers the host should never send
 
     func testScreenDimensionsAreParsedAndBadOnesIgnored() async throws {
-        let (session, _, wire) = try await started()
+        let r = try await started()
         var seen: [RemoteDesktopSession.ScreenInfo] = []
-        session.onScreen = { seen.append($0) }
-        wire.deliver("screen-dimensions", [["width": 2880, "height": 1800.0, "tileWidth": 128, "tileHeight": 128, "tileCount": 345,
-                                            "scaleFactor": 0.5, "originalWidth": 1440, "originalHeight": 900] as [String: Any]])
+        r.session.onScreen = { seen.append($0) }
+        r.wire.deliver("screen-dimensions", [["width": 2880, "height": 1800.0, "tileWidth": 128, "tileHeight": 128, "tileCount": 345,
+                                              "scaleFactor": 0.5, "originalWidth": 1440, "originalHeight": 900] as [String: Any]])
         XCTAssertEqual(seen, [.init(width: 2880, height: 1800, tileWidth: 128, tileHeight: 128, tileCount: 345, scaleFactor: 0.5,
                                     originalWidth: 1440, originalHeight: 900)])
-        XCTAssertEqual(session.screen, seen.first)
-        wire.deliver("screen-dimensions", [["width": 0, "height": 100] as [String: Any]])
-        wire.deliver("screen-dimensions", [["width": 99_999_999, "height": 100] as [String: Any]])
-        wire.deliver("screen-dimensions", [["width": "wide", "height": 100] as [String: Any]])
-        wire.deliver("screen-dimensions", [])
+        XCTAssertEqual(r.session.screen, seen.first)
+        for bad: [String: Any] in [["width": 0, "height": 100], ["width": 99_999_999, "height": 100], ["width": "wide", "height": 100]] {
+            r.wire.deliver("screen-dimensions", [bad])
+        }
+        r.wire.deliver("screen-dimensions", [])
         XCTAssertEqual(seen.count, 1)
     }
 
+    /// 9.3e18 and -1e19 do not fit an Int (converting them traps), NaN and infinity are not numbers, 1e300 is a number from nowhere.
+    var hostileNumbers: [Any] { [1e300, 9.3e18, -1e19, Double.nan, Double.infinity, -Double.infinity, Int.max, Int.min] }
+
+    func testHostileNumbersInScreenDimensionsNeverTrapAndNeverMakeAScreen() async throws {
+        let r = try await started()
+        var seen = 0
+        r.session.onScreen = { _ in seen += 1 }
+        for bad in hostileNumbers {
+            r.wire.deliver("screen-dimensions", [["width": bad, "height": 100] as [String: Any]])
+            r.wire.deliver("screen-dimensions", [["width": 100, "height": bad] as [String: Any]])
+        }
+        XCTAssertEqual(seen, 0)
+        XCTAssertNil(r.session.screen)
+        // The other fields fall back to harmless values instead of trapping.
+        for bad in hostileNumbers {
+            r.wire.deliver("screen-dimensions", [["width": 640, "height": 480, "tileWidth": bad, "tileHeight": bad, "tileCount": bad,
+                                                  "scaleFactor": bad, "originalWidth": bad, "originalHeight": bad] as [String: Any]])
+            XCTAssertEqual(r.session.screen, .init(width: 640, height: 480, tileWidth: 0, tileHeight: 0, tileCount: 0, scaleFactor: 1,
+                                                   originalWidth: 640, originalHeight: 480), "\(bad)")
+        }
+        XCTAssertEqual(seen, hostileNumbers.count)
+    }
+
+    func testHostileNumbersInMonitorsAndFrameMetaNeverTrap() async throws {
+        let r = try await started()
+        for bad in hostileNumbers {
+            r.wire.deliver("monitors", [["list": [["index": bad, "name": "x", "width": bad, "height": bad, "x": bad, "y": bad, "scale": bad,
+                                                   "primary": true] as [String: Any],
+                                                  ["index": 2, "name": "ok", "width": bad, "height": bad, "x": bad, "y": bad, "scale": bad] as [String: Any]],
+                                         "activeIndex": bad] as [String: Any]])
+            XCTAssertEqual(r.session.monitors.map(\.index), [2], "a row with an impossible index is dropped: \(bad)")
+            XCTAssertEqual(r.session.monitors.first, .init(index: 2, name: "ok", width: 0, height: 0, x: 0, y: 0, scale: 1, primary: false))
+            XCTAssertNil(r.session.activeMonitorIndex)
+            r.wire.deliver("frame_meta", [["monitorIndex": bad] as [String: Any]])
+            XCTAssertNil(r.session.activeMonitorIndex)
+        }
+        // The one value the view does arithmetic on: the biggest index it will ever see is small.
+        XCTAssertLessThan(RemoteDesktopSession.maxMonitorIndex + 1, Int.max)
+    }
+
     func testMonitorListAndSelection() async throws {
-        let (session, _, wire) = try await started()
+        let r = try await streaming()
         var changes = 0
-        session.onMonitors = { changes += 1 }
-        wire.deliver("monitors", [["list": [
+        r.session.onMonitors = { changes += 1 }
+        r.wire.deliver("monitors", [["list": [
             ["index": 0, "name": "Built-in", "width": 1440, "height": 900, "x": 0, "y": 0, "scale": 2, "primary": true],
             ["index": 1, "name": "DELL", "width": 2560, "height": 1440, "x": 1440, "y": 0, "scale": 1, "primary": false],
             ["name": "no index"],
         ], "activeIndex": 0] as [String: Any]])
-        XCTAssertEqual(session.monitors.map(\.index), [0, 1])
-        XCTAssertEqual(session.monitors[1], .init(index: 1, name: "DELL", width: 2560, height: 1440, x: 1440, y: 0, scale: 1, primary: false))
-        XCTAssertEqual(session.activeMonitorIndex, 0)
+        XCTAssertEqual(r.session.monitors.map(\.index), [0, 1])
+        XCTAssertEqual(r.session.monitors[1], .init(index: 1, name: "DELL", width: 2560, height: 1440, x: 1440, y: 0, scale: 1, primary: false))
+        XCTAssertEqual(r.session.activeMonitorIndex, 0)
         XCTAssertEqual(changes, 1)
 
-        try session.selectMonitor(1)
-        assertPayload(wire, "select_monitor", ["index": 1])
-        XCTAssertEqual(session.state, .waitingForHost)
+        try r.session.selectMonitor(1)
+        assertPayload(r.wire, "select_monitor", ["index": 1])
+        XCTAssertEqual(r.session.state, .waitingForHost)
         var resets = 0
-        session.onReset = { resets += 1 }
-        wire.deliver("frame_meta", [["monitorIndex": 1, "captureW": 2560, "captureH": 1440] as [String: Any]])
+        r.session.onReset = { resets += 1 }
+        r.wire.deliver("frame_meta", [["monitorIndex": 1, "captureW": 2560, "captureH": 1440] as [String: Any]])
         XCTAssertEqual(resets, 1)
-        XCTAssertEqual(session.activeMonitorIndex, 1)
+        XCTAssertEqual(r.session.activeMonitorIndex, 1)
+        try r.session.selectMonitor(Int.max)
+        try r.session.selectMonitor(-1)
+        XCTAssertEqual(r.wire.emitted("select_monitor").count, 1, "an impossible index is not sent")
     }
 
-    // MARK: availability
+    // MARK: waiting for the first tile
 
-    func testNoFrameInTimeAsksOnceForAFullFrameThenReportsUnavailable() async throws {
-        let (session, _, wire) = try await started()
-        await pause(0.3)
-        XCTAssertEqual(session.state, .unavailable(.noFrames))
-        XCTAssertEqual(wire.emitted("request-screen-with-hashes").count, 1)
-        assertPayload(wire, "request-screen-with-hashes", ["tileHashes": [Any]()])
+    func testWaitingForTheFirstTileTimeline() async throws {
+        let r = try await started()
+        await r.clock.advance(2)
+        XCTAssertEqual(r.wire.emitted("request-screen-with-hashes").count, 0)
+        await r.clock.advance(0.6)                                    // 2.6 s: the one retry
+        XCTAssertEqual(r.wire.emitted("request-screen-with-hashes").count, 1)
+        assertPayload(r.wire, "request-screen-with-hashes", ["tileHashes": [Any]()])
+        XCTAssertEqual(r.session.state, .waitingForHost)
+        await r.clock.advance(7.5)                                    // 10.1 s: a hint, not a failure
+        XCTAssertEqual(r.session.state, .stillWaiting)
+        await r.clock.advance(40)                                     // 50 s
+        XCTAssertEqual(r.session.state, .stillWaiting)
+        await r.clock.advance(10)                                     // 60 s
+        XCTAssertEqual(r.session.state, .unavailable(.noFrames))
+        XCTAssertEqual(r.wire.emitted("request-screen-with-hashes").count, 1, "asked once, not in a loop")
     }
 
-    private func dims(_ width: Int = 3456) -> [Any] {
-        [["width": width, "height": 2234, "tileWidth": 278, "tileHeight": 278, "tileCount": 117, "scaleFactor": 0.34,
-          "originalWidth": 1728, "originalHeight": 1117] as [String: Any]]
+    func testAScreenSizeDoesNotShortenOrExtendTheWait() async throws {
+        let r = try await started()
+        r.wire.deliver("screen-dimensions", dims())
+        XCTAssertEqual(r.session.state, .waitingForHost, "a size is not a tile")
+        await r.clock.advance(10.1)
+        XCTAssertEqual(r.session.state, .stillWaiting)
+        await r.clock.advance(50)
+        XCTAssertEqual(r.session.state, .unavailable(.noFrames), "the 60 s count did not start over when the size arrived")
     }
 
-    /// Seen live: on macOS 26 the host's capture takes 30 s, so the screen size arrives after 30 s and the first tile after 60 s.
-    func testASlowHostThatAnnouncedItsScreenIsNotReportedAsUnavailableTooEarly() async throws {
-        var t = fast(); t.slowHostGrace = 0.4
-        let (session, _, wire) = try await started(timing: t)
-        wire.deliver("screen-dimensions", dims())
-        await pause(0.25)                                   // past noFrameTimeout (0.12 s), inside the grace
-        XCTAssertEqual(session.state, .waitingForHost, "a host that sent a screen size is capturing, only slowly")
-        wire.deliver("tiles-bin-v2", [frame(1, tiles: [tile()])])
-        XCTAssertEqual(session.state, .streaming)
-    }
-
-    func testAHostThatAnnouncedItsScreenButNeverSendsATileIsEventuallyUnavailable() async throws {
-        var t = fast(); t.slowHostGrace = 0.2
-        let (session, _, wire) = try await started(timing: t)
-        wire.deliver("screen-dimensions", dims())
-        await pause(0.5)
-        XCTAssertEqual(session.state, .unavailable(.noFrames))
-    }
-
-    func testTheScreenSizeArrivingAfterTheTimeoutTakesItBackToWaiting() async throws {
-        var t = fast(); t.slowHostGrace = 0.4
-        let (session, _, wire) = try await started(timing: t)
-        await pause(0.3)
-        XCTAssertEqual(session.state, .unavailable(.noFrames))
-        wire.deliver("screen-dimensions", dims())
-        XCTAssertEqual(session.state, .waitingForHost)
-    }
-
-    func testAScreenSizeOfZeroDoesNotCountAsTheHostCapturing() async throws {
-        var t = fast(); t.slowHostGrace = 5
-        let (session, _, wire) = try await started(timing: t)
-        wire.deliver("screen-dimensions", dims(0))          // what a host whose capture failed would report
-        await pause(0.3)
-        XCTAssertEqual(session.state, .unavailable(.noFrames))
-    }
-
-    func testAFrameThatArrivesLateRecoversFromUnavailable() async throws {
-        let (session, _, wire) = try await started()
-        await pause(0.3)
-        XCTAssertEqual(session.state, .unavailable(.noFrames))
-        wire.deliver("tiles-bin-v2", [frame(1, tiles: [tile()])])
-        XCTAssertEqual(session.state, .streaming)
+    func testAFrameThatArrivesLateRecoversFromWaitingAndFromUnavailable() async throws {
+        let r = try await started()
+        r.wire.deliver("screen-dimensions", dims())
+        await r.clock.advance(11)
+        r.wire.deliver("tiles-bin-v2", [frame(1, tiles: [tile()])])
+        XCTAssertEqual(r.session.state, .streaming)
+        let r2 = try await started()
+        r2.wire.deliver("screen-dimensions", dims())
+        await r2.clock.advance(61)
+        XCTAssertEqual(r2.session.state, .unavailable(.noFrames))
+        r2.wire.deliver("tiles-bin-v2", [frame(1, tiles: [tile()])])
+        XCTAssertEqual(r2.session.state, .streaming)
     }
 
     func testAFrameInTimeCancelsTheTimeout() async throws {
-        let (session, _, wire) = try await started()
-        wire.deliver("tiles-bin-v2", [frame(1, tiles: [tile()])])
-        await pause(0.3)
-        XCTAssertEqual(session.state, .streaming)
-        XCTAssertTrue(wire.emitted("request-screen-with-hashes").isEmpty)
+        let r = try await started()
+        r.wire.deliver("screen-dimensions", dims())
+        r.wire.deliver("tiles-bin-v2", [frame(1, tiles: [tile()])])
+        await r.clock.advance(100)
+        XCTAssertEqual(r.session.state, .streaming)
+        XCTAssertTrue(r.wire.emitted("request-screen-with-hashes").isEmpty)
     }
 
     func testRemoteUnavailableAndCaptureErrorsBeforeAnyFrame() async throws {
-        var (session, _, wire) = try await started()
-        wire.deliver("remote:unavailable")
-        XCTAssertEqual(session.state, .unavailable(.hostUnavailable))
-        (session, _, wire) = try await started()
-        wire.deliver("screen-error", [["error": "no permission"] as [String: Any]])
-        XCTAssertEqual(session.state, .unavailable(.captureFailed("no permission")))
-        (session, _, wire) = try await started()
-        wire.deliver("tiles-bin-v2", [frame(1, tiles: [tile()])])
-        wire.deliver("screen-error", [["error": "transient"] as [String: Any]])
-        wire.deliver("remote:unavailable")
-        XCTAssertEqual(session.state, .streaming, "once frames flow, a stray error does not blank the screen")
+        var r = try await started()
+        r.wire.deliver("remote:unavailable")
+        XCTAssertEqual(r.session.state, .unavailable(.hostUnavailable))
+        r = try await started()
+        r.wire.deliver("screen-error", [["error": "no permission"] as [String: Any]])
+        XCTAssertEqual(r.session.state, .unavailable(.captureFailed("no permission")))
+        r = try await streaming()
+        r.wire.deliver("screen-error", [["error": "transient"] as [String: Any]])
+        r.wire.deliver("remote:unavailable")
+        XCTAssertEqual(r.session.state, .streaming, "once frames flow, a stray error does not blank the screen")
     }
 
-    func testRemoteReadyAfterStartRestartsTheStreamUntilFramesFlow() async throws {
-        let (session, _, wire) = try await started()
-        wire.deliver("remote:ready")
-        XCTAssertEqual(sent(wire), ["get-screen-dimensions", "set-focus", "start-streaming", "get-screen-dimensions", "start-streaming"])
-        wire.deliver("tiles-bin-v2", [frame(1, tiles: [tile()])])
-        wire.deliver("remote:ready")
-        XCTAssertEqual(sent(wire).count, 5, "not once frames are arriving")
-        XCTAssertEqual(session.state, .streaming)
+    func testRemoteReadyAfterStartRestartsTheStreamWithTheCurrentViewport() async throws {
+        let r = try await started()
+        try r.session.setViewport(zoom: 2, viewerWidth: 844, dpr: 3)
+        r.wire.deliver("remote:ready")
+        XCTAssertEqual(sent(r.wire), ["get-screen-dimensions", "set-focus", "start-streaming", "set-focus",
+                                      "get-screen-dimensions", "set-focus", "start-streaming"])
+        assertPayload(r.wire, "set-focus", ["rect": NSNull(), "zoom": 2, "viewerWidth": 844, "dpr": 3], 2)
+        r.wire.deliver("screen-dimensions", dims())
+        r.wire.deliver("tiles-bin-v2", [frame(1, tiles: [tile()])])
+        r.wire.deliver("remote:ready")
+        XCTAssertEqual(sent(r.wire).count, 7, "not once frames are arriving")
+        XCTAssertEqual(r.session.state, .streaming)
     }
 
     func testViewportAndFullFrameRequests() async throws {
-        let (session, _, wire) = try await started()
-        try session.setViewport(zoom: 2.5, viewerWidth: 844, dpr: 3)
-        assertPayload(wire, "set-focus", ["rect": NSNull(), "zoom": 2.5, "viewerWidth": 844, "dpr": 3], 1)
-        try session.requestFullFrame()
-        assertPayload(wire, "request-screen-with-hashes", ["tileHashes": [Any]()])
+        let r = try await streaming()
+        try r.session.setViewport(zoom: 2.5, viewerWidth: 844, dpr: 3)
+        assertPayload(r.wire, "set-focus", ["rect": NSNull(), "zoom": 2.5, "viewerWidth": 844, "dpr": 3], 1)
+        try r.session.requestFullFrame()
+        assertPayload(r.wire, "request-screen-with-hashes", ["tileHashes": [Any]()])
     }
 
     func testBoostStreamSendsTheBareEvent() async throws {
-        let (session, _, wire) = try await started()
-        try session.boostStream()
-        XCTAssertEqual(wire.emitted("boost-stream").count, 1)
-        XCTAssertTrue(wire.emitted("boost-stream")[0].isEmpty, "no payload")
+        let r = try await streaming()
+        try r.session.boostStream()
+        XCTAssertEqual(r.wire.emitted("boost-stream").count, 1)
+        XCTAssertTrue(r.wire.emitted("boost-stream")[0].isEmpty, "no payload")
+    }
+
+    // MARK: ownership
+
+    func testOnlyTheOwnerCanEndTheSession() async throws {
+        let r = try await streaming()
+        let first = NSObject(), second = NSObject()
+        var batches = 0
+        r.session.begin(owner: first)
+        r.session.begin(owner: second)                       // a newer screen takes over
+        r.session.onBatch = { _ in batches += 1 }
+        r.session.end(owner: first)                          // the older screen closes late
+        XCTAssertEqual(r.session.state, .streaming, "the newer screen's stream is not stopped")
+        XCTAssertFalse(sent(r.wire).contains("stop-streaming"))
+        r.wire.deliver("tiles-bin-v2", [frame(2, tiles: [tile()])])
+        XCTAssertEqual(batches, 1, "and its callbacks are still there")
+        r.session.end(owner: second)
+        XCTAssertEqual(r.session.state, .idle)
+        XCTAssertEqual(sent(r.wire).last, "stop-streaming")
+        XCTAssertNil(r.session.onBatch, "the owner's end clears the callbacks")
+    }
+
+    func testEndingWithoutEverOwningDoesNothing() async throws {
+        let r = try await streaming()
+        r.session.end(owner: NSObject())
+        XCTAssertEqual(r.session.state, .streaming)
     }
 
     // MARK: connection replaced
 
     func testStartingAgainOnANewConnectionIgnoresTheOldOne() async throws {
         let wire1 = FakeWire.admitting(), wire2 = FakeWire.admitting()
-        func make(_ wire: FakeWire) async throws -> HostConnection {
-            let c = HostConnection(endpoint: endpoint, identity: DeviceIdentity(deviceId: "d"),
-                                   credentials: Credentials(apiKeyHead: "sk-abcd1234-qrstuvwx", tail: "mnpqrstu"), wire: wire)
-            try await c.open(timeout: 2)
-            return c
-        }
-        var current = try await make(wire1)
-        let session = RemoteDesktopSession(connection: { current }, timing: fast())
+        var current = try await newConnection(wire1)
+        let clock = ManualClock()
+        let session = RemoteDesktopSession(connection: { current }, clock: { clock.now }, sleep: { try await clock.sleep($0) })
         var batches = 0
         session.onBatch = { _ in batches += 1 }
         try session.start(viewerWidth: 390, dpr: 3)
-        wire1.deliver("tiles-bin-v2", [frame(1, tiles: [tile()])])
+        wire1.deliver("screen-dimensions", dims()); wire1.deliver("tiles-bin-v2", [frame(1, tiles: [tile()])])
         XCTAssertEqual(batches, 1)
 
         session.connectionLost()
-        current = try await make(wire2)             // what the app does after a reconnect
+        current = try await newConnection(wire2)             // what the app does after a reconnect
         try session.start(viewerWidth: 390, dpr: 3)
         XCTAssertEqual(sent(wire2), ["get-screen-dimensions", "set-focus", "start-streaming"])
         wire1.deliver("tiles-bin-v2", [frame(2, tiles: [tile()])])
         XCTAssertEqual(batches, 1, "the old connection no longer feeds the session")
-        wire2.deliver("tiles-bin-v2", [frame(3, tiles: [tile()])])
+        wire2.deliver("screen-dimensions", dims()); wire2.deliver("tiles-bin-v2", [frame(3, tiles: [tile()])])
         XCTAssertEqual(batches, 2)
 
         try session.click(x: 5, y: 6)
@@ -517,20 +823,15 @@ final class RemoteDesktopTests: XCTestCase {
 
     func testStartingOnANewConnectionWithoutBeingToldTheOldOneDiedStillDropsTheOld() async throws {
         let wire1 = FakeWire.admitting(), wire2 = FakeWire.admitting()
-        func make(_ wire: FakeWire) async throws -> HostConnection {
-            let c = HostConnection(endpoint: endpoint, identity: DeviceIdentity(deviceId: "d"),
-                                   credentials: Credentials(apiKeyHead: "sk-abcd1234-qrstuvwx", tail: "mnpqrstu"), wire: wire)
-            try await c.open(timeout: 2)
-            return c
-        }
-        let first = try await make(wire1)             // kept alive: an app that still holds the old connection must not feed the session
+        let first = try await newConnection(wire1)             // kept alive: an app that still holds the old connection must not feed the session
         var current = first
-        let session = RemoteDesktopSession(connection: { current }, timing: fast())
+        let session = RemoteDesktopSession(connection: { current }, sleep: { _ in })
         var batches = 0
         session.onBatch = { _ in batches += 1 }
         try session.start(viewerWidth: 390, dpr: 3)
-        current = try await make(wire2)
+        current = try await newConnection(wire2)
         try session.start(viewerWidth: 390, dpr: 3)
+        wire2.deliver("screen-dimensions", dims())
         wire1.deliver("tiles-bin-v2", [frame(1, tiles: [tile()])])
         XCTAssertEqual(batches, 0, "the connection that was replaced is no longer listened to")
         wire2.deliver("tiles-bin-v2", [frame(2, tiles: [tile()])])
@@ -539,170 +840,285 @@ final class RemoteDesktopTests: XCTestCase {
     }
 
     func testStartingTwiceOnTheSameConnectionDoesNotDoubleDeliver() async throws {
-        let (session, _, wire) = try await started()
-        try session.start(viewerWidth: 390, dpr: 3)
+        let r = try await started()
+        try r.session.start(viewerWidth: 390, dpr: 3)
         var batches = 0
-        session.onBatch = { _ in batches += 1 }
-        wire.deliver("tiles-bin-v2", [frame(1, tiles: [tile()])])
+        r.session.onBatch = { _ in batches += 1 }
+        r.wire.deliver("screen-dimensions", dims())
+        r.wire.deliver("tiles-bin-v2", [frame(1, tiles: [tile()])])
         XCTAssertEqual(batches, 1)
     }
 
     // MARK: mouse
 
     func testClickPayloads() async throws {
-        let (session, _, wire) = try await started()
-        try session.click(x: 12.5, y: 80)
-        assertPayload(wire, "mouse-click", ["x": 12.5, "y": 80.0, "button": "left"])
-        try session.click(x: 1, y: 2, button: .right)
-        assertPayload(wire, "mouse-click", ["x": 1.0, "y": 2.0, "button": "right"], 1)
-        try session.click(x: 50, y: 50, button: .left, double: true)
-        assertPayload(wire, "mouse-click", ["x": 50.0, "y": 50.0, "button": "left", "double": true], 2)
-        try session.click(x: 3, y: 4, button: .middle)
-        assertPayload(wire, "mouse-click", ["x": 3.0, "y": 4.0, "button": "middle"], 3)
+        let r = try await streaming()
+        try r.session.click(x: 12.5, y: 80)
+        assertPayload(r.wire, "mouse-click", ["x": 12.5, "y": 80.0, "button": "left"])
+        try r.session.click(x: 1, y: 2, button: .right)
+        assertPayload(r.wire, "mouse-click", ["x": 1.0, "y": 2.0, "button": "right"], 1)
+        try r.session.click(x: 50, y: 50, button: .left, double: true)
+        assertPayload(r.wire, "mouse-click", ["x": 50.0, "y": 50.0, "button": "left", "double": true], 2)
+        try r.session.click(x: 3, y: 4, button: .middle)
+        assertPayload(r.wire, "mouse-click", ["x": 3.0, "y": 4.0, "button": "middle"], 3)
     }
 
     func testPressReleaseAndDragSelectPayloads() async throws {
-        let (session, _, wire) = try await started()
-        try session.press(x: 10, y: 20)
-        assertPayload(wire, "mouse-press", ["x": 10.0, "y": 20.0, "button": "left"])
-        try session.release(x: 30, y: 40)
-        assertPayload(wire, "mouse-release", ["x": 30.0, "y": 40.0, "button": "left"])
-        try session.press(x: 1, y: 1, button: .right)
-        assertPayload(wire, "mouse-press", ["x": 1.0, "y": 1.0, "button": "right"], 1)
-        try session.dragSelect(startX: 5, startY: 6, endX: 70, endY: 80)
-        assertPayload(wire, "mouse-drag-select", ["startX": 5.0, "startY": 6.0, "endX": 70.0, "endY": 80.0])
+        let r = try await streaming()
+        try r.session.press(x: 10, y: 20)
+        assertPayload(r.wire, "mouse-press", ["x": 10.0, "y": 20.0, "button": "left"])
+        try r.session.release(x: 30, y: 40)
+        assertPayload(r.wire, "mouse-release", ["x": 30.0, "y": 40.0, "button": "left"])
+        try r.session.press(x: 1, y: 1, button: .right)
+        assertPayload(r.wire, "mouse-press", ["x": 1.0, "y": 1.0, "button": "right"], 1)
+        try r.session.release(x: 1, y: 1, button: .right)
+        try r.session.dragSelect(startX: 5, startY: 6, endX: 70, endY: 80)
+        assertPayload(r.wire, "mouse-drag-select", ["startX": 5.0, "startY": 6.0, "endX": 70.0, "endY": 80.0])
     }
 
     func testScrollPayloads() async throws {
-        let (session, _, wire) = try await started()
-        try session.scroll(.down)
-        assertPayload(wire, "scroll", ["direction": "down"])
-        try session.scroll(.up, amount: 120)
-        assertPayload(wire, "scroll", ["direction": "up", "amount": 120], 1)
-        try session.scroll(.left, amount: 30)
-        assertPayload(wire, "scroll", ["direction": "left", "amount": 30], 2)
-        try session.scroll(.right)
-        assertPayload(wire, "scroll", ["direction": "right"], 3)
+        let r = try await streaming()
+        try r.session.scroll(.down)
+        assertPayload(r.wire, "scroll", ["direction": "down"])
+        try r.session.scroll(.up, amount: 120)
+        assertPayload(r.wire, "scroll", ["direction": "up", "amount": 120], 1)
+        try r.session.scroll(.left, amount: 30)
+        assertPayload(r.wire, "scroll", ["direction": "left", "amount": 30], 2)
+        try r.session.scroll(.right)
+        assertPayload(r.wire, "scroll", ["direction": "right"], 3)
     }
 
     func testCoordinatesAreClampedToPercentAndNonFiniteOnesDropped() async throws {
-        let (session, _, wire) = try await started()
-        try session.click(x: -5, y: 140)
-        assertPayload(wire, "mouse-click", ["x": 0.0, "y": 100.0, "button": "left"])
-        try session.click(x: .nan, y: 5)
-        try session.press(x: 5, y: .infinity)
-        try session.dragSelect(startX: 0, startY: 0, endX: .nan, endY: 0)
-        try session.moveMouse(x: .nan, y: 0)
-        XCTAssertEqual(wire.emitted("mouse-click").count, 1)
-        XCTAssertTrue(wire.emitted("mouse-press").isEmpty)
-        XCTAssertTrue(wire.emitted("mouse-drag-select").isEmpty)
-        XCTAssertTrue(wire.emitted("mouse-move").isEmpty)
+        let r = try await streaming()
+        try r.session.click(x: -5, y: 140)
+        assertPayload(r.wire, "mouse-click", ["x": 0.0, "y": 100.0, "button": "left"])
+        try r.session.click(x: .nan, y: 5)
+        try r.session.press(x: 5, y: .infinity)
+        try r.session.dragSelect(startX: 0, startY: 0, endX: .nan, endY: 0)
+        try r.session.moveMouse(x: .nan, y: 0)
+        XCTAssertEqual(r.wire.emitted("mouse-click").count, 1)
+        XCTAssertTrue(r.wire.emitted("mouse-press").isEmpty)
+        XCTAssertTrue(r.wire.emitted("mouse-drag-select").isEmpty)
+        XCTAssertTrue(r.wire.emitted("mouse-move").isEmpty)
     }
 
     func testMouseMovesAreThrottledAndTheLastPositionStillArrives() async throws {
-        let (session, _, wire) = try await started()
-        for i in 1...6 { try session.moveMouse(x: Double(i) * 10, y: 5) }
-        XCTAssertEqual(wire.emitted("mouse-move").count, 1, "the first goes out at once, the burst waits")
-        assertPayload(wire, "mouse-move", ["x": 10.0, "y": 5.0])
-        await pause(0.2)
-        XCTAssertEqual(wire.emitted("mouse-move").count, 2, "one trailing move, not five")
-        assertPayload(wire, "mouse-move", ["x": 60.0, "y": 5.0], 1)
-        await pause(0.1)
-        try session.moveMouse(x: 70, y: 5)
-        XCTAssertEqual(wire.emitted("mouse-move").count, 3, "after a quiet moment a move goes out at once again")
+        let r = try await streaming()
+        for i in 1...6 { try r.session.moveMouse(x: Double(i) * 10, y: 5) }
+        XCTAssertEqual(r.wire.emitted("mouse-move").count, 1, "the first goes out at once, the burst waits")
+        assertPayload(r.wire, "mouse-move", ["x": 10.0, "y": 5.0])
+        await r.clock.advance(0.02)
+        XCTAssertEqual(r.wire.emitted("mouse-move").count, 2, "one trailing move, not five")
+        assertPayload(r.wire, "mouse-move", ["x": 60.0, "y": 5.0], 1)
+        await r.clock.advance(0.1)
+        try r.session.moveMouse(x: 70, y: 5)
+        XCTAssertEqual(r.wire.emitted("mouse-move").count, 3, "after a quiet moment a move goes out at once again")
+    }
+
+    func testNoTrailingMoveAfterStop() async throws {
+        let r = try await streaming()
+        try r.session.moveMouse(x: 1, y: 1)
+        try r.session.moveMouse(x: 2, y: 2)                   // waiting for its turn
+        r.session.stop()
+        await r.clock.advance(1)
+        XCTAssertEqual(r.wire.emitted("mouse-move").count, 1, "the waiting move was cancelled with the stream")
+    }
+
+    func testNoTrailingMoveAfterTheScreenLeaves() async throws {
+        let r = try await streaming()
+        try r.session.moveMouse(x: 1, y: 1)
+        try r.session.moveMouse(x: 2, y: 2)
+        try r.session.selectMonitor(1)
+        await r.clock.advance(1)
+        XCTAssertEqual(r.wire.emitted("mouse-move").count, 1)
     }
 
     func testAClickReplacesAMoveThatWasStillWaiting() async throws {
-        let (session, _, wire) = try await started()
-        wire.deliver("tiles-bin-v2", [frame(1, tiles: [tile()])])     // frames flow: no "nothing arrived" retry in the way
-        try session.moveMouse(x: 1, y: 1)
-        try session.moveMouse(x: 2, y: 2)              // waiting
-        try session.click(x: 3, y: 3)
-        await pause(0.2)
-        XCTAssertEqual(wire.emitted("mouse-move").count, 1, "the waiting move was superseded by the click's own position")
-        XCTAssertEqual(Array(sent(wire).suffix(2)), ["mouse-move", "mouse-click"])
+        let r = try await streaming()
+        try r.session.moveMouse(x: 1, y: 1)
+        try r.session.moveMouse(x: 2, y: 2)              // waiting
+        try r.session.click(x: 3, y: 3)
+        await r.clock.advance(0.2)
+        XCTAssertEqual(r.wire.emitted("mouse-move").count, 1, "the waiting move was superseded by the click's own position")
+        XCTAssertEqual(Array(sent(r.wire).suffix(2)), ["mouse-move", "mouse-click"])
     }
 
     // MARK: keyboard
 
     func testKeyPressPayloads() async throws {
-        let (session, _, wire) = try await started()
-        try session.press(key: "enter")
-        assertPayload(wire, "key-press", ["key": "enter", "modifier": [String]()])
-        await pause(0.05)
-        try session.press(key: "c", modifiers: [.command])
-        assertPayload(wire, "key-press", ["key": "c", "modifier": ["command"]], 1)
-        await pause(0.05)
-        try session.press(key: "tab", modifiers: [.control, .alt, .shift])
-        assertPayload(wire, "key-press", ["key": "tab", "modifier": ["control", "alt", "shift"]], 2)
-        try session.press(key: "")
-        XCTAssertEqual(wire.emitted("key-press").count, 3, "an empty key is not sent")
+        let r = try await streaming()
+        try r.session.press(key: "enter")
+        assertPayload(r.wire, "key-press", ["key": "enter", "modifier": [String]()])
+        await r.clock.advance(0.05)
+        try r.session.press(key: "c", modifiers: [.command])
+        assertPayload(r.wire, "key-press", ["key": "c", "modifier": ["command"]], 1)
+        await r.clock.advance(0.05)
+        try r.session.press(key: "tab", modifiers: [.control, .alt, .shift])
+        assertPayload(r.wire, "key-press", ["key": "tab", "modifier": ["control", "alt", "shift"]], 2)
+        try r.session.press(key: "")
+        XCTAssertEqual(r.wire.emitted("key-press").count, 3, "an empty key is not sent")
     }
 
     func testTypeTextPayloadAndEmptyText() async throws {
-        let (session, _, wire) = try await started()
-        try session.typeText("héllo 世界 😀")
-        assertPayload(wire, "type-text", ["text": "héllo 世界 😀"])
-        try session.typeText("")
-        XCTAssertEqual(wire.emitted("type-text").count, 1)
+        let r = try await streaming()
+        try r.session.typeText("héllo 世界 😀")
+        assertPayload(r.wire, "type-text", ["text": "héllo 世界 😀"])
+        try r.session.typeText("")
+        XCTAssertEqual(r.wire.emitted("type-text").count, 1)
     }
 
-    func testTextTypedInQuickSuccessionIsMergedBecauseTheHostDropsCallsWithin100ms() async throws {
-        let (session, _, wire) = try await started()
-        try session.typeText("a")
-        try session.typeText("b")
-        try session.typeText("c")
-        XCTAssertEqual(wire.emitted("type-text").count, 1)
-        await pause(0.2)
-        XCTAssertEqual(wire.emitted("type-text").count, 2)
-        assertPayload(wire, "type-text", ["text": "a"])
-        assertPayload(wire, "type-text", ["text": "bc"], 1)
+    func testTextTypedInQuickSuccessionIsMergedIntoFewerCalls() async throws {
+        let r = try await streaming()
+        try r.session.typeText("a")
+        try r.session.typeText("b")
+        try r.session.typeText("c")
+        XCTAssertEqual(r.wire.emitted("type-text").count, 1)
+        await r.clock.advance(0.2)
+        XCTAssertEqual(r.wire.emitted("type-text").count, 2)
+        assertPayload(r.wire, "type-text", ["text": "a"])
+        assertPayload(r.wire, "type-text", ["text": "bc"], 1)
     }
 
     func testLongTextIsCutIntoChunksUnderTheHostLimitAndPaced() async throws {
-        var t = fast(); t.typeTextInterval = 0.05
-        let (session, _, wire) = try await started(timing: t)
+        let r = try await streaming()
         let text = String(repeating: "x", count: 1200) + "世"
-        try session.typeText(text)
-        XCTAssertEqual(wire.emitted("type-text").count, 1, "only the first chunk goes out at once")
-        await pause(0.4)
-        let chunks = (0..<wire.emitted("type-text").count).map { payload(wire, "type-text", $0)["text"] as? String ?? "" }
+        try r.session.typeText(text)
+        XCTAssertEqual(r.wire.emitted("type-text").count, 1, "only the first chunk goes out at once")
+        await r.clock.advance(1)
+        let chunks = (0..<r.wire.emitted("type-text").count).map { payload(r.wire, "type-text", $0)["text"] as? String ?? "" }
         XCTAssertEqual(chunks.count, 3)
         XCTAssertTrue(chunks.allSatisfy { $0.utf16.count <= RemoteDesktopSession.textChunkLimit })
         XCTAssertEqual(chunks.joined(), text, "nothing lost or reordered")
     }
 
     func testTextIsNotSplitInsideACharacter() async throws {
-        var t = fast(); t.typeTextInterval = 0.02
-        let (session, _, wire) = try await started(timing: t)
+        let r = try await streaming()
         let emoji = String(repeating: "👨‍👩‍👧", count: 100)           // 8 UTF-16 units each
-        try session.typeText(emoji)
-        await pause(0.4)
-        let chunks = (0..<wire.emitted("type-text").count).map { payload(wire, "type-text", $0)["text"] as? String ?? "" }
+        try r.session.typeText(emoji)
+        await r.clock.advance(2)
+        let chunks = (0..<r.wire.emitted("type-text").count).map { payload(r.wire, "type-text", $0)["text"] as? String ?? "" }
         XCTAssertGreaterThan(chunks.count, 1)
         XCTAssertTrue(chunks.allSatisfy { $0.unicodeScalars.count % 5 == 0 }, "whole family emoji only")
         XCTAssertEqual(chunks.joined(), emoji)
     }
 
+    func testOneCharacterLongerThanTheLimitIsStillCutUnderIt() async throws {
+        let r = try await streaming()
+        let zalgo = "a" + String(repeating: "\u{0301}", count: 800)       // one Character of 801 UTF-16 units
+        XCTAssertEqual(zalgo.count, 1)
+        try r.session.typeText(zalgo)
+        await r.clock.advance(2)
+        let chunks = (0..<r.wire.emitted("type-text").count).map { payload(r.wire, "type-text", $0)["text"] as? String ?? "" }
+        XCTAssertTrue(chunks.allSatisfy { $0.utf16.count <= RemoteDesktopSession.textChunkLimit }, "\(chunks.map { $0.utf16.count })")
+        XCTAssertEqual(chunks.joined(), zalgo)
+    }
+
+    func testLineBreaksAndTabsInTextBecomeKeyPresses() async throws {
+        let r = try await streaming()
+        try r.session.typeText("ls\r\npwd\u{7}\tx\n")
+        await r.clock.advance(2)
+        XCTAssertEqual(Array(sent(r.wire).dropFirst(3)), ["type-text", "key-press", "type-text", "key-press", "type-text", "key-press"])
+        assertPayload(r.wire, "type-text", ["text": "ls"])
+        assertPayload(r.wire, "key-press", ["key": "enter", "modifier": [String]()])
+        assertPayload(r.wire, "type-text", ["text": "pwd"], 1)
+        assertPayload(r.wire, "key-press", ["key": "tab", "modifier": [String]()], 1)
+        assertPayload(r.wire, "type-text", ["text": "x"], 2)
+        for n in 0..<r.wire.emitted("type-text").count {
+            let text = payload(r.wire, "type-text", n)["text"] as? String ?? ""
+            XCTAssertFalse(text.unicodeScalars.contains { $0.value < 0x20 }, "no control character reaches type-text: \(text.debugDescription)")
+        }
+    }
+
     func testKeysAndTextKeepTheirOrder() async throws {
-        let (session, _, wire) = try await started()
-        wire.deliver("tiles-bin-v2", [frame(1, tiles: [tile()])])
-        try session.typeText("ls")
-        try session.press(key: "enter")
-        try session.typeText("pwd")
-        try session.press(key: "enter")
-        await pause(0.4)
-        XCTAssertEqual(sent(wire), ["get-screen-dimensions", "set-focus", "start-streaming", "type-text", "key-press", "type-text", "key-press"])
-        assertPayload(wire, "type-text", ["text": "ls"])
-        assertPayload(wire, "type-text", ["text": "pwd"], 1)
+        let r = try await streaming()
+        try r.session.typeText("ls")
+        try r.session.press(key: "enter")
+        try r.session.typeText("pwd")
+        try r.session.press(key: "enter")
+        await r.clock.advance(1)
+        XCTAssertEqual(Array(sent(r.wire).dropFirst(3)), ["type-text", "key-press", "type-text", "key-press"])
+        assertPayload(r.wire, "type-text", ["text": "ls"])
+        assertPayload(r.wire, "type-text", ["text": "pwd"], 1)
     }
 
     func testStopDropsKeysStillWaitingForTheirTurn() async throws {
-        let (session, _, wire) = try await started()
-        try session.typeText("a")
-        try session.typeText("b")
-        session.stop()
-        await pause(0.2)
-        XCTAssertEqual(wire.emitted("type-text").count, 1, "what was queued is not typed into the computer after the user left")
+        let r = try await streaming()
+        try r.session.typeText("a")
+        try r.session.typeText("b")
+        r.session.stop()
+        await r.clock.advance(1)
+        XCTAssertEqual(r.wire.emitted("type-text").count, 1, "what was queued is not typed into the computer after the user left")
     }
+
+    /// The host types text and key presses in arrival order and never drops one, so correctness must not depend on the
+    /// phone's pacing: with every interval at zero the same events go out in the same order, all at once.
+    func testCorrectnessDoesNotDependOnThePacingIntervals() async throws {
+        var t = RemoteDesktopSession.Timing(); t.typeTextInterval = 0; t.keyInterval = 0; t.moveInterval = 0
+        let r = try await streaming(timing: t)
+        try r.session.typeText("rm -rf .")
+        try r.session.press(key: "tab")
+        try r.session.typeText("/build")
+        try r.session.press(key: "enter")
+        XCTAssertEqual(Array(sent(r.wire).dropFirst(3)), ["type-text", "key-press", "type-text", "key-press"], "no clock tick was needed")
+        assertPayload(r.wire, "type-text", ["text": "rm -rf ."])
+        assertPayload(r.wire, "type-text", ["text": "/build"], 1)
+    }
+
+    /// The defaults against what the host enforces (host/features/remote/REMOTE_CONFIG.js, handlers/): a default below one of
+    /// these would have the host dropping events.
+    func testDefaultTimingRespectsTheHostsLimits() {
+        let t = RemoteDesktopSession.Timing()
+        let hostMouseThrottle = 0.008, hostSameKeyWindow = 0.010, hostMaxTextUnits = 1000
+        XCTAssertGreaterThanOrEqual(t.moveInterval, hostMouseThrottle)
+        XCTAssertGreaterThanOrEqual(t.keyInterval, hostSameKeyWindow)
+        XCTAssertLessThanOrEqual(RemoteDesktopSession.textChunkLimit, hostMaxTextUnits / 2)
+        XCTAssertLessThan(t.noFrameRetry, t.slowHint)
+        XCTAssertLessThan(t.slowHint, t.noFrameTimeout)
+    }
+}
+
+/// Time that moves only when a test says so. `sleep` suspends until `advance` reaches its deadline; deadlines are reached in
+/// order, and a task that wakes and sleeps again is measured from the moment it woke, as with a real clock.
+final class ManualClock: @unchecked Sendable {
+    private let lock = NSLock()
+    private var current: TimeInterval = 1000
+    private var waiters: [(deadline: TimeInterval, id: Int, resume: () -> Void)] = []
+    private var counter = 0
+
+    var now: TimeInterval { locked { current } }
+
+    private func locked<T>(_ body: () -> T) -> T { lock.lock(); defer { lock.unlock() }; return body() }
+
+    private func register(_ seconds: TimeInterval, _ resume: @escaping () -> Void) {
+        locked { counter += 1; waiters.append((current + max(seconds, 0), counter, resume)) }
+    }
+
+    func sleep(_ seconds: TimeInterval) async throws {
+        await withCheckedContinuation { (c: CheckedContinuation<Void, Never>) in register(seconds) { c.resume() } }
+    }
+
+    /// The next sleeper due by `target`, removed, with time moved to its deadline.
+    private func nextDue(by target: TimeInterval) -> (() -> Void)? {
+        locked {
+            guard let due = waiters.filter({ $0.deadline <= target }).min(by: { ($0.deadline, $0.id) < ($1.deadline, $1.id) }) else { return nil }
+            waiters.removeAll { $0.id == due.id }
+            current = max(current, due.deadline)
+            return due.resume
+        }
+    }
+
+    @MainActor
+    func advance(_ seconds: TimeInterval) async {
+        await settle()                                   // tasks started by the code under test register their sleeps first
+        let target = now + seconds
+        while let resume = nextDue(by: target) {
+            resume()
+            await settle()
+        }
+        locked { current = max(current, target) }
+        await settle()
+    }
+
+    @MainActor
+    func settle() async { for _ in 0..<30 { await Task.yield() } }
 }

@@ -40,7 +40,7 @@ public struct TileBatch: Equatable, Sendable {
     /// A host sends at most a few dozen tiles per message (its chunk size is 8 to 32).
     public static let maxTiles = 1024
     public static let maxImageBytes = 2 * 1024 * 1024
-    public static let maxTileEdge = 8192
+    public static let maxTileEdge = 2048
     public static let maxOrigin = 65_536
 
     public static func parse(_ data: Data) throws -> TileBatch {

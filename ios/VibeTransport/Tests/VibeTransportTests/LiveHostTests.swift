@@ -483,7 +483,7 @@ final class LiveHostTests: XCTestCase {
         var timing = RemoteDesktopSession.Timing()
         // VIBE_DESKTOP_WAIT (seconds): a host whose capture is slow (30 s per capture was measured on macOS 26) needs minutes.
         let wait = Double(ProcessInfo.processInfo.environment["VIBE_DESKTOP_WAIT"] ?? "") ?? 14
-        timing.noFrameRetry = 3; timing.noFrameTimeout = wait; timing.slowHostGrace = wait
+        timing.noFrameRetry = 3; timing.slowHint = wait; timing.noFrameTimeout = wait
         let session = RemoteDesktopSession(connection: { conn }, timing: timing)
         var batches: [TileBatch] = []
         var arrivals: [(at: Date, bytes: Int)] = []
