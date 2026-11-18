@@ -73,6 +73,8 @@ public final class RemoteDesktopSession {
         public var noFrameRetry: TimeInterval = 2.5
         /// With no tile yet after this long, give up waiting and report `.unavailable(.noFrames)`.
         public var noFrameTimeout: TimeInterval = 8
+        /// Once the host has announced a screen size (so it is capturing) the first tile gets this long, counted from that announcement.
+        public var slowHostGrace: TimeInterval = 60
         public init() {}
     }
 
@@ -105,6 +107,7 @@ public final class RemoteDesktopSession {
     private var subscriptions: [HostConnection.Subscription] = []
     private var started = false
     private var sawFrame = false
+    private var screenSeen = false
     private var noFrameTask: Task<Void, Never>?
 
     private var pendingAck: Double?
@@ -138,6 +141,7 @@ public final class RemoteDesktopSession {
         bind(to: conn)
         started = true
         sawFrame = false
+        screenSeen = false
         state = .waitingForHost
         // Order matters: the size first (the host also re-sends the monitor list with it), then the quality profile, then frames.
         try conn.send("get-screen-dimensions")
@@ -162,6 +166,7 @@ public final class RemoteDesktopSession {
     public func selectMonitor(_ index: Int) throws {
         try current().send("select_monitor", ["index": index])
         sawFrame = false
+        screenSeen = false
         if started { state = .waitingForHost; armNoFrameTimer() }
     }
 
@@ -405,6 +410,12 @@ public final class RemoteDesktopSession {
                               originalHeight: RemoteFiles.int(d["originalHeight"]) ?? h)
         screen = info
         onScreen?(info)
+        // The host answered with a real screen size, so it IS capturing (a host that cannot capture reports no size): the
+        // first tile is only slow (measured: 30 s per capture on macOS 26 with node-screenshots 0.2.8). Keep waiting longer.
+        guard !sawFrame else { return }
+        screenSeen = true
+        if state == .unavailable(.noFrames) { state = .waitingForHost }
+        armNoFrameTimer(afterScreen: true)
     }
 
     /// The largest capture edge accepted (8K is 7680); beyond that the number is garbage, not a screen.
@@ -468,15 +479,21 @@ public final class RemoteDesktopSession {
         handleUnavailable(.captureFailed(text))
     }
 
-    private func armNoFrameTimer() {
+    private func armNoFrameTimer(afterScreen: Bool = false) {
         noFrameTask?.cancel()
-        let (retry, timeout) = (timing.noFrameRetry, timing.noFrameTimeout)
+        let (retry, timeout, grace) = (timing.noFrameRetry, timing.noFrameTimeout, timing.slowHostGrace)
         noFrameTask = Task { [weak self] in
-            try? await Task.sleep(nanoseconds: UInt64(retry * 1_000_000_000))
+            if afterScreen {
+                try? await Task.sleep(nanoseconds: UInt64(grace * 1_000_000_000))
+            } else {
+                try? await Task.sleep(nanoseconds: UInt64(retry * 1_000_000_000))
+                guard !Task.isCancelled, let self, self.started, !self.sawFrame else { return }
+                try? self.requestFullFrame()
+                try? await Task.sleep(nanoseconds: UInt64(max(timeout - retry, 0) * 1_000_000_000))
+                // A screen size arrived meanwhile: its own timer (armed by handleScreen) decides.
+                guard !Task.isCancelled, !self.screenSeen else { return }
+            }
             guard !Task.isCancelled, let self, self.started, !self.sawFrame else { return }
-            try? self.requestFullFrame()
-            try? await Task.sleep(nanoseconds: UInt64(max(timeout - retry, 0) * 1_000_000_000))
-            guard !Task.isCancelled, self.started, !self.sawFrame else { return }
             self.state = .unavailable(.noFrames)
         }
     }

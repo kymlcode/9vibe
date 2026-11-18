@@ -387,6 +387,47 @@ final class RemoteDesktopTests: XCTestCase {
         assertPayload(wire, "request-screen-with-hashes", ["tileHashes": [Any]()])
     }
 
+    private func dims(_ width: Int = 3456) -> [Any] {
+        [["width": width, "height": 2234, "tileWidth": 278, "tileHeight": 278, "tileCount": 117, "scaleFactor": 0.34,
+          "originalWidth": 1728, "originalHeight": 1117] as [String: Any]]
+    }
+
+    /// Seen live: on macOS 26 the host's capture takes 30 s, so the screen size arrives after 30 s and the first tile after 60 s.
+    func testASlowHostThatAnnouncedItsScreenIsNotReportedAsUnavailableTooEarly() async throws {
+        var t = fast(); t.slowHostGrace = 0.4
+        let (session, _, wire) = try await started(timing: t)
+        wire.deliver("screen-dimensions", dims())
+        await pause(0.25)                                   // past noFrameTimeout (0.12 s), inside the grace
+        XCTAssertEqual(session.state, .waitingForHost, "a host that sent a screen size is capturing, only slowly")
+        wire.deliver("tiles-bin-v2", [frame(1, tiles: [tile()])])
+        XCTAssertEqual(session.state, .streaming)
+    }
+
+    func testAHostThatAnnouncedItsScreenButNeverSendsATileIsEventuallyUnavailable() async throws {
+        var t = fast(); t.slowHostGrace = 0.2
+        let (session, _, wire) = try await started(timing: t)
+        wire.deliver("screen-dimensions", dims())
+        await pause(0.5)
+        XCTAssertEqual(session.state, .unavailable(.noFrames))
+    }
+
+    func testTheScreenSizeArrivingAfterTheTimeoutTakesItBackToWaiting() async throws {
+        var t = fast(); t.slowHostGrace = 0.4
+        let (session, _, wire) = try await started(timing: t)
+        await pause(0.3)
+        XCTAssertEqual(session.state, .unavailable(.noFrames))
+        wire.deliver("screen-dimensions", dims())
+        XCTAssertEqual(session.state, .waitingForHost)
+    }
+
+    func testAScreenSizeOfZeroDoesNotCountAsTheHostCapturing() async throws {
+        var t = fast(); t.slowHostGrace = 5
+        let (session, _, wire) = try await started(timing: t)
+        wire.deliver("screen-dimensions", dims(0))          // what a host whose capture failed would report
+        await pause(0.3)
+        XCTAssertEqual(session.state, .unavailable(.noFrames))
+    }
+
     func testAFrameThatArrivesLateRecoversFromUnavailable() async throws {
         let (session, _, wire) = try await started()
         await pause(0.3)
