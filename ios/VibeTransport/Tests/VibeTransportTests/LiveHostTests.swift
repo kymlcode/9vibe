@@ -342,14 +342,22 @@ final class LiveHostTests: XCTestCase {
         let spy = conn.on("tiles-bin-v2") { items in attachmentTypes.insert(items.first.map { String(describing: type(of: $0)) } ?? "none") }
         defer { spy.cancel() }
         var timing = RemoteDesktopSession.Timing()
-        timing.noFrameRetry = 3; timing.noFrameTimeout = 10
+        // VIBE_DESKTOP_WAIT (seconds): a host whose capture is slow (30 s per capture was measured on macOS 26) needs minutes.
+        let wait = Double(ProcessInfo.processInfo.environment["VIBE_DESKTOP_WAIT"] ?? "") ?? 14
+        timing.noFrameRetry = 3; timing.noFrameTimeout = wait; timing.slowHostGrace = wait
         let session = RemoteDesktopSession(connection: { conn }, timing: timing)
         var batches: [TileBatch] = []
-        session.onBatch = { batch in batches.append(batch); session.acknowledge(timestamp: batch.timestamp) }
+        var arrivals: [(at: Date, bytes: Int)] = []
+        session.onBatch = { batch in
+            batches.append(batch)
+            arrivals.append((Date(), batch.tiles.reduce(0) { $0 + $1.image.count }))
+            session.acknowledge(timestamp: batch.timestamp)
+        }
+        let began = Date()
         try session.start(viewerWidth: 390, dpr: 3)
 
         func gaveUp() -> Bool { if case .unavailable = session.state { return true } else { return false } }
-        let end = Date().addingTimeInterval(14)
+        let end = Date().addingTimeInterval(wait)
         while Date() < end, batches.count < 3, !gaveUp() {
             try await Task.sleep(nanoseconds: 100_000_000)
         }
@@ -359,6 +367,11 @@ final class LiveHostTests: XCTestCase {
         }
 
         XCTAssertEqual(session.state, .streaming)
+        if let first = arrivals.first, let last = arrivals.last {
+            let span = last.at.timeIntervalSince(first.at)
+            let total = arrivals.reduce(0) { $0 + $1.bytes }
+            print("LIVE-DESKTOP first tile after \(String(format: "%.1f", first.at.timeIntervalSince(began))) s; \(batches.count) messages, \(batches.flatMap(\.tiles).count) tiles, \(total) image bytes, first message \(first.bytes) bytes / \(batches[0].tiles.count) tiles over \(String(format: "%.1f", span)) s; screen \(screen.width)x\(screen.height) scale \(screen.scaleFactor)")
+        }
         XCTAssertGreaterThan(screen.width, 0)
         XCTAssertGreaterThan(screen.height, 0)
         XCTAssertEqual(attachmentTypes, ["Data"], "the binary attachment arrives as Foundation.Data")
