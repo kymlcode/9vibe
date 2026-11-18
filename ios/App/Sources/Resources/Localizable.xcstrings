@@ -1210,6 +1210,50 @@
           }
         }
       }
+    },
+    "Still waiting for the screen": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "仍在等待屏幕画面"
+          }
+        }
+      }
+    },
+    "The computer may be slow, or 9Vibe on it may need Screen Recording and Accessibility permission (System Settings, Privacy & Security). Nothing has gone wrong yet.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "电脑可能比较慢，或者电脑上的 9Vibe 需要“屏幕录制”和“辅助功能”权限（系统设置，隐私与安全性）。目前还没有出错。"
+          }
+        }
+      }
+    },
+    "Modifier armed": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "修饰键已按下，等待下一个键"
+          }
+        }
+      }
+    },
+    "Not sent: %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "未发送：%@"
+          }
+        }
+      }
     }
   },
   "version": "1.0"
