@@ -181,6 +181,15 @@ await test("text, then Enter: Enter waits for the text, even when it arrives whi
   eq(log.map((e) => [e[0], e[1]]), [["typeString", "ls"], ["keyTap", "enter"], ["typeString", "pwd"], ["keyTap", "enter"]]);
 });
 
+await test("a key press that arrives while earlier text is still waiting runs after it (rm -rf . + /build + Enter)", async () => {
+  const { log, a } = keyRig();
+  a.fire("type-text", { text: "rm -rf ." });
+  a.fire("type-text", { text: "/build" });           // waits behind the first
+  a.fire("key-press", { key: "enter", modifier: [] }); // must wait behind both
+  await settle(40);
+  eq(log.map((e) => [e[0], e[1]]), [["typeString", "rm -rf ."], ["typeString", "/build"], ["keyTap", "enter"]]);
+});
+
 await test("nothing is typed synchronously inside the handler; order is the arrival order", async () => {
   const { log, a } = keyRig();
   a.fire("key-press", { key: "escape", modifier: [] });
