@@ -9,9 +9,28 @@ const PLATFORM_DEFAULTS = {
 
 const platformCfg = PLATFORM_DEFAULTS[process.platform] || PLATFORM_DEFAULTS.linux;
 
+// Mac capture backend: node-screenshots takes ~30 s per frame on macOS 26 (see docs/host-real.md).
+// VIBE9_MAC_CAPTURE=nodescreenshots forces the old path for debugging.
+const MAC_CAPTURE_BACKEND = process.env.VIBE9_MAC_CAPTURE?.toLowerCase() === "nodescreenshots"
+  ? "nodeScreenshots"
+  : "screencapture";
+
 export const REMOTE_CONFIG = {
   pipeline: {
     captureLib: platformCfg.capture,
+    // darwin only: "screencapture" (/usr/sbin/screencapture, ~0.1 s) | "nodeScreenshots".
+    macCaptureBackend: MAC_CAPTURE_BACKEND,
+    macCapture: {
+      binary: "/usr/sbin/screencapture",
+      // Uncompressed TIFF decodes fastest in sharp and is lossless (PNG ~4x slower, sharp has no BMP).
+      imageFormat: "tiff",
+      timeoutMs: 5000,
+      killGraceMs: 1000,
+      // Consecutive failures after which screencapture is no longer tried (fallback only).
+      failureLimit: 3,
+      tempDirPrefix: "vibe9-cap-",
+      staleTempMs: 60000
+    },
     inputFormat: platformCfg.inputFormat,
     tileSize: platformCfg.tileSize,
     // Win: OpenCL per-tile resize when scale<1, fallback to sharp.

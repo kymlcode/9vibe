@@ -2,6 +2,7 @@
 // Returns { buffer, width, height, channels, format }
 import { REMOTE_CONFIG } from "../REMOTE_CONFIG.js";
 import { createLogger } from "../../../lib/logger.js";
+import { macCapture } from "./macScreencapture.js";
 
 const log = createLogger("capture-adapter");
 
@@ -74,6 +75,22 @@ export async function captureFull(preferredMonitor = null) {
     };
   }
 
+  // Mac: node-screenshots takes ~30 s per frame on macOS 26, /usr/sbin/screencapture ~0.1 s.
+  // macCapture falls back to the node-screenshots path itself (once per call, then stops trying).
+  if (process.platform === "darwin" && macCapture.isActive()) {
+    const ns = await import("node-screenshots");
+    const Monitor = ns.Monitor || ns.default?.Monitor;
+    const monitor = preferredMonitor || await getMonitor();
+    return macCapture.capture({
+      monitor,
+      monitors: Monitor.all(),
+      fallback: () => captureNodeScreenshots(preferredMonitor, inputFormat)
+    });
+  }
+  return captureNodeScreenshots(preferredMonitor, inputFormat);
+}
+
+async function captureNodeScreenshots(preferredMonitor, inputFormat) {
   // node-screenshots: DXGI on Win, XCap on Mac/Linux → RGBA bytes
   // Use async API — sync version leaks native Obj-C autoreleased objects on Mac
   // On Win the DXGI Desktop Duplication handle goes stale after lock screen,
