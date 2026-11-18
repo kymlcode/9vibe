@@ -35,7 +35,11 @@ function harness(script = () => "", extra = {}) {
   h.store = createRamDiskStore(CFG, { exec, spawnSync, tmpdir: tmp, onExit: (fn) => h.exits.push(fn), isAlive: extra.isAlive ?? (() => true) });
   return h;
 }
-const okScript = (binary, args) => (binary.endsWith("hdiutil") && args[0] === "attach" ? "/dev/disk9          \t\n" : "");
+// Mounting a fresh HFS volume gives its root mode 0755 (seen on macOS 26), so the stub does the same.
+const okScript = (binary, args) => {
+  if (binary.endsWith("/mount") && args[0] === "-t") fs.chmodSync(args.at(-1), 0o755);
+  return binary.endsWith("hdiutil") && args[0] === "attach" ? "/dev/disk9          \t\n" : "";
+};
 const dirs = (tmp) => fs.readdirSync(tmp);
 
 console.log("macFrameStore");
