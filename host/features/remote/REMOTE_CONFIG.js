@@ -52,6 +52,8 @@ export const REMOTE_CONFIG = {
         stateSuffix: ".dev",
         // vibe9-ram-<pid>-<random>.dev: one per RAM disk, names the device so a killed host's disk can be found again.
         stateNamePattern: "^vibe9-ram-(\\d+)-([A-Za-z0-9]+)\\.dev$",
+        // vibe9-ram-<pid>-<random>: the mount directory itself (an orphan when the kill came before the state file was written).
+        dirNamePattern: "^vibe9-ram-(\\d+)-([A-Za-z0-9]+)$",
         devicePattern: "^/dev/disk\\d+$",
         stateFileMaxBytes: 256,
         mountOptions: "nobrowse,noatime",

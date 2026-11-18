@@ -514,6 +514,26 @@ await test("W13 a directory with the mount-point name that is a symlink or a fil
   assert(fs.existsSync(old.state), "and the entry is skipped as a whole, state file included");
 });
 
+await test("W13b an orphan mount directory (no state file) of a dead host is removed with rmdir; live, foreign-owned, non-empty and lookalikes stay", () => {
+  const w = make();
+  const orphan = path.join(w.tmp, `vibe9-ram-${DEAD_PID}-orph01`);
+  const live = path.join(w.tmp, `vibe9-ram-${LIVE_PID}-live01`);
+  const full = path.join(w.tmp, `vibe9-ram-${DEAD_PID}-full01`);
+  const look = path.join(w.tmp, `vibe9-ram-${DEAD_PID}-x (hfs)`);
+  for (const d of [orphan, live, full, look]) fs.mkdirSync(d);
+  fs.writeFileSync(path.join(full, "keep.txt"), "x");
+  eq(w.store.sweepStale(), 1);
+  assert(!fs.existsSync(orphan), "orphan removed");
+  assert(fs.existsSync(live) && fs.existsSync(look) && fs.existsSync(path.join(full, "keep.txt")), "others untouched");
+  assert(w.warns.some((m) => /mount directory/.test(m) && /ENOTEMPTY|EEXIST/.test(m)), "non-empty one logged by code");
+  eq(w.sys.calls, [], "no hdiutil/mount command for a directory alone");
+  const foreign = make({ uid: MY_UID + 1 });
+  const theirs = path.join(foreign.tmp, `vibe9-ram-${DEAD_PID}-them01`);
+  fs.mkdirSync(theirs);
+  eq(foreign.store.sweepStale(), 0);
+  assert(fs.existsSync(theirs), "not ours, not removed");
+});
+
 await test("W14 nothing to do costs no command at all", () => {
   const w = make();
   eq(w.store.sweepStale(), 0);

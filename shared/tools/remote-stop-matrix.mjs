@@ -51,7 +51,8 @@ function leftovers(home) {
     if (n.endsWith(".dev") || !fs.statSync(p).isDirectory()) continue;
     if (!mounts.some((m) => m.includes(` ${p} `))) for (const f of fs.readdirSync(p)) frames.push(`(plain dir) ${f}`);
   }
-  return { mounts: mounts.length, stateFiles: entries.filter((n) => n.endsWith(".dev")).length, dirs: entries.filter((n) => !n.endsWith(".dev")).length, frames: frames.length };
+  const names = entries.map((n) => n.replace(/-[A-Za-z0-9]+(\.dev)?$/, (m, d) => `-<random>${d ?? ""}`).replace(/vibe9-(ram|cap)-\d+/, "vibe9-$1-<pid>"));
+  return { names, mounts: mounts.length, stateFiles: entries.filter((n) => n.endsWith(".dev")).length, dirs: entries.filter((n) => !n.endsWith(".dev")).length, frames: frames.length };
 }
 
 // Removes a leftover of THIS sandbox only (mount point under its temp dir), so the machine stays clean.

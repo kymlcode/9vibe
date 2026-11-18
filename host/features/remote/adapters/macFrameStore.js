@@ -66,6 +66,7 @@ export function createRamDiskStore(config, deps = {}) {
   // True when `dir` is a volume of its own (st_dev differs from `root`'s): an unmounted or ejected one is a plain directory.
   const isSeparateVolume = deps.isSeparateVolume ?? ((dir, root) => fs.statSync(dir).dev !== fs.statSync(root).dev);
   const stateNameRe = new RegExp(config.stateNamePattern);
+  const dirNameRe = new RegExp(config.dirNamePattern);
   const deviceRe = new RegExp(config.devicePattern);
   const cmd = { timeoutMs: config.commandTimeoutMs, maxBuffer: config.commandMaxBuffer };
 
@@ -303,7 +304,20 @@ export function createRamDiskStore(config, deps = {}) {
         return 0;
       }
       let removed = 0;
+      const nameSet = new Set(names);
       for (const name of names) {
+        // A mount directory without a state file: killed between mkdtemp and the attach. Nothing is mounted on it; rmdir only.
+        const dirMatch = dirNameRe.exec(name);
+        if (dirMatch && !nameSet.has(`${name}${config.stateSuffix}`) && Number(dirMatch[1]) !== pid && !isAlive(Number(dirMatch[1]))) {
+          const dir = path.join(root, name);
+          try {
+            const dst = fs.lstatSync(dir);
+            if (dst.isDirectory() && dst.uid === uid && !isSeparateVolume(dir, root)) { fs.rmdirSync(dir); removed += 1; }
+          } catch (err) {
+            warnOnce(`sweep-dir-${code(err)}`, `screencapture RAM disk sweep skipped a mount directory (${code(err)})`);
+          }
+          continue;
+        }
         const match = stateNameRe.exec(name);
         if (!match) continue;
         const ownerPid = Number(match[1]);

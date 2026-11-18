@@ -41,8 +41,9 @@ const leftovers = (tmp) => fs.readdirSync(tmp);
 // Fake execFile: behave(call, h) decides what the "child" does and must eventually call call.done(err).
 function makeHarness(behave, overrides = {}) {
   const tmp = fs.mkdtempSync(path.join(ROOT, "t-"));
-  const h = { tmp, calls: [], kills: [], warns: [], fallbacks: 0, running: 0, maxRunning: 0, clock: { t: 1_000_000 }, dirModes: [] };
+  const h = { tmp, calls: [], kills: [], warns: [], fallbacks: 0, running: 0, maxRunning: 0, clock: { t: 1_000_000 }, dirModes: [], umasks: [] };
   const execFile = (binary, args, opts, cb) => {
+    h.umaskAtSpawn = h.umasks.at(-1);
     const call = { binary, args, opts, file: args[args.length - 1] };
     h.calls.push(call);
     h.running += 1;
@@ -61,6 +62,7 @@ function makeHarness(behave, overrides = {}) {
     tmpdir: tmp,
     store: overrides.store ?? null,
     uid: overrides.uid ?? MY_UID,
+    umask: (mask) => { h.umasks.push(mask); return 0o022; },
     now: () => h.clock.t,
     isEnabled: overrides.isEnabled ?? (() => true),
     envInvalid: overrides.envInvalid ?? false,
@@ -127,6 +129,16 @@ await test("C1 success: shape, argv (no cursor), unique name in a private dir, f
   eq(h.dirModes, [0o700]);
   assert(existedAtDecode && modeAtDecode === 0o600, `mode ${modeAtDecode?.toString(8)}`);
   eq(leftovers(h.tmp), []);
+});
+
+await test("C1b the child is spawned under umask 077 and the previous umask is restored, also when spawning throws", async () => {
+  const h = makeHarness(writeOk);
+  await h.capture();
+  eq(h.umaskAtSpawn, 0o077);
+  eq(h.umasks, [0o077, 0o022], "set before, restored after");
+  const t = makeHarness(() => { throw new Error("spawn failed"); });
+  eq(await t.capture(), { fallback: true });
+  eq(t.umasks, [0o077, 0o022], "restored after a throw");
 });
 
 await test("C2 timeout: SIGKILL, temp removed, one fallback, failure counted for that display", async () => {

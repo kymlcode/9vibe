@@ -57,7 +57,7 @@ async function decodeToRgba(file) {
 class CaptureError extends Error {}
 const safeReason = (err) => (err instanceof CaptureError ? err.message : `${err?.code ?? err?.name ?? "error"}`);
 
-function runScreencapture({ execFile, binary, args, timeoutMs, killGraceMs }) {
+function runScreencapture({ execFile, binary, args, timeoutMs, killGraceMs, umask }) {
   return new Promise((resolve, reject) => {
     let settled = false;
     let timedOut = false;
@@ -71,11 +71,18 @@ function runScreencapture({ execFile, binary, args, timeoutMs, killGraceMs }) {
       if (err) reject(err);
       else resolve();
     };
-    const child = execFile(binary, args, { windowsHide: true, maxBuffer: 1 << 16 }, (err) => {
-      if (timedOut) return settle(new CaptureError("screencapture timed out"));
-      if (err) return settle(new CaptureError(`screencapture failed (${err.code ?? err.signal ?? "error"})`));
-      settle();
-    });
+    // The child inherits the umask at spawn: its hidden temp file and the frame are created 0600 (measured: 0644 without this).
+    const previousUmask = umask(0o077);
+    let child;
+    try {
+      child = execFile(binary, args, { windowsHide: true, maxBuffer: 1 << 16 }, (err) => {
+        if (timedOut) return settle(new CaptureError("screencapture timed out"));
+        if (err) return settle(new CaptureError(`screencapture failed (${err.code ?? err.signal ?? "error"})`));
+        settle();
+      });
+    } finally {
+      umask(previousUmask);
+    }
     timer = setTimeout(() => {
       timedOut = true;
       child.kill("SIGKILL");
@@ -93,6 +100,7 @@ export function createMacCapture(deps = {}) {
   const log = deps.log ?? remoteLog;
   const tmpRoot = deps.tmpdir ?? os.tmpdir();
   const now = deps.now ?? (() => Date.now());
+  const umask = deps.umask ?? ((mask) => process.umask(mask));
   const uid = deps.uid ?? process.getuid?.();
   const isEnabledByConfig = deps.isEnabled ?? (() => REMOTE_CONFIG.pipeline.macCaptureBackend === "screencapture");
   const store = "store" in deps ? deps.store : (config.ramDisk?.enabled ? getRamDiskStore() : null);
@@ -185,7 +193,7 @@ export function createMacCapture(deps = {}) {
       // -x no sound, -r no dpi metadata, no -C so the cursor is not captured.
       const args = ["-x", "-r", "-t", format, "-D", String(displayNumber), file];
       await runScreencapture({
-        execFile, binary: config.binary, args, timeoutMs: config.timeoutMs, killGraceMs: config.killGraceMs
+        execFile, binary: config.binary, args, timeoutMs: config.timeoutMs, killGraceMs: config.killGraceMs, umask
       });
       // screencapture creates the file with the umask; the directory (0700) is what keeps others out in the meantime.
       await fs.chmod(file, config.frameFileMode).catch((err) => { if (err.code !== "ENOENT") throw err; });
