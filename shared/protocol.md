@@ -140,6 +140,7 @@ Transfers: `upload:start|end|cancel`, `download:start|cancel`; host emits `uploa
 - `hash` is a per-tile change checksum (sampled grid); `request-screen-with-hashes` lets a reconnecting client send known hashes so only changed tiles are resent.
 - **Flow control**: at most `ackWindow = 2` frames in flight, cleared by `tile-ack` (or a per-frame timeout 1500 ms). DataChannel is unordered (`dcOrdered:false`), reliable, ≤ 32 tiles per frame, chunk size 8, max message 65536 B (fragmented via §2).
 - iOS decode: WebP is natively decodable by ImageIO on iOS 14+; JPEG too. Composite tiles into a canvas at `(x,y)`; swap canvas on `screen-dimensions`.
+- **Host frame rate on macOS (no wire change).** `node-screenshots` 0.2.8 needs about 30 s per capture on macOS 26.6 (measured 2026-11-19), so a host using it streams one frame per 30 s. The host therefore captures through `/usr/sbin/screencapture` on macOS (about 0.1 s) (frames go through a private RAM disk) and falls back to `node-screenshots` when that fails. Canvas size, tile grid, tile format and event names are unchanged. Numbers and what was not verified: `docs/host-real.md` ("Remote desktop capture on macOS").
 ### 11b. Android emulator mirroring (`host/features/mobile`) — H.264 over the file channel
 - scrcpy server 3.1, defaults `maxSize 1280`, `bitRate 12 Mbps`, `maxFps 60`, `keyFrameInterval 1`.
 - Events (bus): `mobile:list|start|stop|input|rotate|screenshot|install|launch|logcat*|avd*|sdk*|image*|…` (40+; AVD and SDK management included).

@@ -126,6 +126,8 @@ export function createSandbox({ port, lan = false, backend = false }) {
     startHost() {
       const env = { PATH: process.env.PATH, HOME, USERPROFILE: HOME, TMPDIR: HOME, LANG: "en_US.UTF-8", SHELL: "/bin/sh", TERM: "xterm-256color",
         PORT: String(port), VIBE9_WORKER_URL: stub ? sb.BACKEND_URL : "http://127.0.0.1:9", VIBE9_AUTO_INTEGRATIONS: "0", NO_COLOR: "1",
+        // Debug switch for the Mac capture backend (shared/tools/remote-view-probe.mjs compares both).
+        ...(process.env.VIBE9_MAC_CAPTURE ? { VIBE9_MAC_CAPTURE: process.env.VIBE9_MAC_CAPTURE } : {}),
         // Loopback only unless asked: the host listens on every interface by default (verified), and a sandbox host with
         // a fixture key must not be reachable from the network by accident.
         ...(lan ? {} : { VIBE9_BIND_HOST: "127.0.0.1" }) };
