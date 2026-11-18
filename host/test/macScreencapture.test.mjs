@@ -478,5 +478,14 @@ await test("R4 a late child after its timeout cannot write into the next capture
   assert(h.calls[0].file !== h.calls[1].file, "different files");
 });
 
+await test("R5 host shutting down: a capture that fails (volume gone) does not start the 30 s node-screenshots fallback", async () => {
+  const mount = fs.mkdtempSync(path.join(ROOT, "ram-"));
+  const store = { ...fakeStore(mount), isShuttingDown: () => true };
+  const h = makeHarness(failExit, { store });
+  await h.capture().then(() => assert(false, "must reject"), (e) => assert(/shutting down/.test(e.message)));
+  eq(h.fallbacks, 0);
+  eq(h.calls.length, 0, "and no new screencapture is started");
+});
+
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

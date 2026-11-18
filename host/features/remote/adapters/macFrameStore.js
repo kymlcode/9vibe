@@ -84,6 +84,7 @@ export function createRamDiskStore(config, deps = {}) {
   let idleTimer = null;
   let signalHandlers = null;
   let exitHandler = null;
+  let shuttingDown = false;
 
   // ---- hdiutil info ------------------------------------------------------------------------------------------------
   const parseInfo = (jsonText) => parseRamImages(JSON.parse(jsonText));
@@ -150,6 +151,7 @@ export function createRamDiskStore(config, deps = {}) {
     signalHandlers = new Map();
     for (const sig of config.signals) {
       const handler = () => {
+        shuttingDown = true;
         // releaseNow removes our listeners; if nobody else listens for this signal, Node is back to the default
         // action (exit) and the signal is raised again so the process still ends the way it would have.
         releaseNow();
@@ -158,7 +160,7 @@ export function createRamDiskStore(config, deps = {}) {
       signalHandlers.set(sig, handler);
       proc.prependListener(sig, handler);
     }
-    exitHandler = () => releaseNow();
+    exitHandler = () => { shuttingDown = true; releaseNow(); };
     proc.on("exit", exitHandler);
   }
   function removeHooks() {
@@ -246,6 +248,7 @@ export function createRamDiskStore(config, deps = {}) {
   return {
     // { dir, done() } for one capture; rejects when the RAM disk is not available (the caller falls back to the disk).
     async lease() {
+      if (shuttingDown) throw new Error("host is shutting down");
       if (now() < failedUntil) throw new Error("RAM disk unavailable");
       if (mounted && !stillMounted(mounted)) {
         warnOnce("ejected", "screencapture RAM disk was unmounted behind our back; frames use the disk for a while");
@@ -283,6 +286,9 @@ export function createRamDiskStore(config, deps = {}) {
         }
       };
     },
+    // True once a stop signal or the exit handler tore the disk down: captures still in flight then fail, and the caller must
+    // not start a 30 s node-screenshots fallback (process.exit waits for that thread-pool job).
+    isShuttingDown: () => shuttingDown,
     // Detaches now (idempotent). Also what the idle timer, the signal handlers and the exit handler run.
     release: releaseNow,
     // Removes the RAM disks of dead hosts (see the header). Synchronous, never throws, one bad entry does not stop it.

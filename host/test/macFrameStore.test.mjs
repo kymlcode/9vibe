@@ -273,6 +273,19 @@ await test("S11 SIGTERM: our synchronous teardown runs BEFORE the host's handler
   eq(w.sys.images, []);
 });
 
+await test("S11b after a stop signal no new RAM disk is attached and isShuttingDown says so (idle detach does not set it)", async () => {
+  const w = make();
+  (await w.store.lease()).done();
+  eq(w.store.isShuttingDown(), false);
+  w.fire(CFG.idleDetachMs);
+  eq(w.store.isShuttingDown(), false, "an idle detach is not a shutdown");
+  (await w.store.lease()).done();
+  w.proc.emit("SIGTERM");
+  eq(w.store.isShuttingDown(), true);
+  await w.store.lease().then(() => assert(false, "must reject"), (e) => assert(/shutting down/.test(e.message), e.message));
+  eq(w.sys.did("hdiutil", "attach").length, 2, "no attach after the signal");
+});
+
 await test("S12 SIGHUP with nobody else listening: teardown, then the signal is raised again for the default action", async () => {
   const w = make();
   (await w.store.lease()).done();

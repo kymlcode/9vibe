@@ -1,7 +1,7 @@
 // Stop-method matrix for the macOS capture RAM disk: starts a SANDBOXED host (temp HOME, port 2399, loopback), streams the
 // screen view-only with remote-view-probe.mjs, stops the host in one of the ways a user can, and reports what is left
 // behind (mounted RAM disk, state file, frame files). A leftover is then offered to a second host start in the same sandbox.
-// usage: node shared/tools/remote-stop-matrix.mjs [--port 2399] [--only sigint,sigterm+kill9,sigterm,kill9] [--idle-wait 22]
+// usage: node shared/tools/remote-stop-matrix.mjs [--port 2399] [--only sigint,sigterm+kill9,sigterm,kill9] [--idle-wait 22] [--repeat N] [--active-only]
 //
 // Why a replay and not the CLI start path: the CLI always uses port 2308 and its shutdown runs `lsof ... | xargs kill -9` on
 // that port, which would kill whatever real host listens there. So the server child is started the way the CLI starts it
@@ -24,13 +24,17 @@ const argv = process.argv.slice(2);
 const opt = (k, d) => { const i = argv.indexOf(k); return i > -1 ? argv[i + 1] : d; };
 const PORT = Number(opt("--port", 2399));
 const IDLE_WAIT_S = Number(opt("--idle-wait", 22));
+const REPEAT = Number(opt("--repeat", 1));      // repeats of every case, to measure the race against the CLI's kill -9
+const ACTIVE_ONLY = argv.includes("--active-only");
 const ONLY = opt("--only", "sigint,sigterm+kill9,sigterm,kill9").split(",");
 if (PORT === 2308 || PORT === 2208) { console.error("refusing the port of a real install"); process.exit(2); }
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const run = (bin, args) => execFileSync(bin, args, { encoding: "utf8" });
 
 const listenerPid = () => Number(run("lsof", ["-nP", "-ti", `TCP:${PORT}`, "-sTCP:LISTEN"].concat([])).split("\n")[0]) || null;
-const alive = (pid) => { try { process.kill(pid, 0); return true; } catch (e) { return e.code === "EPERM"; } };
+// ps, not kill(pid, 0): a process that already exited but is not reaped yet (zombie, state Z) is gone for our purposes.
+const stateOf = (pid) => { try { return run("ps", ["-o", "stat=", "-p", String(pid)]).trim(); } catch { return ""; } };
+const alive = (pid) => { const st = stateOf(pid); return st !== "" && !st.startsWith("Z"); };
 
 // What is left that belongs to this sandbox.
 function leftovers(home) {
@@ -98,8 +102,9 @@ async function runCase(method, streamActive) {
       execSync(`lsof -ti tcp:${PORT} -sTCP:LISTEN | xargs kill -9 2>/dev/null || true`, { stdio: "ignore" });
     } else if (method === "sigterm") process.kill(hostPid, "SIGTERM");
     else if (method === "kill9") process.kill(hostPid, "SIGKILL");
-    row.hostPid = hostPid; const gone = await waitFor(() => !alive(hostPid), 20000);
+    const gone = await waitFor(() => !alive(hostPid), 20000);
     row.hostExitMs = gone ? Date.now() - t0 : null;
+    if (!gone) row.hostStateAfter20s = stateOf(hostPid);
     await sleep(500);
     row.afterStop = leftovers(sb.HOME);
     probe.child.kill("SIGKILL");
@@ -125,7 +130,7 @@ async function runCase(method, streamActive) {
 
 const results = [];
 for (const method of ONLY) {
-  for (const streamActive of [true, false]) {
+  for (const streamActive of ACTIVE_ONLY ? [true] : [true, false]) for (let rep = 0; rep < REPEAT; rep++) {
     const row = await runCase(method, streamActive);
     results.push(row);
     console.log(JSON.stringify(row));

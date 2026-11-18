@@ -229,7 +229,7 @@ export function createMacCapture(deps = {}) {
   }
 
   async function run(displayNumber) {
-    if (!isEnabledByConfig()) return null;
+    if (!isEnabledByConfig() || store?.isShuttingDown?.()) return null;
     await sweepStale();
     try {
       const img = await grab(displayNumber);
@@ -243,6 +243,8 @@ export function createMacCapture(deps = {}) {
 
   // The node-screenshots fallback takes ~30 s: callers arriving during one share its result instead of starting more.
   function sharedFallback(key, fallback) {
+    // Host is stopping: a 30 s node-screenshots job in the thread pool would hold process.exit for that long.
+    if (store?.isShuttingDown?.()) return Promise.reject(new Error("host is shutting down"));
     const running = fallbackFlights.get(key);
     if (running) return running;
     const p = Promise.resolve().then(fallback).finally(() => {
