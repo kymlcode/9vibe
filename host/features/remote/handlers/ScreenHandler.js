@@ -98,7 +98,7 @@ export class ScreenHandler {
       const clientData = this.resourceManager.getClient(socket.id);
       if (!clientData) return;
       try {
-        const clientTileHashes = data.tileHashes || [];
+        const clientTileHashes = Array.isArray(data?.tileHashes) ? data.tileHashes : [];
         const result = await clientData.tileManager.compareClientTileHashes(clientTileHashes);
 
         if (result?.tiles?.length > 0) {
@@ -287,7 +287,9 @@ export class ScreenHandler {
     socket.on("set-focus", requireAuth((data) => {
       const clientData = this.resourceManager.getClient(socket.id);
       if (!clientData) return;
-      const rect = data?.rect || null;
+      // Only a plain {x, y, w, h} of finite numbers is a focus rectangle; anything else clears it.
+      const r = data?.rect;
+      const rect = r && typeof r === "object" && !Array.isArray(r) && ["x", "y", "w", "h"].every((k) => Number.isFinite(r[k])) ? r : null;
       // Adaptive quality — pick tier from effective pixel density (viewer/agent ratio)
       const zoom = typeof data?.zoom === "number" ? data.zoom : 1;
       const viewerWidth = typeof data?.viewerWidth === "number" ? data.viewerWidth : 0;

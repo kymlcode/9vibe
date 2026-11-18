@@ -263,9 +263,8 @@ export async function setupRemoteHandlers(socket, apiKey) {
       if (rtc && onState) rtc.off("stateChange", onState);
       if (clipboardTimer) { clearInterval(clipboardTimer); clipboardTimer = null; }
       if (desktopPoll) { clearInterval(desktopPoll); desktopPoll = null; }
-      // A button this client held would otherwise stay down for every device, and keys it queued must not be typed later.
-      mouseHandler.releaseHeldFor(socket.id);
-      keyboardHandler.releaseClient(socket.id);
+      // What this connection still had queued is not performed, and a button its device held is let go (see MouseHandler.releaseHeldFor).
+      mouseHandler.endSession(socket);
       resourceManager.removeClient(socket.id);
       disposeProtocol(protocol);
     };

@@ -188,9 +188,9 @@ export function useInput(socketEmitFunctions) {
 
   // Direct mode (real mobile keyboard): Android IMEs insert chars via input events,
   // not keydown (event.key="Unidentified"), so onChange fires per keystroke. The host
-  // throttles "type-text" to one event / 100ms and DROPS the rest, so sending each
-  // char immediately loses fast typing. Buffer chars and flush the whole batch after
-  // a short idle so a burst becomes a single emit.
+  // queues "type-text" per client and types every one in order (it no longer drops one
+  // that follows another within 100ms), but one emit per char is still wasteful.
+  // Buffer chars and flush the whole batch after a short idle so a burst becomes a single emit.
   const directBufRef = useRef("");
   const directTimerRef = useRef(null);
   const handleDirectInputChange = useCallback((value, streaming) => {

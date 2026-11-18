@@ -79,7 +79,6 @@ export const REMOTE_CONFIG = {
     // Longer throttle for Windows dragMouse to avoid starving the stream loop.
     dragMouseThrottleWin: 40,
     keyThrottle: 25,
-    typeTextThrottle: 100,
     maxTextLength: 1000
   },
 

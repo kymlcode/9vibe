@@ -1,6 +1,7 @@
 // Keyboard Handler for Remote Desktop
 import { execFile } from "child_process";
 import { REMOTE_CONFIG } from "../REMOTE_CONFIG.js";
+import { inputPipeline, isPlainObject } from "./InputPipeline.js";
 
 // macOS Spaces switch — AppleScript bypasses macOS synthetic-event filter that blocks robotjs.
 function macSpaceSwitch(combo) {
@@ -14,123 +15,104 @@ function macSpaceSwitch(combo) {
   execFile("osascript", ["-e", script], (err) => { if (err) console.error("osascript error:", err.message); });
 }
 
-// Characters waiting to be typed for one client. Beyond it the newest request is refused (not the oldest typed one).
-export const KEYBOARD_QUEUE_MAX_CHARS = 20000;
+const MODIFIERS = new Set(["control", "command", "alt", "shift"]);
+const SWITCH_DIRECTIONS = new Set(["prev", "next", "new"]);
+// The longest robotjs key name is "audio_pause"; a single character is 1 (or 2 UTF-16 units).
+const MAX_KEY_LENGTH = 32;
 
 export class KeyboardHandler {
-  constructor(robot, resourceManager) {
+  constructor(robot, resourceManager, pipeline = inputPipeline) {
     this.robot = robot;
     this.resourceManager = resourceManager;
+    // Text, key presses and mouse actions of one client run in one ordered pipeline (InputPipeline.js): text typed late
+    // while a key press acted at once ("rm -rf ." + Enter before "/build") ran the command with the text missing.
+    this.pipeline = pipeline;
     this.lastKey = null;
     this.lastKeyPress = 0;
-    // One ordered queue per client: text and key presses run strictly in the order they arrived. Typing text late
-    // while a key press acted at once ("rm -rf ." + Enter before "/build") ran the command with the text missing.
-    this.queues = new Map();
   }
 
-  // Queue an action for this client. Returns false when the client already has too much waiting.
-  _enqueue(socketId, chars, run) {
-    let q = this.queues.get(socketId);
-    if (!q) { q = { ops: [], chars: 0, running: false }; this.queues.set(socketId, q); }
-    if (q.chars + chars > KEYBOARD_QUEUE_MAX_CHARS) {
-      console.error(`Keyboard queue full for ${socketId}: request of ${chars} refused`);
-      return false;
-    }
-    q.ops.push({ chars, run });
-    q.chars += chars;
-    if (!q.running) this._drain(socketId, q);
-    return true;
-  }
-
-  async _drain(socketId, q) {
-    q.running = true;
-    while (q.ops.length > 0 && this.queues.get(socketId) === q) {
-      const op = q.ops.shift();
-      q.chars -= op.chars;
-      try {
-        op.run();
-      } catch (error) {
-        console.error("Keyboard action error:", error.message);
-      }
-      // Let the event loop breathe between actions (typing is synchronous and slow).
-      await new Promise((resolve) => setImmediate(resolve));
-    }
-    q.running = false;
-    if (this.queues.get(socketId) === q && q.ops.length === 0) this.queues.delete(socketId);
-  }
-
-  // The client went away: whatever it still had waiting is not typed into the computer afterwards.
-  releaseClient(socketId) {
-    this.queues.delete(socketId);
+  _submit(socket, cost, run) {
+    return this.pipeline.submit(socket, {
+      cost,
+      run,
+      onRefuse: () => { try { socket.emit("input:rejected", { reason: "queue-full" }); } catch { /* the link is gone */ } }
+    });
   }
 
   setupKeyboardHandlers(socket, requireAuth) {
     const robot = this.robot;
 
     socket.on("key-press", requireAuth((data) => {
+      // The payload is checked here, at the edge: a null or odd payload must never throw out of a socket handler.
+      if (!isPlainObject(data) || typeof data.key !== "string" || data.key === "" || data.key.length > MAX_KEY_LENGTH) return;
+      const key = data.key;
+      const modifier = Array.isArray(data.modifier)
+        ? [...new Set(data.modifier.filter((m) => typeof m === "string" && MODIFIERS.has(m)))]
+        : [];
+
       const now = Date.now();
       // Drop only true duplicates (same key re-emitted within 10ms by a client
       // race), not legit double-letter typing (c→o→m→m lands 25-100ms apart).
-      const isDup = data.key === this.lastKey && now - this.lastKeyPress < 10;
-      this.lastKey = data.key;
+      const isDup = key === this.lastKey && now - this.lastKeyPress < 10;
+      this.lastKey = key;
       this.lastKeyPress = now;
       if (isDup) return;
-      if (!data.key || typeof data.key !== "string") return;
 
-      this._enqueue(socket.id, 1, () => {
-      try {
-        const clientData = this.resourceManager.getClient(socket.id);
+      this._submit(socket, 1, () => {
+        try {
+          const clientData = this.resourceManager.getClient(socket.id);
 
-        let key = data.key;
-        const modifier = data.modifier || [];
-        if (key.length === 1) {
-          // ctrl/alt/cmd combos (not shift) → keyTap. robotjs keyTap can't produce
-          // uppercase or shifted symbols on its own (throws on "A"/"!"), so a plain
-          // char — even with shift — goes through typeString which types it verbatim.
-          const hard = modifier.filter((m) => m !== "shift");
-          if (hard.length > 0) {
-            robot.keyTap(key.toLowerCase(), modifier);
-            for (const m of modifier) robot.keyToggle(m, "up");
+          if (key.length === 1) {
+            // ctrl/alt/cmd combos (not shift) → keyTap. robotjs keyTap can't produce
+            // uppercase or shifted symbols on its own (throws on "A"/"!"), so a plain
+            // char — even with shift — goes through typeString which types it verbatim.
+            const hard = modifier.filter((m) => m !== "shift");
+            if (hard.length > 0) {
+              robot.keyTap(key.toLowerCase(), modifier);
+              for (const m of modifier) robot.keyToggle(m, "up");
+            } else {
+              robot.typeString(key);
+            }
           } else {
-            robot.typeString(key);
+            // Normalize common aliases → robotjs key names. All branches MUST pass
+            // `modifier` so combos like Shift+Tab, Ctrl+Enter, Alt+F4 work.
+            const alias = { return: "enter" };
+            const normalized = alias[key.toLowerCase()] ?? key.toLowerCase();
+            robot.keyTap(normalized, modifier);
           }
-        } else {
-          // Normalize common aliases → robotjs key names. All branches MUST pass
-          // `modifier` so combos like Shift+Tab, Ctrl+Enter, Alt+F4 work.
-          const alias = { return: "enter" };
-          const normalized = alias[key.toLowerCase()] ?? key.toLowerCase();
-          robot.keyTap(normalized, modifier);
-        }
 
-        // Reset idle counter to speed up streaming after keypress
-        if (clientData) {
-          clientData.idleFrameCount = 0;
+          // Reset idle counter to speed up streaming after keypress
+          if (clientData) {
+            clientData.idleFrameCount = 0;
+          }
+          this.resourceManager.updateClientActivity(socket.id);
+        } catch (error) {
+          console.error("Key press error:", error.message);
         }
-        this.resourceManager.updateClientActivity(socket.id);
-      } catch (error) {
-        console.error("Key press error:", error.message);
-      }
       });
     }));
 
     socket.on("desktop-switch", requireAuth((data) => {
-      try {
-        const direction = data?.direction;
-        const combo = REMOTE_CONFIG.desktopSwitch[process.platform]?.[direction];
-        if (!combo) return;
-        if (process.platform === "darwin") macSpaceSwitch(combo);
-        else robot.keyTap(combo[0], combo[1]);
-        const clientData = this.resourceManager.getClient(socket.id);
-        if (clientData) clientData.idleFrameCount = 0;
-        this.resourceManager.updateClientActivity(socket.id);
-      } catch (error) {
-        console.error("Desktop switch error:", error.message);
-      }
+      if (!isPlainObject(data) || !SWITCH_DIRECTIONS.has(data.direction)) return;
+      const direction = data.direction;
+      this._submit(socket, 1, () => {
+        try {
+          const combo = REMOTE_CONFIG.desktopSwitch[process.platform]?.[direction];
+          if (!combo) return;
+          if (process.platform === "darwin") macSpaceSwitch(combo);
+          else robot.keyTap(combo[0], combo[1]);
+          const clientData = this.resourceManager.getClient(socket.id);
+          if (clientData) clientData.idleFrameCount = 0;
+          this.resourceManager.updateClientActivity(socket.id);
+        } catch (error) {
+          console.error("Desktop switch error:", error.message);
+        }
+      });
     }));
 
     socket.on("type-text", requireAuth((data) => {
       // Never dropped for arriving soon after another: a dropped chunk typed a truncated command before Enter ran it.
-      if (!data.text || typeof data.text !== "string") return;
+      if (!isPlainObject(data) || typeof data.text !== "string" || data.text === "") return;
 
       let text = data.text;
       if (text.length > REMOTE_CONFIG.throttling.maxTextLength) text = text.substring(0, REMOTE_CONFIG.throttling.maxTextLength);
@@ -139,7 +121,7 @@ export class KeyboardHandler {
       const safeText = text.replace(/\r\n?/g, "\n").replace(/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/g, "");
       if (!safeText) return;
 
-      this._enqueue(socket.id, safeText.length, () => {
+      this._submit(socket, safeText.length, () => {
         const clientData = this.resourceManager.getClient(socket.id);
         try {
           robot.typeString(safeText);
