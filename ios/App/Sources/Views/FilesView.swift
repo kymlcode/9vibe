@@ -1,7 +1,7 @@
 import SwiftUI
 import VibeTransport
 
-/// Browse the computer's files, read-only: folders, then a text file. Presented as a sheet over the terminal so the
+/// Browse the computer's files, read-only: folders, then a text file or a picture. Presented as a sheet over the terminal so the
 /// terminal's layout (and so its size on the host) is untouched. Names and contents come from the computer and are
 /// shown with `Text(verbatim:)`: no markup, no links, nothing tappable inside them.
 struct FilesView: View {
@@ -94,7 +94,7 @@ struct FilesView: View {
             }
         } label: {
             HStack(spacing: 12) {
-                Image(systemName: Self.symbol(for: entry.kind)).foregroundStyle(entry.kind == .folder ? Color.accentColor : .secondary).frame(width: 26)
+                Image(systemName: entry.isImage && entry.kind == .file ? "photo" : Self.symbol(for: entry.kind)).foregroundStyle(entry.kind == .folder ? Color.accentColor : .secondary).frame(width: 26)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(verbatim: entry.name).foregroundStyle(.primary).lineLimit(2)
                     if let detail = Self.detail(entry) { Text(verbatim: detail).font(.caption).foregroundStyle(.secondary) }
@@ -135,17 +135,38 @@ struct FilesView: View {
     }
 }
 
-/// One text file. Reads when it appears; a file that cannot be shown says why instead of showing nothing.
+/// One file: a text (small ones with one request, big ones downloaded with a progress bar) or a picture. Starts when it
+/// appears and stops when it goes away (the download is cancelled and the computer told to stop sending); a file that
+/// cannot be shown says why instead of showing nothing. Nothing is written to the phone's storage.
 struct FileTextView: View {
     let entry: RemoteFiles.Entry
     let model: FilesModel
-    @State private var state: FilesModel.TextState = .loading
+    @State private var state: FilesModel.ViewState = .loading
+    @State private var job: Task<Void, Never>?
 
     var body: some View {
         content
             .navigationTitle(entry.name)
             .navigationBarTitleDisplayMode(.inline)
-            .task { state = await model.readText(entry) }
+            .task { start() }
+            .onDisappear { job?.cancel() }
+    }
+
+    private func start() {
+        job?.cancel()
+        // A file that will be downloaded shows its progress bar and Cancel from the start, not after the first bytes.
+        if let size = entry.size, entry.isImage || !entry.canPreview { state = .downloading(received: 0, total: size) } else { state = .loading }
+        job = Task {
+            let result = await model.load(entry) { received, total in
+                switch state {
+                case .loading, .downloading: state = .downloading(received: received, total: total)
+                default: break
+                }
+            }
+            // A task cancelled because the view went away must not write into a state it no longer owns.
+            if Task.isCancelled && result != .cancelled { return }
+            state = result
+        }
     }
 
     @ViewBuilder
@@ -153,43 +174,167 @@ struct FileTextView: View {
         switch state {
         case .loading:
             ProgressView().controlSize(.large).frame(maxWidth: .infinity, maxHeight: .infinity)
-        case .loaded(let text):
-            ScrollView {
-                if text.isEmpty {
-                    Text("This file is empty").foregroundStyle(.secondary).padding()
-                } else {
-                    Text(verbatim: text)
-                        .font(.system(.footnote, design: .monospaced))
-                        .textSelection(.enabled)
-                        .frame(maxWidth: .infinity, alignment: .leading).padding()
-                }
+        case .downloading(let received, let total):
+            progress(received, total)
+        case .loaded(.text(let preview)):
+            TextBody(preview: preview)
+        case .loaded(.image(let image)):
+            ImageBody(image: image, name: entry.name)
+        case .cancelled:
+            VStack(spacing: 14) {
+                Text("Download cancelled").foregroundStyle(.secondary)
+                Button("Retry") { start() }.buttonStyle(.borderedProminent).accessibilityIdentifier("file-retry")
             }
-            .accessibilityIdentifier("file-text")
+            .padding(28).frame(maxWidth: .infinity, maxHeight: .infinity)
+            .accessibilityIdentifier("file-cancelled")
         case .unavailable(.binary):
             note { Text("This file can't be shown as text.") }
         case .unavailable(.notAFile):
             note { Text("This is not a regular file (a pipe or a device), so it can't be opened.") }
         case .unavailable(.tooLarge(let bytes)):
             note {
+                let limit = ByteCountFormatter.string(fromByteCount: Int64(RemoteFiles.downloadLimit), countStyle: .file)
                 if let bytes {
-                    Text("This file is too large to preview (\(ByteCountFormatter.string(fromByteCount: Int64(bytes), countStyle: .file))). Files up to 64 KB can be shown.")
+                    Text("This file is too large to open (\(ByteCountFormatter.string(fromByteCount: Int64(bytes), countStyle: .file))). Files up to \(limit) can be opened.")
                 } else {
-                    Text("This file is too large to preview. Files up to 64 KB can be shown.")
+                    Text("This file is too large to open. Files up to \(limit) can be opened.")
                 }
             }
         case .failed(let failure):
             VStack(spacing: 14) {
                 FailureText(failure).multilineTextAlignment(.center)
-                Button("Retry") { Task { state = .loading; state = await model.readText(entry) } }.buttonStyle(.borderedProminent)
+                Button("Retry") { start() }.buttonStyle(.borderedProminent).accessibilityIdentifier("file-retry")
             }
             .padding(28).frame(maxWidth: .infinity, maxHeight: .infinity)
         }
+    }
+
+    private func progress(_ received: Int, _ total: Int) -> some View {
+        VStack(spacing: 16) {
+            ProgressView(value: Double(received), total: Double(max(total, 1)))
+                .accessibilityIdentifier("file-progress")
+            Text("\(ByteCountFormatter.string(fromByteCount: Int64(received), countStyle: .file)) of \(ByteCountFormatter.string(fromByteCount: Int64(total), countStyle: .file))")
+                .font(.footnote).foregroundStyle(.secondary).monospacedDigit()
+            Button("Cancel", role: .cancel) { job?.cancel() }
+                .buttonStyle(.bordered).accessibilityIdentifier("file-cancel")
+        }
+        .padding(28).frame(maxWidth: 420).frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
     private func note<T: View>(@ViewBuilder _ text: () -> T) -> some View {
         text().foregroundStyle(.secondary).multilineTextAlignment(.center).padding(28)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .accessibilityIdentifier("file-unavailable")
+    }
+}
+
+/// Plain text in pieces: the pieces are built lazily, so half a megabyte does not stall the screen. No markup, no links.
+private struct TextBody: View {
+    let preview: RemoteFiles.TextPreview
+    private let pieces: [String]
+
+    init(preview: RemoteFiles.TextPreview) {
+        self.preview = preview
+        pieces = FilesModel.chunks(of: preview.text)
+    }
+
+    var body: some View {
+        ScrollView {
+            if preview.text.isEmpty {
+                Text("This file is empty").foregroundStyle(.secondary).padding()
+            } else {
+                LazyVStack(alignment: .leading, spacing: 0) {
+                    if preview.isTruncated {
+                        Text("Showing the first \(ByteCountFormatter.string(fromByteCount: Int64(preview.shownBytes), countStyle: .file)) of \(ByteCountFormatter.string(fromByteCount: Int64(preview.totalBytes), countStyle: .file)).")
+                            .font(.footnote).foregroundStyle(.secondary).padding(.bottom, 10)
+                            .accessibilityIdentifier("file-truncated")
+                    }
+                    ForEach(Array(pieces.enumerated()), id: \.offset) { _, piece in
+                        Text(verbatim: piece)
+                            .font(.system(.footnote, design: .monospaced))
+                            .textSelection(.enabled)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                }
+                .padding()
+            }
+        }
+        .accessibilityIdentifier("file-text")
+    }
+}
+
+/// A picture, pinch to zoom, double-tap to zoom in and out. It cannot be saved or shared from here.
+private struct ImageBody: View {
+    let image: DecodedImage
+    let name: String
+
+    var body: some View {
+        ZoomableImage(image: UIImage(cgImage: image.cgImage), label: name)
+            .ignoresSafeArea(edges: .bottom)
+            .overlay(alignment: .bottom) {
+                if image.wasShrunk {
+                    Text("Shown at reduced size (the original is \(image.originalWidth) × \(image.originalHeight) pixels).")
+                        .font(.caption).multilineTextAlignment(.center).padding(8)
+                        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 8)).padding()
+                }
+            }
+    }
+}
+
+private struct ZoomableImage: UIViewRepresentable {
+    let image: UIImage
+    let label: String
+
+    func makeUIView(context: Context) -> ZoomScrollView { ZoomScrollView(image: image, label: label) }
+    func updateUIView(_ view: ZoomScrollView, context: Context) {}
+}
+
+final class ZoomScrollView: UIScrollView, UIScrollViewDelegate {
+    private let imageView: UIImageView
+
+    init(image: UIImage, label: String) {
+        imageView = UIImageView(image: image)
+        super.init(frame: .zero)
+        delegate = self
+        minimumZoomScale = 1
+        maximumZoomScale = 8
+        showsHorizontalScrollIndicator = false
+        showsVerticalScrollIndicator = false
+        contentInsetAdjustmentBehavior = .never
+        backgroundColor = .systemBackground
+        imageView.contentMode = .scaleAspectFit
+        addSubview(imageView)
+        let doubleTap = UITapGestureRecognizer(target: self, action: #selector(toggleZoom(_:)))
+        doubleTap.numberOfTapsRequired = 2
+        addGestureRecognizer(doubleTap)
+        isAccessibilityElement = true
+        accessibilityLabel = label
+        accessibilityTraits = .image
+        accessibilityIdentifier = "file-image"
+    }
+
+    @available(*, unavailable) required init?(coder: NSCoder) { fatalError("not used") }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        // At rest the picture fills the view (aspect fit); while zoomed UIKit owns the geometry.
+        if zoomScale == minimumZoomScale, imageView.frame.size != bounds.size {
+            imageView.frame = bounds
+            contentSize = bounds.size
+        }
+    }
+
+    func viewForZooming(in scrollView: UIScrollView) -> UIView? { imageView }
+
+    @objc private func toggleZoom(_ tap: UITapGestureRecognizer) {
+        if zoomScale > minimumZoomScale {
+            setZoomScale(minimumZoomScale, animated: true)
+            return
+        }
+        let target: CGFloat = 3
+        let point = tap.location(in: imageView)
+        let size = CGSize(width: bounds.width / target, height: bounds.height / target)
+        zoom(to: CGRect(x: point.x - size.width / 2, y: point.y - size.height / 2, width: size.width, height: size.height), animated: true)
     }
 }
 
@@ -204,6 +349,8 @@ private struct FailureText: View {
         case .notFound: Text("This item no longer exists.")
         case .notAFile: Text("This is not a regular file (a pipe or a device), so it can't be opened.")
         case .timedOut: Text("The computer did not answer in time.")
+        case .transferFailed: Text("The computer stopped sending this file. Check the connection and try again.")
+        case .badImage: Text("This image can't be shown. It may be damaged, or in a format this iPhone does not support.")
         case .host(let text): Text(verbatim: text)
         case .other: Text("Something went wrong.")
         }

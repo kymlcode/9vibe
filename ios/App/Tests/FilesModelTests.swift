@@ -1,3 +1,6 @@
+import CoreGraphics
+import ImageIO
+import UniformTypeIdentifiers
 import VibeProtocol
 import VibeTransport
 import VibeTransportTesting
@@ -203,5 +206,184 @@ final class FilesModelTests: XCTestCase {
         XCTAssertEqual(ok, .loaded("hello"))
         XCTAssertEqual(png, .unavailable(.binary), "content that is not text, behind a text-looking name")
         XCTAssertEqual(denied, .failed(.accessDenied))
+    }
+
+    // MARK: big files and pictures (download)
+
+    func frame(_ id: UInt32, _ offset: Int, _ payload: Data) -> Data {
+        var d = Data()
+        for v in [id, UInt32(offset)] { d.append(contentsOf: [UInt8(v & 0xFF), UInt8(v >> 8 & 0xFF), UInt8(v >> 16 & 0xFF), UInt8(v >> 24 & 0xFF)]) }
+        return d + payload
+    }
+
+    /// A host that serves `files` (path -> bytes) through `readFile` (small ones, as the real one does) and `download:start`
+    /// (frames of at most 1000 bytes, delivered before the answer, which is the order the real host's events can take).
+    func fileHost(_ files: [String: Data], wire: FakeWire = FakeWire.admitting()) async throws -> (FilesModel, FakeWire) {
+        var next: UInt32 = 10
+        wire.ackReply = { event, items in
+            let path = ((items.first as? [String: Any])?["filePath"] as? String) ?? ""
+            guard let bytes = files[path] else { return [["success": false, "error": "Not found"] as [String: Any]] }
+            switch event {
+            case "readFile":
+                if bytes.count > 65_536 { return [["success": true, "content": "", "streamInstead": true, "size": bytes.count] as [String: Any]] }
+                return [["success": true, "content": String(decoding: bytes, as: UTF8.self)] as [String: Any]]
+            case "download:start":
+                next += 1
+                var offset = 0
+                while offset < bytes.count {
+                    let end = min(offset + 1000, bytes.count)
+                    wire.deliver("file-bin", [self.frame(next, offset, bytes[offset..<end])])
+                    offset = end
+                }
+                return [["success": true, "downloadId": Int(next), "size": bytes.count, "fileName": (path as NSString).lastPathComponent] as [String: Any]]
+            default: return nil
+            }
+        }
+        let conn = HostConnection(endpoint: HostEndpoint(url: URL(string: "http://127.0.0.1:2308")!), identity: DeviceIdentity(deviceId: "d"),
+                                  credentials: Credentials(apiKeyHead: "sk-abcd1234-qrstuvwx", tail: "mnpqrstu"), wire: wire)
+        try await conn.open(timeout: 2)
+        return (FilesModel(files: RemoteFiles(connection: { conn })), wire)
+    }
+
+    func entry(_ name: String, size: Int, kind: RemoteFiles.Kind = .file) -> RemoteFiles.Entry { .init(name: name, path: "/\(name)", kind: kind, size: size, modified: nil) }
+
+    func png(_ w: Int, _ h: Int) throws -> Data {
+        var px = [UInt8](repeating: 200, count: w * h * 4)
+        let ctx = CGContext(data: &px, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4, space: CGColorSpaceCreateDeviceRGB(),
+                            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+        let out = NSMutableData()
+        let dest = try XCTUnwrap(CGImageDestinationCreateWithData(out, UTType.png.identifier as CFString, 1, nil))
+        CGImageDestinationAddImage(dest, ctx.makeImage()!, nil)
+        XCTAssertTrue(CGImageDestinationFinalize(dest))
+        return out as Data
+    }
+
+    func testABigTextFileIsDownloadedAndShownWithProgress() async throws {
+        let text = String(repeating: "line of a log, with ünïcode 世界\n", count: 4000)       // ~120 KB
+        let (m, wire) = try await fileHost(["/big.log": Data(text.utf8)])
+        var seen: [Int] = []
+        let state = await m.load(entry("big.log", size: text.utf8.count)) { received, _ in seen.append(received) }
+        guard case .loaded(.text(let preview)) = state else { return XCTFail("\(state)") }
+        XCTAssertEqual(preview.text, text)
+        XCTAssertFalse(preview.isTruncated)
+        XCTAssertEqual(wire.emitted("readFile").count, 0, "known to be over 64 KiB: no wasted round trip")
+        XCTAssertEqual(wire.emitted("download:start").count, 1)
+        XCTAssertFalse(seen.isEmpty)
+        XCTAssertEqual(seen, seen.sorted())
+    }
+
+    func testAVeryLongTextShowsTheFirstHalfMegabyteAndSaysSo() async throws {
+        let text = String(repeating: "0123456789abcdef世\n", count: 70_000)                      // ~1.3 MB
+        let (m, _) = try await fileHost(["/huge.txt": Data(text.utf8)])
+        let state = await m.load(entry("huge.txt", size: text.utf8.count))
+        guard case .loaded(.text(let preview)) = state else { return XCTFail("\(state)") }
+        XCTAssertTrue(preview.isTruncated)
+        XCTAssertLessThanOrEqual(preview.shownBytes, RemoteFiles.textPreviewLimit)
+        XCTAssertGreaterThan(preview.shownBytes, RemoteFiles.textPreviewLimit - 4)
+        XCTAssertEqual(preview.totalBytes, text.utf8.count)
+        XCTAssertFalse(preview.text.contains("\u{FFFD}"), "the cut did not land inside a character")
+        XCTAssertTrue(text.hasPrefix(preview.text))
+    }
+
+    func testASmallTextFileStillUsesOneRequest() async throws {
+        let (m, wire) = try await fileHost(["/a.txt": Data("hello".utf8)])
+        let state = await m.load(entry("a.txt", size: 5))
+        guard case .loaded(.text(let p)) = state else { return XCTFail("\(state)") }
+        XCTAssertEqual(p.text, "hello")
+        XCTAssertEqual(wire.emitted("download:start").count, 0)
+    }
+
+    func testAFileThatGrewPastSixtyFourKiBSinceTheListingIsDownloaded() async throws {
+        let (m, wire) = try await fileHost(["/grew.log": Data(repeating: 0x61, count: 70_000)])
+        let state = await m.load(entry("grew.log", size: 100))               // the listing said 100 bytes
+        guard case .loaded(.text(let p)) = state else { return XCTFail("\(state)") }
+        XCTAssertEqual(p.totalBytes, 70_000)
+        XCTAssertEqual(wire.emitted("readFile").count, 1)
+        XCTAssertEqual(wire.emitted("download:start").count, 1)
+    }
+
+    func testAnImageIsDownloadedAndDecoded() async throws {
+        let bytes = try png(64, 48)
+        let (m, wire) = try await fileHost(["/photo.PNG": bytes])
+        let state = await m.load(entry("photo.PNG", size: bytes.count))
+        guard case .loaded(.image(let image)) = state else { return XCTFail("\(state)") }
+        XCTAssertEqual(image.width, 64)
+        XCTAssertEqual(image.height, 48)
+        XCTAssertEqual(wire.emitted("readFile").count, 0, "an image is never read as text")
+    }
+
+    func testBytesThatAreNotAPictureAreAFailureNotACrash() async throws {
+        let (m, _) = try await fileHost(["/fake.png": Data(repeating: 0x41, count: 2000), "/empty.png": Data()])
+        let a = await m.load(entry("fake.png", size: 2000)), b = await m.load(entry("empty.png", size: 0))
+        XCTAssertEqual(a, .failed(.badImage))
+        XCTAssertEqual(b, .failed(.badImage))
+    }
+
+    func testAnImageOverThePhonesLimitAsksNothing() async throws {
+        let (m, wire) = try await fileHost([:])
+        let state = await m.load(entry("scan.png", size: RemoteFiles.downloadLimit + 1))
+        XCTAssertEqual(state, .unavailable(.tooLarge(bytes: RemoteFiles.downloadLimit + 1)))
+        let big = await m.load(entry("dump.log", size: 30_000_000))
+        XCTAssertEqual(big, .unavailable(.tooLarge(bytes: 30_000_000)))
+        XCTAssertTrue(wire.emitted("download:start").isEmpty)
+        XCTAssertTrue(wire.emitted("readFile").isEmpty)
+    }
+
+    func testABigFileThatIsNotTextSaysSo() async throws {
+        let (m, _) = try await fileHost(["/blob.dat": Data((0..<100_000).map { UInt8(truncatingIfNeeded: $0 &* 7) })])
+        let state = await m.load(entry("blob.dat", size: 100_000))
+        XCTAssertEqual(state, .unavailable(.binary))
+    }
+
+    func testAPipeAFolderAndAnArchiveAreNeverAskedFor() async throws {
+        let (m, wire) = try await fileHost([:])
+        let pipe = await m.load(.init(name: "random", path: "/dev/random", kind: .file, size: nil, modified: nil))
+        let folder = await m.load(.init(name: "dir", path: "/dir", kind: .folder, size: nil, modified: nil))
+        let zip = await m.load(entry("a.zip", size: 10, kind: .binary))
+        XCTAssertEqual(pipe, .unavailable(.notAFile))
+        XCTAssertEqual(folder, .unavailable(.binary))
+        XCTAssertEqual(zip, .unavailable(.binary))
+        XCTAssertTrue(wire.emitted("download:start").isEmpty && wire.emitted("readFile").isEmpty)
+    }
+
+    func testLeavingTheScreenCancelsTheDownloadAndTellsTheComputer() async throws {
+        let wire = FakeWire.admitting()
+        let (m, _) = try await fileHost([:], wire: wire)
+        wire.ackReply = { event, _ in event == "download:start" ? [["success": true, "downloadId": 77, "size": 500_000, "fileName": "x.log"] as [String: Any]] : nil }
+        let task = Task { await m.load(self.entry("x.log", size: 500_000)) }
+        await settle()
+        wire.deliver("file-bin", [frame(77, 0, Data(repeating: 0x61, count: 1000))])
+        task.cancel()
+        let state = await task.value
+        XCTAssertEqual(state, .cancelled)
+        XCTAssertEqual(wire.emitted("download:cancel").count, 1)
+    }
+
+    func testTheLinkDroppingDuringADownloadIsNotConnectedAtOnce() async throws {
+        let wire = FakeWire.admitting()
+        let (m, _) = try await fileHost([:], wire: wire)
+        wire.ackReply = { event, _ in event == "download:start" ? [["success": true, "downloadId": 78, "size": 500_000, "fileName": "x.log"] as [String: Any]] : nil }
+        let task = Task { await m.load(self.entry("x.log", size: 500_000)) }
+        await settle()
+        wire.drop()
+        let state = await task.value
+        XCTAssertEqual(state, .failed(.notConnected))
+    }
+
+    func testTransferFailuresBecomeMessages() {
+        XCTAssertEqual(FilesModel.failure(for: RemoteFiles.FileError.stalled), .transferFailed)
+        XCTAssertEqual(FilesModel.failure(for: RemoteFiles.FileError.incomplete), .transferFailed)
+        XCTAssertEqual(FilesModel.failure(for: RemoteFiles.FileError.badTransfer("x")), .transferFailed)
+    }
+
+    func testChunksKeepEveryLineAndEveryCharacter() {
+        let text = (0..<1000).map { "line \($0) 世界" }.joined(separator: "\n")
+        let pieces = FilesModel.chunks(of: text, lines: 200)
+        XCTAssertEqual(pieces.count, 5)
+        XCTAssertEqual(pieces.joined(separator: "\n"), text, "pieces are separated by the line break that was between them")
+        XCTAssertEqual(FilesModel.chunks(of: "").count, 1, "an empty text is one empty piece")
+        XCTAssertEqual(FilesModel.chunks(of: "a\n\nb\n").joined(separator: "\n"), "a\n\nb\n", "blank lines and a final newline survive")
+        let cut = FilesModel.chunks(of: String(repeating: "x", count: 10_000), maxLine: 4000)
+        XCTAssertEqual(cut.joined().count, 10_000)
     }
 }

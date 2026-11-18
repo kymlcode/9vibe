@@ -31,6 +31,8 @@ public final class HostConnection {
     private let wire: WireSocket
 
     private var listeners: [String: [UUID: ([Any]) -> Void]] = [:]
+    private var closeListeners: [UUID: (String) -> Void] = [:]
+    private var closeAnnounced = false
     private var sawApproved = false
     private var sawTerminalReady = false
     private var openContinuation: CheckedContinuation<Void, Error>?
@@ -87,7 +89,17 @@ public final class HostConnection {
         // callback, which would otherwise win and report "io client disconnect".
         finishOpen(.failure(HostError.connectionLost("closed by client")))
         failPending("closed by client")
+        announceClosed("closed by client")
         wire.disconnect()
+    }
+
+    /// Runs the handlers once, the first time this connection goes away (drop, close or refusal).
+    private func announceClosed(_ reason: String) {
+        guard !closeAnnounced else { return }
+        closeAnnounced = true
+        let handlers = Array(closeListeners.values)
+        closeListeners = [:]
+        for handler in handlers { handler(reason) }
     }
 
     private func finishOpen(_ result: Result<Void, Error>) {
@@ -120,6 +132,7 @@ public final class HostConnection {
         }
         finishOpen(.failure(HostError.connectionLost(reason)))
         failPending(reason.isEmpty ? "disconnected" : reason)
+        announceClosed(reason.isEmpty ? "disconnected" : reason)
     }
 
     private func wireEvent(_ name: String, _ items: [Any]) {
@@ -171,6 +184,15 @@ public final class HostConnection {
         let id = UUID()
         listeners[event, default: [:]][id] = handler
         return Subscription { [weak self] in self?.listeners[event]?[id] = nil }
+    }
+
+    /// Be told when the connection goes away, for work that has no request waiting on it (a download in progress). The
+    /// handler is not called if the connection is already closed when this is called: check `state` first.
+    @discardableResult
+    public func onClosed(_ handler: @escaping (String) -> Void) -> Subscription {
+        let id = UUID()
+        closeListeners[id] = handler
+        return Subscription { [weak self] in self?.closeListeners[id] = nil }
     }
 
     /// Fire and forget. Only valid while admitted.

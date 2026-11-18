@@ -859,28 +859,6 @@
         }
       }
     },
-    "This file is too large to preview (%@). Files up to 64 KB can be shown.": {
-      "extractionState": "manual",
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "这个文件太大，无法预览（%@）。只能显示不超过 64 KB 的文件。"
-          }
-        }
-      }
-    },
-    "This file is too large to preview. Files up to 64 KB can be shown.": {
-      "extractionState": "manual",
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "这个文件太大，无法预览。只能显示不超过 64 KB 的文件。"
-          }
-        }
-      }
-    },
     "Not connected to the computer. This works again once the connection is back.": {
       "extractionState": "manual",
       "localizations": {
@@ -954,6 +932,94 @@
           "stringUnit": {
             "state": "translated",
             "value": "这不是普通文件（可能是管道或设备），无法打开。"
+          }
+        }
+      }
+    },
+    "This file is too large to open (%@). Files up to %@ can be opened.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "这个文件太大，无法打开（%@）。只能打开不超过 %@ 的文件。"
+          }
+        }
+      }
+    },
+    "This file is too large to open. Files up to %@ can be opened.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "这个文件太大，无法打开。只能打开不超过 %@ 的文件。"
+          }
+        }
+      }
+    },
+    "%@ of %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ / %@"
+          }
+        }
+      }
+    },
+    "Download cancelled": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已取消下载"
+          }
+        }
+      }
+    },
+    "Showing the first %@ of %@.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "仅显示前 %@（文件共 %@）。"
+          }
+        }
+      }
+    },
+    "Shown at reduced size (the original is %lld × %lld pixels).": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已缩小显示（原图为 %lld × %lld 像素）。"
+          }
+        }
+      }
+    },
+    "The computer stopped sending this file. Check the connection and try again.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "电脑中途停止了发送这个文件。请检查连接后重试。"
+          }
+        }
+      }
+    },
+    "This image can't be shown. It may be damaged, or in a format this iPhone does not support.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无法显示这张图片。它可能已损坏，或是这部 iPhone 不支持的格式。"
           }
         }
       }

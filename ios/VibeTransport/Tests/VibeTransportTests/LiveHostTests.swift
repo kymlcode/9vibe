@@ -228,6 +228,145 @@ final class LiveHostTests: XCTestCase {
         await assertFails(.notAFile) { _ = try await rf.readText(dir.path) }       // a folder is not a regular file either
     }
 
+    /// Pseudo-random bytes that are the same on every run, so a wrong byte at a wrong place cannot hide in a run of one value.
+    private static func pattern(_ count: Int, seed: UInt32 = 1) -> Data {
+        var x = seed
+        var out = [UInt8](repeating: 0, count: count)
+        for i in 0..<count { x = x &* 1_664_525 &+ 1_013_904_223; out[i] = UInt8(truncatingIfNeeded: x >> 24) }
+        return Data(out)
+    }
+
+    /// `download:start` and the `file-bin` frames, against the real handlers: the bytes that arrive are compared with the
+    /// bytes written to disk. Fixtures live inside the sandbox work dir.
+    func testDownloadingFilesAgainstTheRealHost() async throws {
+        let h = try host()
+        let id = newDevice()
+        let conn = HostConnection(endpoint: h.endpoint, identity: id, credentials: credentials(h))
+        let approver = Task { await approve(id.deviceId, on: h) }
+        defer { approver.cancel() }
+        do { try await conn.open(timeout: 30) } catch { return XCTFail("open() threw \(error)") }
+        defer { conn.close() }
+        let rf = RemoteFiles(connection: { conn })
+
+        let fm = FileManager.default
+        let home = URL(fileURLWithPath: h.workdir).deletingLastPathComponent()
+        let dir = URL(fileURLWithPath: h.workdir).appendingPathComponent("download-fixture-\(UUID().uuidString.prefix(6))")
+        try fm.createDirectory(at: dir, withIntermediateDirectories: true)
+        func put(_ name: String, _ bytes: Data) throws -> String { try bytes.write(to: dir.appendingPathComponent(name)); return dir.appendingPathComponent(name).path }
+
+        // Observe what the frames really are (the type of the binary attachment is the point of this first check).
+        var frameTypes = Set<String>()
+        let spy = conn.on("file-bin") { items in frameTypes.insert(items.first.map { "\(type(of: $0))" } ?? "nothing") }
+        defer { spy.cancel() }
+
+        let text100k = Data(String(repeating: "héllo wörld 世界 line of text\n", count: 3300).utf8)          // ~100 KB
+        let text1m = Data(String(repeating: "a line of ordinary log text, number 12345\n", count: 25_000).utf8)  // ~1.07 MB: over readFile's 1 MiB limit
+        let cases: [(String, Data)] = [
+            ("empty.txt", Data()),
+            ("tiny.txt", Data("héllo\n".utf8)),
+            ("exactly64k.txt", Self.pattern(65_536, seed: 2)),
+            ("over64k.txt", Self.pattern(65_537, seed: 3)),                        // 64 KiB + 1: readFile says streamInstead
+            ("text100k.txt", text100k),
+            ("text1m.txt", text1m),
+            ("several-frames.bin", Self.pattern(3 * 65_528 + 17, seed: 4)),         // frame payload is 64 KiB - 8
+            ("big4m.dat", Self.pattern(4_000_000, seed: 5)),
+        ]
+        for (name, bytes) in cases {
+            let path = try put(name, bytes)
+            var lastProgress = 0
+            let d = try await rf.download(path, onProgress: { received, total in
+                XCTAssertEqual(total, bytes.count); XCTAssertGreaterThanOrEqual(received, lastProgress); lastProgress = received
+            })
+            XCTAssertEqual(d.data.count, bytes.count, name)
+            XCTAssertTrue(d.data == bytes, "\(name): the bytes received differ from the bytes on disk")
+            XCTAssertEqual(d.fileName, name)
+        }
+        print("LIVE download frame item types: \(frameTypes.sorted())")
+        XCTAssertEqual(frameTypes, ["Data"], "the binary attachment arrives in onEvent items as Data")
+
+        // A real PNG written by ImageIO decodes after a round trip through the host.
+        let png = try RemoteImageTests.encode(RemoteImageTests.bitmap(300, 200, noisy: true), as: .png)
+        let pngPath = try put("picture.png", png)
+        let got = try await rf.download(pngPath)
+        XCTAssertTrue(got.data == png)
+        let image = try RemoteImage.decode(got.data)
+        XCTAssertEqual(image.width, 300)
+        XCTAssertEqual(image.height, 200)
+
+        // The phone's own cap: 27 MB is allowed by the host (50 MiB) and refused here, and the host is told to stop.
+        let huge = try put("huge27m.dat", Self.pattern(27 * 1_000_000, seed: 6))
+        await assertFails(.tooLarge(bytes: 27_000_000)) { _ = try await rf.download(huge) }
+
+        // Cancel in the middle of a 24 MB file: the task ends, and the host and the connection are fine afterwards.
+        let long = try put("long24m.dat", Self.pattern(24_000_000, seed: 7))
+        final class Flag { var seen = false }
+        let flag = Flag()
+        let task = Task { try await rf.download(long, onProgress: { _, _ in flag.seen = true }) }
+        let started = Date()
+        while !flag.seen, Date().timeIntervalSince(started) < 15 { try? await Task.sleep(nanoseconds: 2_000_000) }
+        XCTAssertTrue(flag.seen, "progress was reported")
+        task.cancel()
+        let cancelled = await task.result
+        switch cancelled {
+        case .failure(let e): XCTAssertTrue(e is CancellationError, "\(e)")
+        case .success: print("LIVE note: the 24 MB file finished before the cancel could land")
+        }
+        try? await Task.sleep(nanoseconds: 300_000_000)
+        let after = try await rf.download(try put("after-cancel.txt", Data("still works".utf8)))
+        XCTAssertEqual(String(decoding: after.data, as: UTF8.self), "still works")
+
+        // Refusals: a folder (the host would zip it; we refuse and tell it to stop), a pipe, a denied folder, a missing file.
+        let folder = dir.appendingPathComponent("a-folder")
+        try fm.createDirectory(at: folder, withIntermediateDirectories: false)
+        _ = try put("a-folder/inside.txt", Data("x".utf8))
+        await assertFails(.notAFile) { _ = try await rf.download(folder.path) }
+        XCTAssertEqual(mkfifo(dir.appendingPathComponent("a-pipe").path, 0o644), 0)
+        await assertFails(.notAFile) { _ = try await rf.download(dir.appendingPathComponent("a-pipe").path) }
+        let ssh = home.appendingPathComponent(".ssh")
+        try fm.createDirectory(at: ssh, withIntermediateDirectories: true)
+        try Data("not a real key".utf8).write(to: ssh.appendingPathComponent("id_fixture"))
+        await assertFails(.accessDenied) { _ = try await rf.download(ssh.appendingPathComponent("id_fixture").path) }
+        await assertFails(.accessDenied) { _ = try await rf.download(ssh.path) }
+        await assertFails(.notFound) { _ = try await rf.download(dir.appendingPathComponent("nope.txt").path) }
+
+        // The connection is still healthy after all of that.
+        let listing = try await rf.list(dir.path)
+        XCTAssertTrue(listing.entries.contains { $0.name == "tiny.txt" })
+        XCTAssertEqual(conn.pendingRequestCount, 0)
+    }
+
+    /// What the host's other two image routes really answer (read by the docs; the app uses `download:start`, see docs/ios-app.md).
+    func testImageRoutesOfTheRealHostProbe() async throws {
+        let h = try host()
+        let id = newDevice()
+        let conn = HostConnection(endpoint: h.endpoint, identity: id, credentials: credentials(h))
+        let approver = Task { await approve(id.deviceId, on: h) }
+        defer { approver.cancel() }
+        do { try await conn.open(timeout: 30) } catch { return XCTFail("open() threw \(error)") }
+        defer { conn.close() }
+        let dir = URL(fileURLWithPath: h.workdir).appendingPathComponent("image-fixture-\(UUID().uuidString.prefix(6))")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let png = try RemoteImageTests.encode(RemoteImageTests.bitmap(300, 200, noisy: true), as: .png)
+        let path = dir.appendingPathComponent("picture.png").path
+        try png.write(to: URL(fileURLWithPath: path))
+        var frames = 0, bytes = 0
+        let spy = conn.on("file-bin") { items in if let d = items.first as? Data { frames += 1; bytes += max(d.count - 8, 0) } }
+        defer { spy.cancel() }
+
+        let media = try await conn.request("streamMedia:start", ["filePath": path], timeout: 15) as? [String: Any] ?? [:]
+        print("LIVE streamMedia:start ack: \(media)")
+        try? await Task.sleep(nanoseconds: 1_000_000_000)
+        print("LIVE streamMedia frames: \(frames), payload bytes: \(bytes), file on disk: \(png.count)")
+        let image = try await conn.request("readImage", ["filePath": path], timeout: 15) as? [String: Any] ?? [:]
+        print("LIVE readImage ack keys: \(image.keys.sorted()), mime: \(image["mime"] ?? "-"), dataUrl prefix: \((image["dataUrl"] as? String)?.prefix(30) ?? "-")")
+        let dl = try await conn.request("download:start", ["filePath": path], timeout: 15) as? [String: Any] ?? [:]
+        print("LIVE download:start ack: \(dl)")
+        XCTAssertEqual(dl["success"] as? Bool, true)
+        XCTAssertEqual(dl["size"] as? Int, png.count)
+        XCTAssertNotNil(dl["downloadId"])
+        XCTAssertEqual(dl["fileName"] as? String, "picture.png")
+    }
+
     private func assertFails(_ expected: RemoteFiles.FileError, file: StaticString = #filePath, line: UInt = #line,
                              _ body: () async throws -> Void) async {
         do { try await body(); XCTFail("expected \(expected)", file: file, line: line) }

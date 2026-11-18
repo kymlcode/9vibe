@@ -1,3 +1,4 @@
+import CoreGraphics
 import Foundation
 import Observation
 import VibeTransport
@@ -13,6 +14,10 @@ final class FilesModel {
         /// A pipe, socket or device.
         case notAFile
         case timedOut
+        /// A download stopped part way (the computer went quiet, said it was done early, or sent frames that broke the rules).
+        case transferFailed
+        /// The bytes arrived but are not a picture this iPhone can decode.
+        case badImage
         /// The computer's own message, verbatim.
         case host(String)
         case other
@@ -33,6 +38,24 @@ final class FilesModel {
     }
 
     enum Unavailable: Equatable { case binary, notAFile, tooLarge(bytes: Int?) }
+
+    /// What the file viewer shows. Everything in it was decoded or cut down to a bounded size before it got here: the
+    /// downloaded bytes themselves are never kept.
+    enum Content: Equatable {
+        case text(RemoteFiles.TextPreview)
+        case image(DecodedImage)
+    }
+
+    enum ViewState: Equatable {
+        case loading
+        /// A download is running; the total is what the computer declared.
+        case downloading(received: Int, total: Int)
+        case loaded(Content)
+        case unavailable(Unavailable)
+        /// The person stopped it.
+        case cancelled
+        case failed(Failure)
+    }
 
     private(set) var folder: FolderState = .loading
     private var loadedListing: RemoteFiles.Listing? { if case .loaded(let l) = folder { return l } else { return nil } }
@@ -122,8 +145,77 @@ final class FilesModel {
         }
     }
 
+    /// Open one file for the viewer: a small text file with one request, anything else a regular file up to
+    /// `RemoteFiles.downloadLimit` by download. `progress` is called on the main actor while bytes arrive. Cancelling the
+    /// calling task stops the download and tells the computer to stop sending; the result is then `.cancelled`.
+    func load(_ entry: RemoteFiles.Entry, progress: (@MainActor (_ received: Int, _ total: Int) -> Void)? = nil) async -> ViewState {
+        guard entry.kind == .file else { return .unavailable(.binary) }
+        guard let size = entry.size else { return .unavailable(.notAFile) }      // a pipe or a device: never read
+        if entry.isImage {
+            guard entry.canDownload else { return .unavailable(.tooLarge(bytes: size)) }
+            return await fetch(entry, progress: progress, asImage: true)
+        }
+        if entry.canPreview {
+            switch await readText(entry) {
+            case .loaded(let text):
+                return .loaded(.text(RemoteFiles.TextPreview(text: text, shownBytes: text.utf8.count, totalBytes: text.utf8.count)))
+            case .unavailable(.tooLarge(let bytes)) where bytes != nil:
+                break                                    // it grew past 64 KiB since the listing: download it instead
+            case .unavailable(let why): return .unavailable(why)
+            case .failed(let failure): return .failed(failure)
+            case .loading: return .loading
+            }
+        }
+        guard entry.canDownload else { return .unavailable(.tooLarge(bytes: size)) }
+        return await fetch(entry, progress: progress, asImage: false)
+    }
+
+    private func fetch(_ entry: RemoteFiles.Entry, progress: (@MainActor (Int, Int) -> Void)?, asImage: Bool) async -> ViewState {
+        do {
+            let download = try await files.download(entry.path, onProgress: progress)
+            if Task.isCancelled { return .cancelled }
+            if asImage {
+                do { return .loaded(.image(try await RemoteImage.decodeAsync(download.data))) }
+                catch { return .failed(.badImage) }
+            }
+            do { return .loaded(.text(try RemoteFiles.textPreview(download.data))) }
+            catch RemoteFiles.FileError.binary { return .unavailable(.binary) }
+        } catch is CancellationError {
+            return .cancelled
+        } catch RemoteFiles.FileError.notAFile {
+            return .unavailable(.notAFile)
+        } catch RemoteFiles.FileError.tooLarge(let bytes) {
+            return .unavailable(.tooLarge(bytes: bytes))
+        } catch {
+            return .failed(Self.failure(for: error))
+        }
+    }
+
+    /// A long text cut into pieces of a few hundred lines for a lazy stack: one `Text` holding half a megabyte makes the
+    /// screen stall. Pieces are separated by a line break that is not in them; a single very long line is cut every
+    /// `maxLine` characters (that is where it would wrap on a phone screen anyway).
+    nonisolated static func chunks(of text: String, lines linesPerChunk: Int = 200, maxLine: Int = 4000) -> [String] {
+        var out: [String] = []
+        var current: [Substring] = []
+        func flush() { if !current.isEmpty { out.append(current.joined(separator: "\n")); current = [] } }
+        for line in text.split(separator: "\n", omittingEmptySubsequences: false) {
+            var rest = line
+            while rest.count > maxLine {
+                let cut = rest.index(rest.startIndex, offsetBy: maxLine)
+                current.append(rest[..<cut])
+                rest = rest[cut...]
+                if current.count >= linesPerChunk { flush() }
+            }
+            current.append(rest)
+            if current.count >= linesPerChunk { flush() }
+        }
+        flush()
+        return out
+    }
+
     static func failure(for error: Error) -> Failure {
         switch error {
+        case RemoteFiles.FileError.stalled, RemoteFiles.FileError.incomplete, RemoteFiles.FileError.badTransfer: return .transferFailed
         case RemoteFiles.FileError.notConnected: return .notConnected
         case RemoteFiles.FileError.accessDenied: return .accessDenied
         case RemoteFiles.FileError.notFound: return .notFound
