@@ -52,7 +52,7 @@ final class TerminalSessionTests: XCTestCase {
         wire.deliver("output", [d])
     }
 
-    final class Sink { var parts: [String] = []; var resets = 0
+    final class Sink { var parts: [String] = []; var resets = 0; var replayParts: [String] = []
         var text: String { parts.joined() } }
     func sink(_ t: TerminalSession) -> Sink {
         let s = Sink(); t.onData = { s.parts.append(String(decoding: $0, as: UTF8.self)) }; t.onReset = { s.resets += 1 }; return s
@@ -95,6 +95,20 @@ final class TerminalSessionTests: XCTestCase {
         XCTAssertEqual(info, .init(name: "work", cwd: "/tmp", total: 100, replaySize: 40))
         let sent = try XCTUnwrap(wire.emitted("joinSession").first?.first as? [String: Any])
         XCTAssertEqual(sent["cols"] as? Int, 100); XCTAssertEqual(sent["rows"] as? Int, 30)
+    }
+
+    // Old output can hold a program's query ("which terminal are you?"); the app must be able to tell replay from live.
+    func testReplayedScrollbackGoesToOnReplayDataAndLiveOutputToOnData() async throws {
+        let (conn, wire, script) = try await admitted()
+        script.peek = 10
+        let t = TerminalSession.attach(to: "session-1", on: conn)
+        let s = sink(t)
+        t.onReplayData = { s.replayParts.append(String(decoding: $0, as: UTF8.self)) }
+        script.joinHook = { [unowned self] in self.chunk(wire, 10, "OLD\u{1B}[c", replay: true) }
+        try await t.join(cols: 80, rows: 24)
+        chunk(wire, 11, "live")
+        XCTAssertEqual(s.replayParts, ["OLD\u{1B}[c"])
+        XCTAssertEqual(s.text, "live", "replayed bytes are not also delivered as live output")
     }
 
     func testTheLivePositionAfterJoinIsTheBaseline() async throws {

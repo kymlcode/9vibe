@@ -16,6 +16,8 @@ final class HostSessionTests: XCTestCase {
     final class Sink: TerminalSink {
         var fed = Data(); var resets = 0
         func feed(_ data: Data) { fed.append(data) }
+        var replayed = Data()
+        func feedReplay(_ data: Data) { fed.append(data); replayed.append(data) }
         func reset() { resets += 1 }
         var text: String { String(decoding: fed, as: UTF8.self) }
     }
@@ -253,6 +255,20 @@ final class HostSessionTests: XCTestCase {
         XCTAssertEqual(world.wires.count, 1, "no reconnect")
         let ask = try XCTUnwrap(world.wires[0].emitted("requestGap").last?.first as? [String: Any])
         XCTAssertEqual(ask["fromSeq"] as? Int, 7); XCTAssertEqual(ask["toSeq"] as? Int, 8)
+    }
+
+    // Replayed scrollback can hold a program's query ("which terminal are you?"). The view drops what it answers to replay,
+    // so the replay must reach it through feedReplay, and live output through feed only.
+    func testReplayedScrollbackReachesTheViewAsReplayAndLiveOutputDoesNot() async throws {
+        let world = World()
+        let (s, _) = make(world)
+        let sink = Sink()
+        await s.connect()
+        await s.bind(sink: sink, cols: 80, rows: 24)
+        world.wires[0].deliver("output", [["sessionId": "session-1", "enc": "bin", "seq": 5, "replay": true, "data": Data("old\u{1B}[c".utf8)]])
+        world.wires[0].deliver("output", [["sessionId": "session-1", "enc": "bin", "seq": 6, "data": Data("live".utf8)]])
+        XCTAssertEqual(String(decoding: sink.replayed, as: UTF8.self), "old\u{1B}[c")
+        XCTAssertEqual(sink.text, "old\u{1B}[clive", "both are shown, in order")
     }
 
     func testForegroundDoesNotRetryAWrongKeyButDoesRetryAnUnreachableHost() async throws {

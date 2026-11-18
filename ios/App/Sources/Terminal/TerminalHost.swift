@@ -53,6 +53,9 @@ struct TerminalHost: UIViewRepresentable {
         let session: HostSession
         weak var view: HostTerminalView?
         private var bound = false
+        /// True only while replayed output is being fed. SwiftTerm answers queries synchronously inside `feed`, on this
+        /// (main) thread, so nothing the person types can arrive in between.
+        private var replaying = false
 
         init(session: HostSession) { self.session = session }
 
@@ -70,11 +73,20 @@ struct TerminalHost: UIViewRepresentable {
 
         func feed(_ data: Data) { view?.feed(byteArray: ArraySlice([UInt8](data))) }
 
+        func feedReplay(_ data: Data) {
+            replaying = true
+            defer { replaying = false }
+            feed(data)
+        }
+
         func reset() { view?.feed(text: "\u{1B}c") }          // RIS: clear screen and scrollback before the replay
 
         // MARK: TerminalViewDelegate
 
-        func send(source: TerminalView, data: ArraySlice<UInt8>) { session.sendInput(Data(data)) }
+        func send(source: TerminalView, data: ArraySlice<UInt8>) {
+            if replaying { return }   // an answer to a query in old output (see feedReplay)
+            session.sendInput(Data(data))
+        }
         func sizeChanged(source: TerminalView, newCols: Int, newRows: Int) {}      // reported by HostTerminalView.layoutSubviews
         func setTerminalTitle(source: TerminalView, title: String) { session.terminalTitle = title }
         func hostCurrentDirectoryUpdate(source: TerminalView, directory: String?) {}

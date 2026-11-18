@@ -21,6 +21,9 @@ public final class TerminalSession {
     public let id: String
     /// Ordered, de-duplicated terminal bytes. Feed them to the terminal view.
     public var onData: ((Data) -> Void)?
+    /// Replayed scrollback (old output) after a join. Feed it too, but drop what the terminal answers while it does.
+    /// When unset, replayed bytes go to `onData`.
+    public var onReplayData: ((Data) -> Void)?
     /// The terminal must be cleared now: scrollback is about to be replayed (every join, and a forced re-join).
     public var onReset: (() -> Void)?
 
@@ -135,6 +138,7 @@ public final class TerminalSession {
         for action in actions {
             switch action {
             case .deliver(let data): onData?(data)
+            case .deliverReplay(let data): if let onReplayData { onReplayData(data) } else { onData?(data) }
             case .requestGap(let from, let to):
                 try? connection.send("requestGap", ["sessionId": id, "fromSeq": from, "toSeq": to])
             case .needRejoin:

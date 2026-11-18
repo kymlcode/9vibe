@@ -7,6 +7,9 @@ final class OutputSequencerTests: XCTestCase {
     private func delivered(_ actions: [OutputSequencer.Action]) -> [String] {
         actions.compactMap { if case .deliver(let x) = $0 { return String(decoding: x, as: UTF8.self) } else { return nil } }
     }
+    private func replayed(_ actions: [OutputSequencer.Action]) -> [String] {
+        actions.compactMap { if case .deliverReplay(let x) = $0 { return String(decoding: x, as: UTF8.self) } else { return nil } }
+    }
 
     func testInOrderChunksAreDeliveredOnce() {
         var s = OutputSequencer()
@@ -66,10 +69,13 @@ final class OutputSequencerTests: XCTestCase {
 
     func testReplayDeliversAsIsAndItsSeqIsTheNewBaseline() {
         var s = OutputSequencer()
-        XCTAssertEqual(delivered(s.accept(OutputChunk(seq: 4, data: d("scrollback"), replay: true))), ["scrollback"])
+        let actions = s.accept(OutputChunk(seq: 4, data: d("scrollback"), replay: true))
+        XCTAssertEqual(replayed(actions), ["scrollback"], "replayed bytes are marked as replay")
+        XCTAssertEqual(delivered(actions), [], "and never as live output")
         XCTAssertEqual(s.lastSeq, 4)
         XCTAssertEqual(s.accept(live(4)), [], "the snapshot already covers chunk 4")
         XCTAssertEqual(delivered(s.accept(live(5))), ["c5"])
+        XCTAssertEqual(replayed(s.accept(live(6))), [], "live output after the replay is not marked as replay")
     }
 
     func testReplayDiscardsAnythingHeldFromBefore() {

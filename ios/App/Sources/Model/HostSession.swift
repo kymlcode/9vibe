@@ -7,6 +7,9 @@ import VibeTransport
 @MainActor
 protocol TerminalSink: AnyObject {
     func feed(_ data: Data)
+    /// Old output the host replays after a join. Show it, but do not send the host what the terminal answers to it:
+    /// replayed queries ("which terminal are you?") would otherwise be answered again, into whatever runs now.
+    func feedReplay(_ data: Data)
     /// Clear the screen: the host is about to replay the scrollback (every join, including after a reconnect).
     func reset()
 }
@@ -372,6 +375,7 @@ final class HostSession {
         terminal?.detach()
         let session = TerminalSession.attach(to: id, on: conn)
         session.onData = { [weak sink] data in sink?.feed(data) }
+        session.onReplayData = { [weak sink] data in sink?.feedReplay(data) }
         session.onReset = { [weak sink] in sink?.reset() }
         terminal = session
         do {

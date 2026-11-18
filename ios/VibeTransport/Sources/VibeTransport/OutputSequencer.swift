@@ -27,6 +27,10 @@ public struct OutputSequencer: Equatable, Sendable {
     public enum Action: Equatable, Sendable {
         /// Feed these bytes to the terminal, in this order.
         case deliver(Data)
+        /// Scrollback the host replays after a join: old output. Feed it like `deliver`, but whatever the terminal answers
+        /// to it (device attributes, version, cursor reports) must not reach the host: the program that asked may be gone,
+        /// and the shell would read the answer as typed text.
+        case deliverReplay(Data)
         /// Ask the host for chunks `from...to` (inclusive).
         case requestGap(from: Int, to: Int)
         /// Too far behind to patch: clear the terminal and join again.
@@ -64,7 +68,7 @@ public struct OutputSequencer: Equatable, Sendable {
             stash.removeAll()
             requestedThrough = nil
             if let s = chunk.seq { lastSeq = s }
-            return [.deliver(chunk.data)]
+            return [.deliverReplay(chunk.data)]
         }
         guard let seq = chunk.seq else { return [.deliver(chunk.data)] }   // unsequenced: nothing to order
         guard let last = lastSeq else {                                      // first chunk of a fresh stream
