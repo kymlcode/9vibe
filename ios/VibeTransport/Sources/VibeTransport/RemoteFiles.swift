@@ -1,6 +1,7 @@
 import Foundation
 
-/// Read-only browsing of the computer's files (shared/protocol.md section 10): list a folder, read a small text file.
+/// Read-only browsing of the computer's files (shared/protocol.md section 10): list a folder, read a small text file,
+/// download a larger file into memory (`download`, FileDownload.swift).
 ///
 /// It holds a way to FIND the connection, not a connection: the app replaces its `HostConnection` on every reconnect,
 /// so an object bound to one would go stale after the first drop. Every call asks for the current one and fails with
@@ -34,6 +35,17 @@ public struct RemoteFiles {
             guard kind == .file, let size else { return false }
             return size <= RemoteFiles.previewLimit
         }
+
+        /// A regular file the phone is willing to download (`download`): it has a size (not a pipe or a device), and the
+        /// size is within `RemoteFiles.downloadLimit`. Whether it can then be SHOWN is another question.
+        public var canDownload: Bool {
+            guard kind == .file, let size else { return false }
+            return size <= RemoteFiles.downloadLimit
+        }
+
+        /// By extension, which is all the host's listing gives (it calls a .png a plain file): a picture the phone tries
+        /// to decode. SVG is not here on purpose: it is text, and the phone has no safe way to render it.
+        public var isImage: Bool { RemoteFiles.imageExtensions.contains((name as NSString).pathExtension.lowercased()) }
     }
 
     public struct Listing: Equatable, Sendable {
@@ -59,17 +71,28 @@ public struct RemoteFiles {
         case binary
         /// A pipe, socket or device: the host refuses to read it.
         case notAFile
-        /// Over what one reply can carry (64 KiB), or over the host's 1 MiB limit (`bytes` is nil then).
+        /// Over what one reply can carry (64 KiB), the host's limit (1 MiB for `readFile`, 50 MiB for a download: `bytes`
+        /// is nil then) or the phone's own (`downloadLimit`).
         case tooLarge(bytes: Int?)
+        /// The computer stopped sending in the middle of a download.
+        case stalled
+        /// The computer said it was done but bytes are missing.
+        case incomplete
+        /// A download frame broke the rules (more bytes than declared, absurd fragmentation). The text is for logs.
+        case badTransfer(String)
+        /// The bytes are not a picture this system can decode.
+        case badImage
         /// Any other host message, verbatim.
         case host(String)
     }
+
+    public nonisolated static let imageExtensions: Set<String> = ["png", "jpg", "jpeg", "gif", "webp", "heic", "heif", "bmp", "tif", "tiff", "avif"]
 
     /// The largest text file the host sends in one reply (`CONTROL_RTC_MAX_BYTES`); above it the host answers with an empty
     /// body and `streamInstead`, which is not an empty file.
     public nonisolated static let previewLimit = 65_536
 
-    private let connection: @MainActor () -> HostConnection?
+    let connection: @MainActor () -> HostConnection?
 
     public init(connection: @escaping @MainActor () -> HostConnection?) { self.connection = connection }
 
@@ -111,9 +134,10 @@ public struct RemoteFiles {
     nonisolated static func error(for message: String) -> FileError {
         switch message {
         case "Access denied": return .accessDenied
-        case "Directory not found", "File not found": return .notFound
+        // `download:start` words its refusals differently from `readFile`: "Not found", "Not a file".
+        case "Directory not found", "File not found", "Not found": return .notFound
         case "Cannot open binary file": return .binary
-        case "Not a regular file": return .notAFile
+        case "Not a regular file", "Not a file": return .notAFile
         default:
             // Privacy protection (macOS Desktop, Documents, Downloads) and plain permissions come back as raw errno text.
             if message.hasPrefix("EACCES") || message.hasPrefix("EPERM") { return .accessDenied }
@@ -130,8 +154,11 @@ public struct RemoteFiles {
         case "binary": kind = .binary
         default: kind = .file
         }
-        return Entry(name: name, path: path, kind: kind, size: int(row["size"]),
-                     modified: double(row["modified"]).map { Date(timeIntervalSince1970: $0 / 1000) })
+        // A negative size is nonsense: treat it like "no size" (never read). A modified time outside +-1e14 ms (about 3000
+        // years) is dropped rather than shown.
+        let size = int(row["size"]).flatMap { $0 >= 0 ? $0 : nil }
+        let modified = double(row["modified"]).flatMap { abs($0) <= 1e14 ? Date(timeIntervalSince1970: $0 / 1000) : nil }
+        return Entry(name: name, path: path, kind: kind, size: size, modified: modified)
     }
 
     nonisolated static func looksBinary(_ text: String) -> Bool {
@@ -144,15 +171,17 @@ public struct RemoteFiles {
         return scalars > 0 && replaced * 20 > scalars       // more than 5 %
     }
 
-    /// Socket.IO numbers arrive as Int, Double or NSNumber depending on the value.
+    /// Socket.IO numbers arrive as Int, Double or NSNumber depending on the value. A host can send any JSON number: one
+    /// that is not finite or does not fit an Int is "no number" (converting it would trap), a fraction is cut toward zero.
     nonisolated static func int(_ any: Any?) -> Int? {
         if let i = any as? Int { return i }
-        if let d = any as? Double, d.isFinite { return Int(d) }
+        if let d = any as? Double, d.isFinite { return Int(exactly: d.rounded(.towardZero)) }
         return nil
     }
 
+    /// Finite numbers only (NaN and infinity are "no number").
     nonisolated static func double(_ any: Any?) -> Double? {
-        if let d = any as? Double { return d }
+        if let d = any as? Double { return d.isFinite ? d : nil }
         if let i = any as? Int { return Double(i) }
         return nil
     }

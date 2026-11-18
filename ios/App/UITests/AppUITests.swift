@@ -378,13 +378,15 @@ final class AppUITests: XCTestCase {
         shot("72-file-text")
         back(app, from: "notes.txt")
 
-        // Files that cannot be shown say why.
+        // A file over 64 KB is downloaded and shown (the first part of it); the progress bar may be too quick to catch.
         XCTAssertTrue(app.buttons["file-big.log"].waitForExistence(timeout: 5))
         app.buttons["file-big.log"].tap()
-        XCTAssertTrue(app.descendants(matching: .any)["file-unavailable"].waitForExistence(timeout: 10), "70000 bytes is over what one reply carries")
-        XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "too large")).firstMatch.exists)
-        shot("73-file-too-large")
+        XCTAssertTrue(app.descendants(matching: .any)["file-text"].waitForExistence(timeout: 15), "70000 bytes arrive by download and are shown as text")
+        XCTAssertFalse(app.descendants(matching: .any)["file-unavailable"].exists)
+        shot("73-file-big-text")
         back(app, from: "big.log")
+
+        // Files that cannot be shown say why.
         app.buttons["file-archive.zip"].tap()
         XCTAssertTrue(app.descendants(matching: .any)["file-unavailable"].waitForExistence(timeout: 10))
         XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "can't be shown as text")).firstMatch.exists)

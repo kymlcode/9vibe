@@ -7,6 +7,7 @@ struct SessionView: View {
     /// Once a terminal has been on screen, keep it there through a reconnect instead of flashing a status screen.
     @State private var hadTerminal = false
     @State private var showFiles = false
+    @State private var showDesktop = false
 
     var body: some View {
         content
@@ -20,9 +21,14 @@ struct SessionView: View {
                         Button { showFiles = true } label: { Image(systemName: "folder").accessibilityLabel("Files") }
                             .accessibilityIdentifier("files-button")
                     }
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button { showDesktop = true } label: { Image(systemName: "display").accessibilityLabel("Remote desktop") }
+                            .accessibilityIdentifier("desktop-button")
+                    }
                 }
             }
             .sheet(isPresented: $showFiles) { FilesView(session: session) }
+            .fullScreenCover(isPresented: $showDesktop) { RemoteDesktopView(session: session) }
     }
 
     @ViewBuilder

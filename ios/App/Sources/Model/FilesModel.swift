@@ -1,3 +1,4 @@
+import CoreGraphics
 import Foundation
 import Observation
 import VibeTransport
@@ -13,6 +14,10 @@ final class FilesModel {
         /// A pipe, socket or device.
         case notAFile
         case timedOut
+        /// A download stopped part way (the computer went quiet, said it was done early, or sent frames that broke the rules).
+        case transferFailed
+        /// The bytes arrived but are not a picture this iPhone can decode.
+        case badImage
         /// The computer's own message, verbatim.
         case host(String)
         case other
@@ -33,6 +38,24 @@ final class FilesModel {
     }
 
     enum Unavailable: Equatable { case binary, notAFile, tooLarge(bytes: Int?) }
+
+    /// What the file viewer shows. Everything in it was decoded or cut down to a bounded size before it got here: the
+    /// downloaded bytes themselves are never kept.
+    enum Content: Equatable {
+        case text(RemoteFiles.TextPreview)
+        case image(DecodedImage)
+    }
+
+    enum ViewState: Equatable {
+        case loading
+        /// A download is running; the total is what the computer declared.
+        case downloading(received: Int, total: Int)
+        case loaded(Content)
+        case unavailable(Unavailable)
+        /// The person stopped it.
+        case cancelled
+        case failed(Failure)
+    }
 
     private(set) var folder: FolderState = .loading
     private var loadedListing: RemoteFiles.Listing? { if case .loaded(let l) = folder { return l } else { return nil } }
@@ -122,13 +145,37 @@ final class FilesModel {
         }
     }
 
+    /// Open one file for the viewer (the decisions live in `RemoteFiles.open`, which `swift test` runs). `control` is what the
+    /// screen's Cancel button and its disappearing act on: whatever the work was doing when they were used, the result is
+    /// `.cancelled`, never a loaded or failed state the person has already walked away from. `progress` is called on the
+    /// main actor while bytes arrive.
+    func load(_ entry: RemoteFiles.Entry, control: RemoteFiles.OpenControl? = nil,
+              progress: (@MainActor (_ received: Int, _ total: Int) -> Void)? = nil) async -> ViewState {
+        Self.viewState(await files.open(entry, control: control, progress: progress))
+    }
+
+    static func viewState(_ opened: RemoteFiles.Opened) -> ViewState {
+        switch opened {
+        case .text(let preview): return .loaded(.text(preview))
+        case .image(let image): return .loaded(.image(image))
+        case .unavailable(.binary): return .unavailable(.binary)
+        case .unavailable(.notAFile): return .unavailable(.notAFile)
+        case .unavailable(.tooLarge(let bytes)): return .unavailable(.tooLarge(bytes: bytes))
+        case .cancelled: return .cancelled
+        case .failed(let error): return .failed(failure(for: error))
+        }
+    }
+
     static func failure(for error: Error) -> Failure {
         switch error {
+        case RemoteFiles.FileError.stalled, RemoteFiles.FileError.incomplete, RemoteFiles.FileError.badTransfer: return .transferFailed
         case RemoteFiles.FileError.notConnected: return .notConnected
         case RemoteFiles.FileError.accessDenied: return .accessDenied
         case RemoteFiles.FileError.notFound: return .notFound
+        case RemoteFiles.FileError.badImage: return .badImage
         case RemoteFiles.FileError.notAFile: return .notAFile
         case RemoteFiles.FileError.host(let text): return .host(text)
+        case RemoteFiles.FileError.tooLarge: return .other
         case HostError.timeout: return .timedOut
         case HostError.notAdmitted, HostError.connectionLost: return .notConnected
         default: return .other

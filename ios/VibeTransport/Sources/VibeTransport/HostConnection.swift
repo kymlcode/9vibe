@@ -31,6 +31,8 @@ public final class HostConnection {
     private let wire: WireSocket
 
     private var listeners: [String: [UUID: ([Any]) -> Void]] = [:]
+    private var closeListeners: [UUID: (String) -> Void] = [:]
+    private var closeAnnounced = false
     private var sawApproved = false
     private var sawTerminalReady = false
     private var openContinuation: CheckedContinuation<Void, Error>?
@@ -87,7 +89,17 @@ public final class HostConnection {
         // callback, which would otherwise win and report "io client disconnect".
         finishOpen(.failure(HostError.connectionLost("closed by client")))
         failPending("closed by client")
+        announceClosed("closed by client")
         wire.disconnect()
+    }
+
+    /// Runs the handlers once, the first time this connection goes away (drop, close or refusal).
+    private func announceClosed(_ reason: String) {
+        guard !closeAnnounced else { return }
+        closeAnnounced = true
+        let handlers = Array(closeListeners.values)
+        closeListeners = [:]
+        for handler in handlers { handler(reason) }
     }
 
     private func finishOpen(_ result: Result<Void, Error>) {
@@ -120,6 +132,7 @@ public final class HostConnection {
         }
         finishOpen(.failure(HostError.connectionLost(reason)))
         failPending(reason.isEmpty ? "disconnected" : reason)
+        announceClosed(reason.isEmpty ? "disconnected" : reason)
     }
 
     private func wireEvent(_ name: String, _ items: [Any]) {
@@ -171,6 +184,29 @@ public final class HostConnection {
         let id = UUID()
         listeners[event, default: [:]][id] = handler
         return Subscription { [weak self] in self?.listeners[event]?[id] = nil }
+    }
+
+    /// Download ids this connection told the host to stop (bounded). Frames for them can still be in flight and must not
+    /// be mistaken for the next download's.
+    private(set) var abandonedDownloadIds: Set<UInt32> = []
+    private var abandonedOrder: [UInt32] = []
+
+    func noteAbandoned(downloadId: UInt32) {
+        guard abandonedDownloadIds.insert(downloadId).inserted else { return }
+        abandonedOrder.append(downloadId)
+        if abandonedOrder.count > 64 { abandonedDownloadIds.remove(abandonedOrder.removeFirst()) }
+    }
+
+    /// Handlers registered right now (events and close notifications). For tests: a finished transfer must leave none.
+    var listenerCount: Int { listeners.values.reduce(0) { $0 + $1.count } + closeListeners.count }
+
+    /// Be told when the connection goes away, for work that has no request waiting on it (a download in progress). The
+    /// handler is not called if the connection is already closed when this is called: check `state` first.
+    @discardableResult
+    public func onClosed(_ handler: @escaping (String) -> Void) -> Subscription {
+        let id = UUID()
+        closeListeners[id] = handler
+        return Subscription { [weak self] in self?.closeListeners[id] = nil }
     }
 
     /// Fire and forget. Only valid while admitted.

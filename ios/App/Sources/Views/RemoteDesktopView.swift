@@ -1,0 +1,189 @@
+import SwiftUI
+import VibeTransport
+
+/// The computer's screen, full screen over the terminal: the picture, a small toolbar (close, pointer mode, monitor,
+/// fit, keyboard) and, when the keyboard is up, a row of the keys a phone keyboard lacks.
+struct RemoteDesktopView: View {
+    let session: HostSession
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.scenePhase) private var scenePhase
+    @State private var model: RemoteDesktopModel
+
+    init(session: HostSession) {
+        self.session = session
+        _model = State(initialValue: RemoteDesktopModel(host: session))
+    }
+
+    var body: some View {
+        ZStack {
+            Color.black.ignoresSafeArea()
+            DesktopSurface(model: model)
+                .ignoresSafeArea(.container, edges: [.horizontal, .bottom])      // still shrinks for the keyboard
+                .accessibilityIdentifier("desktop-surface")
+            noticeOverlay
+        }
+        .safeAreaInset(edge: .top, spacing: 0) { topBar }
+        .safeAreaInset(edge: .bottom, spacing: 0) { if model.keyboardVisible { keyRow } }
+        .preferredColorScheme(.dark)
+        .onAppear { model.appeared() }
+        .onDisappear { model.disappeared() }
+        .onChange(of: session.phase) { _, _ in model.connectionPhaseChanged() }
+        .onChange(of: scenePhase) { _, phase in
+            // Control Center and the app switcher only make the app inactive: the stream keeps running through them.
+            if phase == .background { model.appPhaseChanged(background: true) } else if phase == .active { model.appPhaseChanged(background: false) }
+        }
+    }
+
+    // MARK: toolbar
+
+    private var topBar: some View {
+        HStack(spacing: 6) {
+            barButton("xmark", label: "Close", id: "desktop-close") { dismiss() }
+            Spacer(minLength: 4)
+            Picker("Pointer mode", selection: $model.mode) {
+                Text("Touchpad").tag(RemoteDesktopModel.Mode.touchpad)
+                Text("Direct").tag(RemoteDesktopModel.Mode.direct)
+            }
+            .pickerStyle(.segmented)
+            .frame(maxWidth: 220)
+            .accessibilityIdentifier("desktop-mode")
+            Spacer(minLength: 4)
+            moreMenu
+            barButton("arrow.up.left.and.arrow.down.right", label: "Fit to window", id: "desktop-fit") { model.fit() }
+            barButton(model.keyboardVisible ? "keyboard.chevron.compact.down" : "keyboard", label: "Keyboard", id: "desktop-keyboard") {
+                model.keyboardVisible.toggle()
+            }
+        }
+        .padding(.horizontal, 10).padding(.vertical, 6)
+        .background(.black.opacity(0.72))
+    }
+
+    private func barButton(_ symbol: String, label: LocalizedStringKey, id: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: symbol).font(.system(size: 17, weight: .medium)).frame(width: 38, height: 34)
+        }
+        .accessibilityLabel(label)
+        .accessibilityIdentifier(id)
+    }
+
+    private var moreMenu: some View {
+        Menu {
+            if model.monitors.count > 1 {
+                Section("Monitors") {
+                    ForEach(model.monitors) { monitor in
+                        Button { model.selectMonitor(monitor.index) } label: {
+                            let title = monitor.name.isEmpty ? "#\(monitor.index + 1)" : monitor.name
+                            if monitor.index == model.activeMonitor { Label(title, systemImage: "checkmark") } else { Text(verbatim: title) }
+                        }
+                    }
+                }
+                Divider()
+            }
+            Toggle("Use Ctrl for Copy and Paste", isOn: $model.controlShortcuts)
+        } label: {
+            Image(systemName: model.monitors.count > 1 ? "display.2" : "ellipsis.circle").font(.system(size: 17, weight: .medium))
+                .frame(width: 38, height: 34)
+                .accessibilityLabel("More").accessibilityIdentifier("desktop-more")
+        }
+    }
+
+    // MARK: keys
+
+    private var keyRow: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 6) {
+                key("Esc", "escape")
+                key("Tab", "tab")
+                modifier("Ctrl", .control)
+                modifier("Cmd", .command)
+                modifier("Opt", .alt)
+                modifier("Shift", .shift)
+                symbolKey("arrow.left", name: "left")
+                symbolKey("arrow.up", name: "up")
+                symbolKey("arrow.down", name: "down")
+                symbolKey("arrow.right", name: "right")
+                key("Enter", "enter")
+                shortcut("Copy", "c")
+                shortcut("Paste", "v")
+                key("Del", "delete")
+                key("Home", "home")
+                key("End", "end")
+                key("PgUp", "pageup")
+                key("PgDn", "pagedown")
+            }
+            .padding(.horizontal, 10).padding(.vertical, 6)
+        }
+        .background(.black.opacity(0.85))
+        .accessibilityIdentifier("desktop-keys")
+    }
+
+    private func keyCap(_ content: some View, active: Bool = false) -> some View {
+        content
+            .font(.system(size: 14, weight: .medium))
+            .padding(.horizontal, 11).frame(minWidth: 40, minHeight: 34)
+            .background(active ? Color.accentColor : Color.white.opacity(0.16), in: RoundedRectangle(cornerRadius: 7))
+            .foregroundStyle(.white)
+    }
+
+    private func key(_ title: String, _ name: String) -> some View {
+        Button { model.pressKey(name) } label: { keyCap(Text(verbatim: title)) }
+            .accessibilityIdentifier("key-\(name)")
+    }
+
+    private func symbolKey(_ symbol: String, name: String) -> some View {
+        Button { model.pressKey(name) } label: { keyCap(Image(systemName: symbol)) }
+            .accessibilityLabel(name)
+            .accessibilityIdentifier("key-\(name)")
+    }
+
+    private func modifier(_ title: String, _ modifier: RemoteDesktopSession.Modifier) -> some View {
+        let on = model.armed.contains(modifier)
+        return Button { model.toggleArmed(modifier) } label: { keyCap(Text(verbatim: title), active: on) }
+            .accessibilityAddTraits(on ? .isSelected : [])
+            .accessibilityIdentifier("key-\(modifier.rawValue)")
+    }
+
+    private func shortcut(_ title: LocalizedStringKey, _ letter: String) -> some View {
+        Button { model.shortcut(letter, [model.controlShortcuts ? .control : .command]) } label: { keyCap(Text(title)) }
+            .accessibilityIdentifier("key-copy-\(letter)")
+    }
+
+    // MARK: status
+
+    @ViewBuilder
+    private var noticeOverlay: some View {
+        switch model.notice {
+        case .none:
+            EmptyView()
+        case .connecting:
+            card(symbol: nil, title: "Connecting to the screen…", detail: nil, retry: false)
+        case .reconnecting:
+            card(symbol: nil, title: "Reconnecting…", detail: nil, retry: false)
+        case .nothingArrived:
+            card(symbol: "lock.display", title: "Nothing arrived from the screen",
+                 detail: "On the computer, allow Screen Recording and Accessibility for 9Vibe (System Settings, Privacy & Security), then try again.",
+                 retry: true)
+        case .computerRefused(let text):
+            card(symbol: "exclamationmark.triangle", title: "The computer can't share its screen",
+                 detail: "Screen sharing may be off in 9Vibe on the computer, or no display is available.", retry: true, extra: text)
+        }
+    }
+
+    private func card(symbol: String?, title: LocalizedStringKey, detail: LocalizedStringKey?, retry: Bool, extra: String? = nil) -> some View {
+        VStack(spacing: 12) {
+            VStack(spacing: 10) {
+                if let symbol { Image(systemName: symbol).font(.system(size: 38)).foregroundStyle(.secondary) } else { ProgressView().controlSize(.large) }
+                Text(title).font(.headline).multilineTextAlignment(.center)
+                if let detail { Text(detail).font(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.center) }
+                if let extra, !extra.isEmpty { Text(verbatim: extra).font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center) }
+            }
+            .accessibilityElement(children: .combine)
+            .accessibilityIdentifier("desktop-status")
+            if retry { Button("Try again") { model.retry() }.buttonStyle(.borderedProminent).accessibilityIdentifier("desktop-retry") }
+        }
+        .padding(22)
+        .frame(maxWidth: 380)
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16))
+        .padding(24)
+    }
+}
