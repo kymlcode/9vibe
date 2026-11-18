@@ -63,6 +63,8 @@ export function createRamDiskStore(config, deps = {}) {
   const proc = deps.process ?? process;
   const setTimer = deps.setTimer ?? ((fn, ms) => setTimeout(fn, ms));
   const clearTimer = deps.clearTimer ?? ((t) => clearTimeout(t));
+  // True when `dir` is a volume of its own (st_dev differs from `root`'s): an unmounted or ejected one is a plain directory.
+  const isSeparateVolume = deps.isSeparateVolume ?? ((dir, root) => fs.statSync(dir).dev !== fs.statSync(root).dev);
   const stateNameRe = new RegExp(config.stateNamePattern);
   const deviceRe = new RegExp(config.devicePattern);
   const cmd = { timeoutMs: config.commandTimeoutMs, maxBuffer: config.commandMaxBuffer };
@@ -201,7 +203,7 @@ export function createRamDiskStore(config, deps = {}) {
       const image = findImage(await info(), dev);
       check();
       if (!image || !mountPointsOf(image).includes(mountPoint)) throw new Error("RAM disk is not mounted where expected");
-      if (fs.statSync(mountPoint).dev === fs.statSync(root).dev) throw new Error("mount point is not a separate volume");
+      if (!isSeparateVolume(mountPoint, root)) throw new Error("mount point is not a separate volume");
       return entry;
     } catch (err) {
       if (entry.dev) teardown(entry);
@@ -225,7 +227,7 @@ export function createRamDiskStore(config, deps = {}) {
   // Still our mounted volume? (an eject from Finder or diskutil turns it into a plain directory on the real disk)
   function stillMounted(m) {
     try {
-      return fs.statSync(m.mountPoint).dev !== fs.statSync(m.root).dev;
+      return isSeparateVolume(m.mountPoint, m.root);
     } catch {
       return false;
     }
