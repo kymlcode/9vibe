@@ -243,6 +243,18 @@ await test("C9 size mismatch: fallback, not a failure; display left alone for th
   assert(recovered.width === 8, "a correct monitor is not poisoned by the old verdict");
 });
 
+await test("C9b a verdict is forgotten after its TTL when the same display now captures at the right size", async () => {
+  let wrongSize = true;
+  const h = makeHarness(writeOk, { decode: async () => (wrongSize ? { buffer: Buffer.alloc(2 * 2 * 4), width: 2, height: 2, channels: 4 } : tinyDecode()) });
+  eq(await h.capture(), { fallback: true });
+  eq(h.mc._state().unmappable, [monitorIdentity(TINY)]);
+  wrongSize = false;
+  h.clock.t += CONFIG.unmappableTtlMs + 1;
+  const res = await h.capture();
+  assert(res.width === 8, "captured again");
+  eq(h.mc._state().unmappable, [], "entry removed, not just ignored");
+});
+
 await test("C10 unmappable (same-size twin) never spawns the child", async () => {
   const a = mon(1920, 1080, { name: "A", x: 1728 });
   const b = mon(1920, 1080, { name: "B", x: 3648 });
@@ -476,6 +488,20 @@ await test("R4 a late child after its timeout cannot write into the next capture
   await h.capture();
   await h.capture();
   assert(h.calls[0].file !== h.calls[1].file, "different files");
+});
+
+await test("R6 the frame file is deleted as soon as it is decoded, before the image is even validated", async () => {
+  const mount = fs.mkdtempSync(path.join(ROOT, "ram-"));
+  let existedWhenValidated = null;
+  let frameFile = null;
+  const decode = async (file) => {
+    frameFile = file;
+    return { get buffer() { existedWhenValidated = fs.existsSync(frameFile); return Buffer.alloc(8 * 4 * 4); }, width: 8, height: 4, channels: 4 };
+  };
+  const h = makeHarness(writeOk, { store: fakeStore(mount), decode });
+  const res = await h.capture();
+  assert(res.width === 8);
+  eq(existedWhenValidated, false, "pixels in memory, file already gone");
 });
 
 await test("R5 host shutting down: a capture that fails (volume gone) does not start the 30 s node-screenshots fallback", async () => {

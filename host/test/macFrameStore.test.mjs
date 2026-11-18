@@ -234,6 +234,19 @@ await test("S8 a capture in progress keeps the disk: the idle timer re-arms inst
   eq(w.sys.did("umount").length, 1);
 });
 
+await test("S8b two captures overlap: the first one finishing does not detach the disk under the second", async () => {
+  const w = make();
+  const a = await w.store.lease();
+  const b = await w.store.lease();
+  a.done();
+  w.fire(CFG.idleDetachMs);
+  eq(w.sys.did("umount").length, 0, "second capture still running");
+  assert(w.sys.images.length === 1);
+  b.done();
+  w.fire(CFG.idleDetachMs);
+  eq(w.sys.images, []);
+});
+
 await test("S9 after a release the next lease attaches a fresh disk", async () => {
   const w = make();
   (await w.store.lease()).done();
@@ -403,6 +416,13 @@ await test("W6 foreign files and images: other uid state file, other uid image, 
   plant(w2.tmp, w2.sys, { imageUid: MY_UID + 1 });
   w2.store.sweepStale();
   eq(w2.sys.did("hdiutil", "detach").length + w2.sys.did("umount").length, 0, "image owned by someone else");
+  // a state file of someone else's, with no directory and no image behind it: nothing may touch it (not even delete it)
+  const w4 = make({ uid: MY_UID + 1 });
+  const lone = plant(w4.tmp, w4.sys, { attached: false, mounted: false });
+  fs.rmSync(lone.dir, { recursive: true });
+  eq(w4.store.sweepStale(), 0);
+  assert(fs.existsSync(lone.state), "a foreign-owned state file is never deleted");
+  eq(w4.sys.calls, []);
   const w3 = make();
   const real = path.join(w3.tmp, "real.dev");
   fs.writeFileSync(real, JSON.stringify({ dev: "/dev/disk7" }));
@@ -491,6 +511,7 @@ await test("W13 a directory with the mount-point name that is a symlink or a fil
   w.store.sweepStale();
   assert(fs.existsSync(target), "symlink target untouched");
   assert(fs.lstatSync(old.dir).isSymbolicLink(), "symlink not followed or removed");
+  assert(fs.existsSync(old.state), "and the entry is skipped as a whole, state file included");
 });
 
 await test("W14 nothing to do costs no command at all", () => {

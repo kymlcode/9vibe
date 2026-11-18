@@ -302,7 +302,6 @@ export function createRamDiskStore(config, deps = {}) {
         warnOnce("sweep-list", `screencapture RAM disk sweep could not list the temp dir (${code(err)})`);
         return 0;
       }
-      let images = null;
       let removed = 0;
       for (const name of names) {
         const match = stateNameRe.exec(name);
@@ -315,13 +314,7 @@ export function createRamDiskStore(config, deps = {}) {
           if (!st.isFile() || st.uid !== uid || st.size > config.stateFileMaxBytes) continue;
           const dev = JSON.parse(fs.readFileSync(stateFile, "utf8"))?.dev;
           if (typeof dev !== "string" || !deviceRe.test(dev)) continue;
-          images ??= infoSync();
           const mountPoint = path.join(root, name.slice(0, -config.stateSuffix.length));
-          const image = findImage(images, dev);
-          if (image && mountPointsOf(image).some((p) => p !== mountPoint)) {
-            warnOnce("sweep-elsewhere", "screencapture RAM disk sweep found a mount somewhere unexpected, left alone");
-            continue;
-          }
           const dirStat = fs.lstatSync(mountPoint, { throwIfNoEntry: false });
           if (dirStat && (!dirStat.isDirectory() || dirStat.uid !== uid)) continue;
           if (teardown({ dev, mountPoint, stateFile })) removed += 1;
