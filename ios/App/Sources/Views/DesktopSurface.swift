@@ -2,13 +2,81 @@ import SwiftUI
 import UIKit
 import VibeTransport
 
+/// A tap judged by what the finger did (`TouchPolicy.isTap`), not by UIKit's tap recogniser, which also accepts a finger
+/// that rested for a second or crept a long way. It recognises only when every finger lifted, there were exactly
+/// `fingers` of them, none moved `tapSlop` points, and the touch was shorter than `tapMaxDuration`.
+final class DesktopTapRecognizer: UIGestureRecognizer {
+    let fingers: Int
+    /// Where the fingers were when they lifted, in the window's coordinates and in the content view's.
+    private(set) var windowLocation = CGPoint.zero
+    private(set) var contentLocation = CGPoint.zero
+    var contentView: UIView?
+
+    private var down: [UITouch: CGPoint] = [:]
+    private var beganAt: TimeInterval = 0
+    private var mostFingers = 0
+    private var farthest = 0.0
+    private var lastLocation = CGPoint.zero
+
+    init(fingers: Int, target: Any?, action: Selector?) {
+        self.fingers = fingers
+        super.init(target: target, action: action)
+        cancelsTouchesInView = false
+        delaysTouchesEnded = false
+    }
+
+    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
+        if down.isEmpty { beganAt = event.timestamp; mostFingers = 0; farthest = 0 }
+        for t in touches { down[t] = t.location(in: nil) }
+        mostFingers = max(mostFingers, down.count)
+        if mostFingers > fingers { state = .failed }
+    }
+
+    override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent) {
+        for t in touches {
+            guard let start = down[t] else { continue }
+            let now = t.location(in: nil)
+            farthest = max(farthest, Double(hypot(now.x - start.x, now.y - start.y)))
+        }
+        if !TouchPolicy.isTap(movement: farthest, duration: event.timestamp - beganAt) { state = .failed }
+    }
+
+    override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) {
+        var sumWindow = CGPoint.zero, sumContent = CGPoint.zero
+        for t in touches {
+            let w = t.location(in: nil), c = t.location(in: contentView)
+            sumWindow.x += w.x; sumWindow.y += w.y; sumContent.x += c.x; sumContent.y += c.y
+        }
+        let n = CGFloat(max(touches.count, 1))
+        lastLocation = CGPoint(x: sumWindow.x / n, y: sumWindow.y / n)
+        let c = CGPoint(x: sumContent.x / n, y: sumContent.y / n)
+        for t in touches { down[t] = nil }
+        guard down.isEmpty else { return }                                   // wait for the last finger
+        if mostFingers == fingers, TouchPolicy.isTap(movement: farthest, duration: event.timestamp - beganAt) {
+            windowLocation = lastLocation
+            contentLocation = c
+            state = .ended
+        } else {
+            state = .failed
+        }
+    }
+
+    override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent) { state = .cancelled }
+
+    override func reset() { down = [:]; mostFingers = 0; farthest = 0 }
+}
+
 /// The remote screen with touch control. Two modes (`RemoteDesktopModel.Mode`):
 ///
 ///  - Touchpad: a finger moves the pointer RELATIVELY, like a laptop trackpad. Tap = left click, double tap = double
-///    click, two-finger tap = right click, two-finger drag = scroll, touch and hold then drag = press, drag, release.
+///    click, two-finger tap = right click, two-finger drag = scroll, hold still then drag = press, drag, release.
 ///    The picture is panned with three fingers and zoomed with a pinch.
-///  - Direct: a tap clicks AT that point. One finger pans a zoomed picture; two-finger tap, two-finger drag and hold-and-drag
-///    work as above, at the fingers' position.
+///  - Direct: a tap clicks AT that point (a tap in the black margin around the picture does nothing). One finger pans a
+///    zoomed picture; two-finger tap, two-finger drag and hold-and-drag work as above, at the fingers' position.
+///
+/// What counts as a tap, a hold, a scroll or a pinch is decided by the rules in `VibeTransport` (`TouchPolicy`,
+/// `TapSequencer`, `LongPressDrag`, `TwoFingerGesture`, `ScrollAccumulator`, `ScreenMapping`), which are unit tested; the
+/// wiring to UIKit below was only compiled, never run on a device.
 struct DesktopSurface: UIViewRepresentable {
     let model: RemoteDesktopModel
 
@@ -22,7 +90,7 @@ struct DesktopSurface: UIViewRepresentable {
 
     func updateUIView(_ view: DesktopScrollView, context: Context) {
         context.coordinator.update(mode: model.mode, screen: model.screen, fitRequest: model.fitRequest,
-                                   keyboardVisible: model.keyboardVisible)
+                                   keyboardVisible: model.keyboardVisible, streaming: model.isStreaming)
     }
 
     @MainActor
@@ -33,32 +101,39 @@ struct DesktopSurface: UIViewRepresentable {
 
         private let padPan = UIPanGestureRecognizer()
         private let scrollPan = UIPanGestureRecognizer()
-        private let tap = UITapGestureRecognizer()
-        private let doubleTap = UITapGestureRecognizer()
-        private let twoFingerTap = UITapGestureRecognizer()
+        private var tap: DesktopTapRecognizer?
+        private var twoFingerTap: DesktopTapRecognizer?
         private let longPress = UILongPressGestureRecognizer()
 
         private var lastPoint = CGPoint.zero
+        private var sequencer = TapSequencer()
+        private var doubleTapTask: Task<Void, Never>?
+        private var longPressDrag = LongPressDrag()
+        private var twoFinger: TwoFingerGesture?
+        private var scrollX = ScrollAccumulator()
+        private var scrollY = ScrollAccumulator()
         private var scrollTotal = CGPoint.zero
-        private var scrollAccum = CGPoint.zero
-        private var dragging = false
+        private var scrollStarted = false
         private var appliedMode: RemoteDesktopModel.Mode?
         private var appliedFit = 0
         private var appliedSize: (Int, Int)?
 
         /// How far the pointer moves per unit of finger travel in touchpad mode.
         private static let gain = 1.6
-        /// Scrolling as the web client does it: a unit of travel past the threshold, times a multiplier.
-        private static let scrollThreshold = 15.0
-        private static let scrollMultiplier = 1.5
 
         init(model: RemoteDesktopModel) { self.model = model }
+
+        private var now: Double { ProcessInfo.processInfo.systemUptime }
 
         func attach(to view: DesktopScrollView) {
             self.view = view
             view.delegate = self
             view.renderer = model.renderer
-            view.onPainted = { [weak self] timestamp in self?.model.painted(timestamp) }
+            view.onSnapshot = { [weak self] timestamp, needsResync in
+                guard let self else { return }
+                if timestamp > 0 { self.model.painted(timestamp) }
+                if needsResync { self.model.resyncNeeded() }
+            }
             view.onLayout = { [weak self, weak view] size in
                 guard let self, let view else { return }
                 self.model.viewportChanged(width: size.width, dpr: Double(view.traitCollection.displayScale))
@@ -68,18 +143,20 @@ struct DesktopSurface: UIViewRepresentable {
             padPan.addTarget(self, action: #selector(padPanned(_:)))
             scrollPan.minimumNumberOfTouches = 2; scrollPan.maximumNumberOfTouches = 2
             scrollPan.addTarget(self, action: #selector(scrollPanned(_:)))
-            tap.addTarget(self, action: #selector(tapped(_:)))
-            doubleTap.numberOfTapsRequired = 2
-            doubleTap.addTarget(self, action: #selector(doubleTapped(_:)))
-            tap.require(toFail: doubleTap)
-            twoFingerTap.numberOfTouchesRequired = 2
-            twoFingerTap.addTarget(self, action: #selector(twoFingerTapped(_:)))
-            longPress.minimumPressDuration = 0.4
-            longPress.allowableMovement = 12
+
+            let tap = DesktopTapRecognizer(fingers: 1, target: self, action: #selector(tapped(_:)))
+            let twoFingerTap = DesktopTapRecognizer(fingers: 2, target: self, action: #selector(twoFingerTapped(_:)))
+            tap.contentView = view.contentView; twoFingerTap.contentView = view.contentView
+            self.tap = tap; self.twoFingerTap = twoFingerTap
+
+            // Holding still: the long press only ARMS a drag (a few points of drift cancel it). The button goes down on the
+            // first movement afterwards, so holding and lifting does nothing.
+            longPress.minimumPressDuration = TouchPolicy.longPressDuration
+            longPress.allowableMovement = CGFloat(TouchPolicy.longPressSlop)
             longPress.addTarget(self, action: #selector(longPressed(_:)))
-            // The picture can be panned while a finger rests for a long press: let the press win once it has begun.
+            // The pointer pan waits until the long press has failed (the finger moved), so the two never both act.
             padPan.require(toFail: longPress)
-            for g in [padPan, scrollPan, tap, doubleTap, twoFingerTap, longPress] as [UIGestureRecognizer] {
+            for g in [padPan, scrollPan, tap, twoFingerTap, longPress] as [UIGestureRecognizer] {
                 g.delegate = self
                 view.addGestureRecognizer(g)
             }
@@ -92,7 +169,8 @@ struct DesktopSurface: UIViewRepresentable {
             view.addSubview(keyInput)
         }
 
-        func update(mode: RemoteDesktopModel.Mode, screen: RemoteDesktopSession.ScreenInfo?, fitRequest: Int, keyboardVisible: Bool) {
+        func update(mode: RemoteDesktopModel.Mode, screen: RemoteDesktopSession.ScreenInfo?, fitRequest: Int,
+                    keyboardVisible: Bool, streaming: Bool) {
             guard let view else { return }
             if let screen, appliedSize?.0 != screen.width || appliedSize?.1 != screen.height {
                 appliedSize = (screen.width, screen.height)
@@ -107,15 +185,22 @@ struct DesktopSurface: UIViewRepresentable {
                 appliedMode = mode
                 let touchpad = mode == .touchpad
                 padPan.isEnabled = touchpad
-                // Touchpad: the picture moves with three fingers. Direct: one finger moves it (it only moves when zoomed in).
+                // Touchpad: the picture moves with three fingers from the start. Direct: one finger moves it (only when zoomed in).
                 view.panGestureRecognizer.minimumNumberOfTouches = touchpad ? 3 : 1
                 view.panGestureRecognizer.maximumNumberOfTouches = touchpad ? 3 : 1
                 view.cursorView.isHidden = !touchpad
                 view.placeCursor(percent: model.cursor, follow: false)
             }
+            if !streaming { cancelPending() }
             if keyboardVisible != keyInput.isFirstResponder {
                 if keyboardVisible { keyInput.becomeFirstResponder() } else { keyInput.resignFirstResponder() }
             }
+        }
+
+        /// The picture went away (or never came): nothing half-done may complete later.
+        private func cancelPending() {
+            doubleTapTask?.cancel(); doubleTapTask = nil
+            sequencer.cancel()
         }
 
         // MARK: UIScrollViewDelegate
@@ -132,105 +217,153 @@ struct DesktopSurface: UIViewRepresentable {
         // MARK: gestures
 
         func gestureRecognizer(_ g: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool {
-            // Two fingers can mean a pinch or a scroll; the scroll handler tells them apart.
-            g === scrollPan && other === view?.pinchGestureRecognizer
+            // The tap recognisers only watch; the two-finger scroll runs next to the scroll view's pinch and decides by itself which it is.
+            if g is DesktopTapRecognizer || other is DesktopTapRecognizer { return true }
+            return g === scrollPan && other === view?.pinchGestureRecognizer
         }
 
-        private func contentPoint(_ g: UIGestureRecognizer) -> CGPoint { g.location(in: view?.contentView) }
+        private func windowPoint(_ g: UIGestureRecognizer) -> CGPoint { g.location(in: nil) }
 
         @objc private func padPanned(_ g: UIPanGestureRecognizer) {
             guard let view else { return }
-            let now = g.location(in: nil)
+            let now = windowPoint(g)
             switch g.state {
             case .began:
                 lastPoint = now
             case .changed:
                 let d = view.percentDelta(ofScreenPoints: CGPoint(x: now.x - lastPoint.x, y: now.y - lastPoint.y))
                 lastPoint = now
-                model.moveCursor(byPercent: d.x * Self.gain, d.y * Self.gain)
+                model.moveCursor(byPercent: Double(d.x) * Self.gain, Double(d.y) * Self.gain)
                 view.placeCursor(percent: model.cursor, follow: true)
             default:
                 break
             }
         }
 
-        @objc private func tapped(_ g: UITapGestureRecognizer) { click(g, double: false) }
-        @objc private func doubleTapped(_ g: UITapGestureRecognizer) { click(g, double: true) }
-        @objc private func twoFingerTapped(_ g: UITapGestureRecognizer) { click(g, button: .right) }
+        // MARK: taps
 
-        private func click(_ g: UITapGestureRecognizer, button: RemoteDesktopSession.Button = .left, double: Bool = false) {
-            guard g.state == .ended, let view else { return }
+        @objc private func tapped(_ g: DesktopTapRecognizer) {
+            guard g.state == .ended, let view, model.isStreaming else { return }
             let direct = model.mode == .direct
-            model.click(button: button, double: double, at: direct ? view.percent(of: contentPoint(g)) : nil)
+            // A tap in the black margin around the picture is not a tap on the screen.
+            let target: CGPoint? = direct ? view.percent(of: g.contentLocation) : nil
+            if direct, target == nil { return }
+            switch sequencer.tap(x: Double(g.windowLocation.x), y: Double(g.windowLocation.y), time: now) {
+            case .double:
+                doubleTapTask?.cancel(); doubleTapTask = nil
+                model.click(double: true, at: target)
+            case .deferSingle(let token):
+                // A double click must not be preceded by a single one: the single click waits for the second tap.
+                doubleTapTask?.cancel()
+                doubleTapTask = Task { [weak self] in
+                    try? await Task.sleep(nanoseconds: UInt64(TouchPolicy.doubleTapWindow * 1_000_000_000))
+                    guard !Task.isCancelled, let self else { return }
+                    if self.sequencer.windowEnded(token: token) { self.model.click(at: target) }
+                }
+            }
+            if let view = self.view { view.placeCursor(percent: model.cursor, follow: false) }
+        }
+
+        @objc private func twoFingerTapped(_ g: DesktopTapRecognizer) {
+            guard g.state == .ended, let view, model.isStreaming else { return }
+            let direct = model.mode == .direct
+            let target: CGPoint? = direct ? view.percent(of: g.contentLocation) : nil
+            if direct, target == nil { return }
+            model.click(button: .right, at: target)
             view.placeCursor(percent: model.cursor, follow: false)
         }
+
+        // MARK: hold, then drag
 
         @objc private func longPressed(_ g: UILongPressGestureRecognizer) {
             guard let view else { return }
             let direct = model.mode == .direct
             switch g.state {
             case .began:
+                guard model.isStreaming else { return }
                 UIImpactFeedbackGenerator(style: .medium).impactOccurred()
-                lastPoint = g.location(in: nil)
-                dragging = true
-                model.beginDrag(at: direct ? view.percent(of: contentPoint(g)) : nil)
+                lastPoint = windowPoint(g)
+                longPressDrag.fired()
             case .changed:
-                guard dragging else { return }
-                if direct {
-                    let p = view.percent(of: contentPoint(g))
-                    model.setCursor(x: p.x, y: p.y)
-                } else {
-                    let now = g.location(in: nil)
-                    let d = view.percentDelta(ofScreenPoints: CGPoint(x: now.x - lastPoint.x, y: now.y - lastPoint.y))
-                    lastPoint = now
-                    model.moveCursor(byPercent: d.x * Self.gain, d.y * Self.gain)
-                }
-                view.placeCursor(percent: model.cursor, follow: true)
+                let now = windowPoint(g)
+                let dx = Double(now.x - lastPoint.x), dy = Double(now.y - lastPoint.y)
+                lastPoint = now
+                for action in longPressDrag.moved(dx: dx, dy: dy) { perform(action, direct: direct, view: view, gesture: g) }
             case .ended, .cancelled, .failed:
-                guard dragging else { return }
-                dragging = false
-                model.endDrag(at: direct && g.state == .ended ? view.percent(of: contentPoint(g)) : nil)
+                for action in longPressDrag.ended() { perform(action, direct: direct, view: view, gesture: g, cancelled: g.state != .ended) }
             default:
                 break
             }
         }
 
+        private func perform(_ action: LongPressDrag.Action, direct: Bool, view: DesktopScrollView, gesture g: UIGestureRecognizer,
+                             cancelled: Bool = false) {
+            switch action {
+            case .press:
+                // Direct mode presses where the finger is; one in the margin starts nothing.
+                if direct {
+                    guard let p = view.percent(of: g.location(in: view.contentView)) else { longPressDrag = LongPressDrag(); return }
+                    model.beginDrag(at: p)
+                } else {
+                    model.beginDrag()
+                }
+            case .move(let dx, let dy):
+                if direct {
+                    if let p = view.percent(of: g.location(in: view.contentView), clamped: true) { model.setCursor(x: Double(p.x), y: Double(p.y)) }
+                } else {
+                    let d = view.percentDelta(ofScreenPoints: CGPoint(x: dx, y: dy))
+                    model.moveCursor(byPercent: Double(d.x) * Self.gain, Double(d.y) * Self.gain)
+                }
+                view.placeCursor(percent: model.cursor, follow: true)
+            case .release:
+                if direct, !cancelled, let p = view.percent(of: g.location(in: view.contentView), clamped: true) { model.endDrag(at: p) } else { model.endDrag() }
+            }
+        }
+
+        // MARK: two fingers
+
         @objc private func scrollPanned(_ g: UIPanGestureRecognizer) {
             guard let view else { return }
             switch g.state {
             case .began:
-                scrollTotal = .zero; scrollAccum = .zero
-                let direct = model.mode == .direct
-                model.prepareScroll(at: direct ? view.percent(of: contentPoint(g)) : nil)
-                view.placeCursor(percent: model.cursor, follow: false)
+                guard g.numberOfTouches == 2 else { return }
+                let (a, b) = (g.location(ofTouch: 0, in: nil), g.location(ofTouch: 1, in: nil))
+                twoFinger = TwoFingerGesture(distance: Double(hypot(a.x - b.x, a.y - b.y)), centroidX: Double((a.x + b.x) / 2),
+                                             centroidY: Double((a.y + b.y) / 2), time: now)
+                scrollStarted = false
+                scrollX.reset(); scrollY.reset()
+                scrollTotal = .zero
+                g.setTranslation(.zero, in: nil)
             case .changed:
-                // A pinch also has two fingers moving: while the zoom is changing, it is not a scroll.
-                if let pinch = view.pinchGestureRecognizer, pinch.state == .changed, abs(pinch.scale - 1) > 0.04 {
+                guard var gesture = twoFinger, g.numberOfTouches == 2 else { return }
+                let (a, b) = (g.location(ofTouch: 0, in: nil), g.location(ofTouch: 1, in: nil))
+                let intent = gesture.update(distance: Double(hypot(a.x - b.x, a.y - b.y)), centroidX: Double((a.x + b.x) / 2),
+                                            centroidY: Double((a.y + b.y) / 2), time: now)
+                twoFinger = gesture
+                // Undecided and pinch send nothing: no scroll, and no mouse move either.
+                guard intent == .scroll, model.isStreaming else { g.setTranslation(.zero, in: nil); return }
+                if !scrollStarted {
+                    scrollStarted = true
+                    let direct = model.mode == .direct
+                    let centre = view.percent(of: g.location(in: view.contentView), clamped: true)
+                    model.prepareScroll(at: direct ? centre : nil)
+                    view.placeCursor(percent: model.cursor, follow: false)
                     g.setTranslation(.zero, in: nil)
                     return
                 }
                 let t = g.translation(in: nil)
                 g.setTranslation(.zero, in: nil)
                 scrollTotal.x += t.x; scrollTotal.y += t.y
-                // Along the axis the fingers mostly travel; the other is left alone.
+                // Along the axis the fingers mostly travel; the other is left alone. The page follows the fingers:
+                // fingers moving down scroll up, fingers moving right scroll left.
                 if abs(scrollTotal.x) > abs(scrollTotal.y) * 1.5 {
-                    emitScroll(&scrollAccum.x, t.x, positive: .left, negative: .right)
+                    if let step = scrollX.add(Double(t.x)) { model.scroll(step > 0 ? .left : .right, amount: abs(step)) }
                 } else {
-                    emitScroll(&scrollAccum.y, t.y, positive: .up, negative: .down)
+                    if let step = scrollY.add(Double(t.y)) { model.scroll(step > 0 ? .up : .down, amount: abs(step)) }
                 }
             default:
-                break
+                twoFinger = nil
             }
-        }
-
-        /// The page follows the fingers, as on the phone itself: fingers moving down scroll up, fingers moving right scroll left.
-        private func emitScroll(_ accum: inout CGFloat, _ delta: CGFloat, positive: RemoteDesktopSession.ScrollDirection,
-                                negative: RemoteDesktopSession.ScrollDirection) {
-            let total = accum + delta
-            guard abs(total) >= Self.scrollThreshold else { accum = total; return }
-            accum = 0
-            let amount = max(1, Int((abs(total) * Self.scrollMultiplier).rounded()))
-            model.scroll(total > 0 ? positive : negative, amount: amount)
         }
     }
 }

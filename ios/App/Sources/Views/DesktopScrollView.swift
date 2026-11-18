@@ -1,4 +1,5 @@
 import UIKit
+import VibeTransport
 
 /// The computer's screen in a zoomable, pannable view. The picture is one layer whose contents are replaced by finished
 /// snapshots from `DesktopRenderer`, at most once per display refresh; each snapshot's frame timestamp is then reported
@@ -11,8 +12,14 @@ final class DesktopScrollView: UIScrollView {
     /// The pointer mark (touchpad mode). It lives inside the content so it moves with the picture.
     let cursorView = UIImageView(image: UIImage(systemName: "cursorarrow"))
 
-    var renderer: DesktopRenderer?
-    var onPainted: ((Double) -> Void)?
+    var renderer: DesktopRenderer? {
+        didSet {
+            // The link sleeps while nothing changes, and wakes when the renderer has something.
+            renderer?.onDirty = { [weak self] in DispatchQueue.main.async { MainActor.assumeIsolated { self?.link?.isPaused = false } } }
+        }
+    }
+    /// A snapshot was shown: its frame timestamp (0 when none) to acknowledge, and whether frames were dropped.
+    var onSnapshot: ((_ timestamp: Double, _ needsResync: Bool) -> Void)?
     /// The view's size changed (points): the host picks its encoding sharpness from the width.
     var onLayout: ((CGSize) -> Void)?
 
@@ -63,6 +70,7 @@ final class DesktopScrollView: UIScrollView {
         let link = CADisplayLink(target: proxy, selector: #selector(LinkTarget.tick))
         link.preferredFrameRateRange = CAFrameRateRange(minimum: 30, maximum: 60, preferred: 60)
         link.add(to: .main, forMode: .common)
+        link.isPaused = false                                 // one look at what is already there, then it pauses if idle
         self.link = link
     }
 
@@ -72,9 +80,9 @@ final class DesktopScrollView: UIScrollView {
         renderer.snapshot { [weak self] snapshot in
             guard let self else { return }
             snapshotPending = false
-            guard let snapshot else { return }
-            contentView.layer.contents = snapshot.image
-            if snapshot.timestamp > 0 { onPainted?(snapshot.timestamp) }
+            if let image = snapshot.image { contentView.layer.contents = image }
+            if snapshot.timestamp > 0 || snapshot.needsResync { onSnapshot?(snapshot.timestamp, snapshot.needsResync) }
+            if snapshot.isIdle { link?.isPaused = true }
         }
     }
 
@@ -165,11 +173,13 @@ final class DesktopScrollView: UIScrollView {
         scrollRectToVisible(CGRect(x: point.x - margin, y: point.y - margin, width: margin * 2, height: margin * 2), animated: false)
     }
 
-    /// A point in the picture as percent of the screen.
-    func percent(of pointInContent: CGPoint) -> CGPoint {
+    /// A point in the picture as percent of the screen. nil when the picture has no size yet or the point is in the black
+    /// margin around it: that is not on the screen, and its nearest edge pixel is never what was meant.
+    func percent(of pointInContent: CGPoint, clamped: Bool = false) -> CGPoint? {
         let size = contentView.bounds.size
-        guard size.width > 0, size.height > 0 else { return .zero }
-        return CGPoint(x: min(max(pointInContent.x / size.width * 100, 0), 100), y: min(max(pointInContent.y / size.height * 100, 0), 100))
+        guard let p = ScreenMapping.percent(x: Double(pointInContent.x), y: Double(pointInContent.y), width: Double(size.width),
+                                            height: Double(size.height), clamped: clamped) else { return nil }
+        return CGPoint(x: p.x, y: p.y)
     }
 
     /// A finger movement (points on screen) as movement in percent of the screen.

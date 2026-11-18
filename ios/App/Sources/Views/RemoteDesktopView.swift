@@ -19,8 +19,14 @@ struct RemoteDesktopView: View {
             Color.black.ignoresSafeArea()
             DesktopSurface(model: model)
                 .ignoresSafeArea(.container, edges: [.horizontal, .bottom])      // still shrinks for the keyboard
+                // No touch reaches the picture until it is showing: a tap on a card or on a black screen must click nothing.
+                .allowsHitTesting(model.isStreaming)
                 .accessibilityIdentifier("desktop-surface")
+            if model.notice != .none {
+                Color.black.opacity(0.01).contentShape(Rectangle()).ignoresSafeArea()     // swallows every touch behind the card
+            }
             noticeOverlay
+            if let refused = model.refusedKey { refusalToast(refused) }
         }
         .safeAreaInset(edge: .top, spacing: 0) { topBar }
         .safeAreaInset(edge: .bottom, spacing: 0) { if model.keyboardVisible { keyRow } }
@@ -47,6 +53,7 @@ struct RemoteDesktopView: View {
             .pickerStyle(.segmented)
             .frame(maxWidth: 220)
             .accessibilityIdentifier("desktop-mode")
+            if !model.armed.isEmpty { armedBadge }
             Spacer(minLength: 4)
             moreMenu
             barButton("arrow.up.left.and.arrow.down.right", label: "Fit to window", id: "desktop-fit") { model.fit() }
@@ -56,6 +63,29 @@ struct RemoteDesktopView: View {
         }
         .padding(.horizontal, 10).padding(.vertical, 6)
         .background(.black.opacity(0.72))
+    }
+
+    /// Always visible while a modifier waits for the next key, whether or not the key row is showing.
+    private var armedBadge: some View {
+        Text(verbatim: model.armed.map { RemoteDesktopModel.symbol(for: $0) }.joined() + "…")
+            .font(.system(size: 15, weight: .semibold))
+            .padding(.horizontal, 9).padding(.vertical, 4)
+            .background(Color.accentColor, in: Capsule())
+            .accessibilityLabel("Modifier armed")
+            .accessibilityIdentifier("desktop-armed")
+    }
+
+    private func refusalToast(_ combo: String) -> some View {
+        VStack {
+            Spacer()
+            Text("Not sent: \(combo)")
+                .font(.footnote.weight(.medium))
+                .padding(.horizontal, 12).padding(.vertical, 7)
+                .background(.thinMaterial, in: Capsule())
+                .padding(.bottom, 70)
+        }
+        .allowsHitTesting(false)
+        .accessibilityIdentifier("desktop-refused")
     }
 
     private func barButton(_ symbol: String, label: LocalizedStringKey, id: String, action: @escaping () -> Void) -> some View {
@@ -103,8 +133,8 @@ struct RemoteDesktopView: View {
                 symbolKey("arrow.down", name: "down")
                 symbolKey("arrow.right", name: "right")
                 key("Enter", "enter")
-                shortcut("Copy", "c")
-                shortcut("Paste", "v")
+                shortcut(Text("Copy") + Text(verbatim: model.controlShortcuts ? " ⌃C" : " ⌘C"), "c")
+                shortcut(Text("Paste") + Text(verbatim: model.controlShortcuts ? " ⌃V" : " ⌘V"), "v")
                 key("Del", "delete")
                 key("Home", "home")
                 key("End", "end")
@@ -143,8 +173,8 @@ struct RemoteDesktopView: View {
             .accessibilityIdentifier("key-\(modifier.rawValue)")
     }
 
-    private func shortcut(_ title: LocalizedStringKey, _ letter: String) -> some View {
-        Button { model.shortcut(letter, [model.controlShortcuts ? .control : .command]) } label: { keyCap(Text(title)) }
+    private func shortcut(_ title: Text, _ letter: String) -> some View {
+        Button { model.shortcut(letter, [model.controlShortcuts ? .control : .command]) } label: { keyCap(title) }
             .accessibilityIdentifier("key-copy-\(letter)")
     }
 
@@ -157,6 +187,11 @@ struct RemoteDesktopView: View {
             EmptyView()
         case .connecting:
             card(symbol: nil, title: "Connecting to the screen…", detail: nil, retry: false)
+        case .stillWaiting:
+            // Not a failure: no permission is claimed to be missing.
+            card(symbol: nil, title: "Still waiting for the screen",
+                 detail: "The computer may be slow, or 9Vibe on it may need Screen Recording and Accessibility permission (System Settings, Privacy & Security). Nothing has gone wrong yet.",
+                 retry: false)
         case .reconnecting:
             card(symbol: nil, title: "Reconnecting…", detail: nil, retry: false)
         case .nothingArrived:
