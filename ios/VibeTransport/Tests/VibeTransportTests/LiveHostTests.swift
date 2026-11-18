@@ -1,5 +1,6 @@
 import Darwin
 import Foundation
+import ImageIO
 import VibeProtocol
 import XCTest
 @testable import VibeTransport
@@ -460,6 +461,62 @@ final class LiveHostTests: XCTestCase {
         let left = try await TerminalSession.list(on: conn2)
         XCTAssertFalse(left.contains { $0.id == term.id })
         conn2.close()
+    }
+
+    // MARK: remote desktop (VIEW ONLY)
+
+    /// Streams the sandboxed host's screen and decodes what arrives. It never sends mouse, key, text or scroll events:
+    /// a sandboxed host still captures the real screen and moves the real mouse. Skips when the host cannot stream
+    /// (no Screen Recording permission, headless, robotjs missing) or no tile arrives in time.
+    func testRemoteDesktopViewOnlyAgainstTheRealHost() async throws {
+        let h = try host()
+        let id = newDevice()
+        let conn = HostConnection(endpoint: h.endpoint, identity: id, credentials: credentials(h))
+        let approver = Task { await approve(id.deviceId, on: h) }
+        defer { approver.cancel() }
+        do { try await conn.open(timeout: 30) } catch { return XCTFail("open() threw \(error)") }
+        defer { conn.close() }
+
+        var attachmentTypes: Set<String> = []
+        let spy = conn.on("tiles-bin-v2") { items in attachmentTypes.insert(items.first.map { String(describing: type(of: $0)) } ?? "none") }
+        defer { spy.cancel() }
+        var timing = RemoteDesktopSession.Timing()
+        timing.noFrameRetry = 3; timing.noFrameTimeout = 10
+        let session = RemoteDesktopSession(connection: { conn }, timing: timing)
+        var batches: [TileBatch] = []
+        session.onBatch = { batch in batches.append(batch); session.acknowledge(timestamp: batch.timestamp) }
+        try session.start(viewerWidth: 390, dpr: 3)
+
+        func gaveUp() -> Bool { if case .unavailable = session.state { return true } else { return false } }
+        let end = Date().addingTimeInterval(14)
+        while Date() < end, batches.count < 3, !gaveUp() {
+            try await Task.sleep(nanoseconds: 100_000_000)
+        }
+        defer { session.stop() }
+        guard let screen = session.screen, !batches.isEmpty else {
+            throw XCTSkip("the host streamed no tile (state \(session.state)): needs Screen Recording and Accessibility for the host process")
+        }
+
+        XCTAssertEqual(session.state, .streaming)
+        XCTAssertGreaterThan(screen.width, 0)
+        XCTAssertGreaterThan(screen.height, 0)
+        XCTAssertEqual(attachmentTypes, ["Data"], "the binary attachment arrives as Foundation.Data")
+        XCTAssertEqual(session.malformedFrames, 0)
+        XCTAssertEqual(batches.map(\.skipped).reduce(0, +), 0, "the host's own frames parse without a skipped tile")
+        for tile in batches.flatMap(\.tiles) {
+            XCTAssertLessThanOrEqual(tile.x, screen.width, "tile starts inside the canvas")
+            XCTAssertLessThanOrEqual(tile.y, screen.height)
+            guard let src = CGImageSourceCreateWithData(tile.image as CFData, nil), let img = CGImageSourceCreateImageAtIndex(src, 0, nil) else {
+                XCTFail("tile \(tile.index) does not decode (\(tile.image.count) bytes)"); continue
+            }
+            XCTAssertGreaterThan(img.width, 0)
+            XCTAssertLessThanOrEqual(img.width, tile.width, "the encoded image is never larger than its rect")
+        }
+        session.stop()
+        XCTAssertEqual(session.state, .idle)
+        let after = batches.count
+        try await Task.sleep(nanoseconds: 700_000_000)
+        XCTAssertEqual(batches.count, after, "nothing is delivered once the session is stopped")
     }
 
     // MARK: pairing with a one-time code (needs `run-with-host.mjs --backend`)
