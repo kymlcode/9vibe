@@ -43,12 +43,12 @@ final class RemoteDesktopModel {
     /// Where the pointer is, percent of the screen. In touchpad mode this is what the cursor mark shows.
     private(set) var cursor = CGPoint(x: 50, y: 50)
     var keyboardVisible = false {
-        didSet { if !keyboardVisible { disarm() } }          // an armed modifier must not wait behind a hidden keyboard
+        didSet { if !keyboardVisible { disarm(.keyboardHidden) } }          // an armed modifier must not wait behind a hidden keyboard
     }
     /// Modifiers waiting for the next key, in the order the computer receives them. Empty again after that key, after
     /// `ModifierLatch.defaultLifetime`, and whenever the keyboard is hidden, the app leaves, or the connection changes.
     private(set) var armed: [RemoteDesktopSession.Modifier] = []
-    /// A key the phone refused to send (a dangerous combination), shown for a moment.
+    /// A notice shown for a moment: a key the phone refused to send, or input the computer refused (a full queue).
     private(set) var refusedKey: String?
     /// Bumped to make the view re-fit the picture to the window.
     private(set) var fitRequest = 0
@@ -57,11 +57,13 @@ final class RemoteDesktopModel {
     @ObservationIgnored private var relativeZoom = 1.0
     @ObservationIgnored private var visible = false
     @ObservationIgnored private var foreground = true
-    @ObservationIgnored private var latch = ModifierLatch()
+    /// The rules for what may act on the computer and when armed modifiers clear (`DesktopControls`, unit tested).
+    @ObservationIgnored private var controls = DesktopControls()
     @ObservationIgnored private var latchTimer: Task<Void, Never>?
     @ObservationIgnored private var refusalTimer: Task<Void, Never>?
     @ObservationIgnored private var lastResync = Date.distantPast
 
+    /// Observed by the view (controls is not): the same fact as `controls.allowsInput`, which the key rules use.
     var isStreaming: Bool { desktopState == .streaming }
 
     var notice: Notice {
@@ -90,7 +92,13 @@ final class RemoteDesktopModel {
         // Wired here, not in init: SwiftUI may build a view (and so a model) that is never shown, and it must not take over the session.
         desktop.begin(owner: self)
         desktop.onBatch = { [weak self] batch in self?.renderer.draw(batch) }
-        desktop.onStateChange = { [weak self] state in self?.desktopState = state }
+        desktop.onStateChange = { [weak self] state in
+            guard let self else { return }
+            self.desktopState = state
+            self.controls.streamingChanged(state)
+            if !self.controls.allowsInput { self.armed = [] }
+        }
+        desktop.onInputRejected = { [weak self] in self?.showNotice(String(localized: "The computer is still busy typing. Some input was dropped.")) }
         desktop.onScreen = { [weak self] info in self?.screenChanged(info) }
         desktop.onReset = { [weak self] in
             guard let self, let screen = self.screen else { return }
@@ -109,8 +117,10 @@ final class RemoteDesktopModel {
     /// Only the current owner stops the session: a screen that closes after a newer one opened leaves the newer one alone.
     func disappeared() {
         visible = false
+        disarm(.screenClosed)
+        // An older screen that closes after a newer one opened leaves the idle timer and the stream to the newer one.
+        guard desktop.isOwner(self) else { return }
         UIApplication.shared.isIdleTimerDisabled = false
-        disarm()
         desktop.end(owner: self)
     }
 
@@ -135,14 +145,14 @@ final class RemoteDesktopModel {
     /// Background: stop streaming (the host sends nothing and frees its buffers). Foreground: start again.
     func appPhaseChanged(background: Bool) {
         foreground = !background
-        disarm()
+        disarm(.appLeftForeground)
         guard desktop.isOwner(self) else { return }
         if background { desktop.stop() } else if desktopState == .idle { startIfPossible() }
     }
 
     /// The connection came back (or went away): restart the stream on the new one, or let go of the old one.
     func connectionPhaseChanged() {
-        disarm()
+        disarm(.connectionChanged)
         guard desktop.isOwner(self) else { return }
         if host.phase == .connected { startIfPossible() } else { desktop.connectionLost() }
     }
@@ -168,7 +178,7 @@ final class RemoteDesktopModel {
 
     func selectMonitor(_ index: Int) {
         guard desktop.isOwner(self) else { return }
-        disarm()
+        disarm(.monitorPicked)
         try? desktop.selectMonitor(index)
     }
 
@@ -235,47 +245,32 @@ final class RemoteDesktopModel {
     private var now: TimeInterval { ProcessInfo.processInfo.systemUptime }
 
     func toggleArmed(_ modifier: RemoteDesktopSession.Modifier) {
-        guard isStreaming else { return }
-        latch.toggle(modifier, now: now)
-        armed = latch.armed(now: now)
+        controls.toggle(modifier, now: now)
+        armed = controls.armed(now: now)
         scheduleExpiry()
     }
 
     /// Clears every armed modifier (keyboard hidden, app in the background, connection changed, screen closed).
-    func disarm() {
-        latch.clear()
+    func disarm(_ event: DesktopControls.Event) {
+        controls.handle(event)
         armed = []
         latchTimer?.cancel(); latchTimer = nil
     }
 
     private func scheduleExpiry() {
         latchTimer?.cancel()
-        guard !latch.isEmpty else { latchTimer = nil; return }
-        let lifetime = latch.lifetime
+        let lifetime = controls.latch.lifetime
+        guard !controls.latch.isEmpty else { latchTimer = nil; return }
         latchTimer = Task { [weak self] in
             try? await Task.sleep(nanoseconds: UInt64(lifetime * 1_000_000_000))
             guard !Task.isCancelled, let self else { return }
-            self.latch.expire(now: self.now)
-            self.armed = self.latch.armed(now: self.now)
+            self.controls.expire(now: self.now)
+            self.armed = self.controls.armed(now: self.now)
         }
     }
 
-    /// Sends a key with the armed modifiers (and `extra`), which are then used up. A dangerous combination is refused.
-    private func send(key: String, extra: [RemoteDesktopSession.Modifier] = []) {
-        let used = latch.consume(now: now)
-        disarm()
-        guard isStreaming else { return }
-        let mods = Array(Set(used + extra))
-        guard let chord = QuickKeyPolicy.chord(key: key, modifiers: mods) else {
-            refuse(key: key, modifiers: mods)
-            return
-        }
-        try? desktop.press(key: chord.key, modifiers: chord.modifiers)
-    }
-
-    private func refuse(key: String, modifiers: [RemoteDesktopSession.Modifier]) {
-        let names = ModifierLatch.order.filter(modifiers.contains).map { Self.symbol(for: $0) }.joined()
-        refusedKey = names + key.uppercased()
+    private func showNotice(_ text: String) {
+        refusedKey = text
         refusalTimer?.cancel()
         refusalTimer = Task { [weak self] in
             try? await Task.sleep(nanoseconds: 2_500_000_000)
@@ -293,39 +288,46 @@ final class RemoteDesktopModel {
         }
     }
 
+    /// Sends a key with the armed modifiers (and `extra`), which are then used up. A dangerous combination is refused.
+    private func send(key: String, extra: [RemoteDesktopSession.Modifier] = []) {
+        let resolution = controls.resolve(key: key, extra: extra, now: now)
+        armed = []
+        latchTimer?.cancel(); latchTimer = nil
+        switch resolution {
+        case .blocked: break
+        case .send(let chord): try? desktop.press(key: chord.key, modifiers: chord.modifiers)
+        case .refused(let label): showNotice(String(localized: "Not sent: \(label)"))
+        }
+    }
+
     /// A named key (`enter`, `escape`, `up`, ...) with whatever modifiers are armed; the armed ones are then used up.
     func pressKey(_ name: String) { send(key: name) }
 
     /// A shortcut with its own modifiers (Copy, Paste); armed modifiers are added.
     func shortcut(_ key: String, _ modifiers: [RemoteDesktopSession.Modifier]) { send(key: key, extra: modifiers) }
 
-    /// Text the keyboard committed. With a modifier armed, the first character is a shortcut key (Ctrl + c) and the rest is
-    /// typed; otherwise all of it is typed (line breaks and tabs become key presses inside the session).
+    /// Text the keyboard committed (see `DesktopControls.steps`): line breaks and tabs become key presses, and with a
+    /// modifier armed the first character is a shortcut.
     func type(_ text: String) {
-        guard isStreaming else { disarm(); return }
-        guard !latch.isEmpty else { try? desktop.typeText(text); return }
-        var pieces = KeyText.pieces(from: text)
-        guard let first = pieces.first else { return }
-        pieces.removeFirst()
-        switch first {
-        case .key(let name):
-            send(key: name)
-        case .text(let string):
-            send(key: String(string.prefix(1)))
-            if string.count > 1 { try? desktop.typeText(String(string.dropFirst())) }
-        }
-        for piece in pieces {
-            switch piece {
+        let steps = controls.steps(forText: text, now: now)
+        armed = controls.armed(now: now)
+        if armed.isEmpty { latchTimer?.cancel(); latchTimer = nil }
+        for step in steps {
+            switch step {
             case .text(let string): try? desktop.typeText(string)
             case .key(let name): try? desktop.press(key: name)
+            case .chord(let chord): try? desktop.press(key: chord.key, modifiers: chord.modifiers)
+            case .refused(let label): showNotice(String(localized: "Not sent: \(label)"))
             }
         }
     }
 
     /// Backspace from the system keyboard is plain Backspace: an armed Cmd must not turn it into Cmd+Backspace (move to Trash).
     func backspace() {
-        disarm()
-        guard isStreaming else { return }
+        let allowed = controls.plainBackspace()
+        armed = []
+        latchTimer?.cancel(); latchTimer = nil
+        guard allowed else { return }
         try? desktop.press(key: "backspace")
     }
 

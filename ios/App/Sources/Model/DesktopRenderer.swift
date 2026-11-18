@@ -62,7 +62,13 @@ final class DesktopRenderer: @unchecked Sendable {
             ctx?.fill(CGRect(x: 0, y: 0, width: pw, height: ph))
             ctx?.interpolationQuality = .low
             context = ctx
-            lock.lock(); dirty = true; pending = []; lock.unlock()
+            // Queued messages belong to the old canvas: dropped, but their timestamps are still reported so the host never
+            // waits for a frame that was thrown away.
+            lock.lock()
+            for old in pending { newest = max(newest, old.timestamp) }
+            pending = []
+            dirty = true
+            lock.unlock()
             onDirty?()
         }
     }

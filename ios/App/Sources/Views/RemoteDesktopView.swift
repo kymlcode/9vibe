@@ -26,7 +26,7 @@ struct RemoteDesktopView: View {
                 Color.black.opacity(0.01).contentShape(Rectangle()).ignoresSafeArea()     // swallows every touch behind the card
             }
             noticeOverlay
-            if let refused = model.refusedKey { refusalToast(refused) }
+            if let notice = model.refusedKey { refusalToast(notice) }
         }
         .safeAreaInset(edge: .top, spacing: 0) { topBar }
         .safeAreaInset(edge: .bottom, spacing: 0) { if model.keyboardVisible { keyRow } }
@@ -75,10 +75,10 @@ struct RemoteDesktopView: View {
             .accessibilityIdentifier("desktop-armed")
     }
 
-    private func refusalToast(_ combo: String) -> some View {
+    private func refusalToast(_ text: String) -> some View {
         VStack {
             Spacer()
-            Text("Not sent: \(combo)")
+            Text(verbatim: text)
                 .font(.footnote.weight(.medium))
                 .padding(.horizontal, 12).padding(.vertical, 7)
                 .background(.thinMaterial, in: Capsule())

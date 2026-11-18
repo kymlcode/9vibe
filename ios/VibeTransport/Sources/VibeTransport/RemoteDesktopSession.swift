@@ -12,6 +12,12 @@ import Foundation
 /// the screen (no Screen Recording / Accessibility permission, headless) often says nothing at all, which is why a
 /// stream that shows no tile in time becomes `.unavailable(.noFrames)`.
 ///
+/// ORDER: text, key presses and every pointer action except a plain move (click, press, release, drag select, scroll) go
+/// through ONE ordered queue, paced so a long paste is not one burst. A click sent right after a paste therefore waits for
+/// the rest of the paste (the host keeps the same order per client). A move sent while something waits is queued behind it
+/// (the newest waiting move replaces an older one), so it never overtakes a click; with nothing waiting it goes out at
+/// once, at most once per `moveInterval`.
+///
 /// INPUT IS REFUSED, silently and with nothing sent, unless the screen is showing (`state == .streaming`, a first tile
 /// has arrived): a tap on a picture that is not there would click wherever the coordinates happen to point. The one
 /// exception is letting go of a mouse button this session pressed, which is always allowed and, when the link is gone,
@@ -113,6 +119,9 @@ public final class RemoteDesktopSession {
     public var onReset: (() -> Void)?
     /// Frames that could not be parsed at all (too short, bad timestamp): for diagnostics, never shown.
     public private(set) var malformedFrames = 0
+    /// The host refused input because too much was waiting (`input:rejected`): it refuses everything from this device until
+    /// its queue has drained, and what the phone still had queued has been dropped. Tell the person; nothing was lost silently.
+    public var onInputRejected: (() -> Void)?
 
     private let connection: @MainActor () -> HostConnection?
     private let timing: Timing
@@ -138,7 +147,7 @@ public final class RemoteDesktopSession {
     /// `start` releases it before anything else.
     private var held: (button: Button, x: Double, y: Double)?
 
-    private enum KeyAction { case text(String), key(String, [Modifier]) }
+    private enum KeyAction { case text(String), key(String, [Modifier]), pointer(String, [String: Any]), move(Double, Double) }
     private var keyQueue: [KeyAction] = []
     private var keyTask: Task<Void, Never>?
     private var lastKeySent: TimeInterval = -.infinity
@@ -166,7 +175,7 @@ public final class RemoteDesktopSession {
         guard owner === candidate else { return }
         stop()
         owner = nil
-        onBatch = nil; onStateChange = nil; onScreen = nil; onReset = nil; onMonitors = nil
+        onBatch = nil; onStateChange = nil; onScreen = nil; onReset = nil; onMonitors = nil; onInputRejected = nil
     }
 
     // MARK: lifecycle
@@ -284,6 +293,13 @@ public final class RemoteDesktopSession {
     public func moveMouse(x: Double, y: Double) throws {
         guard try inputConnection() != nil, Self.finite(x, y) else { return }
         let (px, py) = (Self.percent(x), Self.percent(y))
+        // Something waits in the ordered queue: this move goes behind it, replacing a move that already waits there.
+        if !keyQueue.isEmpty || keyTask != nil {
+            moveTask?.cancel(); moveTask = nil
+            pendingMove = nil
+            if case .move? = keyQueue.last { keyQueue[keyQueue.count - 1] = .move(px, py) } else { keyQueue.append(.move(px, py)) }
+            return
+        }
         let wait = lastMoveSent + timing.moveInterval - clock()
         if wait <= 0 && moveTask == nil {
             lastMoveSent = clock()
@@ -332,8 +348,19 @@ public final class RemoteDesktopSession {
         held = (h.button, at.0, at.1)
         moveTask?.cancel(); moveTask = nil
         pendingMove = nil
-        releaseHeld()
+        // In order behind whatever is queued (a press that waits must go first). `held` stays set until the release is
+        // actually sent, so a link that breaks in between still owes it.
+        if started, state == .streaming, let conn = connection(), conn.state == .admitted {
+            try enqueue(.pointer("mouse-release", Self.point(at.0, at.1, ["button": h.button.rawValue])))
+        } else {
+            releaseHeld()
+        }
     }
+
+    /// Sends the release this session still owes (a button it pressed, whose release could not be sent because the link was
+    /// gone), if there is an admitted connection now. The owner calls it as soon as a new connection is admitted, so the
+    /// host does not keep a button down until the old connection times out. Does nothing when nothing is owed.
+    public func releaseOwed() { releaseHeld() }
 
     /// Sends the release for a button that is down, if the link allows; otherwise it stays owed.
     private func releaseHeld() {
@@ -353,19 +380,18 @@ public final class RemoteDesktopSession {
 
     /// `amount` is the host's scroll units (it uses 60 when omitted).
     public func scroll(_ direction: ScrollDirection, amount: Int? = nil) throws {
-        guard let conn = try inputConnection() else { return }
+        guard try inputConnection() != nil else { return }
         var payload: [String: Any] = ["direction": direction.rawValue]
         if let amount { payload["amount"] = amount }
-        try conn.send("scroll", payload)
+        try enqueue(.pointer("scroll", payload))
     }
 
     /// Events that carry their own position replace a move still waiting its turn.
     private func pointerEvent(_ event: String, _ payload: [String: Any]) throws {
-        guard let conn = try inputConnection() else { return }
+        guard try inputConnection() != nil else { return }
         moveTask?.cancel(); moveTask = nil
         pendingMove = nil
-        try conn.send(event, payload)
-        lastMoveSent = clock()
+        try enqueue(.pointer(event, payload))
     }
 
     // MARK: keyboard
@@ -450,6 +476,17 @@ public final class RemoteDesktopSession {
             case .key(let key, let modifiers):
                 lastKeyGap = timing.keyInterval
                 try? send("key-press", ["key": key, "modifier": modifiers.map(\.rawValue)])
+            case .pointer(let event, let payload):
+                lastKeyGap = 0                      // the host orders them itself; no pacing needed
+                do {
+                    try send(event, payload)
+                    if event == "mouse-release" { held = nil }
+                } catch {}                          // a release that could not be sent stays owed
+                lastMoveSent = clock()
+            case .move(let x, let y):
+                lastKeyGap = timing.moveInterval
+                lastMoveSent = clock()
+                try? send("mouse-move", ["x": x, "y": y])
             }
         }
     }
@@ -477,6 +514,7 @@ public final class RemoteDesktopSession {
             conn.on("remote:ready") { [weak self] _ in self?.handleRemoteReady() },
             conn.on("remote:unavailable") { [weak self] _ in self?.handleUnavailable(.hostUnavailable) },
             conn.on("screen-error") { [weak self] items in self?.handleScreenError(items) },
+            conn.on("input:rejected") { [weak self] _ in self?.handleInputRejected() },
         ]
     }
 
@@ -566,6 +604,14 @@ public final class RemoteDesktopSession {
         try? conn.send("get-screen-dimensions")
         try? conn.send("set-focus", Self.focusPayload(zoom: focus.zoom, viewerWidth: focus.viewerWidth, dpr: focus.dpr))
         try? conn.send("start-streaming")
+    }
+
+    private func handleInputRejected() {
+        guard started else { return }
+        // The host now refuses everything from this device until its queue drains: sending more only feeds the refusal.
+        keyQueue = []
+        keyTask?.cancel(); keyTask = nil
+        onInputRejected?()
     }
 
     private func handleUnavailable(_ reason: Reason) {

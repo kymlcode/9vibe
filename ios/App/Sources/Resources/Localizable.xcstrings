@@ -1254,6 +1254,17 @@
           }
         }
       }
+    },
+    "The computer is still busy typing. Some input was dropped.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "电脑还在输入之前的内容，部分输入已被丢弃。"
+          }
+        }
+      }
     }
   },
   "version": "1.0"

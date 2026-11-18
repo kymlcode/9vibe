@@ -118,11 +118,16 @@ public struct KeyChord: Equatable, Sendable {
 /// What the phone's quick keys and sticky modifiers may send. One-tap and armed-then-tap combinations that close a window,
 /// quit an app, log out, empty or trash things, or reboot are refused here: they are a tap away from a slip of the finger.
 /// The system keyboard and a hardware keyboard are NOT filtered by this (the person types what they type).
+///
+/// The list is about the macOS keys (Cmd), and about their Windows and Linux equivalents (Ctrl, Alt), because the phone does
+/// not know which computer it is talking to (the host's `platform` is not read). The cost: Ctrl+W (delete a word in a
+/// terminal) and Ctrl+Q are refused as quick or sticky keys on every computer; type them on a hardware keyboard.
 public enum QuickKeyPolicy {
     public typealias Modifier = RemoteDesktopSession.Modifier
 
     /// Cmd+Q, Cmd+W, Ctrl+Cmd+Q (lock) and Cmd+Shift+Q (log out), Cmd+Opt+Esc (force quit), Cmd+Backspace and Cmd+Delete
-    /// (move to trash), Cmd+Opt+Backspace (delete), Cmd+Opt+Shift+Backspace (empty the trash), Ctrl+Opt+Delete.
+    /// (move to trash), Cmd+Opt+Backspace (delete), Cmd+Opt+Shift+Backspace (empty the trash); Ctrl+Opt+Delete (security
+    /// screen, Task Manager); Ctrl+W and Ctrl+Q (close a tab or window, quit), Alt+F4 (close the window on Windows and Linux).
     public static func isRefused(key: String, modifiers: [Modifier]) -> Bool {
         let k = key.lowercased()
         let mods = Set(modifiers)
@@ -132,6 +137,8 @@ public enum QuickKeyPolicy {
             if k == "escape" && mods.contains(.alt) { return true }
         }
         if mods.contains(.control) && mods.contains(.alt) && (k == "delete" || k == "backspace") { return true }
+        if mods.contains(.control) && (k == "w" || k == "q") { return true }
+        if mods.contains(.alt) && k == "f4" { return true }
         return false
     }
 
@@ -143,6 +150,118 @@ public enum QuickKeyPolicy {
         var sent = key
         if ordered.contains(.shift), key.count == 1, key.first?.isLetter == true { sent = key.uppercased() }
         return KeyChord(key: sent, modifiers: ordered)
+    }
+
+    /// A short label for a combination, for the "Not sent" notice.
+    public static func label(key: String, modifiers: [Modifier]) -> String {
+        let symbols: [Modifier: String] = [.control: "⌃", .command: "⌘", .alt: "⌥", .shift: "⇧"]
+        return ModifierLatch.order.filter(Set(modifiers).contains).compactMap { symbols[$0] }.joined() + key.uppercased()
+    }
+}
+
+/// What happens on the phone's keyboard side, decided without UIKit: whether anything may act on the computer, when the
+/// armed modifiers are cleared, and what a key or a piece of typed text turns into. The app's model only forwards events
+/// to this and executes what it returns.
+public struct DesktopControls: Equatable, Sendable {
+    public typealias Modifier = RemoteDesktopSession.Modifier
+
+    /// Why the armed modifiers are cleared.
+    public enum Event: Equatable, Sendable {
+        case keyboardHidden, appLeftForeground, connectionChanged, monitorPicked, screenClosed
+    }
+
+    /// What to do with a key that was asked for.
+    public enum Resolution: Equatable, Sendable {
+        /// Not streaming: nothing is sent, nothing stays armed.
+        case blocked
+        case send(KeyChord)
+        /// A dangerous combination: not sent; the label says what was refused.
+        case refused(label: String)
+    }
+
+    public enum Step: Equatable, Sendable {
+        case text(String)
+        case key(String)
+        case chord(KeyChord)
+        case refused(label: String)
+    }
+
+    public private(set) var latch = ModifierLatch()
+    /// True while the picture is showing (`RemoteDesktopSession.State.streaming`).
+    public private(set) var streaming = false
+
+    public init() {}
+
+    /// Touches and keys act on the computer only while the picture is showing.
+    public var allowsInput: Bool { streaming }
+
+    public mutating func streamingChanged(_ state: RemoteDesktopSession.State) {
+        streaming = state == .streaming
+        if !streaming { latch.clear() }
+    }
+
+    public mutating func handle(_ event: Event) { latch.clear() }
+
+    /// Tapping Ctrl, Cmd, Opt or Shift on the key row. Ignored (nothing armed) unless the picture is showing.
+    public mutating func toggle(_ modifier: Modifier, now: TimeInterval) {
+        guard streaming else { latch.clear(); return }
+        latch.toggle(modifier, now: now)
+    }
+
+    public func armed(now: TimeInterval) -> [Modifier] { latch.armed(now: now) }
+
+    @discardableResult
+    public mutating func expire(now: TimeInterval) -> Bool { latch.expire(now: now) }
+
+    /// A named key or shortcut from the key row, with `extra` modifiers of its own. The armed ones are used up, whatever
+    /// the outcome: a refused combination does not stay armed to be retried by accident.
+    public mutating func resolve(key: String, extra: [Modifier] = [], now: TimeInterval) -> Resolution {
+        let used = latch.consume(now: now)
+        guard streaming else { return .blocked }
+        let mods = ModifierLatch.order.filter(Set(used + extra).contains)
+        guard let chord = QuickKeyPolicy.chord(key: key, modifiers: mods) else {
+            return .refused(label: QuickKeyPolicy.label(key: key, modifiers: mods))
+        }
+        return .send(chord)
+    }
+
+    /// Backspace from the system keyboard is always plain Backspace: an armed Cmd must not turn it into Cmd+Backspace.
+    public mutating func plainBackspace() -> Bool {
+        latch.clear()
+        return streaming
+    }
+
+    /// Text the system keyboard committed. With a modifier armed, the first character (or the first line break) is the
+    /// shortcut key (Ctrl + c) and the rest is typed; the armed modifiers are then used up. Text that is nothing but control
+    /// characters types nothing and leaves the armed modifiers armed.
+    public mutating func steps(forText text: String, now: TimeInterval) -> [Step] {
+        guard streaming else { latch.clear(); return [] }
+        var pieces = KeyText.pieces(from: text)
+        guard let first = pieces.first else { return [] }
+        let armed = latch.armed(now: now)
+        guard !armed.isEmpty else { return pieces.map(Self.plain) }
+        _ = latch.consume(now: now)
+        pieces.removeFirst()
+        var result: [Step] = []
+        func shortcut(_ key: String) {
+            if let chord = QuickKeyPolicy.chord(key: key, modifiers: armed) { result.append(.chord(chord)) }
+            else { result.append(.refused(label: QuickKeyPolicy.label(key: key, modifiers: armed))) }
+        }
+        switch first {
+        case .key(let name): shortcut(name)
+        case .text(let string):
+            shortcut(String(string.prefix(1)))
+            if string.count > 1 { result.append(.text(String(string.dropFirst()))) }
+        }
+        result += pieces.map(Self.plain)
+        return result
+    }
+
+    private static func plain(_ piece: KeyText.Piece) -> Step {
+        switch piece {
+        case .text(let s): return .text(s)
+        case .key(let k): return .key(k)
+        }
     }
 }
 

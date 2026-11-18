@@ -126,6 +126,8 @@ final class DesktopInputTests: XCTestCase {
             ("escape", [.command, .alt]), ("backspace", [.command]), ("delete", [.command]),
             ("backspace", [.command, .alt]), ("backspace", [.command, .alt, .shift]),
             ("delete", [.control, .alt]), ("w", [.command, .shift]),
+            // The Windows and Linux equivalents: the phone does not know which computer it is talking to.
+            ("w", [.control]), ("q", [.control]), ("W", [.control]), ("f4", [.alt]), ("F4", [.alt]), ("f4", [.alt, .shift]),
         ]
         for (key, mods) in refused {
             XCTAssertTrue(QuickKeyPolicy.isRefused(key: key, modifiers: mods), "\(mods) + \(key)")
@@ -137,7 +139,7 @@ final class DesktopInputTests: XCTestCase {
         let allowed: [(String, [Modifier])] = [
             ("c", [.command]), ("v", [.command]), ("c", [.control]), ("v", [.control]), ("a", [.command]), ("z", [.command]),
             ("tab", [.command]), ("tab", [.shift]), ("escape", []), ("escape", [.command]), ("backspace", []), ("delete", [.alt]),
-            ("q", []), ("w", []), ("q", [.shift]), ("left", [.alt]), ("enter", [.control]), ("f4", [.alt]),
+            ("q", []), ("w", []), ("q", [.shift]), ("left", [.alt]), ("enter", [.control]), ("f5", [.alt]), ("f4", []), ("e", [.control]), ("tab", [.alt]),
         ]
         for (key, mods) in allowed {
             XCTAssertFalse(QuickKeyPolicy.isRefused(key: key, modifiers: mods), "\(mods) + \(key)")
@@ -318,5 +320,126 @@ final class DesktopInputTests: XCTestCase {
         XCTAssertNil(WireNumber.double(17.0, in: 0...16))
         XCTAssertNil(WireNumber.double(Double.nan, in: 0...16))
         XCTAssertNil(WireNumber.double(Double.infinity, in: 0...Double.greatestFiniteMagnitude))
+    }
+
+    // MARK: the keyboard rules the app's model forwards to
+
+    func streamingControls() -> DesktopControls {
+        var c = DesktopControls()
+        c.streamingChanged(.streaming)
+        return c
+    }
+
+    func testNothingIsArmedOrSentUnlessTheScreenIsShowing() {
+        var c = DesktopControls()
+        XCTAssertFalse(c.allowsInput)
+        c.toggle(.command, now: 0)
+        XCTAssertEqual(c.armed(now: 1), [], "a modifier tapped before the picture shows is ignored")
+        XCTAssertEqual(c.resolve(key: "c", now: 1), .blocked)
+        XCTAssertEqual(c.steps(forText: "hello", now: 1), [])
+        XCTAssertFalse(c.plainBackspace())
+        for state: RemoteDesktopSession.State in [.idle, .waitingForHost, .stillWaiting, .unavailable(.noFrames)] {
+            c.streamingChanged(state)
+            XCTAssertFalse(c.allowsInput, "\(state)")
+        }
+        c.streamingChanged(.streaming)
+        XCTAssertTrue(c.allowsInput)
+    }
+
+    func testArmedModifiersClearWhenTheScreenStopsStreaming() {
+        var c = streamingControls()
+        c.toggle(.control, now: 0)
+        XCTAssertEqual(c.armed(now: 1), [.control])
+        c.streamingChanged(.unavailable(.noFrames))
+        c.streamingChanged(.streaming)
+        XCTAssertEqual(c.armed(now: 2), [], "not revived when the picture comes back")
+    }
+
+    func testEveryEventClearsTheArmedModifiers() {
+        for event: DesktopControls.Event in [.keyboardHidden, .appLeftForeground, .connectionChanged, .monitorPicked, .screenClosed] {
+            var c = streamingControls()
+            c.toggle(.command, now: 0); c.toggle(.shift, now: 0)
+            XCTAssertEqual(c.armed(now: 1), [.command, .shift])
+            c.handle(event)
+            XCTAssertEqual(c.armed(now: 1), [], "\(event)")
+            XCTAssertTrue(c.latch.isEmpty)
+        }
+    }
+
+    func testAKeyUsesUpTheArmedModifiersAndAnArmedCmdMakesCmdC() {
+        var c = streamingControls()
+        c.toggle(.command, now: 0)
+        XCTAssertEqual(c.resolve(key: "c", now: 1), .send(KeyChord(key: "c", modifiers: [.command])))
+        XCTAssertEqual(c.armed(now: 1), [])
+        XCTAssertEqual(c.resolve(key: "c", now: 2), .send(KeyChord(key: "c", modifiers: [])), "used up: the next key is plain")
+    }
+
+    func testAnExpiredModifierIsNotSent() {
+        var c = streamingControls()
+        c.toggle(.command, now: 0)
+        XCTAssertEqual(c.resolve(key: "tab", now: 9), .send(KeyChord(key: "tab", modifiers: [])))
+    }
+
+    func testARefusedCombinationIsNotSentAndDoesNotStayArmed() {
+        var c = streamingControls()
+        c.toggle(.command, now: 0)
+        XCTAssertEqual(c.resolve(key: "q", now: 1), .refused(label: "⌘Q"))
+        XCTAssertEqual(c.armed(now: 1), [], "not left armed to be retried by accident")
+        c.toggle(.control, now: 2)
+        XCTAssertEqual(c.resolve(key: "w", extra: [], now: 3), .refused(label: "⌃W"))
+        XCTAssertEqual(c.resolve(key: "backspace", extra: [.command], now: 4), .refused(label: "⌘BACKSPACE"))
+    }
+
+    func testCopyAndPasteAddTheirOwnModifierToTheArmedOnes() {
+        var c = streamingControls()
+        c.toggle(.shift, now: 0)
+        XCTAssertEqual(c.resolve(key: "v", extra: [.command], now: 1), .send(KeyChord(key: "V", modifiers: [.command, .shift])))
+    }
+
+    func testSystemBackspaceIsAlwaysPlainEvenWithCmdArmed() {
+        var c = streamingControls()
+        c.toggle(.command, now: 0)
+        XCTAssertTrue(c.plainBackspace())
+        XCTAssertEqual(c.armed(now: 0.1), [], "Cmd armed earlier must not become Cmd+Backspace (Trash)")
+    }
+
+    func testTypedTextIsPlainWithNothingArmed() {
+        var c = streamingControls()
+        XCTAssertEqual(c.steps(forText: "ls\npwd", now: 0), [.text("ls"), .key("enter"), .text("pwd")])
+        XCTAssertEqual(c.steps(forText: "a\tb", now: 0), [.text("a"), .key("tab"), .text("b")])
+    }
+
+    func testWithAModifierArmedTheFirstCharacterIsTheShortcutAndTheRestIsTyped() {
+        var c = streamingControls()
+        c.toggle(.control, now: 0)
+        XCTAssertEqual(c.steps(forText: "cat", now: 1),
+                       [.chord(KeyChord(key: "c", modifiers: [.control])), .text("at")])
+        XCTAssertEqual(c.armed(now: 1), [], "used up")
+        c.toggle(.command, now: 2)
+        XCTAssertEqual(c.steps(forText: "\nx", now: 2), [.chord(KeyChord(key: "enter", modifiers: [.command])), .text("x")], "a line break first: Cmd+Enter")
+        c.toggle(.command, now: 3)
+        XCTAssertEqual(c.steps(forText: "q", now: 3), [.refused(label: "⌘Q")])
+        c.toggle(.shift, now: 4)
+        XCTAssertEqual(c.steps(forText: "ab", now: 4), [.chord(KeyChord(key: "A", modifiers: [.shift])), .text("b")])
+    }
+
+    func testTextThatIsOnlyControlCharactersTypesNothingAndLeavesTheModifierArmed() {
+        var c = streamingControls()
+        c.toggle(.command, now: 0)
+        XCTAssertEqual(c.steps(forText: "\u{1}\u{7}", now: 1), [])
+        XCTAssertEqual(c.armed(now: 1), [.command], "nothing used it")
+        XCTAssertEqual(c.steps(forText: "c", now: 2), [.chord(KeyChord(key: "c", modifiers: [.command]))])
+    }
+
+    func testTheLatchStillExpiresInsideTheControls() {
+        var c = streamingControls()
+        c.toggle(.command, now: 0)
+        XCTAssertTrue(c.expire(now: 8))
+        XCTAssertEqual(c.armed(now: 8), [])
+    }
+
+    func testLabelsNameTheCombination() {
+        XCTAssertEqual(QuickKeyPolicy.label(key: "q", modifiers: [.shift, .command]), "⌘⇧Q")
+        XCTAssertEqual(QuickKeyPolicy.label(key: "f4", modifiers: [.alt]), "⌥F4")
     }
 }

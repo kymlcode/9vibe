@@ -167,6 +167,7 @@ final class HostSession {
             guard connection === conn else { return }                  // the user left or a newer attempt took over
             phase = .connected
             reconnectAttempt = 0
+            remoteDesktop.releaseOwed()                                // a mouse button the old connection left down on the computer
             await refreshTerminals()
             await bindIfPossible()
         } catch {

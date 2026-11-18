@@ -100,8 +100,8 @@ final class DesktopKeyInputView: UIView, UIKeyInput {
         repeats[press]?.cancel()
         repeats[press] = Task { @MainActor [weak self] in
             try? await Task.sleep(nanoseconds: UInt64(Self.repeatDelay * 1_000_000_000))
-            while !Task.isCancelled {
-                self?.onKey?(name, mods)
+            while !Task.isCancelled, let view = self, view.window != nil {
+                view.onKey?(name, mods)
                 try? await Task.sleep(nanoseconds: UInt64(Self.repeatInterval * 1_000_000_000))
             }
         }
@@ -122,4 +122,12 @@ final class DesktopKeyInputView: UIView, UIKeyInput {
         stopAllRepeats()
         super.removeFromSuperview()
     }
+
+    /// Leaving the window (a screen closing, a cover dismissed) ends every repeat, even if nothing removes the view.
+    override func willMove(toWindow newWindow: UIWindow?) {
+        if newWindow == nil { stopAllRepeats() }
+        super.willMove(toWindow: newWindow)
+    }
+
+    deinit { repeats.values.forEach { $0.cancel() } }
 }

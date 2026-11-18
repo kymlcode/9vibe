@@ -768,6 +768,119 @@ final class RemoteDesktopTests: XCTestCase {
         XCTAssertTrue(r.wire.emitted("boost-stream")[0].isEmpty, "no payload")
     }
 
+    // MARK: one ordered queue for text, keys and pointer actions
+
+    func pointerAndTextEvents(_ wire: FakeWire) -> [String] {
+        sent(wire).filter { ["type-text", "key-press", "mouse-click", "mouse-press", "mouse-release", "mouse-drag-select", "mouse-move", "scroll"].contains($0) }
+    }
+
+    func testAClickAfterAPasteWaitsForTheRestOfThePaste() async throws {
+        let r = try await streaming()
+        try r.session.typeText("cd /tmp\nrm -rf build\n")
+        try r.session.click(x: 50, y: 50)
+        XCTAssertEqual(pointerAndTextEvents(r.wire), ["type-text"], "only the first piece is out; the click is waiting behind the rest")
+        await r.clock.advance(2)
+        XCTAssertEqual(pointerAndTextEvents(r.wire), ["type-text", "key-press", "type-text", "key-press", "mouse-click"], "the click comes last")
+    }
+
+    func testPressReleaseScrollAndDragSelectAreOrderedBehindText() async throws {
+        let r = try await streaming()
+        try r.session.typeText("abc")
+        try r.session.typeText("def")
+        try r.session.press(x: 1, y: 2)
+        try r.session.scroll(.down, amount: 10)
+        try r.session.release(x: 3, y: 4)
+        try r.session.dragSelect(startX: 1, startY: 1, endX: 2, endY: 2)
+        await r.clock.advance(2)
+        XCTAssertEqual(pointerAndTextEvents(r.wire), ["type-text", "type-text", "mouse-press", "scroll", "mouse-release", "mouse-drag-select"])
+        assertPayload(r.wire, "mouse-release", ["x": 3.0, "y": 4.0, "button": "left"])
+    }
+
+    func testAMoveSentWhileSomethingWaitsGoesBehindItAndTheNewestReplacesTheOlder() async throws {
+        let r = try await streaming()
+        try r.session.typeText("one")
+        try r.session.typeText("two")
+        try r.session.click(x: 10, y: 10)
+        try r.session.moveMouse(x: 20, y: 20)
+        try r.session.moveMouse(x: 30, y: 30)
+        XCTAssertTrue(r.wire.emitted("mouse-move").isEmpty, "not ahead of the click")
+        await r.clock.advance(2)
+        XCTAssertEqual(pointerAndTextEvents(r.wire), ["type-text", "type-text", "mouse-click", "mouse-move"])
+        assertPayload(r.wire, "mouse-move", ["x": 30.0, "y": 30.0])
+    }
+
+    func testAMoveWithNothingWaitingStillGoesOutAtOnce() async throws {
+        let r = try await streaming()
+        try r.session.moveMouse(x: 20, y: 20)
+        XCTAssertEqual(r.wire.emitted("mouse-move").count, 1)
+    }
+
+    func testAReleaseWaitsBehindItsPressAndStaysOwedUntilItIsSent() async throws {
+        let wire1 = FakeWire.admitting(), wire2 = FakeWire.admitting()
+        var current = try await newConnection(wire1)
+        let clock = ManualClock()
+        let session = RemoteDesktopSession(connection: { current }, clock: { clock.now }, sleep: { try await clock.sleep($0) })
+        try session.start(viewerWidth: 390, dpr: 3)
+        wire1.deliver("screen-dimensions", dims()); wire1.deliver("tiles-bin-v2", [frame(1, tiles: [tile()])])
+        try session.typeText("a")
+        try session.typeText("b")                              // waits
+        try session.press(x: 5, y: 6)                          // waits behind the text
+        try session.release(x: 5, y: 6)                        // waits behind the press
+        wire1.drop(); session.connectionLost()                 // the link breaks before any of it was sent
+        XCTAssertEqual(wire1.emitted("mouse-release").count, 0)
+        current = try await newConnection(wire2)
+        try session.start(viewerWidth: 390, dpr: 3)
+        XCTAssertEqual(sent(wire2).first, "mouse-release", "still owed: the queued release never went out")
+    }
+
+    func testReleaseOwedSendsTheReleaseAsSoonAsAConnectionIsAdmittedWithoutAStream() async throws {
+        let wire1 = FakeWire.admitting(), wire2 = FakeWire.admitting()
+        var current = try await newConnection(wire1)
+        let clock = ManualClock()
+        let session = RemoteDesktopSession(connection: { current }, clock: { clock.now }, sleep: { try await clock.sleep($0) })
+        try session.start(viewerWidth: 390, dpr: 3)
+        wire1.deliver("screen-dimensions", dims()); wire1.deliver("tiles-bin-v2", [frame(1, tiles: [tile()])])
+        try session.press(x: 20, y: 30, button: .right)
+        wire1.drop(); session.connectionLost()
+        current = try await newConnection(wire2)
+        session.releaseOwed()                                  // what the app does when the new connection is admitted
+        XCTAssertEqual(sent(wire2), ["mouse-release"], "no stream started, nothing else sent")
+        assertPayload(wire2, "mouse-release", ["x": 20.0, "y": 30.0, "button": "right"])
+        session.releaseOwed()
+        XCTAssertEqual(wire2.emitted("mouse-release").count, 1, "owed once")
+        try session.start(viewerWidth: 390, dpr: 3)
+        XCTAssertEqual(wire2.emitted("mouse-release").count, 1, "and not again at start")
+    }
+
+    func testReleaseOwedWithNothingOwedOrNoConnectionDoesNothing() async throws {
+        let r = try await admitted()
+        r.session.releaseOwed()
+        XCTAssertEqual(sent(r.wire), [])
+        let none = RemoteDesktopSession(connection: { nil }, sleep: { _ in })
+        none.releaseOwed()
+    }
+
+    func testTheHostRefusingInputDropsWhatIsStillQueuedAndTellsTheOwner() async throws {
+        let r = try await streaming()
+        var told = 0
+        r.session.onInputRejected = { told += 1 }
+        try r.session.typeText("first")
+        try r.session.typeText("second")
+        try r.session.press(key: "enter")
+        r.wire.deliver("input:rejected", [["reason": "queue-full"] as [String: Any]])
+        XCTAssertEqual(told, 1)
+        await r.clock.advance(2)
+        XCTAssertEqual(pointerAndTextEvents(r.wire), ["type-text"], "the rest of the queue was dropped, not sent into the refusal")
+    }
+
+    func testARejectionWhenNotStreamingIsIgnored() async throws {
+        let r = try await admitted()
+        var told = 0
+        r.session.onInputRejected = { told += 1 }
+        r.wire.deliver("input:rejected", [])
+        XCTAssertEqual(told, 0)
+    }
+
     // MARK: ownership
 
     func testOnlyTheOwnerCanEndTheSession() async throws {
