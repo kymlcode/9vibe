@@ -70,10 +70,8 @@ export class InputPipeline {
       await new Promise((resolve) => setImmediate(resolve));
     }
     q.running = false;
-    if (q.ops.length === 0) {
-      q.refusing = false;
-      if (this.queues.get(client) === q) this.queues.delete(client);
-    }
+    // Drained: the state, and with it any refusal, ends here.
+    if (q.ops.length === 0 && this.queues.get(client) === q) this.queues.delete(client);
   }
 
   /** Waiting actions of a client (for tests). */
