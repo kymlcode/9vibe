@@ -107,7 +107,6 @@ public final class RemoteDesktopSession {
     private var subscriptions: [HostConnection.Subscription] = []
     private var started = false
     private var sawFrame = false
-    private var screenSeen = false
     private var noFrameTask: Task<Void, Never>?
 
     private var pendingAck: Double?
@@ -141,7 +140,6 @@ public final class RemoteDesktopSession {
         bind(to: conn)
         started = true
         sawFrame = false
-        screenSeen = false
         state = .waitingForHost
         // Order matters: the size first (the host also re-sends the monitor list with it), then the quality profile, then frames.
         try conn.send("get-screen-dimensions")
@@ -166,7 +164,6 @@ public final class RemoteDesktopSession {
     public func selectMonitor(_ index: Int) throws {
         try current().send("select_monitor", ["index": index])
         sawFrame = false
-        screenSeen = false
         if started { state = .waitingForHost; armNoFrameTimer() }
     }
 
@@ -413,7 +410,6 @@ public final class RemoteDesktopSession {
         // The host answered with a real screen size, so it IS capturing (a host that cannot capture reports no size): the
         // first tile is only slow (measured: 30 s per capture on macOS 26 with node-screenshots 0.2.8). Keep waiting longer.
         guard !sawFrame else { return }
-        screenSeen = true
         if state == .unavailable(.noFrames) { state = .waitingForHost }
         armNoFrameTimer(afterScreen: true)
     }
@@ -490,8 +486,6 @@ public final class RemoteDesktopSession {
                 guard !Task.isCancelled, let self, self.started, !self.sawFrame else { return }
                 try? self.requestFullFrame()
                 try? await Task.sleep(nanoseconds: UInt64(max(timeout - retry, 0) * 1_000_000_000))
-                // A screen size arrived meanwhile: its own timer (armed by handleScreen) decides.
-                guard !Task.isCancelled, !self.screenSeen else { return }
             }
             guard !Task.isCancelled, let self, self.started, !self.sawFrame else { return }
             self.state = .unavailable(.noFrames)
