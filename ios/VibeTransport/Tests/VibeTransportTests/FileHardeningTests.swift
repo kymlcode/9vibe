@@ -183,9 +183,9 @@ final class FileHardeningTests: XCTestCase {
             return ack(30)
         }
         let (conn, _) = try await admitted(wire)
-        let task = Task { try await RemoteFiles(connection: { conn }).download("/f", stallTimeout: 0.5) }
-        guard case .failed(let e) = await outcome(of: task, within: 3) else { return XCTFail("must not finish with 10 of 30 bytes") }
-        XCTAssertEqual(e as? RemoteFiles.FileError, .stalled, "another id's done must not start the give-up clock early, nor its error end ours")
+        let task = Task { try await RemoteFiles(connection: { conn }).download("/f", stallTimeout: 60) }
+        // Another id's "done" must not start our give-up clock (2 s after a done with bytes missing), nor its error end ours.
+        guard case .waiting = await outcome(of: task, within: 3) else { return XCTFail("another transfer's done or error ended ours") }
     }
 
     func testTinyEarlyFramesAreBoundedByCountNotJustBytes() async throws {

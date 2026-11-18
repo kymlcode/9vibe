@@ -355,6 +355,7 @@ final class FilesModelTests: XCTestCase {
         wire.deliver("file-bin", [frame(77, 0, Data(repeating: 0x61, count: 1000))])
         task.cancel()
         let state = await task.value
+        for _ in 0..<20 { await Task.yield() }          // the answer may still be on its way; the host is told when its id is known
         XCTAssertEqual(state, .cancelled)
         XCTAssertEqual(wire.emitted("download:cancel").count, 1)
     }

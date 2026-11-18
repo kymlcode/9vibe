@@ -343,16 +343,20 @@ final class FileDownloadTests: XCTestCase {
 
     func testFramesAfterTheEndAreIgnoredAndAreNotActivity() async throws {
         let (_, wire, rf) = try await host(size: 30)
-        let task = Task { try await rf.download("/f", stallTimeout: 0.4) }
+        let box = Box()
+        let task = Task { do { box.result = .done(try await rf.download("/f", stallTimeout: 0.4)) } catch { box.result = .failed(error) } }
         await settle()
         wire.deliver("file-bin", piece(0..<10))
-        // Frames wholly past the declared size keep coming; they must neither be kept nor keep the transfer alive.
-        for _ in 0..<12 {
+        // Frames wholly past the declared size keep coming for 1.6 s, four times the stall timeout: they must neither be
+        // kept nor keep the transfer alive, so it has ended (stalled) by the time they stop.
+        let end = Date().addingTimeInterval(1.6)
+        while Date() < end {
             wire.deliver("file-bin", [A.frame(id, 30, [1, 2, 3])])
             wire.deliver("file-bin", [A.frame(id, 0xFFFF_FFFF, [1, 2, 3, 4])])
-            try? await Task.sleep(nanoseconds: 60_000_000)
+            try? await Task.sleep(nanoseconds: 50_000_000)
         }
-        await expectFailure(task, RemoteFiles.FileError.stalled, within: 3)
+        guard case .failed(let e)? = box.result else { task.cancel(); return XCTFail("still running after 1.6 s of frames past the end: they counted as activity (\(String(describing: box.result)))") }
+        XCTAssertEqual(e as? RemoteFiles.FileError, .stalled)
     }
 
     func testDoneBeforeTheLastByteMeansNoCancelAfterwards() async throws {
