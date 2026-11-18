@@ -496,7 +496,7 @@ await test("R6 the frame file is deleted as soon as it is decoded, before the im
   let frameFile = null;
   const decode = async (file) => {
     frameFile = file;
-    return { get buffer() { existedWhenValidated = fs.existsSync(frameFile); return Buffer.alloc(8 * 4 * 4); }, width: 8, height: 4, channels: 4 };
+    return { get buffer() { existedWhenValidated ??= fs.existsSync(frameFile); return Buffer.alloc(8 * 4 * 4); }, width: 8, height: 4, channels: 4 };
   };
   const h = makeHarness(writeOk, { store: fakeStore(mount), decode });
   const res = await h.capture();
