@@ -4,6 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import sharp from "sharp";
+import { REMOTE_CONFIG } from "../features/remote/REMOTE_CONFIG.js";
 import { createMacCapture, expectedPixelSize, resolveDisplayNumber } from "../features/remote/adapters/macScreencapture.js";
 
 let pass = 0, fail = 0;
@@ -63,7 +64,7 @@ function makeHarness(behave, overrides = {}) {
   });
   h.mc = mc;
   h.fallback = async () => { h.fallbacks += 1; return { fallback: true }; };
-  h.capture = (monitor = MAIN, monitors = [MAIN, EXT]) => mc.capture({ monitor, monitors, fallback: h.fallback });
+  h.capture = (monitor = MAIN, monitors = [MAIN, EXT]) => mc.capture({ monitor, monitors: () => monitors, fallback: h.fallback });
   return h;
 }
 
@@ -81,19 +82,19 @@ await test("D1 expectedPixelSize multiplies points by scaleFactor like TileManag
 });
 
 await test("D2 display number: primary is 1, unique secondary is list position + 1", () => {
-  eq(resolveDisplayNumber(MAIN, [MAIN, EXT]), 1);
-  eq(resolveDisplayNumber(EXT, [MAIN, EXT]), 2);
+  eq(resolveDisplayNumber(MAIN, () => [MAIN, EXT]), 1);
+  eq(resolveDisplayNumber(EXT, () => [MAIN, EXT]), 2);
 });
 
 await test("D3 display number: primary wins over list position", () => {
-  eq(resolveDisplayNumber(MAIN, [EXT, MAIN]), 1);
+  eq(resolveDisplayNumber(MAIN, () => [EXT, MAIN]), 1);
 });
 
 await test("D4 display number: refuses same-size secondaries and unknown monitors", () => {
   const twinA = mon(5, 1920, 1080);
   const twinB = mon(6, 1920, 1080);
-  eq(resolveDisplayNumber(twinB, [MAIN, twinA, twinB]), null, "ambiguous size");
-  eq(resolveDisplayNumber(mon(77, 800, 600), [MAIN, EXT]), null, "not in list");
+  eq(resolveDisplayNumber(twinB, () => [MAIN, twinA, twinB]), null, "ambiguous size");
+  eq(resolveDisplayNumber(mon(77, 800, 600), () => [MAIN, EXT]), null, "not in list");
 });
 
 await test("C1 success: shape, exact argv (no shell, no cursor), private dir, temp removed", async () => {
@@ -225,8 +226,8 @@ await test("C12 no pile-up: 6 concurrent callers run at most one child, two spaw
   const results = await Promise.all(Array.from({ length: 6 }, () => h.capture(TINY, [TINY])));
   eq(h.maxRunning, 1);
   eq(h.calls.length, 2, "one running + one shared follow-up");
-  assert(results[0] !== results[1], "first caller got the in-flight frame, the others a fresher one");
-  assert(results[1] === results[5], "late callers share one follow-up frame");
+  assert(results[0].buffer !== results[1].buffer, "first caller got the in-flight frame, the others a fresher one");
+  assert(results[1].buffer === results[5].buffer, "late callers share one follow-up frame");
   eq(leftovers(h.tmp), []);
 });
 
@@ -251,8 +252,8 @@ await test("C13b a throwing fallback rejects its caller only, the queued caller 
   });
   let failedOnce = false;
   const fallback = async () => { if (!failedOnce) { failedOnce = true; throw new Error("node-screenshots down"); } return { fallback: true }; };
-  const first = h.mc.capture({ monitor: TINY, monitors: [TINY], fallback });
-  const second = h.mc.capture({ monitor: TINY, monitors: [TINY], fallback });
+  const first = h.mc.capture({ monitor: TINY, monitors: () => [TINY], fallback });
+  const second = h.mc.capture({ monitor: TINY, monitors: () => [TINY], fallback });
   const [a, b] = await Promise.allSettled([first, second]);
   eq(a.status, "rejected");
   eq(b.status, "fulfilled");
@@ -274,7 +275,7 @@ await test("C14 real sharp decode: TIFF with and without alpha becomes exact RGB
       execFile: (b, args, o, cb) => { fs.writeFileSync(args[args.length - 1], tiff); setImmediate(() => cb(null)); return { kill() {} }; },
       log: { warn() {} }
     });
-    const res = await mc.capture({ monitor: mon(1, w, h, { scale: 1, primary: true }), monitors: [], fallback: async () => ({ fallback: true }) });
+    const res = await mc.capture({ monitor: mon(1, w, h, { scale: 1, primary: true }), monitors: () => [], fallback: async () => ({ fallback: true }) });
     assert(!res.fallback, "decoded");
     eq([res.width, res.height, res.channels], [w, h, 4]);
     assert(Buffer.compare(res.buffer, rgba) === 0, "pixels are exactly the input RGBA");
@@ -294,6 +295,74 @@ await test("C15 stale private dirs of a killed host are swept, fresh and foreign
   fs.utimesSync(foreign, past, past);
   await h.capture(TINY, [TINY]);
   eq(leftovers(h.tmp).sort(), ["other-dir", "vibe9-cap-fresh"]);
+});
+
+await test("C16 two monitors on one display number: a waiting caller never gets the other monitor's frame", async () => {
+  const other = mon(6, 6, 6, { scale: 1 });
+  const main = mon(1, 4, 2, { scale: 2, primary: true });
+  const h = makeHarness((call) => { fs.writeFileSync(call.file, "x"); setTimeout(() => call.done(null), 10); });
+  const list = [other, main];
+  const run = (m) => h.mc.capture({ monitor: m, monitors: () => list, fallback: async () => ({ fallback: m.id() }) });
+  const results = await Promise.all([run(other), run(main), run(other)]);
+  eq(results[0], { fallback: 6 });
+  assert(results[1].width === 8 && results[1].height === 4, "main got its own frame");
+  eq(results[2], { fallback: 6 });
+  eq(h.maxRunning, 1);
+});
+
+await test("C17 a throwing monitor lookup falls back (counted), and the primary never lists monitors", async () => {
+  const h = makeHarness(writeOk);
+  const broken = mon(5, 4, 2, { scale: 2 });
+  const res = await h.mc.capture({ monitor: broken, monitors: () => { throw new Error("enumerate failed"); }, fallback: h.fallback });
+  eq(res, { fallback: true });
+  eq(h.calls.length, 0);
+  eq(h.mc._state().consecutiveFailures, 1);
+  const ok = await h.mc.capture({ monitor: TINY, monitors: () => { throw new Error("must not be called"); }, fallback: h.fallback });
+  assert(ok.width === 8, "primary captured without listing monitors");
+  const throwingGetter = { id: () => 9, isPrimary: () => { throw new Error("gone"); }, width: () => 1, height: () => 1, scaleFactor: () => 1 };
+  eq(await h.mc.capture({ monitor: throwingGetter, monitors: () => [], fallback: h.fallback }), { fallback: true });
+});
+
+await test("C18 an image that is not 4 channels is rejected", async () => {
+  const h = makeHarness(writeOk, { decode: async () => ({ buffer: Buffer.alloc(8 * 4 * 2), width: 8, height: 4, channels: 2 }) });
+  eq(await h.capture(TINY, [TINY]), { fallback: true });
+});
+
+await test("C19 logs carry no temp or user path", async () => {
+  const h = makeHarness(writeOk);
+  const missingRoot = path.join(ROOT, "does-not-exist", "deeper");
+  const mc = createMacCapture({ config: CONFIG, inputFormat: "rgba", execFile: () => ({ kill() {} }), tmpdir: missingRoot, log: { warn: (m) => h.warns.push(m) } });
+  eq(await mc.capture({ monitor: TINY, monitors: () => [TINY], fallback: h.fallback }), { fallback: true });
+  assert(h.warns.length >= 1, "failure logged");
+  assert(h.warns.every((w) => !w.includes(ROOT) && !w.includes("vibe9-cap-") && !w.includes("does-not-exist")), `no path in: ${h.warns.join(" | ")}`);
+});
+
+await test("C20 production config: absolute binary, 5 s timeout, TIFF, failure limit, backend default", () => {
+  const c = REMOTE_CONFIG.pipeline.macCapture;
+  eq(c.binary, "/usr/sbin/screencapture");
+  eq(c.timeoutMs, 5000);
+  eq(c.imageFormat, "tiff");
+  eq(c.failureLimit, 3);
+  assert(process.env.VIBE9_MAC_CAPTURE ? true : REMOTE_CONFIG.pipeline.macCaptureBackend === "screencapture", "default backend");
+});
+
+await test("C21 colour: stored pixel values are kept, an embedded ICC profile is not applied", async () => {
+  const w = 2, h = 2;
+  const stored = Buffer.from([234, 51, 34, 255, 10, 200, 30, 255, 0, 0, 0, 255, 255, 255, 255, 255]);
+  const tiff = await sharp(stored, { raw: { width: w, height: h, channels: 4 } }).withIccProfile("p3").tiff({ compression: "none" }).toBuffer();
+  // The TIFF holds P3-encoded values (sharp converts when it attaches the profile); the stored ones are the truth.
+  const asStored = await sharp(tiff, { ignoreIcc: true }).ensureAlpha().raw().toBuffer();
+  const converted = await sharp(tiff).ensureAlpha().raw().toBuffer();
+  assert(Buffer.compare(asStored, converted) !== 0, "precondition: default sharp decode would change the values");
+  const tmp = newTmp();
+  const mc = createMacCapture({
+    config: CONFIG, inputFormat: "rgba", tmpdir: tmp,
+    execFile: (b, args, o, cb) => { fs.writeFileSync(args[args.length - 1], tiff); setImmediate(() => cb(null)); return { kill() {} }; },
+    log: { warn() {} }
+  });
+  const res = await mc.capture({ monitor: mon(1, w, h, { scale: 1, primary: true }), monitors: () => [], fallback: async () => ({ fallback: true }) });
+  assert(!res.fallback, "decoded");
+  assert(Buffer.compare(res.buffer, asStored) === 0, `values changed: ${[...res.buffer.subarray(0, 4)]}`);
 });
 
 console.log(`\n${pass} passed, ${fail} failed`);

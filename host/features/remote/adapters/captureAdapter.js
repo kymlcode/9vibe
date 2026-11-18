@@ -83,7 +83,7 @@ export async function captureFull(preferredMonitor = null) {
     const monitor = preferredMonitor || await getMonitor();
     return macCapture.capture({
       monitor,
-      monitors: Monitor.all(),
+      monitors: () => Monitor.all(),
       fallback: () => captureNodeScreenshots(preferredMonitor, inputFormat)
     });
   }
