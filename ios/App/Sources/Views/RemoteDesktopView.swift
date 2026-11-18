@@ -18,18 +18,20 @@ struct RemoteDesktopView: View {
         ZStack {
             Color.black.ignoresSafeArea()
             DesktopSurface(model: model)
-                .ignoresSafeArea(edges: [.horizontal, .bottom])
+                .ignoresSafeArea(.container, edges: [.horizontal, .bottom])      // still shrinks for the keyboard
                 .accessibilityIdentifier("desktop-surface")
             noticeOverlay
         }
         .safeAreaInset(edge: .top, spacing: 0) { topBar }
         .safeAreaInset(edge: .bottom, spacing: 0) { if model.keyboardVisible { keyRow } }
-        .statusBarHidden(false)
         .preferredColorScheme(.dark)
         .onAppear { model.appeared() }
         .onDisappear { model.disappeared() }
         .onChange(of: session.phase) { _, _ in model.connectionPhaseChanged() }
-        .onChange(of: scenePhase) { _, phase in model.appPhaseChanged(background: phase == .background) }
+        .onChange(of: scenePhase) { _, phase in
+            // Control Center and the app switcher only make the app inactive: the stream keeps running through them.
+            if phase == .background { model.appPhaseChanged(background: true) } else if phase == .active { model.appPhaseChanged(background: false) }
+        }
     }
 
     // MARK: toolbar

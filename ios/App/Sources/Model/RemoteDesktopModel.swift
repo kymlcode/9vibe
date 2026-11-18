@@ -114,7 +114,7 @@ final class RemoteDesktopModel {
     /// Background: stop streaming (the host sends nothing and frees its buffers). Foreground: start again.
     func appPhaseChanged(background: Bool) {
         foreground = !background
-        if background { desktop.stop() } else { startIfPossible() }
+        if background { desktop.stop() } else if desktopState == .idle { startIfPossible() }
     }
 
     /// The connection came back (or went away): restart the stream on the new one, or let go of the old one.
