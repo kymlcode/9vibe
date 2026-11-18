@@ -90,6 +90,8 @@ final class HostSession {
     /// File browsing on this computer. It asks for the CURRENT connection on every call: `connection` is replaced on each
     /// reconnect, so anything holding the old object would be talking to a dead socket.
     @ObservationIgnored private(set) lazy var files = RemoteFiles(connection: { [weak self] in self?.connection })
+    /// Remote desktop on this computer. Like `files` it finds the CURRENT connection on every call.
+    @ObservationIgnored private(set) lazy var remoteDesktop = RemoteDesktopSession(connection: { [weak self] in self?.connection })
     @ObservationIgnored private var terminal: TerminalSession?
     @ObservationIgnored private weak var sink: TerminalSink?
     @ObservationIgnored private var size: (cols: Int, rows: Int) = (80, 24)
