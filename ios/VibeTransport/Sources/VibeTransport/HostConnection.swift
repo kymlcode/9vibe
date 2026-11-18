@@ -186,6 +186,20 @@ public final class HostConnection {
         return Subscription { [weak self] in self?.listeners[event]?[id] = nil }
     }
 
+    /// Download ids this connection told the host to stop (bounded). Frames for them can still be in flight and must not
+    /// be mistaken for the next download's.
+    private(set) var abandonedDownloadIds: Set<UInt32> = []
+    private var abandonedOrder: [UInt32] = []
+
+    func noteAbandoned(downloadId: UInt32) {
+        guard abandonedDownloadIds.insert(downloadId).inserted else { return }
+        abandonedOrder.append(downloadId)
+        if abandonedOrder.count > 64 { abandonedDownloadIds.remove(abandonedOrder.removeFirst()) }
+    }
+
+    /// Handlers registered right now (events and close notifications). For tests: a finished transfer must leave none.
+    var listenerCount: Int { listeners.values.reduce(0) { $0 + $1.count } + closeListeners.count }
+
     /// Be told when the connection goes away, for work that has no request waiting on it (a download in progress). The
     /// handler is not called if the connection is already closed when this is called: check `state` first.
     @discardableResult

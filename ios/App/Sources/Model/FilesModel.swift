@@ -145,72 +145,25 @@ final class FilesModel {
         }
     }
 
-    /// Open one file for the viewer: a small text file with one request, anything else a regular file up to
-    /// `RemoteFiles.downloadLimit` by download. `progress` is called on the main actor while bytes arrive. Cancelling the
-    /// calling task stops the download and tells the computer to stop sending; the result is then `.cancelled`.
-    func load(_ entry: RemoteFiles.Entry, progress: (@MainActor (_ received: Int, _ total: Int) -> Void)? = nil) async -> ViewState {
-        guard entry.kind == .file else { return .unavailable(.binary) }
-        guard let size = entry.size else { return .unavailable(.notAFile) }      // a pipe or a device: never read
-        if entry.isImage {
-            guard entry.canDownload else { return .unavailable(.tooLarge(bytes: size)) }
-            return await fetch(entry, progress: progress, asImage: true)
-        }
-        if entry.canPreview {
-            switch await readText(entry) {
-            case .loaded(let text):
-                return .loaded(.text(RemoteFiles.TextPreview(text: text, shownBytes: text.utf8.count, totalBytes: text.utf8.count)))
-            case .unavailable(.tooLarge(let bytes)) where bytes != nil:
-                break                                    // it grew past 64 KiB since the listing: download it instead
-            case .unavailable(let why): return .unavailable(why)
-            case .failed(let failure): return .failed(failure)
-            case .loading: return .loading
-            }
-        }
-        guard entry.canDownload else { return .unavailable(.tooLarge(bytes: size)) }
-        return await fetch(entry, progress: progress, asImage: false)
+    /// Open one file for the viewer (the decisions live in `RemoteFiles.open`, which `swift test` runs). `control` is what the
+    /// screen's Cancel button and its disappearing act on: whatever the work was doing when they were used, the result is
+    /// `.cancelled`, never a loaded or failed state the person has already walked away from. `progress` is called on the
+    /// main actor while bytes arrive.
+    func load(_ entry: RemoteFiles.Entry, control: RemoteFiles.OpenControl? = nil,
+              progress: (@MainActor (_ received: Int, _ total: Int) -> Void)? = nil) async -> ViewState {
+        Self.viewState(await files.open(entry, control: control, progress: progress))
     }
 
-    private func fetch(_ entry: RemoteFiles.Entry, progress: (@MainActor (Int, Int) -> Void)?, asImage: Bool) async -> ViewState {
-        do {
-            let download = try await files.download(entry.path, onProgress: progress)
-            if Task.isCancelled { return .cancelled }
-            if asImage {
-                do { return .loaded(.image(try await RemoteImage.decodeAsync(download.data))) }
-                catch { return .failed(.badImage) }
-            }
-            do { return .loaded(.text(try RemoteFiles.textPreview(download.data))) }
-            catch RemoteFiles.FileError.binary { return .unavailable(.binary) }
-        } catch is CancellationError {
-            return .cancelled
-        } catch RemoteFiles.FileError.notAFile {
-            return .unavailable(.notAFile)
-        } catch RemoteFiles.FileError.tooLarge(let bytes) {
-            return .unavailable(.tooLarge(bytes: bytes))
-        } catch {
-            return .failed(Self.failure(for: error))
+    static func viewState(_ opened: RemoteFiles.Opened) -> ViewState {
+        switch opened {
+        case .text(let preview): return .loaded(.text(preview))
+        case .image(let image): return .loaded(.image(image))
+        case .unavailable(.binary): return .unavailable(.binary)
+        case .unavailable(.notAFile): return .unavailable(.notAFile)
+        case .unavailable(.tooLarge(let bytes)): return .unavailable(.tooLarge(bytes: bytes))
+        case .cancelled: return .cancelled
+        case .failed(let error): return .failed(failure(for: error))
         }
-    }
-
-    /// A long text cut into pieces of a few hundred lines for a lazy stack: one `Text` holding half a megabyte makes the
-    /// screen stall. Pieces are separated by a line break that is not in them; a single very long line is cut every
-    /// `maxLine` characters (that is where it would wrap on a phone screen anyway).
-    nonisolated static func chunks(of text: String, lines linesPerChunk: Int = 200, maxLine: Int = 4000) -> [String] {
-        var out: [String] = []
-        var current: [Substring] = []
-        func flush() { if !current.isEmpty { out.append(current.joined(separator: "\n")); current = [] } }
-        for line in text.split(separator: "\n", omittingEmptySubsequences: false) {
-            var rest = line
-            while rest.count > maxLine {
-                let cut = rest.index(rest.startIndex, offsetBy: maxLine)
-                current.append(rest[..<cut])
-                rest = rest[cut...]
-                if current.count >= linesPerChunk { flush() }
-            }
-            current.append(rest)
-            if current.count >= linesPerChunk { flush() }
-        }
-        flush()
-        return out
     }
 
     static func failure(for error: Error) -> Failure {
@@ -219,8 +172,10 @@ final class FilesModel {
         case RemoteFiles.FileError.notConnected: return .notConnected
         case RemoteFiles.FileError.accessDenied: return .accessDenied
         case RemoteFiles.FileError.notFound: return .notFound
+        case RemoteFiles.FileError.badImage: return .badImage
         case RemoteFiles.FileError.notAFile: return .notAFile
         case RemoteFiles.FileError.host(let text): return .host(text)
+        case RemoteFiles.FileError.tooLarge: return .other
         case HostError.timeout: return .timedOut
         case HostError.notAdmitted, HostError.connectionLost: return .notConnected
         default: return .other

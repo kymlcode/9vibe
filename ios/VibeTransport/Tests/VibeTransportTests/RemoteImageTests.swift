@@ -120,7 +120,7 @@ final class RemoteImageTests: XCTestCase {
             XCTAssertEqual($0 as? RemoteImage.DecodeError, .tooManyPixels(width: 100, height: 100))
         }
         XCTAssertNoThrow(try RemoteImage.decode(data, maxPixelCount: 10_000))
-        XCTAssertEqual(RemoteImage.maxPixelCount, 150_000_000)
+        XCTAssertEqual(RemoteImage.maxPixelCount, 40_000_000)
     }
 
     /// A PNG whose header claims 20000 x 20000 pixels and has no real data: refused one way or the other, never decoded.

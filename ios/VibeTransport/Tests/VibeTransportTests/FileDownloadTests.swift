@@ -69,25 +69,29 @@ final class DownloadAssemblerTests: XCTestCase {
         XCTAssertEqual(a.received, 0)
     }
 
-    func testHostileOffsetsAndLengthsAreViolationsAndWriteNothing() throws {
+    func testHostileOffsetsAndLengthsWriteNothingOutsideTheFile() throws {
         var a = try assembler(size: 10)
-        for (offset, payload) in [(UInt32(8), [UInt8](repeating: 1, count: 3)), (10, [1]), (11, [1]), (0, [UInt8](repeating: 1, count: 11)),
-                                  (0xFFFF_FFFF, [1, 2, 3]), (0xFFFF_FFFE, [1]), (0x8000_0000, [1])] {
-            XCTAssertThrowsError(try a.accept(Self.frame(7, offset, payload)), "offset \(offset), \(payload.count) bytes") {
-                XCTAssertEqual($0 as? DownloadAssembler.Violation, .outOfBounds(offset: Int(offset), length: payload.count))
-            }
+        // Starting at or past the end: ignored (no throw, no write, no bytes counted).
+        for (offset, payload) in [(UInt32(10), [UInt8(1)]), (11, [1]), (0xFFFF_FFFF, [1, 2, 3]), (0xFFFF_FFFE, [1]), (0x8000_0000, [1])] {
+            XCTAssertEqual(try a.accept(Self.frame(7, offset, payload)), .ignored, "offset \(offset)")
         }
         XCTAssertEqual(a.received, 0)
         XCTAssertEqual(Array(a.bytes), [UInt8](repeating: 0, count: 10), "nothing was written, inside the buffer or beyond it")
-        _ = try a.accept(Self.frame(7, 9, [5]))                 // the very last byte is in bounds
-        XCTAssertEqual(a.received, 1)
+        XCTAssertEqual(a.bytes.count, 10)
+        // Starting inside and ending past it (the file grew while it was sent): only the part inside is kept.
+        XCTAssertEqual(try a.accept(Self.frame(7, 8, [1, 2, 3, 4, 5])), .accepted(newBytes: 2))
+        XCTAssertEqual(try a.accept(Self.frame(7, 0, [UInt8](repeating: 9, count: 11))), .accepted(newBytes: 8), "11 bytes at 0: the first 8 are new, byte 10 is cut")
+        XCTAssertTrue(a.isComplete)
+        XCTAssertEqual(Array(a.bytes), [9, 9, 9, 9, 9, 9, 9, 9, 1, 2], "the bytes already held (8, 9) were not overwritten")
+        XCTAssertEqual(a.bytes.count, 10)
     }
 
     func testAnEmptyFileIsCompleteAtOnceAndAcceptsNoBytes() throws {
         var a = try assembler(size: 0)
         XCTAssertTrue(a.isComplete)
         XCTAssertEqual(a.bytes, Data())
-        XCTAssertThrowsError(try a.accept(Self.frame(7, 0, [1]))) { XCTAssertEqual($0 as? DownloadAssembler.Violation, .outOfBounds(offset: 0, length: 1)) }
+        XCTAssertEqual(try a.accept(Self.frame(7, 0, [1])), .ignored)
+        XCTAssertEqual(a.bytes, Data())
     }
 
     func testTheSizeIsCheckedAgainstTheLimitBeforeAnythingIsAllocated() {
@@ -198,7 +202,7 @@ final class FileDownloadTests: XCTestCase {
         XCTAssertEqual(d.path, "/log.txt")
         XCTAssertEqual(seen.map(\.0), [10, 20], "progress while receiving; the finished file is the result itself")
         XCTAssertTrue(seen.allSatisfy { $0.1 == 30 })
-        XCTAssertTrue(cancels(wire).isEmpty, "a finished download is not cancelled")
+        XCTAssertEqual(cancels(wire), [Int(id)], "the last byte is in but the host has not said done: the file may still be growing, so it is told to stop")
     }
 
     func testReversedFramesGiveTheSameFile() async throws {
@@ -259,7 +263,7 @@ final class FileDownloadTests: XCTestCase {
         let d = try await rf.download("/empty")
         XCTAssertEqual(d.data, Data())
         XCTAssertEqual(d.fileName, "empty")
-        XCTAssertTrue(cancels(wire).isEmpty)
+        XCTAssertEqual(cancels(wire), [Int(id)], "a size-0 \"file\" can be a pseudo-file that never ends: stop it")
     }
 
     func testFramesForAnotherIdAndJunkAreIgnored() async throws {
@@ -325,22 +329,51 @@ final class FileDownloadTests: XCTestCase {
         XCTAssertLessThan(Date().timeIntervalSince(started), 4, "not the 60 s stall timeout")
     }
 
-    func testAFrameBeyondTheDeclaredSizeEndsTheDownload() async throws {
+    func testAFileThatGrewWhileSendingStillFinishesWithTheDeclaredBytes() async throws {
+        // The host declares stat.size, then reads the file to its end: the last frame can run past the size.
         let (_, wire, rf) = try await host(size: 30)
         let task = Task { try await rf.download("/f") }
         await settle()
-        wire.deliver("file-bin", [A.frame(id, 25, [UInt8](repeating: 1, count: 10))])
-        await expectFailure(task, RemoteFiles.FileError.badTransfer("outOfBounds(offset: 25, length: 10)"))
-        XCTAssertEqual(cancels(wire), [Int(id)])
+        wire.deliver("file-bin", piece(0..<20))
+        wire.deliver("file-bin", [A.frame(id, 20, Array(content[20..<30]) + [0xEE, 0xEE, 0xEE])])      // 3 bytes too many
+        guard case .done(let d) = await outcome(of: task, within: 3) else { return XCTFail("a growing file must not fail the download") }
+        XCTAssertEqual(Array(d.data), content, "exactly the declared bytes")
+        XCTAssertEqual(cancels(wire), [Int(id)], "and the host is told to stop streaming the growth")
     }
 
-    func testAHugeOffsetDoesNotCrashOrAllocate() async throws {
+    func testFramesAfterTheEndAreIgnoredAndAreNotActivity() async throws {
+        let (_, wire, rf) = try await host(size: 30)
+        let task = Task { try await rf.download("/f", stallTimeout: 0.4) }
+        await settle()
+        wire.deliver("file-bin", piece(0..<10))
+        // Frames wholly past the declared size keep coming; they must neither be kept nor keep the transfer alive.
+        for _ in 0..<12 {
+            wire.deliver("file-bin", [A.frame(id, 30, [1, 2, 3])])
+            wire.deliver("file-bin", [A.frame(id, 0xFFFF_FFFF, [1, 2, 3, 4])])
+            try? await Task.sleep(nanoseconds: 60_000_000)
+        }
+        await expectFailure(task, RemoteFiles.FileError.stalled, within: 3)
+    }
+
+    func testDoneBeforeTheLastByteMeansNoCancelAfterwards() async throws {
         let (_, wire, rf) = try await host(size: 30)
         let task = Task { try await rf.download("/f") }
         await settle()
-        wire.deliver("file-bin", [A.frame(id, 0xFFFF_FFFF, [1, 2, 3, 4])])
-        guard case .failed(let e) = await outcome(of: task, within: 3) else { return XCTFail("a hostile offset must end the download") }
-        if case RemoteFiles.FileError.badTransfer = e {} else { XCTFail("\(e)") }
+        wire.deliver("file-bin", piece(0..<20))
+        wire.deliver("download:done", [["downloadId": Int(id)]])
+        wire.deliver("file-bin", piece(20..<30))
+        guard case .done = await outcome(of: task, within: 3) else { return XCTFail("did not finish") }
+        XCTAssertTrue(cancels(wire).isEmpty, "the host said it was finished: nothing to stop")
+    }
+
+    func testEndlessSeparatePiecesEndTheDownload() async throws {
+        let (_, wire, rf) = try await host(size: 40_000)
+        let task = Task { try await rf.download("/f", stallTimeout: 30) }
+        await settle()
+        for i in 0..<5000 { wire.deliver("file-bin", [A.frame(id, UInt32(i * 2), [1])]) }       // every other byte
+        guard case .failed(let e) = await outcome(of: task, within: 5) else { return XCTFail("a flood of separate pieces must end the download") }
+        XCTAssertEqual(e as? RemoteFiles.FileError, .badTransfer("tooFragmented"))
+        XCTAssertEqual(cancels(wire), [Int(id)])
     }
 
     func testTheLinkDroppingMidTransferFailsAtOnce() async throws {
