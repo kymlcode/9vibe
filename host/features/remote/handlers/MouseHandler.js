@@ -12,6 +12,9 @@ export class MouseHandler {
     this.lastMouseMove = 0;
     // Tracks button held between press→release so mouse-move routes to dragMouse.
     this.buttonDown = null;
+    // The socket that pressed it: the pointer is shared by every connected device, so a held button is only ever the
+    // owner's to drag, release or lose (see releaseHeldFor).
+    this.buttonOwner = null;
     // OS cursor shape sync — last emitted resize direction + emit timestamp.
     this.lastShape = null;
     this.lastShapeEmit = 0;
@@ -29,9 +32,10 @@ export class MouseHandler {
     // coordinate space robotjs moveMouse uses, so single-monitor + scaled
     // primary stays accurate (the multi-monitor path is off-by-DPI there).
     if (active && !active.primary) {
+      // Clamped to the monitor's last pixel: 100% would otherwise land one pixel into the neighbouring display.
       return {
-        x: Math.round((percentX / 100) * active.w + active.x),
-        y: Math.round((percentY / 100) * active.h + active.y)
+        x: Math.max(active.x, Math.min(active.x + active.w - 1, Math.round((percentX / 100) * active.w + active.x))),
+        y: Math.max(active.y, Math.min(active.y + active.h - 1, Math.round((percentY / 100) * active.h + active.y)))
       };
     }
     const d = this.robot.getScreenSize();
@@ -39,6 +43,21 @@ export class MouseHandler {
       x: Math.max(0, Math.min(d.width - 1, Math.round((percentX / 100) * d.width))),
       y: Math.max(0, Math.min(d.height - 1, Math.round((percentY / 100) * d.height)))
     };
+  }
+
+  // The device that held a button went away: let the button go, or every later mouse-move from ANY device would drag.
+  // Only the owner's own button is released; a button another device holds is left alone.
+  releaseHeldFor(socketId) {
+    if (!this.buttonDown || this.buttonOwner !== socketId) return false;
+    const button = this.buttonDown;
+    this.buttonDown = null;
+    this.buttonOwner = null;
+    try {
+      this.robot.mouseToggle("up", button);
+    } catch (error) {
+      console.error("Mouse release on disconnect error:", error.message);
+    }
+    return true;
   }
 
   // Sync OS resize-cursor direction to the client. Piggybacks on remote
@@ -60,8 +79,9 @@ export class MouseHandler {
 
     socket.on("mouse-move", requireAuth((data) => {
       const now = Date.now();
-      const throttle = process.platform === "win32" && this.buttonDown
-        ? REMOTE_CONFIG.throttling.dragMouseThrottleWin
+      const dragging = this.buttonDown && this.buttonOwner === socket.id;
+      const throttle = process.platform === "win32" && dragging
+        ?REMOTE_CONFIG.throttling.dragMouseThrottleWin
         : REMOTE_CONFIG.throttling.mouseThrottle;
       if (now - this.lastMouseMove < throttle) return;
       this.lastMouseMove = now;
@@ -72,7 +92,7 @@ export class MouseHandler {
         // macOS needs kCGEventLeftMouseDragged (not kCGEventMouseMoved) to drag a
         // window mid-press. dragMouse posts the correct event type; on Linux/Win
         // it falls back to moveMouse so behavior is unchanged.
-        if (this.buttonDown) robot.dragMouse(finalX, finalY, this.buttonDown);
+        if (dragging) robot.dragMouse(finalX, finalY, this.buttonDown);
         else robot.moveMouse(finalX, finalY);
         this._emitResizeShape(protocol, now);
         this.resourceManager.updateClientActivity(socket.id);
@@ -108,6 +128,7 @@ export class MouseHandler {
         const button = data.button || "left";
         robot.mouseToggle("down", button);
         this.buttonDown = button;
+        this.buttonOwner = socket.id;
 
         this.resourceManager.updateClientActivity(socket.id);
       } catch (error) {
@@ -120,11 +141,14 @@ export class MouseHandler {
         const clientData = this.resourceManager.getClient(socket.id);
         if (!clientData) return;
 
+        // Another device holds a button: this release is not for it.
+        if (this.buttonDown && this.buttonOwner !== socket.id) return;
         const { x: finalX, y: finalY } = this._resolvePoint(socket, data.x, data.y);
         robot.moveMouse(finalX, finalY);
         const button = this.buttonDown || data.button || "left";
         robot.mouseToggle("up", button);
         this.buttonDown = null;
+        this.buttonOwner = null;
 
         this.resourceManager.updateClientActivity(socket.id);
       } catch (error) {

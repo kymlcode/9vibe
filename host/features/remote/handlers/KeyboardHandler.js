@@ -14,13 +14,54 @@ function macSpaceSwitch(combo) {
   execFile("osascript", ["-e", script], (err) => { if (err) console.error("osascript error:", err.message); });
 }
 
+// Characters waiting to be typed for one client. Beyond it the newest request is refused (not the oldest typed one).
+export const KEYBOARD_QUEUE_MAX_CHARS = 20000;
+
 export class KeyboardHandler {
   constructor(robot, resourceManager) {
     this.robot = robot;
     this.resourceManager = resourceManager;
     this.lastKey = null;
     this.lastKeyPress = 0;
-    this.lastTypeText = 0;
+    // One ordered queue per client: text and key presses run strictly in the order they arrived. Typing text late
+    // while a key press acted at once ("rm -rf ." + Enter before "/build") ran the command with the text missing.
+    this.queues = new Map();
+  }
+
+  // Queue an action for this client. Returns false when the client already has too much waiting.
+  _enqueue(socketId, chars, run) {
+    let q = this.queues.get(socketId);
+    if (!q) { q = { ops: [], chars: 0, running: false }; this.queues.set(socketId, q); }
+    if (q.chars + chars > KEYBOARD_QUEUE_MAX_CHARS) {
+      console.error(`Keyboard queue full for ${socketId}: request of ${chars} refused`);
+      return false;
+    }
+    q.ops.push({ chars, run });
+    q.chars += chars;
+    if (!q.running) this._drain(socketId, q);
+    return true;
+  }
+
+  async _drain(socketId, q) {
+    q.running = true;
+    while (q.ops.length > 0 && this.queues.get(socketId) === q) {
+      const op = q.ops.shift();
+      q.chars -= op.chars;
+      try {
+        op.run();
+      } catch (error) {
+        console.error("Keyboard action error:", error.message);
+      }
+      // Let the event loop breathe between actions (typing is synchronous and slow).
+      await new Promise((resolve) => setImmediate(resolve));
+    }
+    q.running = false;
+    if (this.queues.get(socketId) === q && q.ops.length === 0) this.queues.delete(socketId);
+  }
+
+  // The client went away: whatever it still had waiting is not typed into the computer afterwards.
+  releaseClient(socketId) {
+    this.queues.delete(socketId);
   }
 
   setupKeyboardHandlers(socket, requireAuth) {
@@ -34,10 +75,10 @@ export class KeyboardHandler {
       this.lastKey = data.key;
       this.lastKeyPress = now;
       if (isDup) return;
+      if (!data.key || typeof data.key !== "string") return;
 
+      this._enqueue(socket.id, 1, () => {
       try {
-        if (!data.key || typeof data.key !== "string") return;
-
         const clientData = this.resourceManager.getClient(socket.id);
 
         let key = data.key;
@@ -69,6 +110,7 @@ export class KeyboardHandler {
       } catch (error) {
         console.error("Key press error:", error.message);
       }
+      });
     }));
 
     socket.on("desktop-switch", requireAuth((data) => {
@@ -87,40 +129,33 @@ export class KeyboardHandler {
     }));
 
     socket.on("type-text", requireAuth((data) => {
-      const now = Date.now();
-      if (now - this.lastTypeText < REMOTE_CONFIG.throttling.typeTextThrottle) return;
-      this.lastTypeText = now;
+      // Never dropped for arriving soon after another: a dropped chunk typed a truncated command before Enter ran it.
+      if (!data.text || typeof data.text !== "string") return;
 
-      try {
-        if (!data.text || typeof data.text !== "string") return;
+      let text = data.text;
+      if (text.length > REMOTE_CONFIG.throttling.maxTextLength) text = text.substring(0, REMOTE_CONFIG.throttling.maxTextLength);
 
-        let text = data.text;
-        if (text.length > REMOTE_CONFIG.throttling.maxTextLength) {
-          text = text.substring(0, REMOTE_CONFIG.throttling.maxTextLength);
-        }
+      // One Return for CR LF or a lone CR (a Windows or pasted line break), not two; tab and LF are kept.
+      const safeText = text.replace(/\r\n?/g, "\n").replace(/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/g, "");
+      if (!safeText) return;
 
-        const safeText = text.replace(/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/g, "");
+      this._enqueue(socket.id, safeText.length, () => {
         const clientData = this.resourceManager.getClient(socket.id);
+        try {
+          robot.typeString(safeText);
+          this.resourceManager.updateClientActivity(socket.id);
 
-        setTimeout(() => {
-          try {
-            robot.typeString(safeText);
-            this.resourceManager.updateClientActivity(socket.id);
-
-            // Reset idle counter and clear cache for immediate screen update
-            if (clientData) {
-              clientData.idleFrameCount = 0;
-              if (clientData.tileManager) {
-                clientData.tileManager.clearScreenCache();
-              }
+          // Reset idle counter and clear cache for immediate screen update
+          if (clientData) {
+            clientData.idleFrameCount = 0;
+            if (clientData.tileManager) {
+              clientData.tileManager.clearScreenCache();
             }
-          } catch (typeError) {
-            console.error("Robot typeString error:", typeError.message);
           }
-        }, 10);
-      } catch (error) {
-        console.error("Type text error:", error.message);
-      }
+        } catch (typeError) {
+          console.error("Robot typeString error:", typeError.message);
+        }
+      });
     }));
   }
 }
