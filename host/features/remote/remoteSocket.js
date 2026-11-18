@@ -32,8 +32,8 @@ export async function checkRemoteAvailable() {
     const robot = robotModule.default || robotModule;
     robot.getScreenSize();
     remoteAvailable = true;
-    // Host start: remove a screencapture RAM disk that a killed host left behind (one `hdiutil info`).
-    if (process.platform === "darwin") import("./adapters/macFrameStore.js").then((m) => m.sweepStaleRamDisks()).catch((err) => logger.warn(`RAM disk sweep failed (${err.code ?? err.name})`));
+    // Host start: remove a screencapture RAM disk and temp folders that a killed host left behind.
+    if (process.platform === "darwin") import("./adapters/macScreencapture.js").then((m) => m.sweepAtHostStart()).catch((err) => logger.warn(`capture sweep failed (${err.code ?? err.name})`));
   } catch {
     remoteAvailable = false;
     logger.warn("Remote desktop not available (no display or robotjs not installed)");

@@ -2,14 +2,14 @@
 // Returns the same { buffer, width, height, channels, format } as captureFull (raw RGBA, pixel size).
 import { execFile as nodeExecFile } from "node:child_process";
 import crypto from "node:crypto";
+import fsSync from "node:fs";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { REMOTE_CONFIG } from "../REMOTE_CONFIG.js";
 import { remoteLog } from "../utils/remoteLog.js";
 import { getRamDiskStore } from "./macFrameStore.js";
-
-const FRAME_NAME_BYTES = 6;
+import { getShutdownHub } from "./macShutdown.js";
 
 // Same identity MonitorManager uses (a Monitor id changes per run, and a pinned handle can go stale).
 export function monitorIdentity(m) {
@@ -57,25 +57,28 @@ async function decodeToRgba(file) {
 class CaptureError extends Error {}
 const safeReason = (err) => (err instanceof CaptureError ? err.message : `${err?.code ?? err?.name ?? "error"}`);
 
-function runScreencapture({ execFile, binary, args, timeoutMs, killGraceMs, umask }) {
+// track(child) registers the running child (a shutdown kills it) and returns the function that unregisters it.
+function runScreencapture({ execFile, binary, args, timeoutMs, killGraceMs, umask, childUmask, maxBuffer, track }) {
   return new Promise((resolve, reject) => {
     let settled = false;
     let timedOut = false;
     let timer = null;
     let graceTimer = null;
+    let untrack = () => {};
     const settle = (err) => {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
       clearTimeout(graceTimer);
+      untrack();
       if (err) reject(err);
       else resolve();
     };
     // The child inherits the umask at spawn: its hidden temp file and the frame are created 0600 (measured: 0644 without this).
-    const previousUmask = umask(0o077);
+    const previousUmask = umask(childUmask);
     let child;
     try {
-      child = execFile(binary, args, { windowsHide: true, maxBuffer: 1 << 16 }, (err) => {
+      child = execFile(binary, args, { windowsHide: true, maxBuffer }, (err) => {
         if (timedOut) return settle(new CaptureError("screencapture timed out"));
         if (err) return settle(new CaptureError(`screencapture failed (${err.code ?? err.signal ?? "error"})`));
         settle();
@@ -83,6 +86,7 @@ function runScreencapture({ execFile, binary, args, timeoutMs, killGraceMs, umas
     } finally {
       umask(previousUmask);
     }
+    untrack = track(child);
     timer = setTimeout(() => {
       timedOut = true;
       child.kill("SIGKILL");
@@ -104,13 +108,35 @@ export function createMacCapture(deps = {}) {
   const uid = deps.uid ?? process.getuid?.();
   const isEnabledByConfig = deps.isEnabled ?? (() => REMOTE_CONFIG.pipeline.macCaptureBackend === "screencapture");
   const store = "store" in deps ? deps.store : (config.ramDisk?.enabled ? getRamDiskStore() : null);
+  const hub = deps.hub ?? getShutdownHub();
+  const platform = deps.platform ?? process.platform;
 
-  if (deps.envInvalid ?? REMOTE_CONFIG.pipeline.macCaptureEnvInvalid) {
+  // Only on macOS: this module is imported on every platform.
+  if (platform === "darwin" && (deps.envInvalid ?? REMOTE_CONFIG.pipeline.macCaptureEnvInvalid)) {
     log.warn("VIBE9_MAC_CAPTURE has an unknown value; using the default (screencapture). Known: screencapture, nodescreenshots");
   }
 
-  let swept = false;
+  let swept = null;
   const warned = new Set();
+  // Running children and the private directories of PNG captures: a stop signal kills the children first and removes the
+  // directories (a full-screen PNG must not outlive the process).
+  const inflight = new Set();
+  const inflightDirs = new Set();
+  let hubSubscription = null;
+  const abortInflight = () => {
+    for (const child of [...inflight]) {
+      try { child.kill("SIGKILL"); } catch { /* already gone */ }
+    }
+    for (const dir of [...inflightDirs]) {
+      try { fsSync.rmSync(dir, { recursive: true, force: true }); } catch (err) {
+        warnOnce(`abort-${safeReason(err)}`, `screencapture temp directory not removed at shutdown (${safeReason(err)})`);
+      }
+    }
+  };
+  const trackChild = (child) => {
+    inflight.add(child);
+    return () => inflight.delete(child);
+  };
   const warnOnce = (kind, message) => {
     if (warned.has(kind)) return;
     warned.add(kind);
@@ -131,7 +157,8 @@ export function createMacCapture(deps = {}) {
   function recordFailure(n, reason) {
     const state = displayState(n);
     state.failures += 1;
-    log.warn(`screencapture failed (display ${n}, ${state.failures}/${config.failureLimit}): ${reason}`);
+    // First failure, then only the pause: a failure that repeats every frame must not log every frame.
+    if (state.failures === 1) log.warn(`screencapture failed (display ${n}): ${reason}`);
     if (state.failures < config.failureLimit) return;
     state.backoffMs = state.backoffMs ? Math.min(state.backoffMs * 2, config.retryMaxMs) : config.retryInitialMs;
     state.disabledUntil = now() + state.backoffMs;
@@ -145,29 +172,48 @@ export function createMacCapture(deps = {}) {
     state.disabledUntil = 0;
   }
 
-  // Removes leftover private dirs of a previous host that was killed mid-capture (disk fallback path only).
-  async function sweepStale() {
-    if (swept) return;
-    swept = true;
-    let names = [];
-    try {
-      names = await fs.readdir(tmpRoot);
-    } catch (err) {
-      warnOnce("temp-list", `screencapture temp sweep could not list the temp dir (${safeReason(err)})`);
-      return;
-    }
-    for (const name of names) {
-      if (!name.startsWith(config.tempDirPrefix)) continue;
-      const dir = path.join(tmpRoot, name);
+  // Removes leftover private dirs of a previous host that was killed mid-capture (disk path): owner only, no symlinks followed.
+  async function sweepTemp() {
+    const roots = [];
+    for (const r of [tmpRoot, ...(config.ramDisk?.extraSweepRoots ?? [])]) {
       try {
-        const st = await fs.lstat(dir);
-        if (!st.isDirectory() || st.uid !== uid) continue;
-        if (now() - st.mtimeMs < config.staleTempMs) continue;
-        await fs.rm(dir, { recursive: true, force: true });
+        const real = fsSync.realpathSync(r);
+        if (!roots.includes(real)) roots.push(real);
+      } catch { /* a root that does not exist has no leftovers */ }
+    }
+    for (const root of roots) {
+      let names = [];
+      try {
+        names = await fs.readdir(root);
       } catch (err) {
-        warnOnce(`temp-${safeReason(err)}`, `screencapture temp sweep skipped an entry (${safeReason(err)})`);
+        warnOnce(`temp-list-${safeReason(err)}`, `screencapture temp sweep could not list a temp dir (${safeReason(err)})`);
+        continue;
+      }
+      for (const name of names) {
+        if (!name.startsWith(config.tempDirPrefix)) continue;
+        const dir = path.join(root, name);
+        try {
+          const st = await fs.lstat(dir);
+          if (!st.isDirectory() || st.uid !== uid || (st.mode & 0o077) !== 0) continue;
+          if (now() - st.mtimeMs < config.staleTempMs) continue;
+          await fs.rm(dir, { recursive: true, force: true });
+        } catch (err) {
+          warnOnce(`temp-${safeReason(err)}`, `screencapture temp sweep skipped an entry (${safeReason(err)})`);
+        }
       }
     }
+  }
+
+  // Leftovers of killed hosts: the RAM disk sweep and the temp directory sweep. Runs once per process: at host start
+  // (remoteSocket.js), or at the first capture when that did not happen.
+  function sweepAtStart() {
+    swept ??= (async () => {
+      if (store) {
+        try { await store.sweepStale(); } catch (err) { warnOnce(`ram-sweep-${safeReason(err)}`, `screencapture RAM disk sweep failed (${safeReason(err)})`); }
+      }
+      await sweepTemp();
+    })();
+    return swept;
   }
 
   async function removeQuietly(target, options) {
@@ -179,21 +225,28 @@ export function createMacCapture(deps = {}) {
   }
 
   async function grab(displayNumber) {
+    if (hub.isShuttingDown()) throw new CaptureError("host is shutting down");
     let lease = null;
     if (store) {
-      try { lease = await store.lease(); } catch { /* the store logged it; the frame goes through a private temp dir */ }
+      try { lease = await store.lease(); } catch {
+        // The store logged it. While the host is stopping there is no PNG fallback either: nothing new is written.
+        if (hub.isShuttingDown()) throw new CaptureError("host is shutting down");
+      }
     }
     // RAM disk: a 0700 mount point. Disk: a fresh mkdtemp dir (0700) per capture, PNG so it stays small.
     const dir = lease ? lease.dir : await fs.mkdtemp(path.join(tmpRoot, config.tempDirPrefix));
+    if (!lease) inflightDirs.add(dir);
     const format = lease ? config.imageFormat : config.diskImageFormat;
     // A unique name per capture: a child that outlives its timeout cannot write into the next capture's file.
-    const file = path.join(dir, `frame-${displayNumber}-${crypto.randomBytes(FRAME_NAME_BYTES).toString("hex")}.${format}`);
+    const file = path.join(dir, `frame-${displayNumber}-${crypto.randomBytes(config.frameNameBytes).toString("hex")}.${format}`);
     try {
-      if (!lease) await fs.chmod(dir, 0o700);
+      if (!lease) await fs.chmod(dir, config.dirMode);
+      if (hub.isShuttingDown()) throw new CaptureError("host is shutting down");
       // -x no sound, -r no dpi metadata, no -C so the cursor is not captured.
       const args = ["-x", "-r", "-t", format, "-D", String(displayNumber), file];
       await runScreencapture({
-        execFile, binary: config.binary, args, timeoutMs: config.timeoutMs, killGraceMs: config.killGraceMs, umask
+        execFile, binary: config.binary, args, timeoutMs: config.timeoutMs, killGraceMs: config.killGraceMs, umask,
+        childUmask: config.childUmask, maxBuffer: config.execMaxBuffer, track: trackChild
       });
       // screencapture creates the file with the umask; the directory (0700) is what keeps others out in the meantime.
       await fs.chmod(file, config.frameFileMode).catch((err) => { if (err.code !== "ENOENT") throw err; });
@@ -211,6 +264,7 @@ export function createMacCapture(deps = {}) {
       return img;
     } finally {
       await removeQuietly(lease ? file : dir, lease ? {} : { recursive: true });
+      if (!lease) inflightDirs.delete(dir);
       lease?.done();
     }
   }
@@ -237,13 +291,15 @@ export function createMacCapture(deps = {}) {
   }
 
   async function run(displayNumber) {
-    if (!isEnabledByConfig() || store?.isShuttingDown?.()) return null;
-    await sweepStale();
+    if (!isEnabledByConfig() || hub.isShuttingDown()) return null;
+    await sweepAtStart();
     try {
       const img = await grab(displayNumber);
       recordSuccess(displayNumber);
       return img;
     } catch (err) {
+      // Stopping is not a display failure, and it must not start the 30 s fallback (see sharedFallback).
+      if (hub.isShuttingDown()) return null;
       recordFailure(displayNumber, safeReason(err));
       return null;
     }
@@ -252,7 +308,7 @@ export function createMacCapture(deps = {}) {
   // The node-screenshots fallback takes ~30 s: callers arriving during one share its result instead of starting more.
   function sharedFallback(key, fallback) {
     // Host is stopping: a 30 s node-screenshots job in the thread pool would hold process.exit for that long.
-    if (store?.isShuttingDown?.()) return Promise.reject(new Error("host is shutting down"));
+    if (hub.isShuttingDown()) return Promise.reject(new Error("host is shutting down"));
     const running = fallbackFlights.get(key);
     if (running) return running;
     const p = Promise.resolve().then(fallback).finally(() => {
@@ -266,6 +322,8 @@ export function createMacCapture(deps = {}) {
   // monitors: () => Monitor[], a fresh listing (called on every capture, ~1 ms).
   async function capture({ monitor, monitors, fallback }) {
     if (!isEnabledByConfig()) return fallback();
+    hubSubscription ??= hub.subscribe(abortInflight, { order: 0 });
+    if (hub.isShuttingDown()) throw new Error("host is shutting down");
     let identity;
     let expected;
     let displayNumber;
@@ -293,6 +351,7 @@ export function createMacCapture(deps = {}) {
 
   return {
     capture,
+    sweepAtStart,
     isActive: isEnabledByConfig,
     _state: () => ({
       displays: Object.fromEntries([...displays].map(([n, s]) => [n, { ...s }])),
@@ -302,3 +361,8 @@ export function createMacCapture(deps = {}) {
 }
 
 export const macCapture = createMacCapture();
+
+// Host start on darwin (remoteSocket.js): leftovers of a killed host disappear even if remote desktop is never used.
+export function sweepAtHostStart() {
+  return macCapture.isActive() ? macCapture.sweepAtStart() : Promise.resolve();
+}

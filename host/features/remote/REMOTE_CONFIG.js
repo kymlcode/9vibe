@@ -43,35 +43,53 @@ export const REMOTE_CONFIG = {
       unmappableTtlMs: 60000,
       tempDirPrefix: "vibe9-cap-",
       staleTempMs: 60000,
+      // Private directories (owner only) and the umask the child runs under.
+      dirMode: 0o700,
+      childUmask: 0o077,
+      execMaxBuffer: 65536,
+      frameNameBytes: 6,
+      shutdownSignals: ["SIGTERM", "SIGINT", "SIGHUP"],
       ramDisk: {
         enabled: MAC_RAMDISK_ENABLED,
+        // 256 MB plus up to sectorJitter random sectors: the exact `ram://<sectors>` path of an image is then (almost) unique to
+        // one host run, and is what the sweep matches on instead of a device number (those are reused by macOS).
         sizeMb: 256,
         sectorBytes: 512,
+        sectorJitter: 65536,
+        imagePathPattern: "^ram://\\d+$",
         volumeName: "vibe9cap",
         mountPrefix: "vibe9-ram-",
         stateSuffix: ".dev",
-        // vibe9-ram-<pid>-<random>.dev: one per RAM disk, names the device so a killed host's disk can be found again.
+        stateVersion: 1,
+        // vibe9-ram-<pid>-<random>.dev: written BEFORE the attach; names the image, mount point, boot session and owner of one RAM disk.
         stateNamePattern: "^vibe9-ram-(\\d+)-([A-Za-z0-9]+)\\.dev$",
-        // vibe9-ram-<pid>-<random>: the mount directory itself (an orphan when the kill came before the state file was written).
+        // vibe9-ram-<pid>-<random>: the mount directory itself.
         dirNamePattern: "^vibe9-ram-(\\d+)-([A-Za-z0-9]+)$",
         devicePattern: "^/dev/disk\\d+$",
-        stateFileMaxBytes: 256,
+        // The only file names a sweep deletes inside a leftover private directory (frame, screencapture's hidden temp file, marker).
+        ownFilePattern: "^\\.?frame-\\d+-[0-9a-f]+\\.(tiff|png)(-[A-Za-z0-9]+)?$|^\\.metadata_never_index$",
+        stateFileMaxBytes: 1024,
         mountOptions: "nobrowse,noatime",
         noIndexFileName: ".metadata_never_index",
         // The volume is detached this long after the last capture finished (stream stopped or client gone).
         idleDetachMs: 15000,
-        // Whole first-capture setup (attach, format, mount, verify) must finish in this time, else PNG on disk.
+        // Whole first-capture setup (attach, format, mount) must finish in this time, else PNG on disk for the rest of the run.
         setupTimeoutMs: 10000,
         commandTimeoutMs: 3000,
         commandMaxBuffer: 8 * 1024 * 1024,
-        // After a failed setup (or an ejected volume) the RAM disk is not tried again for this long.
-        setupRetryMs: 60000,
+        // Total time the SYNCHRONOUS teardown (signal and exit handlers) may take; what is left undone is left for the next sweep.
+        signalTeardownBudgetMs: 2000,
+        // Total time of one asynchronous teardown or sweep entry.
+        teardownBudgetMs: 10000,
+        // Besides os.tmpdir(), these directories are searched for leftovers (a host started over ssh has another TMPDIR).
+        extraSweepRoots: ["/private/tmp"],
         hdiutilBinary: "/usr/bin/hdiutil",
-        plutilBinary: "/usr/bin/plutil",
         newfsBinary: "/sbin/newfs_hfs",
         mountBinary: "/sbin/mount",
         umountBinary: "/sbin/umount",
-        signals: ["SIGTERM", "SIGINT", "SIGHUP"]
+        sysctlBinary: "/usr/sbin/sysctl",
+        psBinary: "/bin/ps",
+        bootSessionKey: "kern.bootsessionuuid"
       }
     },
     inputFormat: platformCfg.inputFormat,
