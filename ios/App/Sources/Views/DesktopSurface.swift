@@ -165,6 +165,7 @@ struct DesktopSurface: UIViewRepresentable {
             keyInput.onBackspace = { [weak self] in self?.model.backspace() }
             keyInput.onKey = { [weak self] name, mods in self?.model.hardwareKey(name, modifiers: mods) }
             keyInput.onResign = { [weak self] in self?.model.keyboardVisible = false }
+            keyInput.mayRepeat = { [weak self] in self?.model.mayRepeatKeys ?? false }
             keyInput.isAccessibilityElement = false
             view.addSubview(keyInput)
         }
@@ -191,7 +192,7 @@ struct DesktopSurface: UIViewRepresentable {
                 view.cursorView.isHidden = !touchpad
                 view.placeCursor(percent: model.cursor, follow: false)
             }
-            if !streaming { cancelPending() }
+            if !streaming { cancelPending(); keyInput.stopAllRepeats() }          // a disconnect ends a held key at once
             if keyboardVisible != keyInput.isFirstResponder {
                 if keyboardVisible { keyInput.becomeFirstResponder() } else { keyInput.resignFirstResponder() }
             }

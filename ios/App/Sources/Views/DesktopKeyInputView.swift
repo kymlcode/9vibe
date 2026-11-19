@@ -13,6 +13,9 @@ final class DesktopKeyInputView: UIView, UIKeyInput {
     var onBackspace: (() -> Void)?
     var onKey: ((String, [RemoteDesktopSession.Modifier]) -> Void)?
     var onResign: (() -> Void)?
+    /// Asked before every repeat: false (not streaming, connection gone, app not active) ends the repeat for good.
+    /// UIKit may send `pressesCancelled` when the app goes to the background, but that is not relied on (and not verified on a device).
+    var mayRepeat: (() -> Bool)?
 
     override var canBecomeFirstResponder: Bool { true }
     var hasText: Bool { true }            // always true, so the keyboard keeps sending delete
@@ -101,6 +104,7 @@ final class DesktopKeyInputView: UIView, UIKeyInput {
         repeats[press] = Task { @MainActor [weak self] in
             try? await Task.sleep(nanoseconds: UInt64(Self.repeatDelay * 1_000_000_000))
             while !Task.isCancelled, let view = self, view.window != nil {
+                guard view.mayRepeat?() ?? true else { view.stopAllRepeats(); return }
                 view.onKey?(name, mods)
                 try? await Task.sleep(nanoseconds: UInt64(Self.repeatInterval * 1_000_000_000))
             }

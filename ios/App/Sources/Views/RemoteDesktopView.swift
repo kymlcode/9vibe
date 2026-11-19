@@ -35,6 +35,7 @@ struct RemoteDesktopView: View {
         .onDisappear { model.disappeared() }
         .onChange(of: session.phase) { _, _ in model.connectionPhaseChanged() }
         .onChange(of: scenePhase) { _, phase in
+            model.sceneChanged(active: phase == .active)
             // Control Center and the app switcher only make the app inactive: the stream keeps running through them.
             if phase == .background { model.appPhaseChanged(background: true) } else if phase == .active { model.appPhaseChanged(background: false) }
         }

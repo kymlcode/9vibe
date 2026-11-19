@@ -66,6 +66,14 @@ final class RemoteDesktopModel {
     /// Observed by the view (controls is not): the same fact as `controls.allowsInput`, which the key rules use.
     var isStreaming: Bool { desktopState == .streaming }
 
+    /// The app is the active scene (not inactive, not in the background). A held hardware key stops repeating otherwise.
+    @ObservationIgnored private(set) var sceneActive = true
+
+    /// Key repeat of a held hardware key may go on only while the picture is showing and the app is active.
+    var mayRepeatKeys: Bool { isStreaming && sceneActive }
+
+    func sceneChanged(active: Bool) { sceneActive = active }
+
     var notice: Notice {
         if host.phase != .connected { return .reconnecting }
         switch desktopState {
