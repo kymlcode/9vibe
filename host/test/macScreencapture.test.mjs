@@ -41,7 +41,8 @@ const leftovers = (tmp) => fs.readdirSync(tmp);
 // Fake execFile: behave(call, h) decides what the "child" does and must eventually call call.done(err).
 function makeHarness(behave, overrides = {}) {
   const tmp = fs.mkdtempSync(path.join(ROOT, "t-"));
-  const h = { tmp, calls: [], kills: [], warns: [], fallbacks: 0, running: 0, maxRunning: 0, clock: { t: 1_000_000 }, dirModes: [], umasks: [] };
+  const h = { tmp, calls: [], kills: [], warns: [], fallbacks: 0, running: 0, maxRunning: 0, clock: { t: 1_000_000 }, dirModes: [], umasks: [], stopping: false, subscribed: [] };
+  h.hub = { isShuttingDown: () => h.stopping, subscribe: (fn) => { h.subscribed.push(fn); return () => {}; } };
   const execFile = (binary, args, opts, cb) => {
     h.umaskAtSpawn = h.umasks.at(-1);
     const call = { binary, args, opts, file: args[args.length - 1] };
@@ -61,6 +62,8 @@ function makeHarness(behave, overrides = {}) {
     decode: overrides.decode ?? tinyDecode,
     tmpdir: tmp,
     store: overrides.store ?? null,
+    hub: overrides.hub ?? h.hub,
+    platform: overrides.platform ?? "darwin",
     uid: overrides.uid ?? MY_UID,
     umask: (mask) => { h.umasks.push(mask); return 0o022; },
     now: () => h.clock.t,
@@ -374,16 +377,19 @@ await test("C16 stale temp dirs of a killed host are swept; fresh, foreign-owned
   const plainFile = path.join(h.tmp, "vibe9-cap-file");
   const link = path.join(h.tmp, "vibe9-cap-link");
   const target = path.join(h.tmp, "link-target");
-  for (const d of [old, fresh, other, target]) fs.mkdirSync(d);
+  for (const d of [old, fresh, other, target]) fs.mkdirSync(d, { mode: 0o700 });
+  const open755 = path.join(h.tmp, "vibe9-cap-open");
+  fs.mkdirSync(open755, { mode: 0o755 });
+  fs.chmodSync(open755, 0o755);
   fs.writeFileSync(path.join(old, "frame.tiff"), "stale");
   fs.writeFileSync(plainFile, "x");
   fs.symlinkSync(target, link);
   const past = new Date(h.clock.t - 10 * 60 * 1000);
-  for (const p of [old, other, plainFile, target]) fs.utimesSync(p, past, past);
+  for (const p of [old, other, plainFile, target, open755]) fs.utimesSync(p, past, past);
   fs.utimesSync(fresh, new Date(h.clock.t), new Date(h.clock.t));
   fs.lutimesSync(link, past, past);
   await h.capture();
-  eq(leftovers(h.tmp).sort(), ["link-target", "other-dir", "vibe9-cap-file", "vibe9-cap-fresh", "vibe9-cap-link"]);
+  eq(leftovers(h.tmp).sort(), ["link-target", "other-dir", "vibe9-cap-file", "vibe9-cap-fresh", "vibe9-cap-link", "vibe9-cap-open"], "a group/world-accessible directory is not ours to remove");
   const foreign = mk(MY_UID + 1);
   const theirs = path.join(foreign.tmp, "vibe9-cap-theirs");
   fs.mkdirSync(theirs);
@@ -516,13 +522,77 @@ await test("R6 the frame file is deleted as soon as it is decoded, before the im
   eq(existedWhenValidated, false, "pixels in memory, file already gone");
 });
 
-await test("R5 host shutting down: a capture that fails (volume gone) does not start the 30 s node-screenshots fallback", async () => {
+await test("R5 host shutting down: a failed capture does not start the 30 s fallback, a new capture is refused, nothing is written", async () => {
   const mount = fs.mkdtempSync(path.join(ROOT, "ram-"));
-  const store = { ...fakeStore(mount), isShuttingDown: () => true };
-  const h = makeHarness(failExit, { store });
+  const h = makeHarness(failExit, { store: fakeStore(mount) });
+  h.stopping = true;
+  await h.capture().then(() => assert(false, "must reject"), (e) => assert(/shutting down/.test(e.message)));
+  eq([h.fallbacks, h.calls.length], [0, 0]);
+  eq(fs.readdirSync(mount), []);
+  eq(leftovers(h.tmp), [], "no PNG folder either");
+});
+
+await test("R5b stopping begins while a capture is failing: no fallback, and the failure is not counted against the display", async () => {
+  const h = makeHarness((call, hh) => { hh.stopping = true; failExit(call); });
   await h.capture().then(() => assert(false, "must reject"), (e) => assert(/shutting down/.test(e.message)));
   eq(h.fallbacks, 0);
-  eq(h.calls.length, 0, "and no new screencapture is started");
+  eq(h.mc._state().displays[1]?.failures ?? 0, 0);
+});
+
+await test("R5c the RAM disk lease refused because the host is stopping does NOT fall through to a PNG file on the real disk", async () => {
+  const store = { lease: async () => { throw new Error("host is shutting down"); } };
+  const h = makeHarness(writeOk, { store });
+  h.stopping = true;
+  await h.capture().then(() => assert(false), () => {});
+  eq(h.calls.length, 0);
+  eq(leftovers(h.tmp), []);
+  const h2 = makeHarness(writeOk, { store: { lease: async () => { h2.stopping = true; throw new Error("host is shutting down"); } } });
+  await h2.capture().then(() => assert(false), () => {});
+  eq([h2.calls.length, leftovers(h2.tmp)], [0, []]);
+});
+
+await test("R7 a stop signal kills the running screencapture child FIRST and removes the PNG folder of an in-flight capture", async () => {
+  const h = makeHarness((call) => { fs.writeFileSync(call.file, "pixels"); });
+  const pending = h.capture();
+  await new Promise((r) => setTimeout(r, 15));
+  assert(h.subscribed.length === 1, "subscribed to the shutdown hub at the first capture");
+  const dirBefore = leftovers(h.tmp);
+  eq(dirBefore.length, 1, "the private PNG folder exists while the child runs");
+  h.subscribed[0]();
+  eq(h.kills, ["SIGKILL"], "child killed");
+  eq(leftovers(h.tmp), [], "folder removed at once");
+  h.stopping = true;
+  await pending.catch(() => {});
+});
+
+await test("R8 the VIBE9_MAC_CAPTURE warning is printed on macOS only", () => {
+  eq(makeHarness(writeOk, { envInvalid: true, platform: "linux" }).warns, []);
+  eq(makeHarness(writeOk, { envInvalid: true, platform: "win32" }).warns, []);
+  eq(makeHarness(writeOk, { envInvalid: true, platform: "darwin" }).warns.length, 1);
+});
+
+await test("R9 a monitor lookup that keeps throwing logs once, not every frame", async () => {
+  const h = makeHarness(writeOk);
+  const bad = { id: () => 9, name: () => { throw new Error("gone"); }, width: () => 1, height: () => 1, x: () => 0, y: () => 0, scaleFactor: () => 1, isPrimary: () => true };
+  for (let i = 0; i < 6; i++) await h.mc.capture({ monitor: bad, monitors: () => [], fallback: h.fallback });
+  eq(h.warns.filter((m) => /screencapture failed/.test(m)).length, 1);
+});
+
+await test("R10 the first capture sweeps temp folders of dead hosts in every root and asks the store to sweep its RAM disks, once", async () => {
+  let storeSweeps = 0;
+  const mount = fs.mkdtempSync(path.join(ROOT, "ram-"));
+  const store = { ...fakeStore(mount), sweepStale: async () => { storeSweeps += 1; return 0; } };
+  const h = makeHarness(writeOk, { store });
+  const old = path.join(h.tmp, "vibe9-cap-old");
+  fs.mkdirSync(old, { mode: 0o700 });
+  const past = new Date(h.clock.t - 10 * 60 * 1000);
+  fs.utimesSync(old, past, past);
+  await h.capture();
+  await h.capture();
+  eq(storeSweeps, 1);
+  assert(!fs.existsSync(old), "stale temp folder removed");
+  await h.mc.sweepAtStart();
+  eq(storeSweeps, 1, "sweepAtStart after a capture does not repeat it");
 });
 
 console.log(`\n${pass} passed, ${fail} failed`);
