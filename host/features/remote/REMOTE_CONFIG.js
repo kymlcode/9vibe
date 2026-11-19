@@ -9,9 +9,90 @@ const PLATFORM_DEFAULTS = {
 
 const platformCfg = PLATFORM_DEFAULTS[process.platform] || PLATFORM_DEFAULTS.linux;
 
+// Mac capture backend: node-screenshots takes ~30 s per frame on macOS 26 (see docs/host-real.md).
+// VIBE9_MAC_CAPTURE=nodescreenshots forces the old path for debugging; VIBE9_MAC_RAMDISK=0 keeps screencapture but
+// writes frames to the real disk (PNG) instead of a RAM disk. An unknown value keeps the default (logged once).
+const MAC_CAPTURE_VALUES = { screencapture: "screencapture", nodescreenshots: "nodeScreenshots" };
+const macCaptureEnv = process.env.VIBE9_MAC_CAPTURE?.toLowerCase();
+const macCaptureKnown = macCaptureEnv !== undefined && Object.hasOwn(MAC_CAPTURE_VALUES, macCaptureEnv);
+const MAC_CAPTURE_BACKEND = macCaptureKnown ? MAC_CAPTURE_VALUES[macCaptureEnv] : "screencapture";
+const MAC_CAPTURE_ENV_INVALID = macCaptureEnv !== undefined && macCaptureEnv !== "" && !macCaptureKnown;
+const MAC_RAMDISK_ENABLED = process.env.VIBE9_MAC_RAMDISK !== "0";
+
 export const REMOTE_CONFIG = {
   pipeline: {
     captureLib: platformCfg.capture,
+    // darwin only: "screencapture" (/usr/sbin/screencapture, ~0.1 s) | "nodeScreenshots".
+    macCaptureBackend: MAC_CAPTURE_BACKEND,
+    macCaptureEnvInvalid: MAC_CAPTURE_ENV_INVALID,
+    macCapture: {
+      binary: "/usr/sbin/screencapture",
+      // Uncompressed TIFF decodes fastest in sharp and is lossless (PNG ~4x slower, sharp has no BMP).
+      // It is 31 MB per frame, so it only goes through the RAM disk; frames written to the real disk use diskImageFormat.
+      imageFormat: "tiff",
+      diskImageFormat: "png",
+      frameFileMode: 0o600,
+      timeoutMs: 5000,
+      killGraceMs: 1000,
+      // Consecutive failures of one display after which it is not tried for a while (the call falls back instead).
+      failureLimit: 3,
+      // Cool-down before the next try of a failing display: starts at retryInitialMs, doubles up to retryMaxMs.
+      retryInitialMs: 30000,
+      retryMaxMs: 300000,
+      // A display whose captured size did not match its monitor is left on node-screenshots for this long.
+      unmappableTtlMs: 60000,
+      tempDirPrefix: "vibe9-cap-",
+      staleTempMs: 60000,
+      // Private directories (owner only) and the umask the child runs under.
+      dirMode: 0o700,
+      childUmask: 0o077,
+      execMaxBuffer: 65536,
+      frameNameBytes: 6,
+      shutdownSignals: ["SIGTERM", "SIGINT", "SIGHUP"],
+      ramDisk: {
+        enabled: MAC_RAMDISK_ENABLED,
+        dirMode: 0o700,
+        // 256 MB plus up to sectorJitter random sectors: the exact `ram://<sectors>` path of an image is then (almost) unique to
+        // one host run, and is what the sweep matches on instead of a device number (those are reused by macOS).
+        sizeMb: 256,
+        sectorBytes: 512,
+        sectorJitter: 65536,
+        imagePathPattern: "^ram://\\d+$",
+        volumeName: "vibe9cap",
+        mountPrefix: "vibe9-ram-",
+        stateSuffix: ".dev",
+        stateVersion: 1,
+        // vibe9-ram-<pid>-<random>.dev: written BEFORE the attach; names the image, mount point, boot session and owner of one RAM disk.
+        stateNamePattern: "^vibe9-ram-(\\d+)-([A-Za-z0-9]+)\\.dev$",
+        // vibe9-ram-<pid>-<random>: the mount directory itself.
+        dirNamePattern: "^vibe9-ram-(\\d+)-([A-Za-z0-9]+)$",
+        devicePattern: "^/dev/disk\\d+$",
+        // The only file names a sweep deletes inside a leftover private directory (frame, screencapture's hidden temp file, marker).
+        ownFilePattern: "^\\.{0,2}frame-\\d+-[0-9a-f]+\\.(tiff|png)(-[A-Za-z0-9]+)?$|^\\.metadata_never_index$",
+        stateFileMaxBytes: 1024,
+        mountOptions: "nobrowse,noatime",
+        noIndexFileName: ".metadata_never_index",
+        // The volume is detached this long after the last capture finished (stream stopped or client gone).
+        idleDetachMs: 15000,
+        // Whole first-capture setup (attach, format, mount) must finish in this time, else PNG on disk for the rest of the run.
+        setupTimeoutMs: 10000,
+        commandTimeoutMs: 3000,
+        commandMaxBuffer: 8 * 1024 * 1024,
+        // Total time the SYNCHRONOUS teardown (signal and exit handlers) may take; what is left undone is left for the next sweep.
+        signalTeardownBudgetMs: 2000,
+        // Total time of one asynchronous teardown or sweep entry.
+        teardownBudgetMs: 10000,
+        // Besides os.tmpdir(), these directories are searched for leftovers (a host started over ssh has another TMPDIR).
+        extraSweepRoots: ["/private/tmp"],
+        hdiutilBinary: "/usr/bin/hdiutil",
+        newfsBinary: "/sbin/newfs_hfs",
+        mountBinary: "/sbin/mount",
+        umountBinary: "/sbin/umount",
+        sysctlBinary: "/usr/sbin/sysctl",
+        psBinary: "/bin/ps",
+        bootSessionKey: "kern.bootsessionuuid"
+      }
+    },
     inputFormat: platformCfg.inputFormat,
     tileSize: platformCfg.tileSize,
     // Win: OpenCL per-tile resize when scale<1, fallback to sharp.
