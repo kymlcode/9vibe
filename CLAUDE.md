@@ -9,6 +9,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 - `host/`: Node.js CLI (bin `9vibe`) that runs on the user's computer. PTY terminals, screen streaming, file explorer, AI-agent integrations. Local server on port **2308**.
 - `web/`: Next.js (React 19) app deployed to Cloudflare Workers through OpenNext. It is both the browser client and the backend (session/pairing API on D1, signaling Durable Object). The backend only brokers: terminal, file and screen data flow host to client directly.
 - `desktop/`: Tauri shell that launches the host and shows its UI.
+- `mac/`: native SwiftUI menu bar app for the computer side (starts or attaches to the host, pairing code and QR, device approval, permission status); `docs/mac-app.md`. Logic in `mac/MacCore` (`swift test`), the app in `mac/App`.
 - `ios/`: native SwiftUI client (ours, not from upstream). Three layers: `VibeProtocol` -> `VibeTransport` -> `App`.
 - `shared/`: `protocol.md` (the wire spec, read from source and corrected by live runs), golden vectors, and the tools that run tests and hosts in a sandbox.
 - `docs/`: decision records and the verified / not-verified state of each part. Read the relevant one before changing an area.
@@ -21,11 +22,11 @@ npm workspaces: `host`, `web`, `gitbook`, `desktop`. `ios/` is Swift packages pl
 A host started with plain `npm run host:dev` or `node host/index.js` acts on the real machine:
 
 - It finds other tools through the real home directory (`~/.claude`, `~/.codex`, `~/.cursor`, `~/.config/opencode`). `VIBE9_HOME` only moves its own state dir, so `HOME` must point at a temp dir too.
-- Its CLI start path runs `lsof -ti:<port> | xargs kill -9` on its port.
+- Its CLI start path (`host/cli/index.js start|ui|tui`) runs `lsof ... -sTCP:LISTEN | xargs kill -9` on **port 2308, which is hard-coded** (`SERVER_PORT` in `host/lib/constants.js`): `PORT`, `VIBE9_LOCAL_API_PORT` and a temp `HOME` do not move it. Starting the CLI anywhere, even in a temp HOME, kills the real host that listens on 2308 (it happened on 2026-11-20). Check `lsof -nP -iTCP:2308 -sTCP:LISTEN` first, and never start the CLI for a sandbox test. Only `node host/index.js` (the server alone) honours `PORT`.
 - Its default backend is `https://9vibe.cc`, and it opens a `cloudflared` quick tunnel unless remote access is off in its settings.
 - The development machine may also run a real upstream 9remote install (port 2208, `~/.9remote`). Never kill or reconfigure it.
 
-Use the sandbox tools below. For a manual run:
+Use the sandbox tools below (they start `host/index.js`, never the CLI). For a manual run of the server alone:
 
 ```sh
 T=$(mktemp -d)
@@ -58,6 +59,7 @@ node backend/test/backend.test.mjs && node backend/test/hardening.test.mjs
 npx eslint .                            # eslint-config-next; there is no other lint step
 
 # Swift packages (macOS host)
+(cd mac/MacCore && swift test)                                   # the Mac app's logic (see docs/mac-app.md)
 (cd ios/VibeProtocol && swift test)
 (cd ios/VibeTransport && swift test)                             # live-host tests skip
 (cd ios/VibeTransport && swift test --filter OutputSequencerTests)   # one test class

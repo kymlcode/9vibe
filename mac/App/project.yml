@@ -1,0 +1,60 @@
+# Source of truth for the Mac app's Xcode project. Regenerate with:
+#   <xcodegen> generate --spec mac/App/project.yml --project mac/App --project-root mac/App
+# (XcodeGen 2.46.0, same as ios/App). The logic lives in ../MacCore (swift test); this target only draws it.
+name: 9VibeMac
+
+options:
+  bundleIdPrefix: cc.9vibe
+  deploymentTarget:
+    macOS: "14.0"
+  developmentLanguage: en
+  createIntermediateGroups: true
+  localPackagesGroup: Packages
+
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    CURRENT_PROJECT_VERSION: "1"
+    MARKETING_VERSION: "0.1.0"
+
+packages:
+  MacCore:
+    path: ../MacCore
+
+targets:
+  NineVibeMac:
+    type: application
+    platform: macOS
+    sources:
+      - path: Sources
+      - path: Resources
+    dependencies:
+      - package: MacCore
+    settings:
+      base:
+        PRODUCT_NAME: 9Vibe
+        PRODUCT_MODULE_NAME: NineVibeMac
+        PRODUCT_BUNDLE_IDENTIFIER: cc.9vibe.mac
+        DEVELOPMENT_TEAM: AQ63PRVMQC
+        CODE_SIGN_STYLE: Automatic
+        CODE_SIGN_ENTITLEMENTS: App.entitlements
+        # Hardened runtime: needed for notarization later. It is NOT sandboxed on purpose: the app starts Node, and the host
+        # captures the screen and moves the mouse, none of which a sandbox allows (so no Mac App Store).
+        ENABLE_HARDENED_RUNTIME: YES
+        ENABLE_APP_SANDBOX: NO
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        INFOPLIST_FILE: Info.plist
+        GENERATE_INFOPLIST_FILE: NO
+        ENABLE_USER_SCRIPT_SANDBOXING: YES
+    info:
+      path: Info.plist
+      properties:
+        CFBundleDisplayName: 9Vibe
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        CFBundleLocalizations: [en, zh-Hans]
+        LSUIElement: true
+        LSApplicationCategoryType: public.app-category.developer-tools
+        LSMinimumSystemVersion: "14.0"
+        # Shown if macOS asks the app to control System Events (the host checks the two permissions through osascript).
+        NSAppleEventsUsageDescription: 9Vibe checks whether Screen Recording and Accessibility are on, so your phone can see and control this Mac.

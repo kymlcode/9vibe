@@ -1,0 +1,272 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 77;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		1D37CBE1B4EB65F36C6F3300 /* MacCore in Frameworks */ = {isa = PBXBuildFile; productRef = B2C74B78C7854A352CCEE7CE /* MacCore */; };
+		3078E0B8C9750EAC71BC5538 /* Permissions.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8524DE0F9381B9F82D1BB994 /* Permissions.swift */; };
+		5A8EFA5FBD99632085E7A955 /* NineVibeApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 25F80CE355EC407B927863CA /* NineVibeApp.swift */; };
+		62C320B4E5C328BE1E617325 /* MenuContent.swift in Sources */ = {isa = PBXBuildFile; fileRef = DADFED6779ABF86114340C17 /* MenuContent.swift */; };
+		9CDCF1742A8412624FA1E0D9 /* Localizable.xcstrings in Resources */ = {isa = PBXBuildFile; fileRef = 3A5E41261FD7B678576C5BE8 /* Localizable.xcstrings */; };
+		E78B1EC1DBC755788667638F /* HostModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = A8A787E777C0373A486F2453 /* HostModel.swift */; };
+		F5BEB28CDFACCCA181C91C7A /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = FF14CA0F56236DE4D332188E /* Assets.xcassets */; };
+/* End PBXBuildFile section */
+
+/* Begin PBXFileReference section */
+		24FE6CE548CEB211F6B03E6E /* NineVibeMac.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = NineVibeMac.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		25F80CE355EC407B927863CA /* NineVibeApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NineVibeApp.swift; sourceTree = "<group>"; };
+		3A5E41261FD7B678576C5BE8 /* Localizable.xcstrings */ = {isa = PBXFileReference; lastKnownFileType = text.json.xcstrings; path = Localizable.xcstrings; sourceTree = "<group>"; };
+		8524DE0F9381B9F82D1BB994 /* Permissions.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Permissions.swift; sourceTree = "<group>"; };
+		A8A787E777C0373A486F2453 /* HostModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HostModel.swift; sourceTree = "<group>"; };
+		DADFED6779ABF86114340C17 /* MenuContent.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MenuContent.swift; sourceTree = "<group>"; };
+		FF14CA0F56236DE4D332188E /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
+		FF820648CA1DD2D2FD0B9A05 /* MacCore */ = {isa = PBXFileReference; lastKnownFileType = folder; name = MacCore; path = ../MacCore; sourceTree = SOURCE_ROOT; };
+/* End PBXFileReference section */
+
+/* Begin PBXFrameworksBuildPhase section */
+		DBEBF9E235110015A92EE171 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				1D37CBE1B4EB65F36C6F3300 /* MacCore in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXFrameworksBuildPhase section */
+
+/* Begin PBXGroup section */
+		149915BE7A5F09B9FCB13F9D = {
+			isa = PBXGroup;
+			children = (
+				EB0F2EA953EF92FDBB33936B /* Packages */,
+				76B2B03C22639211B2E8D8CA /* Resources */,
+				F4A5DAF7849FADD1DC5D02BD /* Sources */,
+				521E965494449FD6E58CCF17 /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		521E965494449FD6E58CCF17 /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				24FE6CE548CEB211F6B03E6E /* NineVibeMac.app */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+		76B2B03C22639211B2E8D8CA /* Resources */ = {
+			isa = PBXGroup;
+			children = (
+				FF14CA0F56236DE4D332188E /* Assets.xcassets */,
+				3A5E41261FD7B678576C5BE8 /* Localizable.xcstrings */,
+			);
+			path = Resources;
+			sourceTree = "<group>";
+		};
+		EB0F2EA953EF92FDBB33936B /* Packages */ = {
+			isa = PBXGroup;
+			children = (
+				FF820648CA1DD2D2FD0B9A05 /* MacCore */,
+			);
+			name = Packages;
+			sourceTree = "<group>";
+		};
+		F4A5DAF7849FADD1DC5D02BD /* Sources */ = {
+			isa = PBXGroup;
+			children = (
+				A8A787E777C0373A486F2453 /* HostModel.swift */,
+				DADFED6779ABF86114340C17 /* MenuContent.swift */,
+				25F80CE355EC407B927863CA /* NineVibeApp.swift */,
+				8524DE0F9381B9F82D1BB994 /* Permissions.swift */,
+			);
+			path = Sources;
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		4A8AA7A3A25E527FD598DC53 /* NineVibeMac */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 8D3795C6A30D4CA6B4826E6F /* Build configuration list for PBXNativeTarget "NineVibeMac" */;
+			buildPhases = (
+				D8A561B589C730D388996695 /* Sources */,
+				71795161EDF72966A61A6850 /* Resources */,
+				DBEBF9E235110015A92EE171 /* Frameworks */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = NineVibeMac;
+			packageProductDependencies = (
+				B2C74B78C7854A352CCEE7CE /* MacCore */,
+			);
+			productName = NineVibeMac;
+			productReference = 24FE6CE548CEB211F6B03E6E /* NineVibeMac.app */;
+			productType = "com.apple.product-type.application";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		6AE087D0705B841DD8B295BE /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = YES;
+				LastUpgradeCheck = 1430;
+				TargetAttributes = {
+					4A8AA7A3A25E527FD598DC53 = {
+						DevelopmentTeam = AQ63PRVMQC;
+						ProvisioningStyle = Automatic;
+					};
+				};
+			};
+			buildConfigurationList = 05512EB408F775161C9A42D8 /* Build configuration list for PBXProject "9VibeMac" */;
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				Base,
+				en,
+				"zh-Hans",
+			);
+			mainGroup = 149915BE7A5F09B9FCB13F9D;
+			minimizedProjectReferenceProxies = 1;
+			packageReferences = (
+				E3B2C7FCBAD8A9DBF2F3DEF1 /* XCLocalSwiftPackageReference "../MacCore" */,
+			);
+			preferredProjectObjectVersion = 77;
+			productRefGroup = 521E965494449FD6E58CCF17 /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				4A8AA7A3A25E527FD598DC53 /* NineVibeMac */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		71795161EDF72966A61A6850 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				F5BEB28CDFACCCA181C91C7A /* Assets.xcassets in Resources */,
+				9CDCF1742A8412624FA1E0D9 /* Localizable.xcstrings in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
+
+/* Begin PBXSourcesBuildPhase section */
+		D8A561B589C730D388996695 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				E78B1EC1DBC755788667638F /* HostModel.swift in Sources */,
+				62C320B4E5C328BE1E617325 /* MenuContent.swift in Sources */,
+				5A8EFA5FBD99632085E7A955 /* NineVibeApp.swift in Sources */,
+				3078E0B8C9750EAC71BC5538 /* Permissions.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin XCBuildConfiguration section */
+		19AFC34C9034302430E39C8A /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CURRENT_PROJECT_VERSION = 1;
+				MACOSX_DEPLOYMENT_TARGET = 14.0;
+				MARKETING_VERSION = 0.1.0;
+				SDKROOT = macosx;
+				SWIFT_VERSION = 5.0;
+			};
+			name = Release;
+		};
+		4229140A122CA8E5D874279D /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CURRENT_PROJECT_VERSION = 1;
+				MACOSX_DEPLOYMENT_TARGET = 14.0;
+				MARKETING_VERSION = 0.1.0;
+				SDKROOT = macosx;
+				SWIFT_VERSION = 5.0;
+			};
+			name = Debug;
+		};
+		47AB3E414ABF860F0FA73E6B /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_ENTITLEMENTS = App.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				DEVELOPMENT_TEAM = AQ63PRVMQC;
+				ENABLE_APP_SANDBOX = NO;
+				ENABLE_HARDENED_RUNTIME = YES;
+				ENABLE_USER_SCRIPT_SANDBOXING = YES;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = Info.plist;
+				PRODUCT_BUNDLE_IDENTIFIER = cc.9vibe.mac;
+				PRODUCT_MODULE_NAME = NineVibeMac;
+				PRODUCT_NAME = 9Vibe;
+			};
+			name = Debug;
+		};
+		7B7466A03715E350B3CF2E30 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_ENTITLEMENTS = App.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				DEVELOPMENT_TEAM = AQ63PRVMQC;
+				ENABLE_APP_SANDBOX = NO;
+				ENABLE_HARDENED_RUNTIME = YES;
+				ENABLE_USER_SCRIPT_SANDBOXING = YES;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = Info.plist;
+				PRODUCT_BUNDLE_IDENTIFIER = cc.9vibe.mac;
+				PRODUCT_MODULE_NAME = NineVibeMac;
+				PRODUCT_NAME = 9Vibe;
+			};
+			name = Release;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		05512EB408F775161C9A42D8 /* Build configuration list for PBXProject "9VibeMac" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				4229140A122CA8E5D874279D /* Debug */,
+				19AFC34C9034302430E39C8A /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		8D3795C6A30D4CA6B4826E6F /* Build configuration list for PBXNativeTarget "NineVibeMac" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				47AB3E414ABF860F0FA73E6B /* Debug */,
+				7B7466A03715E350B3CF2E30 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+/* End XCConfigurationList section */
+
+/* Begin XCLocalSwiftPackageReference section */
+		E3B2C7FCBAD8A9DBF2F3DEF1 /* XCLocalSwiftPackageReference "../MacCore" */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = ../MacCore;
+		};
+/* End XCLocalSwiftPackageReference section */
+
+/* Begin XCSwiftPackageProductDependency section */
+		B2C74B78C7854A352CCEE7CE /* MacCore */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = MacCore;
+		};
+/* End XCSwiftPackageProductDependency section */
+	};
+	rootObject = 6AE087D0705B841DD8B295BE /* Project object */;
+}
