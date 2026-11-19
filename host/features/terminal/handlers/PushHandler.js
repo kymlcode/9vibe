@@ -124,7 +124,8 @@ export function setupPushHandlers(socket, io) {
     callback({ success: true, ...getAutoStartStatus(workspacePath) });
   });
 
-  socket.on("setAutoStart", ({ enabled }, callback) => {
+  socket.on("setAutoStart", (payload, callback) => {
+    const enabled = payload?.enabled;
     if (!isCodespaces()) return callback({ success: false, error: "Not in Codespaces" });
     const workspacePath = process.env.CODESPACE_VSCODE_FOLDER || process.cwd();
     callback(setAutoStart(workspacePath, enabled));

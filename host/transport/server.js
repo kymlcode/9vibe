@@ -43,6 +43,7 @@ import { ADMISSION, DEVICE_GATE, TAIL_VERDICT, TAIL_REJECT_REASON, CHANNELS } fr
 import { headOf, tailOf } from "../cli/utils/apiKey.js";
 import { createLogger } from "../lib/logger.js";
 import { ConnectionRegistry } from "./ConnectionRegistry.js";
+import { guardSocketHandlers } from "../lib/socketGuard.js";
 import { planAdmission } from "./admissionFlow.js";
 import { AUTH_EVENTS, CONNECTION_STATE } from "../lib/connectionConstants.js";
 
@@ -782,6 +783,8 @@ export async function startTransportServer(server) {
   setRemoteAvailable(hasRemote);
 
   io.on("connection", (socket) => {
+    // Before any handler is registered: no handler of this connection can take the process down with a throw or a rejection.
+    guardSocketHandlers(socket);
     // The network is up — revive the DO relay if it gave up during boot.
     retrySignalingNow("client-connected");
     const ip = socket.handshake.headers["x-forwarded-for"] || socket.handshake.address || "unknown";

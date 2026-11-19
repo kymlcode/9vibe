@@ -26,7 +26,8 @@ export function setupClipboardHandlers(socket) {
     }
   };
 
-  socket.on("clipboard:set", async ({ text, origin }) => {
+  socket.on("clipboard:set", async (payload) => {
+    const text = payload?.text;
     if (typeof text !== "string") return;
     if (text === lastText) return; // echo back from our own push
     try {

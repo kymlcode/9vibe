@@ -391,7 +391,8 @@ export function setupSessionHandlers(socket, io, sessions, workspaces, sessionWo
   socket.on("renameGroup", renameWorkspace);
   socket.on("deleteGroup", deleteWorkspace);
 
-  socket.on("reorderSession", ({ orderedIds }, callback) => {
+  socket.on("reorderSession", (payload, callback) => {
+    const orderedIds = payload?.orderedIds;
     if (!Array.isArray(orderedIds)) return callback?.({ success: false, error: "orderedIds required" });
     const moving = new Set(orderedIds);
     // Rebuild global order: keep others in place, splice the workspace's ids into their first slot
@@ -453,7 +454,8 @@ export function setupSessionHandlers(socket, io, sessions, workspaces, sessionWo
     }
   });
 
-  socket.on("createSession", async ({ name, shellId, workspaceId, groupId, cwd, nameIsAuto, agent, replaces }, callback) => {
+  socket.on("createSession", async (payload, callback) => {
+    const { name, shellId, workspaceId, groupId, cwd, nameIsAuto, agent, replaces } = payload ?? {};
     const sessionId = `session-${Date.now()}`;
     const wsId = workspaceId ?? groupId;
     const workspace = wsId ? workspaces.get(wsId) : null;
@@ -672,7 +674,8 @@ export function setupSessionHandlers(socket, io, sessions, workspaces, sessionWo
     callback({ success: true });
   });
 
-  socket.on("renameSession", async ({ sessionId, name }, callback) => {
+  socket.on("renameSession", async (payload, callback) => {
+    const { sessionId, name } = payload ?? {};
     const session = sessions.get(sessionId);
     if (!session) return callback({ success: false, error: "Session not found" });
 

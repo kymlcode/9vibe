@@ -1,4 +1,5 @@
 import { EventEmitter } from "events";
+import { guardSocketHandlers } from "../lib/socketGuard.js";
 
 
 // HostBus — the host's handler host, mirroring the web's ClientBus. An
@@ -36,6 +37,8 @@ export class HostBus extends EventEmitter {
     // socket.broadcast.emit(...) — a virtual session has no other peers
     this.broadcast = { emit: () => true };
     this._onAny = [];
+    // Same protection as a socket.io connection: a handler that throws must not take the host down.
+    guardSocketHandlers(this);
   }
 
   onAny(fn) { this._onAny.push(fn); return this; }
@@ -53,7 +56,9 @@ export class HostBus extends EventEmitter {
    * (data.conn) so the rule cannot drift between the two protocols.
    */
   listeners(event) {
-    const all = super.listeners(event);
+    // rawListeners, not listeners: PM's RTC dispatch calls what this returns, and `listeners` hands back the ORIGINAL
+    // function of a wrapped handler, which would skip the guard (socketGuard.js) for every RTC event.
+    const all = super.rawListeners(event);
     const conn = this.data?.conn;
     if (!conn) return all;
     return conn.allows(event) ? all : [];
