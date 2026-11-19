@@ -14,8 +14,9 @@ Layers: `VibeProtocol` (wire formats, sealing) -> `VibeTransport` (connection, a
 ## How to build, test, run
 ```sh
 # 1. XcodeGen builds the project from ios/App/project.yml (the .xcodeproj is committed, so this is only needed after editing project.yml)
-git clone --depth 1 --branch 2.46.0 https://github.com/yonaskolb/XcodeGen.git /tmp/xg && swift build --package-path /tmp/xg -c release --product xcodegen
-/tmp/xg/.build/release/xcodegen generate --spec ios/App/project.yml --project ios/App --project-root ios/App
+git clone --depth 1 --branch 2.46.0 https://github.com/yonaskolb/XcodeGen.git ~/.cache/9vibe-tools/xcodegen && swift build -c release --package-path ~/.cache/9vibe-tools/xcodegen --product xcodegen
+~/.cache/9vibe-tools/xcodegen/.build/release/xcodegen generate --spec ios/App/project.yml --project ios/App --project-root ios/App   # same for mac/App
+# Do NOT keep XcodeGen under /tmp: macOS deletes old files there (2026-11-20 it removed the 31 setting presets, leaving empty folders). XcodeGen then still "works" but prints `No "base" settings found` and writes a project without its platform defaults (test targets lose their bundle names and the build fails with "Multiple commands produce"). If you see that line, rebuild XcodeGen; the diff of a correct regeneration is only the version and one TEMP_ id.
 # 2. Tests on a simulator (several runtimes are installed: pick an iOS 26.2 iPhone by id)
 xcodebuild -scheme VibeApp -showdestinations -project ios/App/9Vibe.xcodeproj -skipPackagePluginValidation | grep "OS:26.2"
 xcodebuild test -project ios/App/9Vibe.xcodeproj -scheme VibeApp -destination 'platform=iOS Simulator,id=<ID>' -skipPackagePluginValidation CODE_SIGNING_ALLOWED=NO
