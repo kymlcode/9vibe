@@ -20,9 +20,9 @@ final class HostTerminalView: TerminalView {
 
 /// The terminal on screen. SwiftTerm brings its own accessory row (Esc, Ctrl, Tab, arrows, F-keys) above the keyboard.
 struct TerminalHost: UIViewRepresentable {
-    let session: HostSession
+    let pane: TerminalPane
 
-    func makeCoordinator() -> Coordinator { Coordinator(session: session) }
+    func makeCoordinator() -> Coordinator { Coordinator(pane: pane) }
 
     func makeUIView(context: Context) -> HostTerminalView {
         let view = HostTerminalView(frame: .zero, font: UIFont.monospacedSystemFont(ofSize: 14, weight: .regular))
@@ -50,22 +50,22 @@ struct TerminalHost: UIViewRepresentable {
 
     @MainActor
     final class Coordinator: NSObject, @preconcurrency TerminalViewDelegate, TerminalSink {
-        let session: HostSession
+        let pane: TerminalPane
         weak var view: HostTerminalView?
         private var bound = false
         /// True only while replayed output is being fed. SwiftTerm answers queries synchronously inside `feed`, on this
         /// (main) thread, so nothing the person types can arrive in between.
         private var replaying = false
 
-        init(session: HostSession) { self.session = session }
+        init(pane: TerminalPane) { self.pane = pane }
 
         /// First call: join the terminal at this size. Later calls (rotation, keyboard): tell the host.
         func laidOut(cols: Int, rows: Int) {
             if bound {
-                session.resizeTerminal(cols: cols, rows: rows)
+                pane.resize(cols: cols, rows: rows)
             } else {
                 bound = true
-                Task { await session.bind(sink: self, cols: cols, rows: rows) }
+                Task { await pane.bind(sink: self, cols: cols, rows: rows) }
             }
         }
 
@@ -85,10 +85,10 @@ struct TerminalHost: UIViewRepresentable {
 
         func send(source: TerminalView, data: ArraySlice<UInt8>) {
             if replaying { return }   // an answer to a query in old output (see feedReplay)
-            session.sendInput(Data(data))
+            pane.sendInput(Data(data))
         }
         func sizeChanged(source: TerminalView, newCols: Int, newRows: Int) {}      // reported by HostTerminalView.layoutSubviews
-        func setTerminalTitle(source: TerminalView, title: String) { session.terminalTitle = title }
+        func setTerminalTitle(source: TerminalView, title: String) { pane.title = title }
         func hostCurrentDirectoryUpdate(source: TerminalView, directory: String?) {}
         func scrolled(source: TerminalView, position: Double) {}
         func bell(source: TerminalView) { UIImpactFeedbackGenerator(style: .light).impactOccurred() }

@@ -75,10 +75,11 @@ final class HostSessionTests: XCTestCase {
     func testConnectsListsTerminalsAndPicksTheFirst() async throws {
         let world = World()
         let (s, _) = make(world)
+        let p = s.pane(UUID())
         await s.connect()
         XCTAssertEqual(s.phase, .connected)
         XCTAssertEqual(s.terminals.map(\.id), ["session-1"])
-        XCTAssertEqual(s.activeTerminalID, "session-1")
+        XCTAssertEqual(p.terminalID, "session-1")
         let auth = try XCTUnwrap(world.wires.first?.receivedAuth)
         XCTAssertEqual(auth["deviceId"] as? String, "ios-test", "the install's device id is what the host sees")
         XCTAssertEqual(auth["keyTail"] as? String, "mnpqrstu", "read from the secret store")
@@ -87,9 +88,10 @@ final class HostSessionTests: XCTestCase {
     func testAnEmptyHostGetsAFirstTerminal() async throws {
         let world = World(); world.sessions = []
         let (s, _) = make(world)
+        let p = s.pane(UUID())
         await s.connect()
         XCTAssertEqual(s.terminals.count, 1)
-        XCTAssertNotNil(s.activeTerminalID)
+        XCTAssertNotNil(p.terminalID)
     }
 
     func testTheDeviceCodeIsWhatTheComputerShowsWhenItAsks() throws {
@@ -246,9 +248,10 @@ final class HostSessionTests: XCTestCase {
     func testReturningToTheForegroundWithAHealthyLinkOnlyPatchesMissedOutput() async throws {
         let world = World()
         let (s, _) = make(world)
+        let p = s.pane(UUID())
         let sink = Sink()
         await s.connect()
-        await s.bind(sink: sink, cols: 80, rows: 24)
+        await p.bind(sink: sink, cols: 80, rows: 24)
         world.wires[0].deliver("output", [["sessionId": "session-1", "enc": "bin", "seq": 6, "data": Data("a".utf8)]])
         world.peek = 8                                   // two chunks went by while suspended
         await s.resumeIfNeeded()
@@ -262,9 +265,10 @@ final class HostSessionTests: XCTestCase {
     func testReplayedScrollbackReachesTheViewAsReplayAndLiveOutputDoesNot() async throws {
         let world = World()
         let (s, _) = make(world)
+        let p = s.pane(UUID())
         let sink = Sink()
         await s.connect()
-        await s.bind(sink: sink, cols: 80, rows: 24)
+        await p.bind(sink: sink, cols: 80, rows: 24)
         world.wires[0].deliver("output", [["sessionId": "session-1", "enc": "bin", "seq": 5, "replay": true, "data": Data("old\u{1B}[c".utf8)]])
         world.wires[0].deliver("output", [["sessionId": "session-1", "enc": "bin", "seq": 6, "data": Data("live".utf8)]])
         XCTAssertEqual(String(decoding: sink.replayed, as: UTF8.self), "old\u{1B}[c")
@@ -300,24 +304,26 @@ final class HostSessionTests: XCTestCase {
     func testBindingTheViewJoinsAtItsSizeAndFeedsOutput() async throws {
         let world = World()
         let (s, _) = make(world)
+        let p = s.pane(UUID())
         let sink = Sink()
         await s.connect()
-        await s.bind(sink: sink, cols: 97, rows: 31)
+        await p.bind(sink: sink, cols: 97, rows: 31)
         let join = try XCTUnwrap(world.wires[0].emitted("joinSession").first?.first as? [String: Any])
         XCTAssertEqual(join["cols"] as? Int, 97); XCTAssertEqual(join["rows"] as? Int, 31)
         XCTAssertEqual(sink.resets, 1)
         world.wires[0].deliver("output", [["sessionId": "session-1", "enc": "bin", "seq": 6, "data": Data("hello".utf8)]])
         XCTAssertEqual(sink.text, "hello")
-        s.sendInput(Data("ls\n".utf8))
+        p.sendInput(Data("ls\n".utf8))
         XCTAssertEqual((world.wires[0].emitted("input").last?.first as? [String: Any])?["data"] as? String, "ls\n")
     }
 
     func testAfterAReconnectTheViewIsBoundAgainAndReplayed() async throws {
         let world = World()
         let (s, _) = make(world)
+        let p = s.pane(UUID())
         let sink = Sink()
         await s.connect()
-        await s.bind(sink: sink, cols: 80, rows: 24)
+        await p.bind(sink: sink, cols: 80, rows: 24)
         world.wires[0].drop()
         let back = await until { s.phase == .connected && world.wires.count == 2 && !world.wires[1].emitted("joinSession").isEmpty }
         XCTAssertTrue(back)
@@ -327,31 +333,34 @@ final class HostSessionTests: XCTestCase {
     func testSwitchingAndCreatingAndClosingTerminals() async throws {
         let world = World()
         let (s, _) = make(world)
+        let p = s.pane(UUID())
         await s.connect()
-        await s.newTerminal()
+        await s.newTerminal(in: p)
         XCTAssertEqual(s.terminals.count, 2)
-        XCTAssertEqual(s.activeTerminalID, "session-2", "the new terminal is shown")
-        s.select("session-1")
-        XCTAssertEqual(s.activeTerminalID, "session-1")
-        await s.closeActiveTerminal()
+        XCTAssertEqual(p.terminalID, "session-2", "the new terminal is shown")
+        s.select("session-1", in: p)
+        XCTAssertEqual(p.terminalID, "session-1")
+        await s.closeTerminal(in: p)
         XCTAssertEqual(s.terminals.map(\.id), ["session-2"])
-        XCTAssertEqual(s.activeTerminalID, "session-2")
+        XCTAssertEqual(p.terminalID, "session-2")
         XCTAssertEqual(world.wires[0].emitted("deleteSession").first?.first as? String, "session-1")
     }
 
     func testClosingTheLastTerminalStartsAnother() async throws {
         let world = World()
         let (s, _) = make(world)
+        let p = s.pane(UUID())
         await s.connect()
-        await s.closeActiveTerminal()
+        await s.closeTerminal(in: p)
         XCTAssertEqual(s.terminals.count, 1)
-        XCTAssertNotNil(s.activeTerminalID)
+        XCTAssertNotNil(p.terminalID)
     }
 
     func testATerminalEndedOnTheComputerIsReplacedNotFatal() async throws {
         let world = World()
         world.sessions = [["id": "session-1", "name": "a"], ["id": "session-2", "name": "b"]]
         let (s, _) = make(world)
+        let p = s.pane(UUID())
         let sink = Sink()
         await s.connect()
         // session-1 disappears between listing and joining
@@ -365,25 +374,156 @@ final class HostSessionTests: XCTestCase {
             default: return []
             }
         }
-        await s.bind(sink: sink, cols: 80, rows: 24)
-        XCTAssertEqual(s.activeTerminalID, "session-2")
+        await p.bind(sink: sink, cols: 80, rows: 24)
+        XCTAssertEqual(p.terminalID, "session-2")
         XCTAssertEqual(s.phase, .connected)
     }
 
     func testInputWithoutATerminalDoesNothingAndDoesNotCrash() async throws {
         let (s, _) = make(World())
-        s.sendInput(Data("x".utf8))
-        s.resizeTerminal(cols: 10, rows: 10)
+        let p = s.pane(UUID())
+        p.sendInput(Data("x".utf8))
+        p.resize(cols: 10, rows: 10)
     }
 
     func testInvalidUTF8InputBecomesAReplacementCharacterInsteadOfDroppingTheKey() async throws {
         let world = World()
         let (s, _) = make(world)
+        let p = s.pane(UUID())
         let sink = Sink()
         await s.connect()
-        await s.bind(sink: sink, cols: 80, rows: 24)
-        s.sendInput(Data([0x61, 0xFF, 0x62]))
+        await p.bind(sink: sink, cols: 80, rows: 24)
+        p.sendInput(Data([0x61, 0xFF, 0x62]))
         let sent = (world.wires[0].emitted("input").last?.first as? [String: Any])?["data"] as? String
         XCTAssertEqual(sent, "a\u{FFFD}b")
+    }
+
+    // MARK: several panes
+
+    func testTwoPanesShowTwoTerminalsEachAtItsOwnSize() async throws {
+        let world = World()
+        world.sessions = [["id": "session-1", "name": "a"], ["id": "session-2", "name": "b"]]
+        let (s, _) = make(world)
+        let p1 = s.pane(UUID()), p2 = s.pane(UUID())
+        let sink1 = Sink(), sink2 = Sink()
+        await s.connect()
+        XCTAssertEqual(p1.terminalID, "session-1")
+        XCTAssertEqual(p2.terminalID, "session-2", "not the terminal the other pane shows")
+        await p1.bind(sink: sink1, cols: 100, rows: 30)
+        await p2.bind(sink: sink2, cols: 40, rows: 12)
+        let joins = world.wires[0].emitted("joinSession").compactMap { $0.first as? [String: Any] }
+        XCTAssertEqual(joins.map { $0["sessionId"] as? String }, ["session-1", "session-2"])
+        XCTAssertEqual(joins.map { $0["cols"] as? Int }, [100, 40])
+        world.wires[0].deliver("output", [["sessionId": "session-2", "enc": "bin", "seq": 6, "data": Data("two".utf8)]])
+        world.wires[0].deliver("output", [["sessionId": "session-1", "enc": "bin", "seq": 6, "data": Data("one".utf8)]])
+        XCTAssertEqual(sink1.text, "one")
+        XCTAssertEqual(sink2.text, "two")
+        p2.sendInput(Data("x".utf8))
+        XCTAssertEqual((world.wires[0].emitted("input").last?.first as? [String: Any])?["sessionId"] as? String, "session-2")
+        p1.resize(cols: 90, rows: 20)
+        let resize = try XCTUnwrap(world.wires[0].emitted("resize").last?.first as? [String: Any])
+        XCTAssertEqual(resize["sessionId"] as? String, "session-1"); XCTAssertEqual(resize["cols"] as? Int, 90)
+    }
+
+    func testASecondPaneOnAComputerWithOneTerminalGetsANewOneOnlyOnce() async throws {
+        let world = World()
+        let (s, _) = make(world)
+        let p1 = s.pane(UUID()), p2 = s.pane(UUID())
+        await s.connect()
+        await s.refreshTerminals()                       // a second caller must not start another terminal
+        XCTAssertEqual(p1.terminalID, "session-1")
+        XCTAssertEqual(p2.terminalID, "session-2")
+        XCTAssertEqual(world.wires[0].emitted("createSession").count, 1)
+    }
+
+    func testTwoCallersAtOnceStartOnlyOneTerminalForAnEmptyPane() async throws {
+        let world = World(); world.sessions = []
+        let (s, _) = make(world)
+        await s.connect()
+        let p = s.pane(UUID())              // starts making a terminal in the background
+        await s.refreshTerminals()          // while a second caller asks too
+        let settled = await until { p.terminalID != nil }
+        XCTAssertTrue(settled)
+        try? await Task.sleep(nanoseconds: 50_000_000)
+        XCTAssertEqual(world.wires[0].emitted("createSession").count, 1)
+    }
+
+    func testAPaneMadeWhileConnectedGetsAFreeTerminalAtOnce() async throws {
+        let world = World()
+        world.sessions = [["id": "session-1", "name": "a"], ["id": "session-2", "name": "b"]]
+        let (s, _) = make(world)
+        let p1 = s.pane(UUID())
+        await s.connect()
+        let p2 = s.pane(UUID())
+        XCTAssertEqual(p2.terminalID, "session-2", "known before its view is built")
+        XCTAssertEqual(s.pane(p1.id).terminalID, "session-1", "asking again returns the same pane")
+        XCTAssertEqual(s.panes.count, 2)
+    }
+
+    func testATerminalShownInAnotherPaneCannotBePicked() async throws {
+        let world = World()
+        world.sessions = [["id": "session-1", "name": "a"], ["id": "session-2", "name": "b"]]
+        let (s, _) = make(world)
+        let p1 = s.pane(UUID()), p2 = s.pane(UUID())
+        await s.connect()
+        XCTAssertFalse(s.select("session-2", in: p1))
+        XCTAssertEqual(p1.terminalID, "session-1")
+        XCTAssertTrue(s.select("session-1", in: p1), "its own terminal")
+        s.releasePane(p2.id)
+        XCTAssertTrue(s.select("session-2", in: p1), "free once the other pane is gone")
+    }
+
+    func testAPaneComesBackToTheTerminalItShowedIfTheComputerStillHasIt() async throws {
+        let world = World()
+        world.sessions = [["id": "session-1", "name": "a"], ["id": "session-2", "name": "b"]]
+        let (s, _) = make(world)
+        let kept = s.pane(UUID(), preferring: "session-2")
+        let gone = s.pane(UUID(), preferring: "session-9")
+        var changes: [String?] = []
+        gone.onTerminalChanged = { changes.append($0) }
+        await s.connect()
+        XCTAssertEqual(kept.terminalID, "session-2")
+        XCTAssertEqual(gone.terminalID, "session-1", "the terminal it remembered is gone: a free one")
+        XCTAssertEqual(changes, [nil, "session-1"], "a saved layout hears about it")
+    }
+
+    func testAReconnectJoinsEveryPaneAgain() async throws {
+        let world = World()
+        world.sessions = [["id": "session-1", "name": "a"], ["id": "session-2", "name": "b"]]
+        let (s, _) = make(world)
+        let p1 = s.pane(UUID()), p2 = s.pane(UUID())
+        let sink1 = Sink(), sink2 = Sink()
+        await s.connect()
+        await p1.bind(sink: sink1, cols: 80, rows: 24)
+        await p2.bind(sink: sink2, cols: 80, rows: 24)
+        world.wires[0].drop()
+        let back = await until { s.phase == .connected && world.wires.count == 2 && world.wires[1].emitted("joinSession").count == 2 }
+        XCTAssertTrue(back)
+        XCTAssertEqual(sink1.resets, 2); XCTAssertEqual(sink2.resets, 2)
+        world.wires[1].deliver("output", [["sessionId": "session-2", "enc": "bin", "seq": 6, "data": Data("after".utf8)]])
+        XCTAssertEqual(sink2.text, "after")
+        XCTAssertEqual(sink1.text, "")
+    }
+
+    func testTheForegroundPatchesEveryPaneAndAReleasedPaneHearsNothing() async throws {
+        let world = World()
+        world.sessions = [["id": "session-1", "name": "a"], ["id": "session-2", "name": "b"]]
+        let (s, _) = make(world)
+        let p1 = s.pane(UUID()), p2 = s.pane(UUID())
+        let sink1 = Sink(), sink2 = Sink()
+        await s.connect()
+        await p1.bind(sink: sink1, cols: 80, rows: 24)
+        await p2.bind(sink: sink2, cols: 80, rows: 24)
+        for id in ["session-1", "session-2"] {
+            world.wires[0].deliver("output", [["sessionId": id, "enc": "bin", "seq": 6, "data": Data("a".utf8)]])
+        }
+        world.peek = 8
+        await s.resumeIfNeeded()
+        let gaps = world.wires[0].emitted("requestGap").compactMap { ($0.first as? [String: Any])?["sessionId"] as? String }
+        XCTAssertEqual(Set(gaps), ["session-1", "session-2"])
+        s.releasePane(p2.id)
+        world.wires[0].deliver("output", [["sessionId": "session-2", "enc": "bin", "seq": 7, "data": Data("late".utf8)]])
+        XCTAssertEqual(sink2.text, "a", "nothing after the block closed")
+        XCTAssertEqual(s.panes.map(\.id), [p1.id])
     }
 }

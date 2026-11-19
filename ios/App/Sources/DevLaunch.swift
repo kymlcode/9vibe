@@ -33,7 +33,7 @@ struct DevLaunch {
               let profile = try? model.add(HostDraft(name: "Dev host", address: url, key: key, hostKey: hostKey)) else { return model }
         model.open(profile)
         if let command, let session = model.session {
-            session.afterFirstJoin = { [weak session] in session?.sendInput(Data((command + "\n").utf8)) }
+            session.afterFirstJoin = { pane in pane.sendInput(Data((command + "\n").utf8)) }
         }
         return model
     }

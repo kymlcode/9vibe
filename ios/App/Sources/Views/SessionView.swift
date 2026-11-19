@@ -8,12 +8,17 @@ struct SessionView: View {
     @State private var hadTerminal = false
     @State private var showFiles = false
     @State private var showDesktop = false
+    /// The one terminal pane this screen shows (the workspace with several blocks replaces this).
+    @State private var pane: TerminalPane?
 
     var body: some View {
         content
             .navigationTitle(session.profile.name)
             .navigationBarTitleDisplayMode(.inline)
-            .task { await session.connect() }
+            .task {
+                if pane == nil { pane = session.pane(UUID()) }      // before connecting, so the connect gives it a terminal
+                await session.connect()
+            }
             .onChange(of: session.phase) { _, phase in if phase == .connected { hadTerminal = true } }
             .toolbar {
                 if session.phase == .connected {
@@ -35,9 +40,9 @@ struct SessionView: View {
     private var content: some View {
         switch session.phase {
         case .connected:
-            TerminalScreen(session: session)
+            if let pane { TerminalScreen(session: session, pane: pane) }
         case .failed where hadTerminal && session.isReconnecting:
-            TerminalScreen(session: session)
+            if let pane { TerminalScreen(session: session, pane: pane) }
         case .idle, .connecting:
             StatusView(symbol: nil, title: "Connecting to \(session.profile.name)…", detail: nil, retry: nil)
         case .awaitingApproval:

@@ -14,8 +14,8 @@ protocol TerminalSink: AnyObject {
     func reset()
 }
 
-/// One computer, from "user tapped it" to "user left": connect, wait for the host's user, list and open terminals,
-/// survive a flaky phone network. `HostConnection`/`TerminalSession` do the protocol; this decides what the app does.
+/// One computer, from "user tapped it" to "user left": connect, wait for the host's user, list and open terminals (one
+/// `TerminalPane` per terminal block), survive a flaky phone network. `HostConnection`/`TerminalSession` do the protocol; this decides what the app does.
 @MainActor @Observable
 final class HostSession {
     enum Failure: Error, Equatable {
@@ -59,18 +59,15 @@ final class HostSession {
     private(set) var profile: HostProfile
     private(set) var phase: Phase = .idle
     private(set) var terminals: [TerminalSession.Summary] = []
-    private(set) var activeTerminalID: String?
     /// How many automatic reconnects have been tried since the connection dropped (0 when none is pending).
     private(set) var reconnectAttempt = 0
     /// True while automatic reconnects are scheduled or running. When it turns false with the phase still failed,
     /// the app has given up and the user gets a Retry button.
     private(set) var isReconnecting = false
-    /// Title the shell set for the active terminal (OSC 0/2), if any.
-    var terminalTitle: String?
     /// Runs when a first pairing is complete (the computer handed over its key), with the updated profile, so the app can save it.
     var onProfileChanged: ((HostProfile) -> Void)?
-    /// Runs once after the first terminal has been joined. Used by the debug auto-connect to type a command.
-    var afterFirstJoin: (() -> Void)?
+    /// Runs once after the first terminal has been joined, with its pane. Used by the debug auto-connect to type a command.
+    var afterFirstJoin: ((TerminalPane) -> Void)?
 
     @ObservationIgnored private let deviceId: String
     /// What the computer shows when it asks to allow this device (host/lib/constants.js DEVICE_ID_DISPLAY_CHARS), so the
@@ -92,9 +89,9 @@ final class HostSession {
     @ObservationIgnored private(set) lazy var files = RemoteFiles(connection: { [weak self] in self?.connection })
     /// Remote desktop on this computer. Like `files` it finds the CURRENT connection on every call.
     @ObservationIgnored private(set) lazy var remoteDesktop = RemoteDesktopSession(connection: { [weak self] in self?.connection })
-    @ObservationIgnored private var terminal: TerminalSession?
-    @ObservationIgnored private weak var sink: TerminalSink?
-    @ObservationIgnored private var size: (cols: Int, rows: Int) = (80, 24)
+    /// One per terminal block on screen, in the order they were made.
+    @ObservationIgnored private(set) var panes: [TerminalPane] = []
+    @ObservationIgnored private var creatingTerminal = false
     @ObservationIgnored private var reconnectTask: Task<Void, Never>?
     /// True while the automatic reconnect loop is running, so a failed attempt inside it does not start a second loop
     /// (which would restart the delays and never run out).
@@ -169,7 +166,7 @@ final class HostSession {
             reconnectAttempt = 0
             remoteDesktop.releaseOwed()                                // a mouse button the old connection left down on the computer
             await refreshTerminals()
-            await bindIfPossible()
+            await bindAll()
         } catch {
             guard connection === conn else { return }
             let wasWaitingForPerson = phase == .awaitingApproval
@@ -222,7 +219,6 @@ final class HostSession {
         tearDown()
         phase = .idle
         terminals = []
-        activeTerminalID = nil
     }
 
     /// Retry button.
@@ -238,8 +234,7 @@ final class HostSession {
     }
 
     private func tearDown() {
-        terminal?.detach()
-        terminal = nil
+        detachAll()
         let old = connection
         connection = nil                 // first: its close callback must find itself stale and be ignored
         old?.close()
@@ -258,8 +253,7 @@ final class HostSession {
     }
 
     private func connectionLost() {
-        terminal?.detach()
-        terminal = nil
+        detachAll()
         connection = nil
         phase = .failed(.lost)
         scheduleReconnect()
@@ -319,8 +313,10 @@ final class HostSession {
             // would otherwise never find out the connection died while the phone slept.
             guard let conn = connection else { await retry(); return }
             do { _ = try await conn.request("getSessions", nil, timeout: timing.probeTimeout) } catch { await retry(); return }
-            guard let terminal else { await bindIfPossible(); return }
-            do { _ = try await terminal.catchUp(timeout: timing.probeTimeout) } catch { await retry() }
+            for pane in panes {
+                guard let terminal = pane.session else { await bindIfPossible(pane); continue }
+                do { _ = try await terminal.catchUp(timeout: timing.probeTimeout) } catch { await retry(); return }
+            }
         case .failed(.lost), .failed(.unreachable), .failed(.timedOut), .failed(.hostOffline):
             await retry()
         default:
@@ -330,81 +326,179 @@ final class HostSession {
 
     // MARK: terminals
 
+    /// The pane for a block, made on first use. `preferring` is the terminal the block showed last time; it is taken only
+    /// if the computer still has it and no other pane shows it.
+    func pane(_ id: UUID, preferring terminalID: String? = nil) -> TerminalPane {
+        if let existing = panes.first(where: { $0.id == id }) { return existing }
+        let pane = TerminalPane(id: id, host: self)
+        if let terminalID, !panes.contains(where: { $0.terminalID == terminalID }) { pane.terminalID = terminalID }
+        panes.append(pane)
+        guard phase == .connected else { return pane }
+        assignFreeTerminals()                       // now, so the view built for this pane already knows its terminal
+        if pane.terminalID == nil { Task { await assignTerminals() } }
+        return pane
+    }
+
+    /// The block is gone: stop its output. The terminal keeps running on the computer.
+    func releasePane(_ id: UUID) {
+        guard let index = panes.firstIndex(where: { $0.id == id }) else { return }
+        panes[index].session?.detach()
+        panes.remove(at: index)
+    }
+
     func refreshTerminals() async {
         guard phase == .connected, let conn = connection else { return }
         guard let list = try? await TerminalSession.list(on: conn) else { return }
         terminals = list
-        if let id = activeTerminalID, list.contains(where: { $0.id == id }) { return }
-        if let first = list.first { activeTerminalID = first.id; return }
-        await newTerminal()               // a terminal app with nothing to show is useless: start one
+        await assignTerminals()
     }
 
-    func newTerminal() async {
+    /// Every pane gets a terminal: the one it has if the computer still has it, else one no other pane shows, else a new
+    /// one (a terminal block with nothing in it is useless).
+    private func assignTerminals() async {
+        assignFreeTerminals()
+        // One creator at a time: two callers (the connect and a view binding) must not each start a terminal for the same pane.
+        guard !creatingTerminal else { return }
+        creatingTerminal = true
+        defer { creatingTerminal = false }
+        while phase == .connected, let conn = connection, panes.contains(where: { $0.terminalID == nil }) {
+            guard let created = try? await TerminalSession.create(on: conn, name: "Terminal \(terminals.count + 1)") else { return }
+            if let list = try? await TerminalSession.list(on: conn) { terminals = list }
+            guard let pane = panes.first(where: { $0.terminalID == nil }) else { return }
+            pane.show(created.id)
+            await bindIfPossible(pane)
+        }
+    }
+
+    private func assignFreeTerminals() {
+        for pane in panes where pane.terminalID.map({ id in !terminals.contains { $0.id == id } }) ?? false {
+            pane.show(nil)
+        }
+        for pane in panes where pane.terminalID == nil {
+            guard let free = terminals.first(where: { t in !panes.contains { $0.terminalID == t.id } }) else { break }
+            pane.show(free.id)
+        }
+    }
+
+    func newTerminal(in pane: TerminalPane) async {
         guard phase == .connected, let conn = connection else { return }
         let name = "Terminal \(terminals.count + 1)"
         guard let created = try? await TerminalSession.create(on: conn, name: name) else { return }
         if let list = try? await TerminalSession.list(on: conn) { terminals = list }
-        select(created.id)
+        select(created.id, in: pane)
     }
 
-    func select(_ id: String) {
-        guard id != activeTerminalID else { return }
-        terminal?.detach()
-        terminal = nil
-        terminalTitle = nil
-        activeTerminalID = id
+    /// Shows another terminal in this pane. Refused (false) when another pane shows it already.
+    @discardableResult
+    func select(_ terminalID: String, in pane: TerminalPane) -> Bool {
+        guard terminalID != pane.terminalID else { return true }
+        guard !panes.contains(where: { $0 !== pane && $0.terminalID == terminalID }) else { return false }
+        pane.show(terminalID)
+        return true
     }
 
-    func closeActiveTerminal() async {
-        guard let conn = connection, let id = activeTerminalID else { return }
-        let session = terminal ?? TerminalSession.attach(to: id, on: conn)
-        terminal = nil
+    /// Ends the pane's terminal on the computer; the pane then shows another one.
+    func closeTerminal(in pane: TerminalPane) async {
+        guard let conn = connection, let id = pane.terminalID else { return }
+        let session = pane.session ?? TerminalSession.attach(to: id, on: conn)
+        pane.session = nil
         try? await session.destroy()
-        activeTerminalID = nil
+        pane.show(nil)
         await refreshTerminals()
     }
 
-    // MARK: the terminal view
-
-    /// The terminal view is on screen and knows its size: start receiving output into it.
-    func bind(sink: TerminalSink, cols: Int, rows: Int) async {
-        self.sink = sink
-        size = (cols, rows)
-        await bindIfPossible()
+    /// Joins every pane whose view is on screen; the others join when their view lays out.
+    private func bindAll() async {
+        for pane in panes { await bindIfPossible(pane) }
     }
 
-    private func bindIfPossible() async {
-        guard phase == .connected, let conn = connection, let id = activeTerminalID, let sink else { return }
-        terminal?.detach()
+    fileprivate func bind(_ pane: TerminalPane, sink: TerminalSink, cols: Int, rows: Int) async {
+        pane.sink = sink
+        pane.size = (cols, rows)
+        await bindIfPossible(pane)
+    }
+
+    private func bindIfPossible(_ pane: TerminalPane, retries: Int = 3) async {
+        guard phase == .connected, let conn = connection, let id = pane.terminalID, let sink = pane.sink,
+              panes.contains(where: { $0 === pane }) else { return }
+        pane.session?.detach()
         let session = TerminalSession.attach(to: id, on: conn)
         session.onData = { [weak sink] data in sink?.feed(data) }
         session.onReplayData = { [weak sink] data in sink?.feedReplay(data) }
         session.onReset = { [weak sink] in sink?.reset() }
-        terminal = session
+        pane.session = session
         do {
-            try await session.join(cols: size.cols, rows: size.rows)
-            if let hook = afterFirstJoin { afterFirstJoin = nil; hook() }
+            try await session.join(cols: pane.size.cols, rows: pane.size.rows)
+            if let hook = afterFirstJoin { afterFirstJoin = nil; hook(pane) }
         } catch {
-            guard terminal === session else { return }
+            guard pane.session === session else { return }
             // The session may have been ended elsewhere (on the computer itself): pick another instead of failing.
-            if case HostError.badReply = error {
-                terminal = nil
-                activeTerminalID = nil
+            if case HostError.badReply = error, retries > 0 {
+                pane.session = nil
+                pane.show(nil)
                 await refreshTerminals()
-                await bindIfPossible()
+                await bindIfPossible(pane, retries: retries - 1)
             } else if phase == .connected {
                 connectionLost()
             }
         }
     }
 
-    func sendInput(_ data: Data) {
-        // The host takes text. A terminal sends UTF-8; an invalid byte (rare legacy mouse reports) becomes U+FFFD.
-        try? terminal?.input(String(decoding: data, as: UTF8.self))
+    private func detachAll() {
+        for pane in panes {
+            pane.session?.detach()
+            pane.session = nil
+        }
+    }
+}
+
+/// One terminal shown in one block: which of the computer's terminals, the view it feeds, and the size that view has.
+/// Panes do not share a size or a view, so two blocks can show two terminals at once. `HostSession` owns the panes and
+/// joins each one again on every new connection.
+@MainActor @Observable
+final class TerminalPane {
+    let id: UUID
+    /// The computer's terminal shown here; nil while none is picked yet.
+    fileprivate(set) var terminalID: String?
+    /// Title the shell set (OSC 0/2), if any.
+    var title: String?
+    /// Runs when the pane shows another terminal (so a saved layout can remember it).
+    @ObservationIgnored var onTerminalChanged: ((String?) -> Void)?
+
+    @ObservationIgnored fileprivate weak var host: HostSession?
+    @ObservationIgnored fileprivate weak var sink: TerminalSink?
+    @ObservationIgnored fileprivate var size: (cols: Int, rows: Int) = (80, 24)
+    @ObservationIgnored fileprivate var session: TerminalSession?
+
+    fileprivate init(id: UUID, host: HostSession) {
+        self.id = id
+        self.host = host
     }
 
-    func resizeTerminal(cols: Int, rows: Int) {
+    /// Another terminal (or none): the old one stops feeding this pane. The view is rebuilt for it (keyed on the id) and
+    /// binds again from scratch, so nothing of the old terminal's screen state carries over.
+    fileprivate func show(_ terminalID: String?) {
+        guard terminalID != self.terminalID else { return }
+        session?.detach()
+        session = nil
+        sink = nil
+        title = nil
+        self.terminalID = terminalID
+        onTerminalChanged?(terminalID)
+    }
+
+    /// The terminal view is on screen and knows its size: start receiving output into it.
+    func bind(sink: TerminalSink, cols: Int, rows: Int) async {
+        await host?.bind(self, sink: sink, cols: cols, rows: rows)
+    }
+
+    func sendInput(_ data: Data) {
+        // The host takes text. A terminal sends UTF-8; an invalid byte (rare legacy mouse reports) becomes U+FFFD.
+        try? session?.input(String(decoding: data, as: UTF8.self))
+    }
+
+    func resize(cols: Int, rows: Int) {
         size = (cols, rows)
-        try? terminal?.resize(cols: cols, rows: rows)
+        try? session?.resize(cols: cols, rows: rows)
     }
 }
