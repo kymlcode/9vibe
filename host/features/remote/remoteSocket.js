@@ -6,6 +6,7 @@ import { wakeDisplay } from "../../lib/displayWaker.js";
 import * as desktopBridge from "../../lib/desktopBridge.js";
 import { REMOTE_CONFIG } from "./REMOTE_CONFIG.js";
 import { readClipboardText } from "./utils/clipboard.js";
+import { inputPipeline } from "./handlers/InputPipeline.js";
 
 const logger = createLogger("remote");
 
@@ -120,6 +121,9 @@ export async function setupRemoteHandlers(socket, apiKey) {
     socket.emit("remote:unavailable");
     return;
   }
+  // The socket died while the modules loaded (or before this was called): there will be no `disconnect` to clean up after
+  // it, so nothing may be registered for it at all.
+  if (socket.connected === false) return;
 
   if (!resourceManager) {
     resourceManager = new ResourceManager();
@@ -222,10 +226,15 @@ export async function setupRemoteHandlers(socket, apiKey) {
   // Client submitted unlock text (PIN/password). Orchestration lives in JS:
   // type → wait → check; retry once on fail. Click-to-focus dropped — the user
   // can remote-click the field directly if focus is lost.
-  socket.on("desktop-unlock", requireAuth(async (data) => {
+  socket.on("desktop-unlock", requireAuth((data) => {
     if (!desktopBridge.isSupported()) return;
     const text = typeof data?.text === "string" ? data.text : "";
-    if (!text) return;
+    if (!text || text.length > REMOTE_CONFIG.throttling.maxTextLength) return;
+    // In the same ordered pipeline as every other input of this connection, and bounded like it.
+    inputPipeline.submit(socket, { cost: text.length, run: () => unlock(text) });
+  }));
+
+  const unlock = async (text) => {
     const cfg = REMOTE_CONFIG.desktopUnlock;
     const waitMs = cfg.retryWaitMs;
     // Success = capture recovering (count drops below threshold once back on
@@ -248,7 +257,7 @@ export async function setupRemoteHandlers(socket, apiKey) {
     } catch (err) {
       socket.emit("unlock-result", { ok: false, reason: err.message || "error" });
     }
-  }));
+  };
 
   // RTC not ready → clean up now (legacy retry behavior).
   socket.on("disconnect", () => {

@@ -15,6 +15,7 @@ function macSpaceSwitch(combo) {
   execFile("osascript", ["-e", script], (err) => { if (err) console.error("osascript error:", err.message); });
 }
 
+const CONTROL_KEY_NAMES = { "\r": "enter", "\n": "enter", "\t": "tab", "\u001b": "escape", "\b": "backspace", "\u007f": "backspace" };
 const MODIFIERS = new Set(["control", "command", "alt", "shift"]);
 const SWITCH_DIRECTIONS = new Set(["prev", "next", "new"]);
 // The longest robotjs key name is "audio_pause"; a single character is 1 (or 2 UTF-16 units).
@@ -35,17 +36,26 @@ export class KeyboardHandler {
     return this.pipeline.submit(socket, {
       cost,
       run,
-      onRefuse: () => { try { socket.emit("input:rejected", { reason: "queue-full" }); } catch { /* the link is gone */ } }
+      onRefuse: (epoch) => { try { socket.emit("input:rejected", { reason: "queue-full", epoch }); } catch { /* the link is gone */ } }
     });
   }
 
   setupKeyboardHandlers(socket, requireAuth) {
     const robot = this.robot;
 
+    // The client saw `input:rejected {epoch}` and dropped what it had pending: input is accepted again.
+    socket.on("input:resume", requireAuth((data) => {
+      if (!isPlainObject(data) || !Number.isSafeInteger(data.epoch)) return;
+      this.pipeline.resume(socket, data.epoch);
+    }));
+
     socket.on("key-press", requireAuth((data) => {
       // The payload is checked here, at the edge: a null or odd payload must never throw out of a socket handler.
       if (!isPlainObject(data) || typeof data.key !== "string" || data.key === "" || data.key.length > MAX_KEY_LENGTH) return;
-      const key = data.key;
+      // A single control character is the key it stands for (Enter, Tab, Escape, Backspace) or nothing; typed raw it would
+      // be what type-text strips.
+      const key = CONTROL_KEY_NAMES[data.key] ?? data.key;
+      if (key.length === 1 && /[\x00-\x1F\x7F]/.test(key)) return;
       const modifier = Array.isArray(data.modifier)
         ? [...new Set(data.modifier.filter((m) => typeof m === "string" && MODIFIERS.has(m)))]
         : [];

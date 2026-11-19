@@ -18,11 +18,16 @@ export class MouseHandler {
     this.pipeline = pipeline;
     this.lastMouseMove = 0;
     // The one button that is down, if any: { button, owner, socket }. The pointer is shared by every connected device, so
-    // a held button belongs to ONE device (`owner`) and to the live connection of that device that last acted
-    // (`socket`, an instance: ids repeat when a peer reconnects). Only that device's moves drag, only its release lets go.
+    // a held button belongs to ONE device (`owner`) and to the connection that PRESSED it (`socket`, an instance: ids
+    // repeat when a peer reconnects). The rules:
+    //  - only that connection's moves drag; a newer connection of the same device moves plainly, it never adopts a hold
+    //    it did not press (the phone may have lifted its finger into a dead link, and nobody would ever release it);
+    //  - a release from ANY connection of the owning device lets go at once (a reconnected phone sends its owed release);
+    //  - when the pressing connection ends, the button is ALWAYS let go, exactly once, whoever else of the device is here.
     this.held = null;
-    // Connections that can still act, to tell "the device is gone" from "one of its connections was replaced".
-    this.live = new Set();
+    // Presses accepted but not yet performed, per connection: a release is only queued for a device that holds a button
+    // or has a press waiting (a flood of releases from a device that holds nothing queues nothing).
+    this.pressesWaiting = new Map();
     // OS cursor shape sync — last emitted resize direction + emit timestamp.
     this.lastShape = null;
     this.lastShapeEmit = 0;
@@ -37,12 +42,8 @@ export class MouseHandler {
     return typeof id === "string" && id !== "" ? `device:${id}` : socket;
   }
 
-  // A newer connection of the device that holds the button takes over the hold from the stale one.
-  _adopt(socket) {
-    if (this.held && this.held.owner === this._owner(socket)) this.held.socket = socket;
-  }
-
-  _isDragging(socket) { return !!this.held && this.held.owner === this._owner(socket); }
+  // Only the connection that pressed drags.
+  _isDragging(socket) { return !!this.held && this.held.socket === socket; }
 
   // Map client percent (0-100) → host pixel. With a MonitorManager available
   // (multi-monitor + DPI-aware process), use the active monitor's physical
@@ -79,17 +80,11 @@ export class MouseHandler {
     }
   }
 
-  // A connection of the remote session ended (after its grace period). Its device's button is let go ONLY when this was
-  // the connection that held it and the device has no other live connection: a replaced connection that is reaped late
-  // must not release a button its device's newer connection now holds (or is about to release itself).
+  // The connection of the remote session ended (after its grace period). A button THIS connection pressed is let go,
+  // always, exactly once. A device's other connections do not inherit a hold: whether the finger is still down is unknown.
   releaseHeldFor(socket) {
-    this.live.delete(socket);
+    this.pressesWaiting.delete(socket);
     if (!this.held || this.held.socket !== socket) return false;
-    const successor = [...this.live].find((s) => this._owner(s) === this.held.owner);
-    if (successor) {
-      this.held.socket = successor;     // the device is still here: its release is owed to this connection
-      return false;
-    }
     this._letGo();
     return true;
   }
@@ -111,17 +106,17 @@ export class MouseHandler {
     protocol?.emit?.("cursor-shape", { shape });
   }
 
-  _submit(socket, run, { force = false } = {}) {
+  _submit(socket, run, { force = false, release = false } = {}) {
     return this.pipeline.submit(socket, {
       force,
+      release,
       run,
-      onRefuse: () => { try { socket.emit("input:rejected", { reason: "queue-full" }); } catch { /* the link is gone */ } }
+      onRefuse: (epoch) => { try { socket.emit("input:rejected", { reason: "queue-full", epoch }); } catch { /* the link is gone */ } }
     });
   }
 
   setupMouseHandlers(socket, requireAuth, protocol) {
     const robot = this.robot;
-    this.live.add(socket);
     this.pipeline.onEnd(socket, () => this.releaseHeldFor(socket));
 
     socket.on("mouse-move", requireAuth((data) => {
@@ -138,7 +133,6 @@ export class MouseHandler {
       // Never ahead of a click that was sent before it: behind queued actions it waits its turn.
       this.pipeline.submitMove(socket, () => {
         try {
-          this._adopt(socket);
           const { x: finalX, y: finalY } = this._resolvePoint(socket, x, y);
 
           // macOS needs kCGEventLeftMouseDragged (not kCGEventMouseMoved) to drag a
@@ -183,7 +177,8 @@ export class MouseHandler {
       const x = finiteNumber(data.x), y = finiteNumber(data.y);
       if (x === null || y === null) return;
       const button = BUTTONS.has(data.button) ? data.button : "left";
-      this._submit(socket, () => {
+      const accepted = this._submit(socket, () => {
+        this.pressesWaiting.set(socket, Math.max(0, (this.pressesWaiting.get(socket) || 1) - 1));
         try {
           const clientData = this.resourceManager.getClient(socket.id);
           if (!clientData) return;
@@ -201,12 +196,16 @@ export class MouseHandler {
           console.error("Mouse press error:", error.message);
         }
       });
+      if (accepted) this.pressesWaiting.set(socket, (this.pressesWaiting.get(socket) || 0) + 1);
     }));
 
     // A release is never refused for a full queue: a button left down is worse than any overflow.
     socket.on("mouse-release", requireAuth((data) => {
       if (!isPlainObject(data)) return;
       const x = finiteNumber(data.x), y = finiteNumber(data.y);
+      // Queued only for a device that holds a button or has a press waiting; at most one release waits (see InputPipeline).
+      const holds = this.held?.owner === this._owner(socket) || (this.pressesWaiting.get(socket) || 0) > 0;
+      if (!holds) return;
       this._submit(socket, () => {
         try {
           const clientData = this.resourceManager.getClient(socket.id);
@@ -214,7 +213,6 @@ export class MouseHandler {
 
           // Nothing held, or held by another device: this release is not for it, and there is nothing to let go of.
           if (!this.held || this.held.owner !== this._owner(socket)) return;
-          this._adopt(socket);
           if (x !== null && y !== null) {
             const { x: finalX, y: finalY } = this._resolvePoint(socket, x, y);
             robot.moveMouse(finalX, finalY);
@@ -225,7 +223,7 @@ export class MouseHandler {
         } catch (error) {
           console.error("Mouse release error:", error.message);
         }
-      }, { force: true });
+      }, { force: true, release: true });
     }));
 
     socket.on("scroll", requireAuth((data) => {

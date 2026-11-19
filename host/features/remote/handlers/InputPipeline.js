@@ -7,43 +7,76 @@
 // A client is the connection INSTANCE (the socket or the RTC session object), never its id: ids repeat when the same
 // peer reconnects, and an old session's teardown must not touch a new session's queue.
 //
-// Limit: at most `maxPending` characters (a click, a key and so on count 1) wait per client. When a request does not
-// fit, it is refused AND so is everything else from that client until its queue has drained completely: accepting a
-// small request after refusing a big one would run a command with a piece missing ("rm -rf ." + Enter). A release of a
-// mouse button is never refused: a button left down is worse than any queue overflow.
+// Limits per client: at most `maxPending` characters and at most `maxItems` actions wait (a click or a key counts 1
+// character and 1 action). When a request does not fit, the client enters a REFUSAL: it is refused AND so is everything
+// else from it (text, keys, clicks, scrolls) until it sends `input:resume` with the epoch the host told it
+// (`input:rejected {epoch}`), because accepting a small request after refusing a big one runs a command with a piece
+// missing ("rm -rf ." + Enter), and so would the stuff a client had already sent before it saw the rejection. A client
+// that never answers (an old web client) is let back in after `resumeTimeoutMs`, and only once its queue has drained.
+// A mouse release is never refused, but at most ONE release waits per client (a second one before the first ran does
+// nothing the first would not): a button left down is worse than any overflow, a flood of releases is not.
 
 export const INPUT_QUEUE_MAX_PENDING = 20000;
+export const INPUT_QUEUE_MAX_ITEMS = 2000;
+export const INPUT_RESUME_TIMEOUT_MS = 10000;
 
 export class InputPipeline {
-  constructor({ maxPending = INPUT_QUEUE_MAX_PENDING } = {}) {
+  constructor({ maxPending = INPUT_QUEUE_MAX_PENDING, maxItems = INPUT_QUEUE_MAX_ITEMS, resumeTimeoutMs = INPUT_RESUME_TIMEOUT_MS, now = Date.now } = {}) {
     this.maxPending = maxPending;
-    this.queues = new Map();   // client -> { ops, pending, running, refusing }
-    this.hooks = new Map();    // client -> Set<() => void>, run when the client's session ends
+    this.maxItems = maxItems;
+    this.resumeTimeoutMs = resumeTimeoutMs;
+    this.now = now;
+    this.epochCounter = 0;
+    this.queues = new Map();     // client -> { ops, pending, running, releaseWaiting }
+    this.refusals = new Map();   // client -> { epoch, at }
+    this.hooks = new Map();      // client -> Set<() => void>, run when the client's session ends
   }
 
   _state(client) {
     let q = this.queues.get(client);
-    if (!q) { q = { ops: [], pending: 0, running: false, refusing: false }; this.queues.set(client, q); }
+    if (!q) { q = { ops: [], pending: 0, running: false, releaseWaiting: false }; this.queues.set(client, q); }
     return q;
   }
 
+  _refusing(client) {
+    const r = this.refusals.get(client);
+    if (!r) return null;
+    const q = this.queues.get(client);
+    const drained = !q || q.ops.length === 0;
+    if (drained && this.now() - r.at >= this.resumeTimeoutMs) { this.refusals.delete(client); return null; }
+    return r;
+  }
+
+  /** The epoch of the client's current refusal, if any (for tests). */
+  refusalEpoch(client) { return this._refusing(client)?.epoch ?? null; }
+
   /**
-   * Queue an action. Returns true when accepted. `onRefuse` runs once per refusal episode (not for every refused request).
-   * `force` skips the limit (releases only).
+   * Queue an action. Returns true when accepted. `onRefuse(epoch)` runs once per refusal episode (not for every refused
+   * request). `force` skips the limits (releases only); with `release` a second waiting release is dropped as accepted.
    */
-  submit(client, { cost = 1, force = false, run, onRefuse }) {
+  submit(client, { cost = 1, force = false, release = false, run, onRefuse }) {
+    if (!force && this._refusing(client)) return false;
     const q = this._state(client);
-    if (!force && (q.refusing || q.pending + cost > this.maxPending)) {
-      const first = !q.refusing;
-      q.refusing = true;
-      if (first && onRefuse) onRefuse();
-      // The state exists only to remember the refusal while something is still queued.
+    if (release && q.releaseWaiting) return true;
+    if (!force && (q.pending + cost > this.maxPending || q.ops.length + 1 > this.maxItems)) {
+      const refusal = { epoch: ++this.epochCounter, at: this.now() };
+      this.refusals.set(client, refusal);
       if (q.ops.length === 0 && !q.running) this.queues.delete(client);
+      if (onRefuse) onRefuse(refusal.epoch);
       return false;
     }
-    q.ops.push({ cost, run, kind: "op" });
+    q.ops.push({ cost, run, kind: release ? "release" : "op" });
     q.pending += cost;
+    if (release) q.releaseWaiting = true;
     if (!q.running) this._drain(client, q);
+    return true;
+  }
+
+  /** The client answered a rejection: a matching epoch ends the refusal. */
+  resume(client, epoch) {
+    const r = this.refusals.get(client);
+    if (!r || r.epoch !== epoch) return false;
+    this.refusals.delete(client);
     return true;
   }
 
@@ -61,8 +94,9 @@ export class InputPipeline {
     while (q.ops.length > 0 && this.queues.get(client) === q) {
       const op = q.ops.shift();
       q.pending -= op.cost;
+      if (op.kind === "release") q.releaseWaiting = false;
       try {
-        op.run();
+        await op.run();
       } catch (error) {
         console.error("Input action error:", error.message);
       }
@@ -70,7 +104,7 @@ export class InputPipeline {
       await new Promise((resolve) => setImmediate(resolve));
     }
     q.running = false;
-    // Drained: the state, and with it any refusal, ends here.
+    // Drained: the queue state ends here (a refusal is kept separately, until the client resumes or the timeout passes).
     if (q.ops.length === 0 && this.queues.get(client) === q) this.queues.delete(client);
   }
 
@@ -87,6 +121,7 @@ export class InputPipeline {
   /** The client's session is over: what it still had waiting is NOT performed afterwards, then the hooks run. */
   end(client) {
     this.queues.delete(client);
+    this.refusals.delete(client);
     const set = this.hooks.get(client);
     this.hooks.delete(client);
     for (const fn of set || []) {

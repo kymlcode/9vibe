@@ -107,20 +107,20 @@ await test("a socket that never pressed, and another device's disconnect, releas
   eq(mouse.buttonDown, "right");
 });
 
-await test("another device's move does not drag while A holds a button, A's own and A's other connection do", async () => {
+await test("only the connection that pressed drags: another device's move and the same device's NEWER connection both move plainly", async () => {
   const { log, connect } = rig();
   const a = connect("A", "phone"), a2 = connect("A2", "phone"), b = connect("B", "tablet");
   a.fire("mouse-press", { x: 10, y: 10, button: "left" });
   log.length = 0;
   b.fire("mouse-move", { x: 60, y: 60 });
   eq(kinds(log, "dragMouse"), [], "the tablet moves, does not drag");
-  eq(kinds(log, "moveMouse").length, 1);
   await settle(20);                                     // past the 8 ms move throttle
-  a.fire("mouse-move", { x: 70, y: 70 });
-  eq(kinds(log, "dragMouse").map((e) => e[3]), ["left"], "the phone drags with its own button");
+  a2.fire("mouse-move", { x: 65, y: 65 });
+  eq(kinds(log, "dragMouse"), [], "the phone's newer connection did not press: a plain move");
   await settle(20);
-  a2.fire("mouse-move", { x: 71, y: 71 });
-  eq(kinds(log, "dragMouse").length, 2, "and so does its newer connection");
+  a.fire("mouse-move", { x: 70, y: 70 });
+  eq(kinds(log, "dragMouse").map((e) => e[3]), ["left"], "the connection that pressed drags with its own button");
+  eq(kinds(log, "moveMouse").length, 2);
 });
 
 await test("another device's release does not let go of A's button", async () => {
@@ -184,16 +184,48 @@ await test("press on A, A drops, release on B of the same device: released exact
   eq(toggles(log), ["down left", "up left"], "no extra mouseToggle");
 });
 
-await test("A reaped while its device's newer connection is live: no release, the newer one inherits the hold", async () => {
+await test("THE REGRESSION: the phone lifts its finger into a dead link, reconnects and owes nothing; the host still releases, whichever happens first", async () => {
+  // Order 1: the new connection moves first, then the old one is reaped.
+  {
+    const { log, mouse, connect } = rig();
+    const s1 = connect("S1", "phone");
+    s1.fire("mouse-press", { x: 10, y: 10, button: "left" });
+    const s2 = connect("S2", "phone");                  // the phone owes nothing: its release went into the dead link
+    await settle(20);
+    s2.fire("mouse-move", { x: 40, y: 40 });
+    eq(kinds(log, "dragMouse"), [], "S2 did not press: its move is not a drag, and it does not adopt the hold");
+    eq(mouse.held.socket, s1, "the hold stays with the connection that pressed");
+    mouse.endSession(s1);                               // ~42 s later
+    eq(toggles(log), ["down left", "up left"], "released when the pressing connection ends");
+    s2.fire("mouse-release", { x: 40, y: 40, button: "left" });   // a late owed release: a no-op, not an error
+    await settle();
+    eq(toggles(log), ["down left", "up left"], "exactly once");
+  }
+  // Order 2: the old one is reaped first, while the new one has not moved.
+  {
+    const { log, mouse, connect } = rig();
+    const s1 = connect("S1", "phone");
+    s1.fire("mouse-press", { x: 10, y: 10, button: "left" });
+    const s2 = connect("S2", "phone");
+    mouse.endSession(s1);
+    eq(toggles(log), ["down left", "up left"], "no successor inherits the hold");
+    eq(mouse.held, null);
+    await settle(20);
+    s2.fire("mouse-move", { x: 40, y: 40 });
+    eq(kinds(log, "dragMouse"), [], "and S2's moves are plain");
+  }
+});
+
+await test("a release from the new connection BEFORE the old one is reaped lets go once; the reap is then a no-op", async () => {
   const { log, mouse, connect } = rig();
-  const a = connect("old", "phone");
-  a.fire("mouse-press", { x: 10, y: 10, button: "left" });
-  const b = connect("new", "phone");
-  mouse.endSession(a);
-  eq(toggles(log), ["down left"], "the device is still here: nothing is let go behind its back");
-  assert(mouse.held && mouse.held.socket === b, "the hold moved to the live connection");
-  mouse.endSession(b);                                  // now the device is gone
-  eq(toggles(log), ["down left", "up left"]);
+  const s1 = connect("S1", "phone");
+  s1.fire("mouse-press", { x: 1, y: 1, button: "right" });
+  const s2 = connect("S2", "phone");
+  s2.fire("mouse-release", { x: 1, y: 1, button: "right" });
+  await settle();
+  mouse.endSession(s1);
+  mouse.endSession(s2);
+  eq(toggles(log), ["down right", "up right"]);
 });
 
 await test("A reaped AFTER B pressed again: B's button stays down", async () => {
@@ -207,17 +239,8 @@ await test("A reaped AFTER B pressed again: B's button stays down", async () => 
   mouse.endSession(a);
   eq(toggles(log), ["down left", "up left", "down left"], "the old socket's reap does not release B's new button");
   eq(mouse.held.socket, b);
-});
-
-await test("a newer connection of the device that moves takes over the hold from the stale one", async () => {
-  const { log, mouse, connect } = rig();
-  const a = connect("old", "phone");
-  a.fire("mouse-press", { x: 10, y: 10, button: "left" });
-  const b = connect("new", "phone");
-  b.fire("mouse-move", { x: 40, y: 40 });
-  assert(mouse.held.socket === b, "adopted by the move");
-  mouse.endSession(a);
-  eq(toggles(log), ["down left"], "and the stale socket's reap changes nothing");
+  mouse.endSession(b);
+  eq(toggles(log), ["down left", "up left", "down left", "up left"], "and B's own end does");
 });
 
 await test("RTC sessions: an old session object with the same id must not release or flush the new session's work", async () => {
@@ -420,22 +443,94 @@ await test("the exact sequence: 19 000 characters waiting, 'rm -rf .' accepted, 
   assert(!typed.some((t) => t.startsWith("/b")) && !typed.includes("y"), "the refused ones are not");
   eq(kinds(log, "keyTap"), [], "Enter was refused, so the truncated command is NOT run");
   eq(a.emitted.filter((e) => e[0] === "input:rejected").length, 1, "the client is told once per episode");
-  eq(a.emitted[0], ["input:rejected", { reason: "queue-full" }]);
+  eq(a.emitted[0][0], "input:rejected");
+  eq(a.emitted[0][1].reason, "queue-full");
   assert(INPUT_QUEUE_MAX_PENDING === 20000);
 });
 
-await test("once the queue has drained, the client is accepted again", async () => {
+await test("after the queue drains the client is STILL refused until it echoes the epoch (what it sent before it saw the rejection is not accepted)", async () => {
   const { log, connect } = rig({ maxPending: 100 });
   const a = connect("A", "phone");
   a.fire("type-text", { text: "a".repeat(60) });       // runs at once
   a.fire("type-text", { text: "b".repeat(60) });       // waits (60)
-  a.fire("type-text", { text: "c".repeat(60) });       // 120 > 100: refused
-  a.fire("key-press", { key: "tab", modifier: [] });   // refused with it
-  await settle(50);
-  eq(log.map((e) => e[0]), ["typeString", "typeString"]);
-  a.fire("key-press", { key: "tab", modifier: [] });   // drained: accepted
+  a.fire("type-text", { text: "rm -rf ." });           // fits (68)
+  a.fire("type-text", { text: "/build" + "x".repeat(60) });   // 134 > 100: refused: the episode starts
+  await settle(60);                                    // drained
+  const epoch = a.emitted.find((e) => e[0] === "input:rejected")[1].epoch;
+  assert(Number.isSafeInteger(epoch), "the rejection carries an epoch");
+  a.fire("key-press", { key: "enter", modifier: [] }); // sent before the client saw the rejection
+  a.fire("mouse-click", { x: 1, y: 1, button: "left" });
+  await settle(30);
+  eq(kinds(log, "keyTap"), [], "Enter is NOT accepted after the drain: 'rm -rf .' + Enter would run a truncated command");
+  eq(kinds(log, "mouseClick"), []);
+  a.fire("input:resume", { epoch: epoch + 1 });         // a wrong epoch does nothing
+  a.fire("key-press", { key: "tab", modifier: [] });
   await settle(20);
-  eq(log.map((e) => e[0]), ["typeString", "typeString", "keyTap"]);
+  eq(kinds(log, "keyTap"), [], "wrong epoch");
+  a.fire("input:resume", { epoch });
+  a.fire("key-press", { key: "tab", modifier: [] });
+  await settle(20);
+  eq(kinds(log, "keyTap").map((e) => e[1]), ["tab"], "accepted again after the echo");
+  eq(a.emitted.filter((e) => e[0] === "input:rejected").length, 1, "one notice per episode");
+});
+
+await test("a client that never answers is let back in after the timeout, and only once its queue has drained", async () => {
+  let clock = 1000;
+  const pipeline = new InputPipeline({ maxPending: 20, resumeTimeoutMs: 5000, now: () => clock });
+  const client = {};
+  let ran = 0;
+  const run = () => { ran++; };
+  // The first op runs at once and blocks the queue until the gate opens; the others wait behind it.
+  let release; const gate = new Promise((r) => { release = r; });
+  assert(pipeline.submit(client, { cost: 1, run: () => gate }), "first runs (and blocks)");
+  assert(pipeline.submit(client, { cost: 8, run }), "second waits");
+  assert(pipeline.submit(client, { cost: 8, run }), "third waits (16)");
+  assert(!pipeline.submit(client, { cost: 8, run }), "fourth: 24 > 20: refused");
+  const epoch = pipeline.refusalEpoch(client);
+  assert(epoch !== null);
+  clock += 6000;                                       // past the timeout but the queue has not drained
+  assert(!pipeline.submit(client, { cost: 1, run }), "still refused while work waits");
+  release();
+  await settle(20);                                    // drained
+  assert(pipeline.submit(client, { cost: 1, run }), "accepted after the timeout and the drain");
+  assert(pipeline.refusalEpoch(client) === null);
+});
+
+await test("a flood of releases queues at most one; a device that holds nothing queues none", async () => {
+  const { log, pipeline, connect } = rig();
+  const a = connect("A", "phone");
+  for (let i = 0; i < 200000; i++) a.fire("mouse-release", { x: 1, y: 1, button: "left" });
+  eq(pipeline.waiting(a), 0, "nothing held and no press waiting: nothing queued");
+  a.fire("type-text", { text: "block" });
+  a.fire("type-text", { text: "more" });
+  a.fire("mouse-press", { x: 1, y: 1, button: "left" });
+  for (let i = 0; i < 200000; i++) a.fire("mouse-release", { x: 1, y: 1, button: "left" });
+  assert(pipeline.waiting(a) <= 4, `waiting ${pipeline.waiting(a)}: text, text, press and ONE release`);
+  await settle(60);
+  eq(toggles(log), ["down left", "up left"]);
+});
+
+await test("a flood of clicks is bounded by the item limit as well as the character limit", async () => {
+  const { log, pipeline, connect } = rig();
+  const a = connect("A", "phone");
+  const orig = console.error; console.error = () => {};
+  try {
+    a.fire("type-text", { text: "block" });
+    for (let i = 0; i < 50000; i++) a.fire("mouse-click", { x: 1, y: 1, button: "left" });
+  } finally { console.error = orig; }
+  assert(pipeline.waiting(a) <= 2000, `waiting ${pipeline.waiting(a)}`);
+  eq(a.emitted.filter((e) => e[0] === "input:rejected").length, 1);
+  await settle(50);
+});
+
+await test("a key press with a control character is mapped to its key or refused, never typed raw", async () => {
+  const { log, connect } = rig();
+  const a = connect("A", "phone");
+  for (const k of ["\u001b", "\r", "\t", "\u0003", "\u0000", "\u007f"]) { a.fire("key-press", { key: k, modifier: [] }); await settle(12); }
+  a.fire("key-press", { key: "\u001b", modifier: ["control"] });
+  await settle(20);
+  eq(kinds(log, "typeString"), [], "no control character reaches typeString");
+  eq(kinds(log, "keyTap").map((e) => e[1]), ["escape", "enter", "tab", "backspace", "escape"]);
 });
 
 await test("clicks, scrolls and drags are refused too while the queue is refusing", async () => {
