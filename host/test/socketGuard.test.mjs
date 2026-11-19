@@ -4,12 +4,21 @@
 //
 // Run: node host/test/socketGuard.test.mjs
 import { EventEmitter } from "node:events";
-import { readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, existsSync } from "node:fs";
 import { createServer } from "node:http";
+import os from "node:os";
+import path from "node:path";
 import { Server } from "socket.io";
 import { io as connectClient } from "socket.io-client";
-import { guardSocketHandlers, handlerFailureCounts, resetHandlerFailureCounts } from "../lib/socketGuard.js";
-import { HostBus } from "../transport/HostBus.js";
+
+// The logger writes to the state directory: point it at a temp one BEFORE anything imports it (a run by hand must not
+// write into the real ~/.9vibe).
+if (!process.env.VIBE9_HOME || !process.env.VIBE9_HOME.startsWith(os.tmpdir())) process.env.VIBE9_HOME = mkdtempSync(path.join(os.tmpdir(), "guard-test-"));
+const { guardSocketHandlers, handlerFailureCounts, resetHandlerFailureCounts } = await import("../lib/socketGuard.js");
+const { HostBus } = await import("../transport/HostBus.js");
+const { LOG_FILE_PATH, initLogger } = await import("../lib/logger.js");
+initLogger();                                              // creates the log directory, as the host does at start-up
+const logText = () => (existsSync(LOG_FILE_PATH) ? readFileSync(LOG_FILE_PATH, "utf8") : "");
 
 let pass = 0, fail = 0;
 const test = async (name, fn) => {
@@ -55,23 +64,22 @@ await test("a handler that throws, or rejects, is contained, logged once per eve
   eq(escaped, [], "nothing escaped");
   const counts = handlerFailureCounts();
   assert(counts.syncDestructured === 5 && counts.asyncDestructured === 5 && counts.withAck === 5 && counts.ackWithoutCallback === 5 && counts.asyncThrows === 5, JSON.stringify(counts));
-  const logged = lines.filter((l) => l.includes("socketGuard") || l.includes("failed"));
-  assert(logged.length <= Object.keys(shapes).length, `a flood of failures logs once per event name, got ${logged.length} lines`);
 });
 
-await test("a failure is not silent: its first occurrence is written to the log with the reason", async () => {
+await test("a failure is not silent: the first one of each event name is written to the log file with its reason, later ones are only counted", async () => {
   resetHandlerFailureCounts();
-  const lines = [];
-  const orig = console.error; const origLog = console.log; const origWarn = console.warn;
-  console.error = (...a) => lines.push(a.join(" ")); console.log = (...a) => lines.push(a.join(" ")); console.warn = (...a) => lines.push(a.join(" "));
-  try {
-    const bus = guardSocketHandlers(new EventEmitter());
-    bus.on("boom", () => { throw new Error("the-reason-text"); });
-    bus.emit("boom");
-    await settle();
-  } finally { console.error = orig; console.log = origLog; console.warn = origWarn; }
-  assert(handlerFailureCounts().boom === 1);
-  // The logger may write to a file instead of the console; the count above is the contract, the text is best effort.
+  const bus = guardSocketHandlers(new EventEmitter());
+  bus.on("boom-event", () => { throw new Error("the-reason-text"); });
+  bus.on("boom-async", async () => { throw new Error("async-reason-text"); });
+  for (let i = 0; i < 20; i++) { bus.emit("boom-event"); bus.emit("boom-async"); }
+  await settle(50);
+  const text = logText();
+  const sync = text.split("\n").filter((l) => l.includes('"boom-event" failed'));
+  const asyncLines = text.split("\n").filter((l) => l.includes('"boom-async" failed'));
+  eq(sync.length, 1, "logged once for 20 failures");
+  eq(asyncLines.length, 1);
+  assert(sync[0].includes("the-reason-text") && asyncLines[0].includes("async-reason-text"), "with the reason");
+  eq([handlerFailureCounts()["boom-event"], handlerFailureCounts()["boom-async"]], [20, 20]);
 });
 
 await test("return values, `this`, extra arguments and chaining are preserved; reserved events are untouched", async () => {
