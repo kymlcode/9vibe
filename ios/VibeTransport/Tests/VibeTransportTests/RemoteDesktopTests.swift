@@ -1023,6 +1023,21 @@ final class RemoteDesktopTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(RemoteDesktopSession.releaseRecheckWindow, 42, "at least the host's 12 s + 30 s ping timeout")
     }
 
+    func testAReleaseSentByStopIsRepeatedToo() async throws {
+        let wire1 = FakeWire.admitting(), wire2 = FakeWire.admitting()
+        let first = try await newConnection(wire1), second = try await newConnection(wire2)
+        var useSecond = false
+        let session = RemoteDesktopSession(connection: { useSecond ? second : first }, sleep: { _ in })
+        try session.start(viewerWidth: 390, dpr: 3)
+        wire1.deliver("screen-dimensions", dims()); wire1.deliver("tiles-bin-v2", [frame(1, tiles: [tile()])])
+        try session.press(x: 8, y: 9)
+        session.stop()                                         // the release goes out through the stop path
+        XCTAssertEqual(wire1.emitted("mouse-release").count, 1)
+        useSecond = true
+        session.releaseOwed()
+        XCTAssertEqual(wire2.emitted("mouse-release").count, 1, "repeated once on the new connection")
+    }
+
     func testNoRepeatOnTheSameConnectionAndNoRepeatWithoutAGesture() async throws {
         let r = try await streaming()
         try r.session.press(x: 1, y: 1)
