@@ -8,7 +8,7 @@ if (!baseRoot || !ourRoot) { console.error("usage: node gen-modifications.mjs <b
 
 const DIRS = ["host", "web", "desktop", "gitbook", "scripts"];
 const ROOT_FILES = ["package.json", "eslint.config.mjs", ".gitignore", "LICENSE"];
-const SKIP = new Set(["node_modules", ".git", ".next", ".open-next", "dist", "target"]);
+const SKIP = new Set(["node_modules", ".git", ".next", ".open-next", ".staticBuild", "dist", "target"]);
 const NOT_IMPORTED = (rel) => rel.endsWith(".env.production") || rel.includes("/.cursor/") || rel.endsWith(".graphifyignore");
 
 const modified = [], added = [], unchanged = [];
