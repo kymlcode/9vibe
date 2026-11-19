@@ -3,6 +3,7 @@
 import { useState, useRef, useCallback, useEffect } from "react";
 import { MODIFIER_MAP, SPECIAL_KEYS, REMOTE_CONFIG } from "@/features/remote/constants/REMOTE_CONFIG";
 import { useRemoteHistoryStore } from "@/shared/stores/historyStore";
+import { INPUT_REJECTED_EVENT } from "@/features/remote/lib/inputRejection";
 
 export function useInput(socketEmitFunctions) {
   const [textInputValue, setTextInputValue] = useState("");
@@ -193,6 +194,17 @@ export function useInput(socketEmitFunctions) {
   // Buffer chars and flush the whole batch after a short idle so a burst becomes a single emit.
   const directBufRef = useRef("");
   const directTimerRef = useRef(null);
+  // The host refused input (see useRemoteBus): the text still waiting for its flush is dropped, not sent later.
+  useEffect(() => {
+    const drop = () => {
+      if (directTimerRef.current) clearTimeout(directTimerRef.current);
+      directTimerRef.current = null;
+      directBufRef.current = "";
+    };
+    window.addEventListener(INPUT_REJECTED_EVENT, drop);
+    return () => window.removeEventListener(INPUT_REJECTED_EVENT, drop);
+  }, []);
+
   const handleDirectInputChange = useCallback((value, streaming) => {
     if (!streaming || !value || !socketEmitFunctions?.emitTypeText) return;
     directBufRef.current += value;

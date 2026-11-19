@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useCallback, useEffect } from "react";
+import { answerInputRejected, INPUT_REJECTED_EVENT } from "@/features/remote/lib/inputRejection";
 
 export function useRemoteBus(busRef, connected) {
   const [streaming, setStreaming] = useState(false);
@@ -10,6 +11,16 @@ export function useRemoteBus(busRef, connected) {
     if (!connected || !busRef?.current) return;
     setStreaming(true);
     return () => setStreaming(false);
+  }, [connected, busRef]);
+
+  // The host refused input (its queue was full) and wants `input:resume {epoch}` before it takes more; useInput drops the
+  // text it still holds when it hears the DOM event.
+  useEffect(() => {
+    const bus = busRef?.current;
+    if (!connected || !bus) return;
+    const onRejected = (data) => answerInputRejected(bus, data, () => window.dispatchEvent(new Event(INPUT_REJECTED_EVENT)));
+    bus.on("input:rejected", onRejected);
+    return () => bus.off("input:rejected", onRejected);
   }, [connected, busRef]);
 
   const emit = useCallback((event, data) => {
