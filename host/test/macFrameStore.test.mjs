@@ -47,13 +47,13 @@ function make(over = {}) {
   const hub = over.hub ?? createShutdownHub({ process: proc, pid: over.pid ?? 4242, signals: CFG.signals ?? ["SIGTERM", "SIGINT", "SIGHUP"], log: { warn: (m) => warns.push(m) } });
   const spawnSync = over.spawnSync ?? ((b, a, o) => { if (over.spawnCost) clock.t += over.spawnCost; return sys.spawnSync(b, a, o); });
   const store = createRamDiskStore({ ...CFG, ...(over.config ?? {}) }, {
-    exec: sys.exec, spawnSync, tmpdir: tmp, sweepRoots: over.sweepRoots ?? [tmp], log: { warn: (m) => warns.push(m) },
+    exec: sys.exec, spawnSync, tmpdir: tmp, ...(over.sweepRoots === "config" ? { config: undefined } : { sweepRoots: over.sweepRoots ?? [tmp] }), log: { warn: (m) => warns.push(m) },
     pid: over.pid ?? 4242, uid: over.uid ?? MY_UID, now: () => clock.t, hub,
     isAlive: over.isAlive ?? ((p) => p === LIVE_PID || p === (over.pid ?? 4242)),
     bootSession: over.bootSession ?? (() => BOOT), pidStartOf: over.pidStartOf ?? ((p) => `START-${p}`), random: () => 7,
     setTimer: (fn, ms) => { const h = { fn, ms, cleared: false, unref() {} }; timers.push(h); return h; },
     clearTimer: (h) => { if (h) h.cleared = true; },
-    isSeparateVolume: sys.isSeparateVolume
+    isSeparateVolume: over.isSeparateVolume ?? sys.isSeparateVolume
   });
   const fire = (ms) => { for (const h of timers.filter((x) => !x.cleared && x.ms === ms)) { h.cleared = true; h.fn(); } };
   return { sys, tmp, store, hub, timers, clock, warns, proc, fire };
@@ -523,9 +523,13 @@ await test("W9 another boot: the RAM disk died with it, only our files are remov
   assert(!fs.existsSync(old.dir) && !fs.existsSync(old.state));
   // an unknown current boot session: nothing is touched
   const w2 = make({ pid: 5555, isAlive: () => false, bootSession: () => null });
-  const old2 = plant(w2.tmp, w2.sys);
+  const old2 = plant(w2.tmp, w2.sys, { attached: false });
   eq(await w2.store.sweepStale(), 0);
-  assert(fs.existsSync(old2.state));
+  assert(fs.existsSync(old2.state) && fs.existsSync(old2.dir), "unknown current boot: nothing touched");
+  const w3 = make({ pid: 5555, isAlive: () => false });
+  const old3 = plant(w3.tmp, w3.sys, { attached: false, boot: null });
+  eq(await w3.store.sweepStale(), 0);
+  assert(fs.existsSync(old3.state), "a state file without a boot session: nothing touched");
 });
 
 await test("W10 one unreadable state file does not stop the sweep; logged once, code only", async () => {
@@ -601,6 +605,63 @@ await test("W15 more than one temp root (a host started over ssh has another TMP
   const both = make({ sys: a.sys, tmp: a.tmp, sweepRoots: [a.tmp, b.tmp, a.tmp], pid: 5555, isAlive: () => false });
   eq(await both.store.sweepStale(), 2);
   eq(a.sys.images, []);
+  // a root listed twice is scanned once: an entry that cannot be removed is only attempted once
+  const c = make({ pid: 5555, isAlive: () => false });
+  plant(c.tmp, c.sys, { rand: "busy00", dev: "/dev/disk8", image: "ram://524412" });
+  c.sys.failOn = (name) => (name === "umount" ? Object.assign(new Error("busy"), { code: 16 }) : null);
+  const twice = make({ sys: c.sys, tmp: c.tmp, sweepRoots: [c.tmp, c.tmp, c.tmp], pid: 5555, isAlive: () => false });
+  await twice.store.sweepStale();
+  eq(c.sys.did("umount").length, 2, "plain + -f, once, not once per listing of the root");
+});
+
+await test("F3 finishing never deletes the state file or directory while the directory still looks like a volume; an unreadable check counts as still mounted", async () => {
+  // teardown commands all succeed, but the directory is still a separate volume afterwards
+  const w = make({ isSeparateVolume: () => true });
+  const lease = await w.store.lease();
+  lease.done();
+  await w.store.release();
+  eq(stateOf(w.tmp).length, 1, "state file kept");
+  assert(fs.existsSync(lease.dir), "directory kept");
+  // the check itself fails with something other than ENOENT: fail safe
+  const boom = make({ isSeparateVolume: (dir) => { if (boom.sys.calls.length > 5) throw Object.assign(new Error("denied"), { code: "EACCES" }); return boom.sys.images.some((i) => i.mountPoint === dir); } });
+  const l2 = await boom.store.lease();
+  l2.done();
+  await boom.store.release();
+  eq(stateOf(boom.tmp).length, 1, "EACCES while checking: kept");
+  // ENOENT: the directory is simply gone, the state file is cleaned
+  const gone = make({ isSeparateVolume: (dir) => { if (gone.sys.calls.length > 5) throw Object.assign(new Error("gone"), { code: "ENOENT" }); return gone.sys.images.some((i) => i.mountPoint === dir); } });
+  const l3 = await gone.store.lease();
+  l3.done();
+  fs.rmSync(path.join(l3.dir, CFG.noIndexFileName), { force: true });
+  await gone.store.release();
+  eq(stateOf(gone.tmp).length, 0, "ENOENT: state file removed");
+});
+
+await test("W17 -force is never used for an image that is not mounted at our directory, even when the plain detach fails", async () => {
+  const w = make({ pid: 5555, isAlive: () => false });
+  plant(w.tmp, w.sys, { mounted: false });
+  w.sys.failOn = (name, args) => (name === "hdiutil" && args[0] === "detach" ? Object.assign(new Error("busy"), { code: 16 }) : null);
+  eq(await w.store.sweepStale(), 0);
+  eq(w.sys.did("hdiutil", "detach").map((c) => c.includes("-force")), [false], "one plain attempt, no force");
+  assert(w.warns.some((m) => /\(detach\)/.test(m)));
+});
+
+await test("W18 a state file owned by someone else is not even looked at (no hdiutil call), directory or not", async () => {
+  const w = make({ pid: 5555, isAlive: () => false, uid: MY_UID + 1 });
+  const old = plant(w.tmp, w.sys, { attached: false });
+  fs.rmSync(old.dir, { recursive: true });
+  eq(await w.store.sweepStale(), 0);
+  eq(w.sys.calls, []);
+  assert(fs.existsSync(old.state));
+});
+
+await test("W19 the default sweep roots come from the config: os.tmpdir() AND the extra roots (a host started over ssh has another TMPDIR)", async () => {
+  const other = fs.realpathSync(fs.mkdtempSync(path.join(ROOT, "extra-")));
+  const w = make({ pid: 5555, isAlive: () => false, sweepRoots: "config", config: { extraSweepRoots: [other] } });
+  plant(other, w.sys, { rand: "extra0", dev: "/dev/disk6", image: "ram://524410" });
+  plant(w.tmp, w.sys, { rand: "main00", dev: "/dev/disk7", image: "ram://524411" });
+  eq(await w.store.sweepStale(), 2);
+  eq(w.sys.images, []);
 });
 
 await test("W16 sweepStaleRamDisks is a no-op when the RAM disk is switched off", async () => {

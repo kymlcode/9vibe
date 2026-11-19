@@ -563,6 +563,22 @@ await test("R7 a stop signal kills the running screencapture child FIRST and rem
   await pending.catch(() => {});
 });
 
+await test("R7b a capture queued behind a running one does not start its screencapture once the host is stopping", async () => {
+  let release;
+  const gate = new Promise((r) => { release = r; });
+  const h = makeHarness((call) => { fs.writeFileSync(call.file, "x"); gate.then(() => call.done(null)); });
+  const first = h.capture();
+  await new Promise((r) => setTimeout(r, 10));
+  const second = h.capture();
+  await new Promise((r) => setTimeout(r, 10));
+  h.stopping = true;
+  release();
+  await first.catch(() => {});
+  await second.then(() => {}, () => {});
+  eq(h.calls.length, 1, "the follow-up screencapture was never spawned");
+  eq(leftovers(h.tmp), []);
+});
+
 await test("R8 the VIBE9_MAC_CAPTURE warning is printed on macOS only", () => {
   eq(makeHarness(writeOk, { envInvalid: true, platform: "linux" }).warns, []);
   eq(makeHarness(writeOk, { envInvalid: true, platform: "win32" }).warns, []);
