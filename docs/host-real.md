@@ -75,7 +75,7 @@ Not verified: a run with the real HOME (that is the point of the script, and the
 - **Who can read the frames.** The frames are pixels of the whole screen. For a few tens of milliseconds per capture they exist as files on the RAM disk, then they are deleted right after the decode. Measured in a sandboxed stream (`shared/tools/remote-frame-stat.mjs`): the mount point is `drwx------`, owner = the host's user, and the volume is mounted with ownership enforced (no `noowners`; mount line `hfs, local, nodev, nosuid, noatime, nobrowse`); the frame files (the final one and the hidden temp file `screencapture` makes first) are `-rw-------`, owner = the host's user; the state file and the Spotlight marker `.metadata_never_index` are `-rw-------`. Without the `umask 077` the frame files were `-rw-r--r--` (measured), still inside the 0700 directory. So another local user cannot read them; root can; **any process running as the same user can**, for those milliseconds, and for as long as a disk is left behind after a kill. Before this change the pixels never touched a file. That other users cannot open the volume was concluded from these modes and the mount flags, not tried with a second account. Time Machine and Spotlight are kept out by `nobrowse` and the marker file; not observed either way.
 - **If the RAM disk is unavailable** (policy, failed setup, ejected behind our back): one log line, and frames go through a fresh private `mkdtemp` directory (0700) on the real disk as PNG, removed after every capture, and the RAM disk is not tried again in this run. If someone ejects the volume, the host notices (the mount point's st_dev equals its parent's) before writing, stops writing into the leftover directory, and also turns the RAM disk off.
 
-### Stop methods (measured 2026-11-19, sandbox, `shared/tools/remote-stop-matrix.mjs`)
+### Stop methods (measured 2026-11-19, sandbox, `shared/tools/remote-stop-matrix.mjs`; the table is from the run on the code after review 2)
 
 The CLI cannot be started in a sandbox (port 2308 is fixed and its shutdown kills whatever listens there), so each case starts `node host/index.js` (the server child the CLI spawns) in a temp HOME on port 2399, streams view-only with the probe, and stops it the way a user does:
 - `sigint`: Ctrl+C (SIGINT to the process group);
@@ -87,14 +87,14 @@ The CLI cannot be started in a sandbox (port 2308 is fixed and its shutdown kill
 
 | stop method | stream | host gone after | RAM disk still mounted | state file left | frame files left | after the NEXT host start |
 |---|---|---|---|---|---|---|
-| sigint | active | 654 ms | no | no | no | nothing to sweep |
-| sigint | stopped 22 s earlier | 569 ms | no | no | no | nothing to sweep |
-| sigterm+kill9 | active | 586 ms | no | no | no | nothing to sweep |
-| sigterm+kill9 | stopped 22 s earlier | 527 ms | no | no | no | nothing to sweep |
-| sigterm | active | 655 ms | no | no | no | nothing to sweep |
-| sigterm | stopped 22 s earlier | 565 ms | no | no | no | nothing to sweep |
-| **kill9** | **active** | 107 ms | **yes** | **yes** | **yes (3)** | **removed: 0 mounted, 0 state files, 0 frames** |
-| kill9 | stopped 22 s earlier | 123 ms | no | no | no | nothing to sweep |
+| sigint | active | 644 ms | no | no | no | nothing to sweep |
+| sigint | stopped 22 s earlier | 565 ms | no | no | no | nothing to sweep |
+| sigterm+kill9 | active | 624 ms | no | no | no | nothing to sweep |
+| sigterm+kill9 | stopped 22 s earlier | 548 ms | no | no | no | nothing to sweep |
+| sigterm | active | 682 ms | no | no | no | nothing to sweep |
+| sigterm | stopped 22 s earlier | 570 ms | no | no | no | nothing to sweep |
+| **kill9** | **active** | 111 ms | **yes** | **yes** | **yes (1)** | **removed: 0 mounted, 0 state files, 0 frames** |
+| kill9 | stopped 22 s earlier | 118 ms | no | no | no | nothing to sweep |
 
 A different problem showed up first, and was fixed: with the store's teardown running in the signal handler, 5 of 10 active-stream stops (2 of 5 `sigterm+kill9`, 3 of 5 `sigint`) did not exit within 20 s (state `Ss`, no leftovers). The host sat in `process.exit` waiting for a 30 s `node-screenshots` job that a capture failing under the vanishing disk had started as its fallback (`sample` of the hung process: main thread in `uv_thread_join`, a `libuv-worker` inside `node-screenshots`). In none of the replays did the `kill -9` land before the teardown, so the race against it that the review predicted was not observed; why (the server closes its listening socket first, so `lsof` may find nothing to kill) was not checked. After the "no fallback while stopping" rule: 12 further active-stream stops (6 `sigterm+kill9`, 6 `sigint`) all exited in 553-672 ms and left nothing mounted, no state file and no frame file. Timing can still differ on a loaded machine: a SIGKILL that arrives before the synchronous teardown has finished (its duration was not measured) leaves the disk, and the next host start removes it, exactly as in the `kill9` row.
 
@@ -103,7 +103,7 @@ A different problem showed up first, and was fixed: with the store's teardown ru
 
 **Measured with `shared/tools/remote-view-probe.mjs`** (sandboxed host, view-only events, 20 s stream, nothing moved by me). Column 2 is the first design (TIFF written to the SSD), on an idle desktop; columns 3 and 4 had something on the screen changing (8-9 changed frames/s), so frame rate and bytes are not comparable with the idle columns. Column 4 is the final code (RAM disk with idle detach, per-display cool-down, umask, fresh monitor list on every capture).
 
-| | node-screenshots (`VIBE9_MAC_CAPTURE=nodescreenshots`, 100 s window, idle) | screencapture, TIFF on SSD (3 runs, idle) | screencapture, RAM disk, first version (2 runs) | screencapture, final code (3 runs) |
+| | node-screenshots (`VIBE9_MAC_CAPTURE=nodescreenshots`, 100 s window, idle) | screencapture, TIFF on SSD (3 runs, idle) | screencapture, RAM disk, first version (2 runs) | screencapture, code after review 1 (3 runs) |
 |---|---|---|---|---|
 | first `screen-dimensions` | 30046 ms | 218 / 205 / 167 ms | 272 / 265 ms | 289 / 253 / 281 ms (includes creating the RAM disk) |
 | first `tiles-bin-v2` after `start-streaming` | 60094 ms | 366 / 369 / 368 ms | 258 / 284 ms | 257 / 296 / 291 ms |
@@ -115,6 +115,8 @@ A different problem showed up first, and was fixed: with the store's teardown ru
 | whole-machine CPU while streaming | 78% idle | 78-82% idle | 77-79% idle | 76-81% idle |
 | disk traffic | not measured | about 5 GB for one 22 s stream | about 140 MB for two streams | not measured again |
 
+**After review 2** (state file with identity, tolerant plist parser, handlers at setup start, bounded teardown; 3 runs of 20 s, the desktop was much calmer this time, 1.2-1.85 changed frames/s, so frame rate, bytes and CPU are not comparable with the table above): first `screen-dimensions` 276 / 271 / 297 ms, first `tiles-bin-v2` 290 / 305 / 297 ms, 33 / 37 / 24 changed frames in 20 s, 25 / 56 / 39 KB/s, host CPU avg 18.9 / 20.5 / 18.2% (max 34-41%), RSS 262-276 MB. Latency to the first tile is unchanged by the rework.
+
 The screen content differed between runs (a moving area of the desktop), so the bytes and tile counts of columns 3 and 4 are not a like-for-like comparison; what the last column shows is that the fixes did not slow streaming down (first tile 257-296 ms, 8.3-8.65 changed frames/s, host CPU 35%). "Frames" counts only frames that had changed tiles: an idle desktop sends the full first frame and then about one tile every few seconds, so the dirty-tile logic still works. The old path's low CPU is only because it sat idle for 30 s per frame.
 
 **Not verified.**
@@ -123,4 +125,8 @@ The screen content differed between runs (a moving area of the desktop), so the 
 - More than one display with a non-primary monitor. Earlier in the session, with the external 4K attached, `captureFull(monitor)` returned 3456x2234 for the built-in and 3840x2160 for the external, matching `Monitor.all()` (and `-D 1`, `-D 2` gave the same sizes), but only sizes were compared: pixel-level proof that `-D 2` shows the same screen as the second `Monitor` was not obtained. The external was disconnected before the final code ran, so the final code only ran on one display. How `isPrimary()` behaves on a pinned `Monitor` handle after a real change of the main display was not tested; the code does not depend on it (the fresh list decides) and a unit test pins that. Mirrored displays and hot-plugging were not tested.
 - Screen Recording denied: not tested (it would need changing system settings). From general knowledge `screencapture` then returns the desktop without other apps' windows rather than an error, so no failure is raised and the image is not obviously blank; the code has no signal to detect that and does not try.
 - The RAM disk on other setups: a Mac that restricts `hdiutil`/`mount` for non-admin users or an MDM policy (the PNG-on-disk path is covered by a stub test, never run for real), a very large display (a 6K frame is about 80 MB; two fit the 256 MB disk, a bigger one would fail the capture and count toward the per-display failure limit), a real second user trying to read the volume, and the memory pressure of the 256 MB on a Mac with little free RAM.
+- The sweep identity rule was exercised with a fake `hdiutil`/`mount` world and with the real `hdiutil info -plist` output of this Mac (parser equality), and end to end only for the `kill9` row of the stop table (one real leftover, removed by the next start). Never run for real: another boot (reboot with the state file kept), a reused pid, a foreign `ram://` image that reuses the recorded device number (unit test only), two hosts of the same user at the same time.
+- `hdiutil` or `mount` hanging for longer than the budgets (3 s per command, 2 s total in signal handlers) is covered by a unit test of the budget and by a real child that ignores SIGTERM (`spawnSync` killed with SIGKILL), not by a real hung `hdiutil`.
+- Three mutants of the new tests stay green by design: the outer "stopping" checks before `grab` (it re-checks itself, so the outer ones are defence in depth), and "purge ignores the file owner" (needs a file owned by another user inside a directory owned by us; not creatable without root).
+- The TMPDIR of a third kind (not `os.tmpdir()`, not `/private/tmp`) is not searched for leftovers.
 - The host's CPU load on a busy screen beyond a changing area of the desktop, the phone-side experience over the relay, and a locked screen / display asleep.
