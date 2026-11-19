@@ -815,7 +815,7 @@ final class RemoteDesktopTests: XCTestCase {
         XCTAssertEqual(r.wire.emitted("mouse-move").count, 1)
     }
 
-    func testAReleaseWaitsBehindItsPressAndStaysOwedUntilItIsSent() async throws {
+    func testAPressThatNeverLeftThePhoneLeavesNothingToRelease() async throws {
         let wire1 = FakeWire.admitting(), wire2 = FakeWire.admitting()
         var current = try await newConnection(wire1)
         let clock = ManualClock()
@@ -824,13 +824,29 @@ final class RemoteDesktopTests: XCTestCase {
         wire1.deliver("screen-dimensions", dims()); wire1.deliver("tiles-bin-v2", [frame(1, tiles: [tile()])])
         try session.typeText("a")
         try session.typeText("b")                              // waits
-        try session.press(x: 5, y: 6)                          // waits behind the text
+        try session.press(x: 5, y: 6)                          // waits behind the text: never sent
         try session.release(x: 5, y: 6)                        // waits behind the press
         wire1.drop(); session.connectionLost()                 // the link breaks before any of it was sent
-        XCTAssertEqual(wire1.emitted("mouse-release").count, 0)
         current = try await newConnection(wire2)
         try session.start(viewerWidth: 390, dpr: 3)
-        XCTAssertEqual(sent(wire2).first, "mouse-release", "still owed: the queued release never went out")
+        XCTAssertEqual(sent(wire2), ["get-screen-dimensions", "set-focus", "start-streaming"], "the host never saw a press: no release is owed")
+    }
+
+    func testAReleaseWaitingBehindTextAfterASentPressStaysOwedWhenTheLinkBreaks() async throws {
+        let wire1 = FakeWire.admitting(), wire2 = FakeWire.admitting()
+        var current = try await newConnection(wire1)
+        let clock = ManualClock()
+        let session = RemoteDesktopSession(connection: { current }, clock: { clock.now }, sleep: { try await clock.sleep($0) })
+        try session.start(viewerWidth: 390, dpr: 3)
+        wire1.deliver("screen-dimensions", dims()); wire1.deliver("tiles-bin-v2", [frame(1, tiles: [tile()])])
+        try session.press(x: 5, y: 6)                          // sent
+        try session.typeText("a")
+        try session.typeText("b")                              // waits
+        try session.release(x: 5, y: 6)                        // waits behind the text
+        wire1.drop(); session.connectionLost()
+        current = try await newConnection(wire2)
+        try session.start(viewerWidth: 390, dpr: 3)
+        XCTAssertEqual(sent(wire2).first, "mouse-release", "the press was sent, so the release is still owed")
     }
 
     func testReleaseOwedSendsTheReleaseAsSoonAsAConnectionIsAdmittedWithoutAStream() async throws {
@@ -879,6 +895,143 @@ final class RemoteDesktopTests: XCTestCase {
         r.session.onInputRejected = { told += 1 }
         r.wire.deliver("input:rejected", [])
         XCTAssertEqual(told, 0)
+    }
+
+    // MARK: the host refused input (input:rejected / input:resume)
+
+    func rejected(_ epoch: Any = 7) -> [Any] { [["reason": "queue-full", "epoch": epoch] as [String: Any]] }
+
+    func testARejectionIsAnsweredWithTheEpochTheHostSent() async throws {
+        let r = try await streaming()
+        r.wire.deliver("input:rejected", rejected(7))
+        XCTAssertEqual(r.wire.emitted("input:resume").count, 1)
+        assertPayload(r.wire, "input:resume", ["epoch": 7])
+    }
+
+    func testTheEpochIsEchoedWhetherItArrivesAsAnIntOrADouble() async throws {
+        let r = try await streaming()
+        r.wire.deliver("input:rejected", rejected(12.0))
+        assertPayload(r.wire, "input:resume", ["epoch": 12])
+        r.wire.deliver("input:rejected", rejected(9_007_199_254_740_991))
+        assertPayload(r.wire, "input:resume", ["epoch": 9_007_199_254_740_991], 1)
+    }
+
+    func testNoResumeForAMissingOrImpossibleEpoch() async throws {
+        let r = try await streaming()
+        r.wire.deliver("input:rejected", [["reason": "queue-full"] as [String: Any]])        // an older host: no epoch
+        r.wire.deliver("input:rejected", [])
+        for bad in [1e300, -1.0, Double.nan, Double.infinity, 9.3e18, "7", Int.max, Int.min] as [Any] {
+            r.wire.deliver("input:rejected", rejected(bad))
+        }
+        XCTAssertEqual(r.wire.emitted("input:resume").count, 0, "an epoch the host could not have sent is not echoed")
+    }
+
+    /// The exact payload the host reads (host/features/remote/handlers/KeyboardHandler.js): `{epoch}` where
+    /// Number.isSafeInteger(epoch). The host tests send the same shape.
+    func testTheResumePayloadHasExactlyTheOneKeyTheHostReads() async throws {
+        let r = try await streaming()
+        r.wire.deliver("input:rejected", rejected(3))
+        let p = payload(r.wire, "input:resume")
+        XCTAssertEqual(Set(p.allKeys.compactMap { $0 as? String }), ["epoch"])
+        XCTAssertTrue(p["epoch"] is Int)
+    }
+
+    func testARejectionDropsQueuedTextButKeepsAQueuedRelease() async throws {
+        let r = try await streaming()
+        try r.session.press(x: 5, y: 6)                        // sent
+        try r.session.typeText("first")                        // sent
+        try r.session.typeText("second")                       // waits for the pacing gap
+        try r.session.press(key: "enter")                      // waits
+        try r.session.release(x: 5, y: 6)                      // waits
+        r.wire.deliver("input:rejected", rejected(4))
+        await r.clock.advance(2)
+        XCTAssertEqual(pointerAndTextEvents(r.wire).filter { $0 != "mouse-move" }, ["mouse-press", "type-text", "mouse-release"],
+                       "the text and the Enter were dropped, the release was not")
+        XCTAssertEqual(r.wire.emitted("type-text").count, 1)
+        XCTAssertEqual(r.wire.emitted("key-press").count, 0)
+        XCTAssertEqual(sent(r.wire).filter { $0 == "input:resume" }.count, 1)
+        // And the phone no longer thinks a button is down: nothing is owed to a later connection.
+        r.session.releaseOwed()
+        XCTAssertEqual(r.wire.emitted("mouse-release").count, 1)
+    }
+
+    func testARejectionThatDropsTheQueuedPressLeavesNothingHeld() async throws {
+        let wire1 = FakeWire.admitting(), wire2 = FakeWire.admitting()
+        var current = try await newConnection(wire1)
+        let clock = ManualClock()
+        let session = RemoteDesktopSession(connection: { current }, clock: { clock.now }, sleep: { try await clock.sleep($0) })
+        try session.start(viewerWidth: 390, dpr: 3)
+        wire1.deliver("screen-dimensions", dims()); wire1.deliver("tiles-bin-v2", [frame(1, tiles: [tile()])])
+        try session.typeText("a")
+        try session.typeText("b")
+        try session.press(x: 5, y: 6)                          // queued behind the text
+        try session.release(x: 5, y: 6)
+        wire1.deliver("input:rejected", [["reason": "queue-full", "epoch": 2] as [String: Any]])
+        await clock.advance(2)
+        XCTAssertEqual(wire1.emitted("mouse-press").count, 0, "dropped before it was sent")
+        XCTAssertEqual(wire1.emitted("mouse-release").count, 0, "so there is nothing to release")
+        wire1.drop(); session.connectionLost()
+        current = try await newConnection(wire2)
+        try session.start(viewerWidth: 390, dpr: 3)
+        XCTAssertEqual(wire2.emitted("mouse-release").count, 0, "and nothing is owed on the next connection")
+    }
+
+    // MARK: a release that went into a dead link
+
+    func releasedThenLinkDied() async throws -> (RemoteDesktopSession, FakeWire, FakeWire, ManualClock, () -> HostConnection) {
+        let wire1 = FakeWire.admitting(), wire2 = FakeWire.admitting()
+        let first = try await newConnection(wire1)
+        let second = try await newConnection(wire2)
+        var useSecond = false
+        let clock = ManualClock()
+        let session = RemoteDesktopSession(connection: { useSecond ? second : first }, clock: { clock.now }, sleep: { try await clock.sleep($0) })
+        try session.start(viewerWidth: 390, dpr: 3)
+        wire1.deliver("screen-dimensions", dims()); wire1.deliver("tiles-bin-v2", [frame(1, tiles: [tile()])])
+        try session.press(x: 20, y: 30, button: .right)
+        try session.release(x: 21, y: 31, button: .right)      // "succeeds": the connection still says admitted
+        XCTAssertEqual(wire1.emitted("mouse-release").count, 1)
+        session.connectionLost()                               // the link was dead all along
+        return (session, wire1, wire2, clock, { useSecond = true; return second })
+    }
+
+    func testAReleaseSentJustBeforeTheLinkChangedIsRepeatedOnceOnTheNewConnection() async throws {
+        let (session, _, wire2, clock, switchOver) = try await releasedThenLinkDied()
+        await clock.advance(5)
+        _ = switchOver()
+        session.releaseOwed()
+        XCTAssertEqual(sent(wire2), ["mouse-release"])
+        assertPayload(wire2, "mouse-release", ["x": 21.0, "y": 31.0, "button": "right"])
+        session.releaseOwed()
+        try session.start(viewerWidth: 390, dpr: 3)
+        XCTAssertEqual(wire2.emitted("mouse-release").count, 1, "once, never twice")
+    }
+
+    func testTheRepeatAlsoHappensAtStartWhenTheOwnerDidNotCallReleaseOwed() async throws {
+        let (session, _, wire2, _, switchOver) = try await releasedThenLinkDied()
+        _ = switchOver()
+        try session.start(viewerWidth: 390, dpr: 3)
+        XCTAssertEqual(sent(wire2).first, "mouse-release")
+        XCTAssertEqual(wire2.emitted("mouse-release").count, 1)
+    }
+
+    func testNoRepeatForAReleaseOlderThanTheHostsReapTime() async throws {
+        let (session, _, wire2, clock, switchOver) = try await releasedThenLinkDied()
+        await clock.advance(RemoteDesktopSession.releaseRecheckWindow + 1)
+        _ = switchOver()
+        session.releaseOwed()
+        XCTAssertEqual(wire2.emitted("mouse-release").count, 0, "the host reaped the old connection long ago")
+        XCTAssertGreaterThanOrEqual(RemoteDesktopSession.releaseRecheckWindow, 42, "at least the host's 12 s + 30 s ping timeout")
+    }
+
+    func testNoRepeatOnTheSameConnectionAndNoRepeatWithoutAGesture() async throws {
+        let r = try await streaming()
+        try r.session.press(x: 1, y: 1)
+        try r.session.release(x: 1, y: 1)
+        r.session.releaseOwed()
+        XCTAssertEqual(r.wire.emitted("mouse-release").count, 1, "same connection: the release already got there")
+        let fresh = try await admitted()
+        fresh.session.releaseOwed()
+        XCTAssertEqual(sent(fresh.wire), [], "no gesture: nothing")
     }
 
     // MARK: ownership

@@ -146,6 +146,18 @@ public final class RemoteDesktopSession {
     /// A button this session pressed and the host may still think is down. It survives a lost connection: the next
     /// `start` releases it before anything else.
     private var held: (button: Button, x: Double, y: Double)?
+    /// The last release that was sent: where, with what button, when, and on which connection (weak: a replaced connection
+    /// must not be kept alive). `send` only checks that the connection is `.admitted`, so a release can "succeed" into a link
+    /// that is already dead; the host then keeps the button down until it reaps that connection (about 42 s). On the next
+    /// admitted connection a recent release is sent once more, a no-op for a host that has already let go.
+    private var lastRelease: (x: Double, y: Double, button: Button, at: TimeInterval)?
+    private weak var lastReleaseConnection: HostConnection?
+    /// A button the host was told about by an actual `mouse-press` (not one still queued behind text): only then is there
+    /// anything to release.
+    private var pressSent = false
+    /// How long after a release a new connection still gets the one repeat. The host reaps a dead connection (and lets go of
+    /// its button) after ping interval 12 s + ping timeout 30 s, so a later repeat could not change anything.
+    public nonisolated static let releaseRecheckWindow: TimeInterval = 60
 
     private enum KeyAction { case text(String), key(String, [Modifier]), pointer(String, [String: Any]), move(Double, Double) }
     private var keyQueue: [KeyAction] = []
@@ -191,7 +203,7 @@ public final class RemoteDesktopSession {
         awaitingScreen = true
         focus = (1, viewerWidth, dpr)
         state = .waitingForHost
-        releaseHeld()
+        releaseOwed()
         // Order matters: the size first (the host also re-sends the monitor list with it), then the quality profile, then frames.
         try conn.send("get-screen-dimensions")
         try conn.send("set-focus", Self.focusPayload(zoom: 1, viewerWidth: viewerWidth, dpr: dpr))
@@ -337,6 +349,7 @@ public final class RemoteDesktopSession {
         // Recorded BEFORE it is sent: a press that fails half way must still be released.
         guard try inputConnection() != nil else { return }
         held = (button, Self.percent(x), Self.percent(y))
+        pressSent = false
         do { try pointerEvent("mouse-press", Self.point(x, y, ["button": button.rawValue])) } catch { held = nil; throw error }
     }
 
@@ -358,18 +371,35 @@ public final class RemoteDesktopSession {
     }
 
     /// Sends the release this session still owes (a button it pressed, whose release could not be sent because the link was
-    /// gone), if there is an admitted connection now. The owner calls it as soon as a new connection is admitted, so the
-    /// host does not keep a button down until the old connection times out. Does nothing when nothing is owed.
-    public func releaseOwed() { releaseHeld() }
+    /// gone), if there is an admitted connection now, and, once, repeats a release that was sent only a moment before the
+    /// link changed (it may have gone into a dead link). The owner calls it as soon as a new connection is admitted, so the
+    /// host does not keep a button down until the old connection times out. Does nothing when nothing is owed or recent.
+    public func releaseOwed() {
+        releaseHeld()
+        guard held == nil, let last = lastRelease, clock() - last.at <= Self.releaseRecheckWindow,
+              let conn = connection(), conn.state == .admitted, lastReleaseConnection !== conn else { return }
+        lastRelease = nil                                            // once
+        try? conn.send("mouse-release", Self.point(last.x, last.y, ["button": last.button.rawValue]))
+    }
 
     /// Sends the release for a button that is down, if the link allows; otherwise it stays owed.
     private func releaseHeld() {
         guard let h = held, let conn = connection() else { return }
+        // A press that never left the phone (still queued, or dropped) left nothing on the computer to release.
+        guard pressSent else { held = nil; return }
+        let payload = Self.point(h.x, h.y, ["button": h.button.rawValue])
         do {
-            try conn.send("mouse-release", Self.point(h.x, h.y, ["button": h.button.rawValue]))
+            try conn.send("mouse-release", payload)
+            noteReleaseSent(h, on: conn)
             held = nil
+            pressSent = false
             lastMoveSent = clock()
         } catch {}                                                   // the link failed between the check and the send: still owed
+    }
+
+    private func noteReleaseSent(_ h: (button: Button, x: Double, y: Double), on conn: HostConnection) {
+        lastRelease = (h.x, h.y, h.button, clock())
+        lastReleaseConnection = conn
     }
 
     public func dragSelect(startX: Double, startY: Double, endX: Double, endY: Double) throws {
@@ -480,7 +510,12 @@ public final class RemoteDesktopSession {
                 lastKeyGap = 0                      // the host orders them itself; no pacing needed
                 do {
                     try send(event, payload)
-                    if event == "mouse-release" { held = nil }
+                    if event == "mouse-press" { pressSent = true }
+                    if event == "mouse-release", let h = held, let conn = connection() {
+                        noteReleaseSent(h, on: conn)
+                        held = nil
+                        pressSent = false
+                    }
                 } catch {}                          // a release that could not be sent stays owed
                 lastMoveSent = clock()
             case .move(let x, let y):
@@ -514,7 +549,7 @@ public final class RemoteDesktopSession {
             conn.on("remote:ready") { [weak self] _ in self?.handleRemoteReady() },
             conn.on("remote:unavailable") { [weak self] _ in self?.handleUnavailable(.hostUnavailable) },
             conn.on("screen-error") { [weak self] items in self?.handleScreenError(items) },
-            conn.on("input:rejected") { [weak self] _ in self?.handleInputRejected() },
+            conn.on("input:rejected") { [weak self] items in self?.handleInputRejected(items) },
         ]
     }
 
@@ -606,13 +641,40 @@ public final class RemoteDesktopSession {
         try? conn.send("start-streaming")
     }
 
-    private func handleInputRejected() {
+    private static func isRelease(_ action: KeyAction) -> Bool {
+        if case .pointer(let event, _) = action { return event == "mouse-release" }
+        return false
+    }
+
+    private static func isPress(_ action: KeyAction) -> Bool {
+        if case .pointer(let event, _) = action { return event == "mouse-press" }
+        return false
+    }
+
+    /// The host refuses everything from this device until it hears `input:resume {epoch}` (it sent `input:rejected {reason,
+    /// epoch}`). So: drop what is still queued here (sending more only feeds the refusal, and a half-sent command must not
+    /// continue), KEEP a queued release (a button left down is worse than anything else; the host never refuses one), keep
+    /// `held` truthful, tell the owner, and answer with the epoch.
+    private func handleInputRejected(_ items: [Any]) {
         guard started else { return }
-        // The host now refuses everything from this device until its queue drains: sending more only feeds the refusal.
-        keyQueue = []
+        let pressWasQueued = keyQueue.contains(where: Self.isPress)
+        keyQueue = keyQueue.filter(Self.isRelease)
+        if pressWasQueued {
+            // The press never reached the host, so there is nothing to release, and the queued release has no button to let go.
+            held = nil
+            pressSent = false
+            keyQueue = []
+        }
         keyTask?.cancel(); keyTask = nil
         onInputRejected?()
+        if let epoch = WireNumber.int((items.first as? [String: Any])?["epoch"], in: 0...Self.maxEpoch) {
+            try? send("input:resume", ["epoch": epoch])
+        }
+        pumpKeyboard()                                  // a kept release goes out now
     }
+
+    /// JavaScript's largest exact integer: the host reads the epoch as a number.
+    public nonisolated static let maxEpoch = 9_007_199_254_740_991
 
     private func handleUnavailable(_ reason: Reason) {
         guard started, !sawFrame else { return }
