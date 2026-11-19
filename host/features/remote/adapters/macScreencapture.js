@@ -208,7 +208,7 @@ export function createMacCapture(deps = {}) {
   // (remoteSocket.js), or at the first capture when that did not happen.
   function sweepAtStart() {
     swept ??= (async () => {
-      if (store) {
+      if (store?.sweepStale) {
         try { await store.sweepStale(); } catch (err) { warnOnce(`ram-sweep-${safeReason(err)}`, `screencapture RAM disk sweep failed (${safeReason(err)})`); }
       }
       await sweepTemp();

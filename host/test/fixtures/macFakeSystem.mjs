@@ -11,8 +11,8 @@ export const BOOT = "BOOT-A";
 
 const esc = (s) => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 
-export function plistFor(images) {
-  const entity = (e) => `<dict><key>content-hint</key><string>Apple_HFS</string><key>dev-entry</key><string>${e.dev}</string>${e.mountPoint ? `<key>mount-point</key><string>${esc(e.mountPoint)}</string>` : ""}</dict>`;
+export function plistFor(images, alias = (mp) => mp) {
+  const entity = (e) => `<dict><key>content-hint</key><string>Apple_HFS</string><key>dev-entry</key><string>${e.dev}</string>${e.mountPoint ? `<key>mount-point</key><string>${esc(alias(e.mountPoint))}</string>` : ""}</dict>`;
   const image = (i) => `<dict><key>autodiskmount</key><false/><key>image-path</key><string>${esc(i.path)}</string><key>image-type</key><string>读/写</string>`
     + `<key>icon-data</key><data>AAEC/w==</data><key>last-used</key><date>2026-11-19T01:02:03Z</date><key>scale</key><real>1.5</real><key>writeable</key><true/>`
     + `${i.uid === undefined ? "" : `<key>owner-uid</key><integer>${i.uid}</integer>`}`
@@ -27,7 +27,7 @@ export function makeSystem({ imageUid = MY_UID } = {}) {
       { path: "/Users/someone/Library/Photos.dmg", uid: MY_UID, dev: "/dev/disk20", mountPoint: "/Volumes/Photos" },
       { path: "ram://999", uid: MY_UID + 1, dev: "/dev/disk21", mountPoint: null }
     ],
-    images: [], calls: [], nextDisk: 4, failOn: () => null, attachGate: null, busyMounts: new Set(), volumeLies: 0, infoMode: "ok"
+    images: [], calls: [], nextDisk: 4, alias: (mp) => mp, failOn: () => null, attachGate: null, busyMounts: new Set(), volumeLies: 0, infoMode: "ok"
   };
   const handle = (binary, args) => {
     const name = path.basename(binary);
@@ -36,7 +36,11 @@ export function makeSystem({ imageUid = MY_UID } = {}) {
     if (failure) throw failure;
     if (name === "hdiutil" && args[0] === "info") {
       if (sys.infoMode === "throw") throw Object.assign(new Error("timeout"), { killed: true, signal: "SIGKILL" });
-      return plistFor([...sys.background, ...sys.images]);
+      return plistFor([...sys.background, ...sys.images], sys.alias);
+    }
+    if (name === "mount" && args.length === 0) {
+      const mounted = [...sys.background, ...sys.images].filter((i) => i.mountPoint);
+      return `/dev/disk3s1s1 on / (apfs, sealed, local, read-only, journaled)\n${mounted.map((i) => `${i.dev} on ${i.mountPoint} (hfs, local, nodev, nosuid, noatime, nobrowse, mounted by test)`).join("\n")}\n`;
     }
     if (name === "hdiutil" && args[0] === "attach") {
       const dev = `/dev/disk${sys.nextDisk++}`;
@@ -86,12 +90,12 @@ export function makeSystem({ imageUid = MY_UID } = {}) {
 // An old host's RAM disk: state file, mount directory, and (optionally) the attached/mounted image.
 export function plant(tmp, sys, o = {}) {
   const { pid = DEAD_PID, rand = "aB3dE9", dev = "/dev/disk7", mounted = true, attached = true, image = "ram://524400", imageUid = MY_UID,
-    boot = BOOT, pidStart = null, mountAt, state = true, mode = 0o700 } = o;
+    boot = BOOT, pidStart = null, mountAt, state = true, mode = 0o700, recDev } = o;
   const dir = path.join(tmp, `vibe9-ram-${pid}-${rand}`);
   fs.mkdirSync(dir, { mode });
   fs.chmodSync(dir, mode);
   const stateFile = `${dir}.dev`;
-  if (state) fs.writeFileSync(stateFile, JSON.stringify({ v: 1, image, mountPoint: dir, boot, pid, pidStart }), { mode: 0o600 });
+  if (state) fs.writeFileSync(stateFile, JSON.stringify({ v: 1, image, mountPoint: dir, boot, pid, pidStart, ...(recDev ? { dev: recDev } : {}) }), { mode: 0o600 });
   if (attached) sys.images.push({ dev, path: image, uid: imageUid, mountPoint: mounted ? (mountAt ?? dir) : null });
   return { dir, state: stateFile, dev, image };
 }

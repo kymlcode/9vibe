@@ -55,6 +55,9 @@ export function parseRamImages(plist) {
     }));
 }
 
+// Exported for the tests of the kill behaviour of the real command runner.
+export const _spawnSyncForTest = defaultSpawnSync;
+
 const defaultIsAlive = (pid) => {
   try { process.kill(pid, 0); return true; } catch (err) { return err.code !== "ESRCH"; }
 };
@@ -100,9 +103,17 @@ export function createRamDiskStore(config, deps = {}) {
     }
     return bootCache;
   });
+  const startCache = new Map();
   const pidStartOf = deps.pidStartOf ?? ((p) => {
-    try { return spawnSync(config.psBinary, ["-o", "lstart=", "-p", String(p)], cmd).trim() || null; } catch { return null; }
+    if (p === pid && startCache.has(p)) return startCache.get(p);
+    let out = null;
+    try { out = spawnSync(config.psBinary, ["-o", "lstart=", "-p", String(p)], cmd).trim() || null; } catch { out = null; }
+    if (p === pid) startCache.set(p, out);
+    return out;
   });
+  // hdiutil may report the mount point through another spelling of the same place (/var vs /private/var).
+  const realOrSelf = (p) => { try { return fs.realpathSync(p); } catch { return p; } };
+  const samePlace = (reported, ours) => reported === ours || realOrSelf(reported) === ours;
 
   const live = new Set();   // every RAM disk of this process that exists or is being set up
   let mounted = null;       // the one that is ready for captures
@@ -179,8 +190,10 @@ export function createRamDiskStore(config, deps = {}) {
     try { fs.rmdirSync(rec.mountPoint); } catch (err) {
       if (err.code !== "ENOENT") warnOnce(`rmdir-${code(err)}`, `screencapture mount directory not removed (${code(err)})`);
     }
-    try { fs.unlinkSync(rec.stateFile); } catch (err) {
-      if (err.code !== "ENOENT") warnOnce(`unlink-${code(err)}`, `screencapture state file not removed (${code(err)})`);
+    for (const file of [rec.stateFile, `${rec.stateFile}.tmp`]) {
+      try { fs.unlinkSync(file); } catch (err) {
+        if (err.code !== "ENOENT") warnOnce(`unlink-${code(err)}`, `screencapture state file not removed (${code(err)})`);
+      }
     }
     return { done: true };
   }
@@ -203,16 +216,26 @@ export function createRamDiskStore(config, deps = {}) {
         const disks = found[0].entities.filter((e) => deviceRe.test(e.dev ?? ""));
         const points = found[0].entities.map((e) => e.mountPoint).filter(Boolean);
         if (disks.length !== 1) return kept("layout");
-        if (points.some((p) => p !== rec.mountPoint)) return kept("elsewhere");
+        if (points.some((p) => !samePlace(p, rec.mountPoint))) return kept("elsewhere");
         dev = disks[0].dev;
         isMounted = points.length > 0;
       } else if (rec.attachPending) {
         return kept("attach in flight");
       }
-    } else if (own && rec.dev && stillVolume(rec)) {
-      dev = rec.dev;
-      isMounted = true;
-    } else {
+    }
+    if (!dev && rec.dev) {
+      // hdiutil info is unusable or does not show our image (no owner field, a spelling we do not know). The device was recorded
+      // right after our own attach; the mount table is an independent witness that exactly this device is mounted on our private
+      // directory (a pair no other process creates).
+      const table = yield { bin: config.mountBinary, args: [] };
+      const witness = table.ok && table.out.split("\n").some((line) => line.startsWith(`${rec.dev} on ${rec.mountPoint} (`));
+      if (witness) {
+        dev = rec.dev;
+        isMounted = true;
+      } else if (stillVolume(rec) || !images) {
+        return kept("unverified");
+      }
+    } else if (!dev && !images) {
       return kept("unverified");
     }
     if (isMounted) {
@@ -270,6 +293,10 @@ export function createRamDiskStore(config, deps = {}) {
       const dev = out.trim().split(/\s+/)[0];
       if (!deviceRe.test(dev)) throw new Error("hdiutil returned no device");
       entry.dev = dev;
+      // Add the device to the state file (write + rename: a kill in between leaves the first version, which is still valid).
+      const withDev = `${entry.stateFile}.tmp`;
+      fs.writeFileSync(withDev, JSON.stringify({ ...identity(entry), dev }), { flag: "w", mode: 0o600 });
+      fs.renameSync(withDev, entry.stateFile);
       check();
       await exec(config.newfsBinary, ["-v", config.volumeName, dev], cmd);
       check();
@@ -352,12 +379,13 @@ export function createRamDiskStore(config, deps = {}) {
     const stateFile = path.join(root, name);
     const st = fs.lstatSync(stateFile);
     if (!st.isFile() || st.uid !== uid || st.size > config.stateFileMaxBytes) return 0;
+    const text = fs.readFileSync(stateFile, "utf8");   // a read error is an error (logged by code), not "invalid content"
     let rec;
-    try { rec = JSON.parse(fs.readFileSync(stateFile, "utf8")); } catch { rec = null; }
+    try { rec = JSON.parse(text); } catch { rec = null; }
     const mountPoint = path.join(root, name.slice(0, -config.stateSuffix.length));
     const valid = rec && rec.v === config.stateVersion && typeof rec.image === "string" && imageRe.test(rec.image)
       && rec.mountPoint === mountPoint && rec.pid === ownerPid && (rec.boot === null || typeof rec.boot === "string")
-      && (rec.pidStart === null || typeof rec.pidStart === "string");
+      && (rec.pidStart === null || typeof rec.pidStart === "string") && (rec.dev === undefined || typeof rec.dev === "string");
     if (!valid) {
       warnOnce("sweep-invalid", "screencapture RAM disk sweep skipped a state file it does not understand");
       return 0;
@@ -370,7 +398,7 @@ export function createRamDiskStore(config, deps = {}) {
       warnOnce("sweep-boot", "screencapture RAM disk sweep cannot tell which boot a state file belongs to; left alone");
       return 0;
     }
-    const full = { image: rec.image, mountPoint, stateFile, root };
+    const full = { image: rec.image, mountPoint, stateFile, root, dev: typeof rec.dev === "string" && deviceRe.test(rec.dev) ? rec.dev : null };
     // Another boot: the RAM disk died with it, only our files are left.
     const result = rec.boot !== bootNow ? finish(full) : await runAsync(reclaimSteps(full, false), now() + config.teardownBudgetMs);
     report(result);

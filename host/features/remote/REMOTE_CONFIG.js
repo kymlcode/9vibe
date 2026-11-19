@@ -51,6 +51,7 @@ export const REMOTE_CONFIG = {
       shutdownSignals: ["SIGTERM", "SIGINT", "SIGHUP"],
       ramDisk: {
         enabled: MAC_RAMDISK_ENABLED,
+        dirMode: 0o700,
         // 256 MB plus up to sectorJitter random sectors: the exact `ram://<sectors>` path of an image is then (almost) unique to
         // one host run, and is what the sweep matches on instead of a device number (those are reused by macOS).
         sizeMb: 256,
@@ -67,7 +68,7 @@ export const REMOTE_CONFIG = {
         dirNamePattern: "^vibe9-ram-(\\d+)-([A-Za-z0-9]+)$",
         devicePattern: "^/dev/disk\\d+$",
         // The only file names a sweep deletes inside a leftover private directory (frame, screencapture's hidden temp file, marker).
-        ownFilePattern: "^\\.?frame-\\d+-[0-9a-f]+\\.(tiff|png)(-[A-Za-z0-9]+)?$|^\\.metadata_never_index$",
+        ownFilePattern: "^\\.{0,2}frame-\\d+-[0-9a-f]+\\.(tiff|png)(-[A-Za-z0-9]+)?$|^\\.metadata_never_index$",
         stateFileMaxBytes: 1024,
         mountOptions: "nobrowse,noatime",
         noIndexFileName: ".metadata_never_index",
