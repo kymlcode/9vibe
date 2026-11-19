@@ -5,7 +5,6 @@
 // until it has drained, and no payload a client can send makes a handler throw.
 //
 // Run: node host/test/remoteInputHandlers.test.mjs
-import { readFileSync } from "node:fs";
 import { MouseHandler } from "../features/remote/handlers/MouseHandler.js";
 import { KeyboardHandler } from "../features/remote/handlers/KeyboardHandler.js";
 import { ScreenHandler } from "../features/remote/handlers/ScreenHandler.js";
@@ -687,17 +686,7 @@ await test("over a real socket.io connection, emit('type-text') and emit('key-pr
   }
 });
 
-// ── the session cleanup is wired ─────────────────────────────────────────────────────────────────
-
-await test("remoteSocket's disconnect cleanup ends the connection's input session (a source check: the module cannot run here without a real robot)", async () => {
-  const src = readFileSync(new URL("../features/remote/remoteSocket.js", import.meta.url), "utf8");
-  const start = src.indexOf("const cleanup = () =>");
-  assert(start > 0, "cleanup not found");
-  const body = src.slice(start, src.indexOf("};", start));
-  assert(body.includes("mouseHandler.endSession(socket)"), "cleanup must end the input session of THIS connection (the instance, not its id)");
-  assert(!/releaseHeldFor\(socket\.id\)/.test(src), "never by id: ids repeat when a peer reconnects");
-  assert(body.indexOf("endSession") < body.indexOf("removeClient"), "before the client is removed");
-});
+// ── the session cleanup (the real remoteSocket.js wiring is driven in remoteSocketCleanup.test.mjs) ──
 
 await test("endSession is what releases: a stubbed robot sees the button go up and the queue dropped", async () => {
   // The same call remoteSocket's cleanup makes, on the real handler objects.
