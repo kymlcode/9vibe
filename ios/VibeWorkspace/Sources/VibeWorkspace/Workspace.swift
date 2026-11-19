@@ -100,7 +100,7 @@ public struct Workspace: Equatable, Sendable {
     /// Adds a block next to `target` (default: the focused block, else the last one) and focuses it. Returns its id, or
     /// nil when refused (too many blocks, or a second desktop). A terminal already shown in another block is added empty.
     @discardableResult
-    public mutating func add(_ kind: BlockKind, id: UUID = UUID(), beside target: UUID? = nil, edge: Edge = .trailing) -> UUID? {
+    public mutating func add(_ kind: BlockKind, id: UUID = UUID(), beside target: UUID? = nil, edge: DockEdge = .trailing) -> UUID? {
         guard canAdd(kind), block(id) == nil else { return nil }
         var kind = kind
         if let session = kind.terminalSessionID, holder(of: session) != nil { kind = .terminal(sessionID: nil) }
@@ -170,7 +170,7 @@ public struct Workspace: Equatable, Sendable {
     }
 
     /// Moves a block to an edge of another one (dragged onto it). Nothing happens when dropped onto itself.
-    public mutating func dock(_ id: UUID, onto target: UUID, edge: Edge) {
+    public mutating func dock(_ id: UUID, onto target: UUID, edge: DockEdge) {
         guard id != target, let tree, tree.leaves.contains(id), tree.leaves.contains(target),
               let rest = tree.removing(id) else { return }
         self.tree = rest.inserting(id, beside: target, edge: edge)

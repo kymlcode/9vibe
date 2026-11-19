@@ -10,7 +10,7 @@ public enum Axis: String, Codable, Sendable {
 }
 
 /// The side of a block another block is docked against.
-public enum Edge: String, Codable, CaseIterable, Sendable {
+public enum DockEdge: String, Codable, CaseIterable, Sendable {
     case leading, trailing, top, bottom
 
     var axis: Axis { self == .leading || self == .trailing ? .horizontal : .vertical }
@@ -51,7 +51,7 @@ public indirect enum SplitNode: Equatable, Sendable {
     }
 
     /// The tree with `target`'s leaf split in half, `id` on the given edge of it. Unchanged when `target` is not a leaf here.
-    func inserting(_ id: UUID, beside target: UUID, edge: Edge) -> SplitNode {
+    func inserting(_ id: UUID, beside target: UUID, edge: DockEdge) -> SplitNode {
         switch self {
         case .leaf(let leaf):
             guard leaf == target else { return self }
@@ -163,12 +163,12 @@ public struct TiledLayout: Equatable, Sendable {
     public func frame(of id: UUID) -> CGRect? { frames.first { $0.id == id }?.frame }
 
     /// The block under `point`, and which of its edges the point is nearest to: where a dragged block would dock.
-    public func dropTarget(at point: CGPoint) -> (id: UUID, edge: Edge)? {
+    public func dropTarget(at point: CGPoint) -> (id: UUID, edge: DockEdge)? {
         guard let hit = frames.first(where: { $0.frame.contains(point) }) else { return nil }
         let f = hit.frame
         guard f.width > 0, f.height > 0 else { return nil }
         // Distance to each edge as a share of the block's size, so a tall narrow block docks sideways as readily as a wide one.
-        let candidates: [(Edge, CGFloat)] = [
+        let candidates: [(DockEdge, CGFloat)] = [
             (.leading, (point.x - f.minX) / f.width), (.trailing, (f.maxX - point.x) / f.width),
             (.top, (point.y - f.minY) / f.height), (.bottom, (f.maxY - point.y) / f.height),
         ]

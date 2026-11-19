@@ -1,0 +1,126 @@
+import VibeProtocol
+import VibeTransport
+import VibeTransportTesting
+import VibeWorkspace
+import XCTest
+@testable import VibeApp
+
+/// The workspace on a computer: its layout file, and the terminal blocks tied to the live connection.
+@MainActor
+final class WorkspaceModelTests: XCTestCase {
+    let profile = HostProfile(id: UUID(), name: "Mac", serverURL: URL(string: "http://10.0.0.2:2308")!,
+                              apiKeyHead: "sk-abcd1234-qrstuvwx", hostX25519: nil, addedAt: Date())
+    let fast = HostSession.Timing(openTimeout: 0.3, probeTimeout: 0.2, reconnectDelays: [0.02])
+    var dir: URL!
+
+    override func setUp() {
+        dir = FileManager.default.temporaryDirectory.appendingPathComponent("ws-\(UUID().uuidString)", isDirectory: true)
+    }
+
+    override func tearDown() { try? FileManager.default.removeItem(at: dir) }
+
+    func session(_ world: HostSessionTests.World) -> HostSession {
+        let store = InMemorySecretStore()
+        try? store.set("mnpqrstu", for: profile.secretAccount)
+        return HostSession(profile: profile, deviceId: "ios-test", secrets: store, makeWire: { _ in world.make() }, timing: fast)
+    }
+
+    // MARK: the file
+
+    func testALayoutIsSavedPerComputerAndReadBack() throws {
+        let store = WorkspaceStore(directory: dir)
+        var w = Workspace.starting(with: .terminal(sessionID: "s1"))
+        w.add(.files(path: "/tmp"))
+        try store.save(w, for: profile.id)
+        XCTAssertEqual(store.load(for: profile.id), w)
+        XCTAssertNil(store.load(for: UUID()), "another computer has none")
+        store.remove(for: profile.id)
+        XCTAssertNil(store.load(for: profile.id))
+    }
+
+    func testAnUnreadableLayoutIsMovedAsideNotDeleted() throws {
+        let store = WorkspaceStore(directory: dir)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        try Data(#"{"version": 99, "blocks": []}"#.utf8).write(to: store.url(for: profile.id))
+        XCTAssertNil(store.load(for: profile.id), "a file from a newer app opens as a fresh layout")
+        let names = try FileManager.default.contentsOfDirectory(atPath: dir.path)
+        XCTAssertEqual(names.filter { $0.contains("corrupt") }.count, 1, "kept for inspection")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: store.url(for: profile.id).path))
+    }
+
+    func testTheStoreSitsNextToTheComputerList() {
+        let profiles = ProfileStore(url: dir.appendingPathComponent("hosts.json"))
+        XCTAssertEqual(WorkspaceStore(beside: profiles).directory.standardizedFileURL.path, dir.appendingPathComponent("workspaces").standardizedFileURL.path)
+    }
+
+    // MARK: the model
+
+    func testAComputerOpenedTheFirstTimeShowsOneTerminalAndRemembersWhichOne() async throws {
+        let world = HostSessionTests.World()
+        let s = session(world)
+        let store = WorkspaceStore(directory: dir)
+        let model = WorkspaceModel(session: s, store: store)
+        XCTAssertEqual(model.workspace.blocks.map(\.kind), [.terminal(sessionID: nil)])
+        await s.connect()
+        XCTAssertEqual(model.workspace.blocks.map(\.kind), [.terminal(sessionID: "session-1")])
+        XCTAssertEqual(store.load(for: profile.id)?.blocks.map(\.kind), [.terminal(sessionID: "session-1")], "saved")
+    }
+
+    func testTheNextVisitReopensTheSameTerminalsInTheSameBlocks() async throws {
+        let world = HostSessionTests.World()
+        world.sessions = [["id": "session-1", "name": "a"], ["id": "session-2", "name": "b"]]
+        let store = WorkspaceStore(directory: dir)
+        var saved = Workspace.starting(with: .terminal(sessionID: "session-2"))
+        let second = saved.add(.terminal(sessionID: "session-1"))!
+        try store.save(saved, for: profile.id)
+        let s = session(world)
+        let model = WorkspaceModel(session: s, store: store)
+        await s.connect()
+        XCTAssertEqual(model.pane(for: saved.blocks[0].id)?.terminalID, "session-2")
+        XCTAssertEqual(model.pane(for: second)?.terminalID, "session-1")
+    }
+
+    func testAddingAndRemovingBlocks() async throws {
+        let world = HostSessionTests.World()
+        world.sessions = [["id": "session-1", "name": "a"], ["id": "session-2", "name": "b"]]
+        let s = session(world)
+        let store = WorkspaceStore(directory: dir)
+        let model = WorkspaceModel(session: s, store: store)
+        await s.connect()
+        XCTAssertTrue(model.add(.terminal(sessionID: nil)))
+        let added = model.workspace.blocks[1].id
+        XCTAssertEqual(model.pane(for: added)?.terminalID, "session-2", "a terminal no other block shows")
+        XCTAssertEqual(model.workspace.block(added)?.kind, .terminal(sessionID: "session-2"))
+        XCTAssertTrue(model.add(.desktop))
+        XCTAssertFalse(model.add(.desktop), "one remote desktop per workspace")
+        model.remove(added)
+        XCTAssertNil(model.pane(for: added), "its pane is gone, the terminal keeps running on the computer")
+        XCTAssertTrue(world.wires[0].emitted("deleteSession").isEmpty)
+        XCTAssertEqual(store.load(for: profile.id)?.blocks.count, 2)
+    }
+
+    func testAFolderOpenedInAFilesBlockIsRemembered() throws {
+        let store = WorkspaceStore(directory: dir)
+        let model = WorkspaceModel(session: session(HostSessionTests.World()), store: store)
+        model.add(.files(path: nil))
+        let files = model.workspace.blocks[1].id
+        model.update { $0.setFilesPath(files, path: "/Users/me/src") }
+        XCTAssertEqual(store.load(for: profile.id)?.block(files)?.kind, .files(path: "/Users/me/src"))
+        model.update(save: false) { $0.setFilesPath(files, path: "/elsewhere") }
+        XCTAssertEqual(store.load(for: profile.id)?.block(files)?.kind, .files(path: "/Users/me/src"), "not saved mid-drag")
+    }
+
+    func testRemovingAComputerRemovesItsLayout() throws {
+        let profiles = ProfileStore(url: dir.appendingPathComponent("hosts.json"))
+        let app = AppModel(store: profiles, secrets: InMemorySecretStore())
+        let added = try app.add(HostDraft(name: "Mac", address: "http://10.0.0.2:2308", key: "sk-abcd1234-qrstuvwx-mnpqrstu", hostKey: ""))
+        app.open(added)
+        XCTAssertNotNil(app.workspace)
+        app.workspace?.persist()
+        let workspaces = WorkspaceStore(beside: profiles)
+        XCTAssertNotNil(workspaces.load(for: added.id))
+        app.delete(added)
+        XCTAssertNil(app.workspace)
+        XCTAssertNil(workspaces.load(for: added.id))
+    }
+}

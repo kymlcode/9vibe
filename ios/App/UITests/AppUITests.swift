@@ -339,9 +339,11 @@ final class AppUITests: XCTestCase {
         XCTAssertTrue(waitForStatus(app, containing: "Waiting for approval"))
         XCTAssertTrue(try approvePendingDevice())
         XCTAssertTrue(app.descendants(matching: .any)["terminal"].waitForExistence(timeout: 20))
-        let button = app.buttons["files-button"]
-        XCTAssertTrue(button.waitForExistence(timeout: 5), "a Files button next to the terminal menu")
-        button.tap()
+        addBlock(app, "add-files")
+        // Upright, the files block shares the screen with the terminal: give it the whole workspace, as a person would.
+        let filesBlock = app.descendants(matching: .any)["block-files"]
+        XCTAssertTrue(filesBlock.waitForExistence(timeout: 5))
+        filesBlock.buttons["block-maximise"].tap()
 
         // Home first, then into the fixture folder through its own path shown in the list.
         XCTAssertTrue(app.descendants(matching: .any)["files-list"].waitForExistence(timeout: 15), "the home folder is listed")
@@ -360,7 +362,9 @@ final class AppUITests: XCTestCase {
         app.buttons["file-Projects"].tap()
         XCTAssertTrue(app.buttons["file-inner.txt"].waitForExistence(timeout: 10))
         app.buttons["files-up"].tap()
-        XCTAssertTrue(app.buttons["file-notes.txt"].waitForExistence(timeout: 10), "up returned to the fixture folder")
+        let backUp = app.buttons["file-notes.txt"].waitForExistence(timeout: 10)
+        shot("71b-files-up")
+        XCTAssertTrue(backUp, "up returned to the fixture folder")
 
         // A pipe is listed but is never read: it says so, at once.
         app.buttons["file-a-pipe"].tap()
@@ -411,13 +415,68 @@ final class AppUITests: XCTestCase {
         XCTAssertTrue(app.buttons["file-work"].waitForExistence(timeout: 5), "and they are still in the folder they came from, with the list")
         XCTAssertFalse(app.descendants(matching: .any)["files-failed"].exists, "no dead-end error screen")
 
-        // The terminal is still there and untouched underneath.
-        app.buttons["files-done"].tap()
-        let gone = NSPredicate(format: "exists == false")
-        let closed = XCTNSPredicateExpectation(predicate: gone, object: app.descendants(matching: .any)["files-list"])
-        XCTAssertEqual(XCTWaiter().wait(for: [closed], timeout: 8), .completed, "the sheet is really closed (the screen under it also has a terminal)")
+        // Restored, the terminal block is still there beside the files block.
+        filesBlock.buttons["block-maximise"].tap()
         XCTAssertTrue(app.descendants(matching: .any)["terminal"].waitForExistence(timeout: 5))
-        shot("75-back-to-terminal")
+        shot("75-files-beside-terminal")
+    }
+
+    /// Opens the workspace's add menu and picks a block kind.
+    private func addBlock(_ app: XCUIApplication, _ id: String, file: StaticString = #filePath, line: UInt = #line) {
+        let add = app.buttons["workspace-add"]
+        XCTAssertTrue(add.waitForExistence(timeout: 5), "the add-block button", file: file, line: line)
+        add.tap()
+        let item = app.buttons[id]
+        XCTAssertTrue(item.waitForExistence(timeout: 5), "\(id) in the add menu", file: file, line: line)
+        item.tap()
+    }
+
+    // MARK: workspace
+
+    /// Several blocks on one computer: stacked upright, side by side in landscape, as windows, minimised to the dock and
+    /// back, removed. Screenshots land in $VIBE_SHOTS and are meant to be LOOKED at.
+    func testAWorkspaceWithSeveralBlocks() throws {
+        let app = launch(try devEnvironment())
+        XCTAssertTrue(waitForStatus(app, containing: "Waiting for approval"))
+        XCTAssertTrue(try approvePendingDevice())
+        let terminals = app.descendants(matching: .any).matching(identifier: "terminal")
+        XCTAssertTrue(terminals.firstMatch.waitForExistence(timeout: 20))
+        addBlock(app, "add-terminal")
+        let two = XCTNSPredicateExpectation(predicate: NSPredicate(format: "count == 2"), object: terminals)
+        XCTAssertEqual(XCTWaiter().wait(for: [two], timeout: 15), .completed, "two terminal blocks")
+        addBlock(app, "add-files")
+        XCTAssertTrue(app.descendants(matching: .any)["files-list"].waitForExistence(timeout: 15))
+        shot("80-workspace-stacked")
+
+        XCUIDevice.shared.orientation = .landscapeLeft
+        Thread.sleep(forTimeInterval: 1.5)
+        XCTAssertTrue(app.descendants(matching: .any)["workspace-divider"].firstMatch.waitForExistence(timeout: 5), "tiled side by side, with dividers")
+        shot("81-workspace-landscape")
+
+        app.buttons["workspace-layout"].tap()
+        let windows = app.buttons["Windows"]
+        XCTAssertTrue(windows.waitForExistence(timeout: 5))
+        windows.tap()
+        Thread.sleep(forTimeInterval: 1.0)
+        XCTAssertEqual(terminals.count, 2, "the same blocks as windows")
+        shot("82-workspace-windows")
+        let minimise = app.buttons.matching(identifier: "block-minimise").firstMatch
+        XCTAssertTrue(minimise.waitForExistence(timeout: 5))
+        minimise.tap()
+        let dockItem = app.buttons["dock-item"]
+        XCTAssertTrue(dockItem.waitForExistence(timeout: 5), "a minimised window waits in the dock")
+        shot("83-workspace-dock")
+        dockItem.tap()
+        XCTAssertFalse(app.buttons["dock-item"].waitForExistence(timeout: 2), "restored")
+
+        XCUIDevice.shared.orientation = .portrait
+        Thread.sleep(forTimeInterval: 1.0)
+        let removeCount = app.buttons.matching(identifier: "block-close").count
+        XCTAssertEqual(removeCount, 3)
+        app.buttons.matching(identifier: "block-close").element(boundBy: 2).tap()
+        let fewer = XCTNSPredicateExpectation(predicate: NSPredicate(format: "count == 2"), object: app.buttons.matching(identifier: "block-close"))
+        XCTAssertEqual(XCTWaiter().wait(for: [fewer], timeout: 5), .completed, "one block removed")
+        shot("84-workspace-after-remove")
     }
 
     // MARK: failures a person would meet

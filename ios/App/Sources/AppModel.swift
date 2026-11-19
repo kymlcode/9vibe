@@ -8,12 +8,15 @@ import VibeTransport
 final class AppModel {
     private(set) var profiles: [HostProfile]
     private(set) var deviceId: String
-    /// The computer currently open (connecting, waiting, or showing a terminal).
+    /// The computer currently open (connecting, waiting, or showing its workspace).
     var session: HostSession?
+    /// The open computer's blocks and their layout.
+    private(set) var workspace: WorkspaceModel?
     /// Set when saving or reading local data failed; shown once.
     var storageProblem: String?
 
     @ObservationIgnored private let store: ProfileStore
+    @ObservationIgnored private let workspaces: WorkspaceStore
     @ObservationIgnored let secrets: SecretStore
     @ObservationIgnored private let makeWire: (HostEndpoint) -> WireSocket?
     @ObservationIgnored private let timing: HostSession.Timing
@@ -28,6 +31,7 @@ final class AppModel {
          makeBackend: @escaping (URL) -> BackendClient = { BackendClient(baseURL: $0) },
          makeWire: @escaping (HostEndpoint) -> WireSocket? = { _ in nil }) {
         self.store = store
+        workspaces = WorkspaceStore(beside: store)
         self.secrets = secrets
         self.makeWire = makeWire
         self.backendURL = backendURL
@@ -81,6 +85,7 @@ final class AppModel {
     func delete(_ profile: HostProfile) {
         if session?.profile.id == profile.id { closeSession() }
         do { try secrets.remove(profile.secretAccount) } catch { storageProblem = String(describing: error) }
+        workspaces.remove(for: profile.id)
         profiles.removeAll { $0.id == profile.id }
         persist()
     }
@@ -92,12 +97,15 @@ final class AppModel {
         let opened = HostSession(profile: profile, deviceId: deviceId, secrets: secrets, makeWire: makeWire,
                                  makeBackend: makeBackend, timing: timing)
         opened.onProfileChanged = { [weak self] updated in self?.replace(updated) }
+        // Before the first connect, so the connect already gives each terminal block its terminal.
+        workspace = WorkspaceModel(session: opened, store: workspaces)
         session = opened
     }
 
     func closeSession() {
         session?.disconnect()
         session = nil
+        workspace = nil
     }
 
     /// A session changed its own profile (a first pairing completed).

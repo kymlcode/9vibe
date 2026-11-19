@@ -1,21 +1,72 @@
 import SwiftUI
 import VibeTransport
 
-/// Browse the computer's files, read-only: folders, then a text file or a picture. Presented as a sheet over the terminal so the
-/// terminal's layout (and so its size on the host) is untouched. Names and contents come from the computer and are
+/// Browse the computer's files, read-only: folders, then a text file or a picture. Shown in a workspace block (`embedded`;
+/// a file opens in a sheet over the workspace) or on its own in a sheet. Names and contents come from the computer and are
 /// shown with `Text(verbatim:)`: no markup, no links, nothing tappable inside them.
 struct FilesView: View {
     let session: HostSession
+    var embedded = false
+    /// The folder to open first (nil: the computer's starting folder). A folder that is gone falls back to that.
+    var startPath: String? = nil
+    /// Runs with each folder that loads, so a block can remember where it was.
+    var onPathChange: ((String) -> Void)? = nil
     @Environment(\.dismiss) private var dismiss
     @State private var model: FilesModel
     @State private var viewing: RemoteFiles.Entry?
 
-    init(session: HostSession) {
+    init(session: HostSession, embedded: Bool = false, startPath: String? = nil, onPathChange: ((String) -> Void)? = nil) {
         self.session = session
+        self.embedded = embedded
+        self.startPath = startPath
+        self.onPathChange = onPathChange
         _model = State(initialValue: FilesModel(files: session.files))
     }
 
     var body: some View {
+        Group {
+            if embedded { inBlock } else { inSheet }
+        }
+        .task {
+            await model.open(startPath)
+            if startPath != nil, case .failed = model.folder { await model.open(nil) }
+        }
+        .onChange(of: loadedPath) { _, path in if let path { onPathChange?(path) } }
+        // The connection was replaced while it was open: bring the list up to date instead of leaving stale content.
+        .onChange(of: session.phase) { _, phase in if phase == .connected { Task { await model.reload() } } }
+    }
+
+    private var loadedPath: String? { if case .loaded(let listing) = model.folder { listing.path } else { nil } }
+
+    /// In a block: a slim bar instead of a navigation bar (the workspace already has one); a file opens in a sheet.
+    private var inBlock: some View {
+        VStack(spacing: 0) {
+            HStack {
+                Text(verbatim: title).font(.subheadline.weight(.semibold)).lineLimit(1).truncationMode(.middle)
+                Spacer(minLength: 8)
+                menu
+            }
+            .padding(.horizontal, 12).padding(.vertical, 6)
+            content
+        }
+        .sheet(item: $viewing) { entry in
+            NavigationStack {
+                FileTextView(entry: entry, model: model)
+                    .toolbar { ToolbarItem(placement: .topBarLeading) { Button("Done") { viewing = nil }.accessibilityIdentifier("file-done") } }
+            }
+        }
+        .alert("Couldn't load this folder", isPresented: noticeShown, presenting: model.notice) { _ in
+            Button("OK", role: .cancel) {}
+        } message: { failure in
+            FailureText(failure)
+        }
+    }
+
+    private var noticeShown: Binding<Bool> {
+        Binding(get: { model.notice != nil }, set: { if !$0 { model.notice = nil } })
+    }
+
+    private var inSheet: some View {
         NavigationStack {
             content
                 .navigationTitle(title)
@@ -25,16 +76,12 @@ struct FilesView: View {
                     ToolbarItem(placement: .topBarTrailing) { menu }
                 }
                 .navigationDestination(item: $viewing) { entry in FileTextView(entry: entry, model: model) }
-                .alert("Couldn't load this folder", isPresented: Binding(get: { model.notice != nil }, set: { if !$0 { model.notice = nil } }),
-                       presenting: model.notice) { _ in
+                .alert("Couldn't load this folder", isPresented: noticeShown, presenting: model.notice) { _ in
                     Button("OK", role: .cancel) {}
                 } message: { failure in
                     FailureText(failure)
                 }
         }
-        .task { await model.open(nil) }
-        // The connection was replaced while the sheet was open: bring the list up to date instead of leaving stale content.
-        .onChange(of: session.phase) { _, phase in if phase == .connected { Task { await model.reload() } } }
     }
 
     private var title: String {

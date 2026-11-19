@@ -30,6 +30,8 @@ packages:
     path: ../VibeTransport
   VibeTransportTesting:
     path: ../VibeTransport
+  VibeWorkspace:
+    path: ../VibeWorkspace
   SwiftTerm:
     url: https://github.com/migueldeicaza/SwiftTerm
     exactVersion: 1.20.0
@@ -43,6 +45,7 @@ targets:
     dependencies:
       - package: VibeProtocol
       - package: VibeTransport
+      - package: VibeWorkspace
       - package: SwiftTerm
     settings:
       base:
@@ -88,6 +91,7 @@ targets:
       - target: VibeApp
       - package: VibeTransportTesting
       - package: VibeProtocol
+      - package: VibeWorkspace
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: cc.9vibe.ios.tests

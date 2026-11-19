@@ -1,18 +1,30 @@
 import SwiftUI
 import VibeTransport
 
-/// The computer's screen, full screen over the terminal: the picture, a small toolbar (close, pointer mode, monitor,
-/// fit, keyboard) and, when the keyboard is up, a row of the keys a phone keyboard lacks.
+/// The computer's screen: the picture, a small toolbar (pointer mode, monitor, fit, keyboard) and, when the keyboard is
+/// up, a row of the keys a phone keyboard lacks. Shown in a workspace block (`embedded`), or full screen with a close button.
+///
+/// In a block it controls the computer only while the block is focused: until then a touch only focuses the block, so a
+/// finger meant for the workspace (a scroll, a drag) never clicks or moves anything on the computer.
 struct RemoteDesktopView: View {
     let session: HostSession
+    var embedded = false
+    var focused = true
+    var onFocus: () -> Void = {}
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var scenePhase
     @State private var model: RemoteDesktopModel
 
-    init(session: HostSession) {
+    init(session: HostSession, embedded: Bool = false, focused: Bool = true, onFocus: @escaping () -> Void = {}) {
         self.session = session
+        self.embedded = embedded
+        self.focused = focused
+        self.onFocus = onFocus
         _model = State(initialValue: RemoteDesktopModel(host: session))
     }
+
+    /// Touches reach the computer only when the picture is showing and (in a block) the block is focused.
+    private var controlling: Bool { model.isStreaming && (!embedded || focused) }
 
     var body: some View {
         ZStack {
@@ -20,8 +32,24 @@ struct RemoteDesktopView: View {
             DesktopSurface(model: model)
                 .ignoresSafeArea(.container, edges: [.horizontal, .bottom])      // still shrinks for the keyboard
                 // No touch reaches the picture until it is showing: a tap on a card or on a black screen must click nothing.
-                .allowsHitTesting(model.isStreaming)
+                .allowsHitTesting(controlling)
                 .accessibilityIdentifier("desktop-surface")
+            if embedded && !focused && model.notice == .none {
+                Color.black.opacity(0.01).contentShape(Rectangle())
+                    .onTapGesture { onFocus() }
+                    .overlay(alignment: .bottom) {
+                        Label("Tap to control", systemImage: "hand.tap")
+                            .font(.footnote.weight(.medium))
+                            .padding(.horizontal, 12).padding(.vertical, 6)
+                            .background(.thinMaterial, in: Capsule())
+                            .padding(.bottom, 12)
+                            .allowsHitTesting(false)
+                    }
+                    .accessibilityElement()
+                    .accessibilityLabel("Tap to control")
+                    .accessibilityAddTraits(.isButton)
+                    .accessibilityIdentifier("desktop-focus")
+            }
             if model.notice != .none {
                 Color.black.opacity(0.01).contentShape(Rectangle()).ignoresSafeArea()     // swallows every touch behind the card
             }
@@ -31,7 +59,10 @@ struct RemoteDesktopView: View {
         }
         .safeAreaInset(edge: .top, spacing: 0) { topBar }
         .safeAreaInset(edge: .bottom, spacing: 0) { if model.keyboardVisible { keyRow } }
-        .preferredColorScheme(.dark)
+        .environment(\.colorScheme, .dark)
+        .modifier(DarkPresentation(enabled: !embedded))
+        // Focus moved to another block: the keyboard and any armed modifier go with it.
+        .onChange(of: focused) { _, now in if !now { model.keyboardVisible = false } }
         .onAppear { model.appeared() }
         .onDisappear { model.disappeared() }
         .onChange(of: session.phase) { _, _ in model.connectionPhaseChanged() }
@@ -46,8 +77,10 @@ struct RemoteDesktopView: View {
 
     private var topBar: some View {
         HStack(spacing: 6) {
-            barButton("xmark", label: "Close", id: "desktop-close") { dismiss() }
-            Spacer(minLength: 4)
+            if !embedded {
+                barButton("xmark", label: "Close", id: "desktop-close") { dismiss() }
+                Spacer(minLength: 4)
+            }
             Picker("Pointer mode", selection: $model.mode) {
                 Text("Touchpad").tag(RemoteDesktopModel.Mode.touchpad)
                 Text("Direct").tag(RemoteDesktopModel.Mode.direct)
@@ -60,6 +93,7 @@ struct RemoteDesktopView: View {
             moreMenu
             barButton("arrow.up.left.and.arrow.down.right", label: "Fit to window", id: "desktop-fit") { model.fit() }
             barButton(model.keyboardVisible ? "keyboard.chevron.compact.down" : "keyboard", label: "Keyboard", id: "desktop-keyboard") {
+                if embedded { onFocus() }                  // typing goes to the computer: this block takes the touches too
                 model.keyboardVisible.toggle()
             }
         }
@@ -237,5 +271,14 @@ struct RemoteDesktopView: View {
         .frame(maxWidth: 380)
         .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16))
         .padding(24)
+    }
+}
+
+/// Full screen, the whole presentation (status bar included) is dark. In a block only the block is: forcing the
+/// preferred scheme there would turn the whole app dark.
+private struct DarkPresentation: ViewModifier {
+    let enabled: Bool
+    func body(content: Content) -> some View {
+        if enabled { content.preferredColorScheme(.dark) } else { content }
     }
 }

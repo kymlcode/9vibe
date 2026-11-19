@@ -1,4 +1,21 @@
-# Workspace: a canvas of live blocks (design, not built yet)
+# Workspace: a canvas of live blocks (stage 1 built 2026-11-20, not yet on a phone)
+
+**State.** The owner approved stage 1 on 2026-11-20 ("第一步可以"). Decisions 2 and 3 below were not answered; stage 1 follows
+this document's proposal (an iPhone held upright stacks the tiled blocks, wider screens tile; the window mode is offered
+everywhere). Built: `ios/VibeWorkspace` (the layout rules and geometry, pure Swift), `TerminalPane` in `HostSession` (one
+terminal per block), `WorkspaceModel`/`WorkspaceStore` (layout saved per computer in `Application Support/9Vibe/workspaces/`),
+`WorkspaceView`/`BlockView`. What was verified and what was not: `docs/ios-app.md`, "Workspace". Differences from the design
+as written below:
+- At most 6 blocks and one remote desktop block per workspace (`Workspace.maxBlocks`); a second desktop block is refused at
+  the add menu rather than shown "in use".
+- A desktop block has no separate full-screen mode: maximise fills the workspace (under the navigation bar). The old
+  full-screen cover and the Files sheet were removed from the toolbar; both are blocks now.
+- Docking is by dragging a block's title bar onto another block (the nearest edge of the block under the finger is
+  highlighted); there are no presets "one"/"three", but four arrangements (side by side, stacked, one large with the others
+  stacked, grid) that apply to however many blocks there are.
+- Two blocks never show the same terminal (the PTY has one size); the terminal menu lists a terminal another block shows as
+  not selectable.
+
 
 Wish (2026-11-20): the iOS app's terminal screen becomes a workspace you can lay out yourself, tiled or as floating windows, with a
 block able to be a terminal, a file browser, a **remote desktop** you can use right inside the block, later port pages and notes,

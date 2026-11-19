@@ -27,7 +27,7 @@ struct RootView: View {
                     get: { app.session != nil },
                     set: { if !$0 { app.closeSession() } }
                 )) {
-                    if let session = app.session { SessionView(session: session) }
+                    if let session = app.session, let workspace = app.workspace { SessionView(session: session, workspace: workspace) }
                 }
         }
         .alert("Could not save", isPresented: Binding(get: { app.storageProblem != nil }, set: { if !$0 { app.storageProblem = nil } })) {

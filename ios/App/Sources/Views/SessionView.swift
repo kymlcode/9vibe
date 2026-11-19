@@ -1,48 +1,28 @@
 import SwiftUI
 import VibeTransport
 
-/// One open computer: status screens while connecting or failing, the terminal once connected.
+/// One open computer: status screens while connecting or failing, its workspace once connected.
 struct SessionView: View {
     let session: HostSession
-    /// Once a terminal has been on screen, keep it there through a reconnect instead of flashing a status screen.
-    @State private var hadTerminal = false
-    @State private var showFiles = false
-    @State private var showDesktop = false
-    /// The one terminal pane this screen shows (the workspace with several blocks replaces this).
-    @State private var pane: TerminalPane?
+    let workspace: WorkspaceModel
+    /// Once the workspace has been on screen, keep it there through a reconnect instead of flashing a status screen.
+    @State private var hadWorkspace = false
 
     var body: some View {
         content
             .navigationTitle(session.profile.name)
             .navigationBarTitleDisplayMode(.inline)
-            .task {
-                if pane == nil { pane = session.pane(UUID()) }      // before connecting, so the connect gives it a terminal
-                await session.connect()
-            }
-            .onChange(of: session.phase) { _, phase in if phase == .connected { hadTerminal = true } }
-            .toolbar {
-                if session.phase == .connected {
-                    ToolbarItem(placement: .topBarTrailing) {
-                        Button { showFiles = true } label: { Image(systemName: "folder").accessibilityLabel("Files") }
-                            .accessibilityIdentifier("files-button")
-                    }
-                    ToolbarItem(placement: .topBarTrailing) {
-                        Button { showDesktop = true } label: { Image(systemName: "display").accessibilityLabel("Remote desktop") }
-                            .accessibilityIdentifier("desktop-button")
-                    }
-                }
-            }
-            .sheet(isPresented: $showFiles) { FilesView(session: session) }
-            .fullScreenCover(isPresented: $showDesktop) { RemoteDesktopView(session: session) }
+            .task { await session.connect() }
+            .onChange(of: session.phase) { _, phase in if phase == .connected { hadWorkspace = true } }
     }
 
     @ViewBuilder
     private var content: some View {
         switch session.phase {
         case .connected:
-            if let pane { TerminalScreen(session: session, pane: pane) }
-        case .failed where hadTerminal && session.isReconnecting:
-            if let pane { TerminalScreen(session: session, pane: pane) }
+            WorkspaceView(model: workspace)
+        case .failed where hadWorkspace && session.isReconnecting:
+            WorkspaceView(model: workspace)
         case .idle, .connecting:
             StatusView(symbol: nil, title: "Connecting to \(session.profile.name)…", detail: nil, retry: nil)
         case .awaitingApproval:
