@@ -154,7 +154,11 @@ export class ScreenHandler {
         // wait — caps the hidden SCTP queue so it can't grow into multi-second
         // delay (bufferedAmount doesn't reflect the SCTP buffer).
         clientData.inFlight ??= new Set();
-        if (clientData.inFlight.size >= REMOTE_CONFIG.webrtc.ackWindow) {
+        clientData.inFlightBytes ??= new Map();
+        let bytesInFlight = 0;
+        for (const n of clientData.inFlightBytes.values()) bytesInFlight += n;
+        if (clientData.inFlight.size >= REMOTE_CONFIG.webrtc.ackWindow
+          || (clientData.inFlight.size > 0 && bytesInFlight >= REMOTE_CONFIG.webrtc.ackWindowBytes)) {
           clientData.streamingTimeout = setTimeout(streamLoop, REMOTE_CONFIG.webrtc.ackPollMs);
           return;
         }
@@ -172,9 +176,11 @@ export class ScreenHandler {
               // Mark frame in-flight; cleared by "tile-ack" (browser) or per-frame timeout.
               if (sent?.length) {
                 clientData.inFlight.add(frameTs);
+                clientData.inFlightBytes.set(frameTs, sent.reduce((n, t) => n + (t.imageBuffer?.length || 0), 0));
                 clientData.ackTimers ??= new Map();
                 const timer = setTimeout(() => {
                   clientData.inFlight.delete(frameTs);
+                  clientData.inFlightBytes?.delete(frameTs);
                   clientData.ackTimers.delete(frameTs);
                 }, REMOTE_CONFIG.webrtc.ackTimeoutMs);
                 clientData.ackTimers.set(frameTs, timer);
@@ -213,6 +219,7 @@ export class ScreenHandler {
         clientData.streamingTimeout = null;
       }
       clientData.inFlight?.clear?.();
+      clientData.inFlightBytes?.clear?.();
       if (clientData.ackTimers) {
         for (const t of clientData.ackTimers.values()) clearTimeout(t);
         clientData.ackTimers.clear();
@@ -229,11 +236,13 @@ export class ScreenHandler {
       if (!clientData) return;
       const ts = data?.ts;
       if (typeof ts !== "number") return;
+      this._observeAck(clientData, ts);
       clientData.inFlight ??= new Set();
       clientData.ackTimers ??= new Map();
       for (const fts of [...clientData.inFlight]) {
         if (fts <= ts) {
           clientData.inFlight.delete(fts);
+          clientData.inFlightBytes?.delete(fts);
           const timer = clientData.ackTimers.get(fts);
           if (timer) { clearTimeout(timer); clientData.ackTimers.delete(fts); }
         }
@@ -295,7 +304,8 @@ export class ScreenHandler {
       const viewerWidth = typeof data?.viewerWidth === "number" ? data.viewerWidth : 0;
       const dpr = typeof data?.dpr === "number" ? data.dpr : 1;
       const profile = clientData.tileManager.pickProfile({ zoom, viewerWidth, dpr });
-      clientData.tileManager.setProfile(profile);
+      clientData.baseProfile = profile;
+      this._applyLinkLevel(clientData);
       clientData.tileManager.setFocusRect(rect);
       if (rect) {
         const active = clientData.tileManager.activeTileSet?.size || 0;
@@ -306,5 +316,45 @@ export class ScreenHandler {
         remoteLog.focus("🎯 [Focus] cleared → full screen");
       }
     }));
+  }
+  // The picture the viewer asked for, stepped down by the link level. Nothing changes while the level is 0 (a fast link).
+  _applyLinkLevel(clientData) {
+    const base = clientData.baseProfile;
+    const cfg = REMOTE_CONFIG.pipeline.adaptive;
+    if (!base || !cfg?.enabled) { clientData.tileManager.setProfile(base); return; }
+    const level = cfg.levels[Math.min(clientData.linkLevel || 0, cfg.levels.length - 1)];
+    const minScale = REMOTE_CONFIG.pipeline.minOutputScale ?? 0.25;
+    clientData.tileManager.setProfile({
+      ...base,
+      outputScale: Math.max(minScale, (base.outputScale ?? 1) * level.scale),
+      jpegQuality: Math.min(base.jpegQuality ?? level.quality, level.quality)
+    });
+  }
+
+  // `ts` is when the frame was cut; now is when the viewer says it drew it. Slow means the link cannot carry this picture.
+  _observeAck(clientData, ts) {
+    const cfg = REMOTE_CONFIG.pipeline.adaptive;
+    if (!cfg?.enabled || !clientData.baseProfile) return;
+    const now = Date.now();
+    const latency = now - ts;
+    if (!Number.isFinite(latency) || latency < 0) return;
+    clientData.ackEma = clientData.ackEma == null ? latency : clientData.ackEma + cfg.emaAlpha * (latency - clientData.ackEma);
+    const level = clientData.linkLevel || 0;
+    if (now - (clientData.linkLevelAt || 0) < cfg.cooldownMs) return;
+    if (clientData.ackEma > cfg.slowAckMs && level < cfg.levels.length - 1) {
+      clientData.linkLevel = level + 1;
+      clientData.fastRun = 0;
+    } else if (clientData.ackEma < cfg.fastAckMs && level > 0) {
+      clientData.fastRun = (clientData.fastRun || 0) + 1;
+      if (clientData.fastRun < cfg.fastFramesToStepUp) return;
+      clientData.linkLevel = level - 1;
+      clientData.fastRun = 0;
+    } else {
+      if (clientData.ackEma >= cfg.fastAckMs) clientData.fastRun = 0;
+      return;
+    }
+    clientData.linkLevelAt = now;
+    remoteLog.lifecycle(`📶 link level ${level} → ${clientData.linkLevel} (ack ${Math.round(clientData.ackEma)} ms)`);
+    this._applyLinkLevel(clientData);
   }
 }

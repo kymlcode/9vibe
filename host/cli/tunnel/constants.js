@@ -22,9 +22,11 @@ export const RELAY_BRIDGE_OPEN_TIMEOUT_MS = 10_000;
 // The host's Socket.IO accepts 100 MB per message; one bridge frame is capped well below that.
 export const RELAY_BRIDGE_MAX_PAYLOAD = 16 * 1024 * 1024;
 export const RELAY_BRIDGE_MAX_QUEUED_FRAMES = 64;
-export const RELAY_HIGH_WATER_BYTES = 4 * 1024 * 1024;
-export const RELAY_LOW_WATER_BYTES = 1024 * 1024;
-export const RELAY_BACKPRESSURE_POLL_MS = 20;
+// Bytes allowed to wait in a bridge before the sender is paused. A big buffer is a queue in front of everything else on the
+// connection (answers, pings): at 340 KB/s, 4 MB is 12 s of delay and the app times out. Keep it near one second of a slow link.
+export const RELAY_HIGH_WATER_BYTES = 256 * 1024;
+export const RELAY_LOW_WATER_BYTES = 64 * 1024;
+export const RELAY_BACKPRESSURE_POLL_MS = 5;
 export const RELAY_UPSTREAM_DEFLATE = { threshold: 1024, zlibDeflateOptions: { level: 1 }, serverNoContextTakeover: true, clientNoContextTakeover: true };
 // Sent when the relay gave no usable address: cf-connecting-ip must stay present or the connection looks local.
 export const RELAY_FALLBACK_ADDRESS = "0.0.0.0";

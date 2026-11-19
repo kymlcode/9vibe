@@ -46,6 +46,13 @@ public struct DownloadAssembler {
 
     public var isComplete: Bool { received == size }
 
+    /// How many bytes from the start have arrived with no gap. This is what the host is told (`download:ack`): the host
+    /// sends no more than one window beyond it.
+    public var contiguousPrefix: Int {
+        guard let first = covered.first, first.lowerBound == 0 else { return 0 }
+        return first.upperBound
+    }
+
     /// The file. Only meaningful once `isComplete`.
     public var bytes: Data { buffer }
 
@@ -147,6 +154,11 @@ final class FileDownloadSession {
     // Held until the acknowledgement names the id.
     private var earlyFrames: [Data] = []
     private var earlyBytes = 0
+    /// The host agreed to hold back after one window of unacknowledged bytes (`flow` in its answer); older hosts ignore the request.
+    private var flowControlled = false
+    private var lastAckedOffset = 0
+    /// An acknowledgement per this many new bytes: small next to the host's window, so the host never waits long for one.
+    static let ackStep = 64 * 1024
     private var earlyDone: Set<UInt32> = []
     private var earlyErrors: [UInt32: String] = [:]
     /// Both bounds apply: payload bytes held (the normal case is a few 64 KiB frames) and the number of frames (a
@@ -193,7 +205,7 @@ final class FileDownloadSession {
 
     private func requestAcknowledgement() async {
         do {
-            let reply = try await connection.request("download:start", ["filePath": path], timeout: 15)
+            let reply = try await connection.request("download:start", ["filePath": path, "flow": true], timeout: 15)
             acknowledged(reply)
         } catch {
             finish(.failure(error))
@@ -236,6 +248,7 @@ final class FileDownloadSession {
         }
         self.id = id
         self.assembler = assembler
+        flowControlled = dict["flow"] as? Bool == true
         fileName = dict["fileName"] as? String ?? ""
         lastActivity = Date()
         hostDone = earlyDone.contains(id)
@@ -282,10 +295,20 @@ final class FileDownloadSession {
         giveUpAt = giveUpAt.map { max($0, Date().addingTimeInterval(Self.doneGrace)) }
         let a = assembler!
         if a.isComplete { succeed(); return }
+        acknowledgeProgress(a)
         if a.received == a.size || a.received - lastReported >= max(a.size / 100, 1) {
             lastReported = a.received
             onProgress?(a.received, a.size)
         }
+    }
+
+    private func acknowledgeProgress(_ a: DownloadAssembler) {
+        guard flowControlled, let id, !finished else { return }
+        let prefix = a.contiguousPrefix
+        guard prefix - lastAckedOffset >= Self.ackStep else { return }
+        lastAckedOffset = prefix
+        // A link that is down is the watchdog's business: a lost acknowledgement just means the host waits.
+        try? connection.send("download:ack", ["downloadId": Int(id), "offset": prefix])
     }
 
     private func done(_ items: [Any]) {

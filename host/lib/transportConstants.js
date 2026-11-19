@@ -91,13 +91,23 @@ export const FILE_TRANSFER = {
   dcBufferThreshold: 8 * 1024 * 1024,
   maxUploadSize: 50 * 1024 * 1024, // per-file cap (feature-side also enforces)
   maxDownloadSize: 200 * 1024 * 1024, // folder-zip cap (sum of file sizes)
-  maxStreamMediaSize: 500 * 1024 * 1024 // progressive MSE streaming cap (audio/video)
+  maxStreamMediaSize: 500 * 1024 * 1024, // progressive MSE streaming cap (audio/video)
+  // Download with flow control (client sends `flow: true` and then `download:ack`): at most this many bytes are on the way.
+  // Socket buffers cannot do this job: the loopback and the relay hide megabytes the sender never sees, and everything in
+  // them sits in front of answers and pings. About a second of a slow link keeps those on time.
+  downloadWindowBytes: 384 * 1024,
+  // A flow-controlled download whose client sent no acknowledgement for this long is dropped.
+  downloadAckStallMs: 30_000
 };
 
 // WS lane backpressure cap (bytes buffered by the ws library). engine.io's
 // transport.writable stays false FOREVER once a flush callback is lost on a
 // half-open link — gate on real buffered bytes instead, like RTC's threshold.
-export const WS_BINARY_BACKPRESSURE_BYTES = 1 * 1024 * 1024;
+// Kept small on purpose: everything buffered here sits in front of acks and pings on the same connection, and over a slow link
+// (a relay with a home uplink of a few hundred KB/s) a megabyte is several seconds of delay.
+export const WS_BINARY_BACKPRESSURE_BYTES = 256 * 1024;
+// Wait before a file chunk that hit the backpressure cap is offered again.
+export const FILE_BACKPRESSURE_RETRY_MS = 10;
 
 export const TRANSPORT_PROFILES = {
   clientApp: {

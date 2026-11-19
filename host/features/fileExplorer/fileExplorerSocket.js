@@ -23,6 +23,7 @@ function setupTransferHandlers(socket) {
   socket.on("download:start", (payload, cb) => tx.startDownload(payload, cb));
   socket.on("streamMedia:start", (payload, cb) => tx.startStreamMedia(payload, cb));
   socket.on("download:cancel", (payload, cb) => tx.cancelDownload(payload, cb));
+  socket.on("download:ack", (payload) => tx.ackDownload(payload));
 
   // Binary frames arrive here from BOTH transports: WS via socket.io onAny,
   // RTC via ProtocolManager._onBinary routing.

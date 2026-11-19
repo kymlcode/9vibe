@@ -117,6 +117,24 @@ export const REMOTE_CONFIG = {
     minOutputScale: 0.25,
     maxOutputScale: 1.0,
     qualityFloor: 85,
+    // Slow-link adaptation (host/features/remote/handlers/ScreenHandler.js): the time from a frame being cut to its acknowledgement
+    // is the link's answer. Above slowAckMs the picture steps down one level (smaller and less sharp), below fastAckMs it steps
+    // back up; a change resends the whole screen, so levels change at most every cooldownMs. On a fast link nothing happens.
+    adaptive: {
+      enabled: true,
+      levels: [
+        { scale: 1.0, quality: 85 },
+        { scale: 0.85, quality: 65 },
+        { scale: 0.7, quality: 50 },
+        { scale: 0.55, quality: 40 }
+      ],
+      slowAckMs: 700,
+      fastAckMs: 250,
+      emaAlpha: 0.35,
+      cooldownMs: 4000,
+      // Frames acknowledged this quickly after a change before it counts as proof that the link coped (needs this many in a row).
+      fastFramesToStepUp: 12
+    },
     tierHysteresis: 0.05,
     adaptiveTiers: [
       { minEffective: 1.0, outputScale: 1.00, jpegQuality: 85 },
@@ -147,8 +165,14 @@ export const REMOTE_CONFIG = {
     maxControlBuffer: 500,
     // Flow control window capping frames in flight until acknowledged.
     ackWindow: 2,
+    // A new frame also waits while the frames still unacknowledged hold this many bytes (one frame is always allowed). Frame
+    // counts alone do not bound the queue: a full-screen change is hundreds of KB, and on a slow link that is seconds in front
+    // of every ack and ping on the connection.
+    ackWindowBytes: 384 * 1024,
     ackPollMs: 20,
-    ackTimeoutMs: 1500
+    // A frame the client never acknowledges stops counting as in flight after this long. It must be longer than a frame takes
+    // to cross a slow link, or the window opens again while the data is still on the way.
+    ackTimeoutMs: 8000
   },
   robotSettings: {
     mouseDelay: 2,

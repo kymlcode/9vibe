@@ -217,7 +217,7 @@ final class FilesModelTests: XCTestCase {
     }
 
     /// A host that serves `files` (path -> bytes) through `readFile` (small ones, as the real one does) and `download:start`
-    /// (frames of at most 1000 bytes, delivered before the answer, which is the order the real host's events can take).
+    /// (frames of at most 1000 bytes; the first twenty overtake the answer, the rest follow it).
     func fileHost(_ files: [String: Data], wire: FakeWire = FakeWire.admitting()) async throws -> (FilesModel, FakeWire) {
         var next: UInt32 = 10
         wire.ackReply = { event, items in
@@ -229,11 +229,19 @@ final class FilesModelTests: XCTestCase {
                 return [["success": true, "content": String(decoding: bytes, as: UTF8.self)] as [String: Any]]
             case "download:start":
                 next += 1
-                var offset = 0
-                while offset < bytes.count {
-                    let end = min(offset + 1000, bytes.count)
-                    wire.deliver("file-bin", [self.frame(next, offset, bytes[offset..<end])])
-                    offset = end
+                // A few frames can overtake the answer (the order the real host's events can take); the rest follows it. The phone
+                // keeps only a bounded number of frames from before the answer, so a test that sent everything first would be wrong.
+                let id = next
+                var pieces: [(Int, Int)] = []
+                var at = 0
+                while at < bytes.count { pieces.append((at, min(at + 1000, bytes.count))); at = pieces.last!.1 }
+                for (from, to) in pieces.prefix(20) { wire.deliver("file-bin", [self.frame(id, from, bytes[from..<to])]) }
+                let rest = Array(pieces.dropFirst(20))
+                Task { @MainActor in
+                    for (n, (from, to)) in rest.enumerated() {
+                        if n % 25 == 0 { await Task.yield() }
+                        wire.deliver("file-bin", [self.frame(id, from, bytes[from..<to])])
+                    }
                 }
                 return [["success": true, "downloadId": Int(next), "size": bytes.count, "fileName": (path as NSString).lastPathComponent] as [String: Any]]
             default: return nil

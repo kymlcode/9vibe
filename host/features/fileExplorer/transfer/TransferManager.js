@@ -6,7 +6,7 @@ import fs from "fs";
 import path from "path";
 import { Writable } from "stream";
 import archiver from "archiver";
-import { CHANNELS, FILE_TRANSFER } from "../../../lib/transportConstants.js";
+import { CHANNELS, FILE_BACKPRESSURE_RETRY_MS, FILE_TRANSFER } from "../../../lib/transportConstants.js";
 import { encodeFileFrame, decodeFileFrame } from "../../../transport/fileFrame.js";
 import { AckTracker } from "./ackTracker.js";
 import { planChunks } from "./chunkPlan.js";
@@ -151,7 +151,7 @@ export class TransferManager {
 
   // ── Download (agent → client) ────────────────────────────────────────────
 
-  startDownload({ filePath }, cb) {
+  startDownload({ filePath, flow } = {}, cb) {
     try {
       if (isSensitivePath(filePath)) return cb?.({ success: false, error: "Access denied" });
       if (!fs.existsSync(filePath)) return cb?.({ success: false, error: "Not found" });
@@ -169,8 +169,9 @@ export class TransferManager {
         if (stat.size > FILE_TRANSFER.maxUploadSize) {
           return cb?.({ success: false, error: `File too large (max ${FILE_TRANSFER.maxUploadSize} bytes)` });
         }
-        cb?.({ success: true, downloadId, size: stat.size, fileName: path.basename(filePath), mtime: stat.mtimeMs });
-        this._streamDownload(downloadId, filePath, stat.size);
+        const flowControlled = flow === true;
+        cb?.({ success: true, downloadId, size: stat.size, fileName: path.basename(filePath), mtime: stat.mtimeMs, ...(flowControlled ? { flow: true } : {}) });
+        this._streamDownload(downloadId, filePath, stat.size, flowControlled);
       }
     } catch (e) {
       cb?.({ success: false, error: e.message });
@@ -244,7 +245,7 @@ export class TransferManager {
           const frame = encodeFileFrame(downloadId, offset, chunk);
           const ok = pm?.sendBinary(CHANNELS.file, frame);
           if (ok) { offset += chunk.length; callback(); }
-          else setTimeout(sendFrame, 50); // backpressure — retry
+          else setTimeout(sendFrame, FILE_BACKPRESSURE_RETRY_MS); // backpressure — retry
         };
         sendFrame();
       }
@@ -288,7 +289,7 @@ export class TransferManager {
         const ok = pm?.sendBinary(CHANNELS.file, encodeFileFrame(downloadId, offset, chunk));
         if (!ok) {
           // Backpressure (RTC buffer full / WS not writable) — retry shortly.
-          setTimeout(() => { if (!cancelled) sendNext(); }, 50);
+          setTimeout(() => { if (!cancelled) sendNext(); }, FILE_BACKPRESSURE_RETRY_MS);
           return;
         }
         offset += chunk.length;
@@ -299,22 +300,47 @@ export class TransferManager {
     sendNext();
   }
 
-  _streamDownload(downloadId, filePath, size) {
+  _streamDownload(downloadId, filePath, size, flow = false) {
     const pm = this._pm;
     const stream = fs.createReadStream(filePath, { highWaterMark: FILE_TRANSFER.chunkSize });
-    this._downloads.set(downloadId, { stream });
+    const state = { stream, flow, sent: 0, acked: 0, waiting: false, stallTimer: null };
+    this._downloads.set(downloadId, state);
     let offset = 0;
     let cancelled = false;
+
+    const failStalled = () => {
+      cancelled = true;
+      try { stream.destroy(); } catch {}
+      this.socket.emit("download:error", { downloadId, error: "The client stopped acknowledging" });
+      this._downloads.delete(downloadId);
+    };
+    // After every acknowledgement (and every send) the client has downloadAckStallMs to answer again.
+    state.armStall = () => {
+      clearTimeout(state.stallTimer);
+      if (flow) state.stallTimer = setTimeout(failStalled, FILE_TRANSFER.downloadAckStallMs);
+    };
+    state.release = () => {
+      if (!state.waiting || cancelled) return;
+      if (state.sent - state.acked >= FILE_TRANSFER.downloadWindowBytes) return;
+      state.waiting = false;
+      stream.resume();
+    };
 
     const sendOne = (chunk) => {
       const frame = encodeFileFrame(downloadId, offset, chunk);
       const ok = pm?.sendBinary(CHANNELS.file, frame);
       if (ok) {
         offset += chunk.length;
-        stream.resume();
+        state.sent = offset;
+        if (flow && state.sent - state.acked >= FILE_TRANSFER.downloadWindowBytes) {
+          state.waiting = true;       // resumed by ackDownload
+          state.armStall();
+        } else {
+          stream.resume();
+        }
       } else {
         // Backpressure (RTC buffer full / WS not writable) — retry shortly.
-        setTimeout(() => { if (!cancelled) sendOne(chunk); }, 50);
+        setTimeout(() => { if (!cancelled) sendOne(chunk); }, FILE_BACKPRESSURE_RETRY_MS);
       }
     };
 
@@ -323,21 +349,35 @@ export class TransferManager {
       sendOne(chunk);
     });
     stream.on("end", () => {
+      clearTimeout(state.stallTimer);
       this.socket.emit("download:done", { downloadId });
       this._downloads.delete(downloadId);
     });
     stream.on("error", (e) => {
+      clearTimeout(state.stallTimer);
       this.socket.emit("download:error", { downloadId, error: e.message });
       this._downloads.delete(downloadId);
     });
 
-    this._downloads.get(downloadId).cancel = () => { cancelled = true; };
+    state.cancel = () => { cancelled = true; clearTimeout(state.stallTimer); };
+  }
+
+  // Client progress of a flow-controlled download: `offset` is how many bytes from the start it has received in order.
+  ackDownload(payload) {
+    const d = this._downloads.get(payload?.downloadId);
+    if (!d?.flow) return;
+    const offset = payload.offset;
+    if (!Number.isFinite(offset) || offset < 0) return;
+    d.acked = Math.max(d.acked, Math.min(offset, d.sent));   // never beyond what was sent
+    d.armStall();
+    d.release();
   }
 
   cancelDownload({ downloadId }, cb) {
     const d = this._downloads.get(downloadId);
     if (d) {
       d.cancel?.();
+      clearTimeout(d.stallTimer);
       try { d.stream?.destroy(); } catch {}
       try { d.archive?.destroy(); } catch {}
       this._downloads.delete(downloadId);
