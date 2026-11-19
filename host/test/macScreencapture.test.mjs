@@ -244,11 +244,9 @@ await test("C9 size mismatch: fallback, not a failure; display left alone for th
   await h.capture(bigger);
   eq(h.calls.length, 1, "inside the TTL: straight to the fallback");
   h.clock.t += CONFIG.unmappableTtlMs + 1;
-  const fixed = mon(4, 2, { primary: true, name: "Built-in" }); // a corrected monitor with the same name and the right size
   const res = await h.capture(bigger, [bigger]);
   eq(h.calls.length, 2, "re-probed after the TTL");
   eq(res, { fallback: true }, "still mismatching: still fallback");
-  assert(fixed, "unused");
   const okHarness = makeHarness(writeOk);
   const wrong = mon(1728, 1117, { primary: true, name: "Same" });
   await okHarness.capture(wrong);

@@ -17,6 +17,7 @@ import { execFileSync, execSync, spawn } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { parsePlist } from "../../host/features/remote/adapters/macPlist.js";
 import { HEAD, TAIL, createSandbox } from "./lib/sandbox.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -55,14 +56,20 @@ function leftovers(home) {
   return { names, mounts: mounts.length, stateFiles: entries.filter((n) => n.endsWith(".dev")).length, dirs: entries.filter((n) => !n.endsWith(".dev")).length, frames: frames.length };
 }
 
-// Removes a leftover of THIS sandbox only (mount point under its temp dir), so the machine stays clean.
+// Removes a leftover of THIS sandbox only: a ram:// image of this user (from `hdiutil info -plist`, parsed by the host's own tolerant
+// parser) whose mount point is inside this sandbox's temp dir. Plain umount/detach first, -force only if that fails.
+// Never a device number taken from `mount` text.
 function forceClean(home) {
   const real = fs.realpathSync(home);
-  for (const m of run("/sbin/mount", []).split("\n").filter((l) => l.includes(`${real}/vibe9-ram-`))) {
-    const dev = m.split(" on ")[0];
-    const mp = m.split(" on ")[1].split(" (")[0];
-    try { run("/sbin/umount", ["-f", mp]); } catch { /* reported by the next leftovers() */ }
-    try { run("/usr/bin/hdiutil", ["detach", "-force", dev]); } catch { /* idem */ }
+  const doc = parsePlist(run("/usr/bin/hdiutil", ["info", "-plist"]));
+  for (const image of Array.isArray(doc.images) ? doc.images : []) {
+    if (typeof image["image-path"] !== "string" || !image["image-path"].startsWith("ram://") || image["owner-uid"] !== process.getuid()) continue;
+    for (const entity of image["system-entities"] ?? []) {
+      const mp = entity["mount-point"];
+      if (typeof mp !== "string" || !mp.startsWith(`${real}/vibe9-ram-`) || !/^\/dev\/disk\d+$/.test(entity["dev-entry"] ?? "")) continue;
+      try { run("/sbin/umount", [mp]); } catch { try { run("/sbin/umount", ["-f", mp]); } catch { /* reported by the next leftovers() */ } }
+      try { run("/usr/bin/hdiutil", ["detach", entity["dev-entry"]]); } catch { try { run("/usr/bin/hdiutil", ["detach", "-force", entity["dev-entry"]]); } catch { /* idem */ } }
+    }
   }
 }
 
