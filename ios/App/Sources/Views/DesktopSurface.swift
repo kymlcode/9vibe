@@ -165,6 +165,7 @@ struct DesktopSurface: UIViewRepresentable {
             keyInput.onBackspace = { [weak self] in self?.model.backspace() }
             keyInput.onKey = { [weak self] name, mods in self?.model.hardwareKey(name, modifiers: mods) }
             keyInput.onResign = { [weak self] in self?.model.keyboardVisible = false }
+            keyInput.onComposing = { [weak self] text in self?.model.composing = text }
             keyInput.mayRepeat = { [weak self] in self?.model.mayRepeatKeys ?? false }
             keyInput.isAccessibilityElement = false
             view.addSubview(keyInput)

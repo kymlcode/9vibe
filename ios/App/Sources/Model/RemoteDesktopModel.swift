@@ -42,6 +42,8 @@ final class RemoteDesktopModel {
     private(set) var desktopState: RemoteDesktopSession.State = .idle
     /// Where the pointer is, percent of the screen. In touchpad mode this is what the cursor mark shows.
     private(set) var cursor = CGPoint(x: 50, y: 50)
+    /// What an input method is composing right now (pinyin before a character is chosen); "" when nothing. Never sent to the computer.
+    var composing = ""
     var keyboardVisible = false {
         didSet { if !keyboardVisible { disarm(.keyboardHidden) } }          // an armed modifier must not wait behind a hidden keyboard
     }

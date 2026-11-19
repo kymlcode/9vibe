@@ -1,45 +1,105 @@
 import UIKit
 import VibeTransport
 
-/// An invisible view that owns the system keyboard for the remote desktop. It hands over what the keyboard inserts:
-/// `insertText` for letters, emoji and whatever a Chinese or Japanese input method commits, `deleteBackward` for Backspace.
-/// It also reads a hardware keyboard's arrows, Escape, function keys and shortcuts.
+/// An invisible text view that owns the system keyboard for the remote desktop.
 ///
-/// NOT verified (never run on a device): that a CJK input method only ever calls `insertText` with finished text and keeps
-/// its half-typed pinyin in the keyboard's own candidate bar. That is what a plain `UIKeyInput` (without `UITextInput`
-/// marked text) is documented to give, and the app relies on it.
-final class DesktopKeyInputView: UIView, UIKeyInput {
+/// It is a real `UITextView` (not a bare `UIKeyInput`) because an input method needs one: Chinese and Japanese typing keeps
+/// half-typed text ("marked text": the pinyin before a character is chosen) inside the view it types into. A bare `UIKeyInput`
+/// has no marked text, and the keyboard then either shows no candidates or sends the Latin letters as they are (0.1.3: English
+/// worked, Chinese did not). Here the marked text stays in this view, and only text that is FINISHED is sent to the computer:
+/// after each change, if nothing is marked, whatever the view holds is sent and the view is emptied.
+///
+/// Backspace: while something is being composed it edits the composition; otherwise (the view is always empty then) it is
+/// sent to the computer as a Backspace.
+///
+/// Verified: the rules below, in the simulator, by driving the text-input calls an input method makes (`setMarkedText`,
+/// `insertText`, `unmarkText`). NOT verified: a real Chinese or Japanese keyboard on a device.
+final class DesktopKeyInputView: UITextView, UITextViewDelegate {
     var onText: ((String) -> Void)?
     var onBackspace: (() -> Void)?
     var onKey: ((String, [RemoteDesktopSession.Modifier]) -> Void)?
     var onResign: (() -> Void)?
+    /// What is being composed right now ("ni hao"), or "" when nothing is. For a preview the person can see.
+    var onComposing: ((String) -> Void)?
     /// Asked before every repeat: false (not streaming, connection gone, app not active) ends the repeat for good.
     /// UIKit may send `pressesCancelled` when the app goes to the background, but that is not relied on (and not verified on a device).
     var mayRepeat: (() -> Bool)?
 
-    override var canBecomeFirstResponder: Bool { true }
-    var hasText: Bool { true }            // always true, so the keyboard keeps sending delete
+    private var clearing = false
 
-    // The computer is typed into as-is: no corrections, capital letters or smart punctuation on the way.
-    var autocorrectionType: UITextAutocorrectionType = .no
-    var autocapitalizationType: UITextAutocapitalizationType = .none
-    var spellCheckingType: UITextSpellCheckingType = .no
-    var smartQuotesType: UITextSmartQuotesType = .no
-    var smartDashesType: UITextSmartDashesType = .no
-    var smartInsertDeleteType: UITextSmartInsertDeleteType = .no
-    var keyboardType: UIKeyboardType = .default
-    var returnKeyType: UIReturnKeyType = .default
+    override init(frame: CGRect, textContainer: NSTextContainer?) {
+        super.init(frame: frame, textContainer: textContainer)
+        delegate = self
+        isScrollEnabled = false
+        isEditable = true
+        backgroundColor = .clear
+        textColor = .clear
+        tintColor = .clear
+        textContainerInset = .zero
+        // The computer is typed into as-is: no corrections, capital letters or smart punctuation on the way.
+        autocorrectionType = .no
+        autocapitalizationType = .none
+        spellCheckingType = .no
+        smartQuotesType = .no
+        smartDashesType = .no
+        smartInsertDeleteType = .no
+        keyboardType = .default
+        returnKeyType = .default
+        inputAssistantItem.leadingBarButtonGroups = []
+        inputAssistantItem.trailingBarButtonGroups = []
+        text = ""
+    }
 
-    /// Everything inserted goes on as text. A line break (Return arrives as "\n"; a paste or dictation can bring "\r\n") is
-    /// split into an Enter key press by `KeyText` inside the session, in order with the text around it.
-    func insertText(_ text: String) { onText?(text) }
+    @available(*, unavailable) required init?(coder: NSCoder) { fatalError("not used") }
 
-    func deleteBackward() { onBackspace?() }
+    // MARK: what the keyboard did
+
+    func textViewDidChange(_ textView: UITextView) {
+        guard !clearing else { return }
+        if markedTextRange != nil {
+            // Still composing: nothing goes to the computer. Show the person what they have typed so far.
+            onComposing?(markedText())
+            return
+        }
+        onComposing?("")
+        flush()
+    }
+
+    /// Sends what is finished and empties the view, so the next change is always the new text and nothing else.
+    private func flush() {
+        let finished = text ?? ""
+        guard !finished.isEmpty else { return }
+        clearing = true
+        text = ""
+        clearing = false
+        // A line break (Return arrives as "\n"; a paste or dictation can bring "\r\n") is split into an Enter key press by
+        // `KeyText` inside the session, in order with the text around it.
+        onText?(finished)
+    }
+
+    private func markedText() -> String {
+        guard let range = markedTextRange else { return "" }
+        return text(in: range) ?? ""
+    }
+
+    override func deleteBackward() {
+        if markedTextRange != nil || !(text ?? "").isEmpty { super.deleteBackward(); return }
+        onBackspace?()
+    }
 
     @discardableResult
     override func resignFirstResponder() -> Bool {
         let result = super.resignFirstResponder()
-        if result { stopAllRepeats(); onResign?() }
+        if result {
+            // The keyboard went away half way through a word: that word is dropped, not typed into the computer.
+            clearing = true
+            unmarkText()
+            text = ""
+            clearing = false
+            onComposing?("")
+            stopAllRepeats()
+            onResign?()
+        }
         return result
     }
 

@@ -27,6 +27,7 @@ struct RemoteDesktopView: View {
             }
             noticeOverlay
             if let notice = model.refusedKey { refusalToast(notice) }
+            if !model.composing.isEmpty { composingPreview }
         }
         .safeAreaInset(edge: .top, spacing: 0) { topBar }
         .safeAreaInset(edge: .bottom, spacing: 0) { if model.keyboardVisible { keyRow } }
@@ -74,6 +75,21 @@ struct RemoteDesktopView: View {
             .background(Color.accentColor, in: Capsule())
             .accessibilityLabel("Modifier armed")
             .accessibilityIdentifier("desktop-armed")
+    }
+
+    /// The letters an input method is still composing ("ni hao"), above the keyboard, until a character is chosen.
+    private var composingPreview: some View {
+        VStack {
+            Spacer()
+            Text(verbatim: model.composing)
+                .font(.title3.monospaced())
+                .padding(.horizontal, 14).padding(.vertical, 8)
+                .background(.thinMaterial, in: Capsule())
+                .padding(.bottom, 64)
+                .accessibilityIdentifier("desktop-composing")
+            Spacer().frame(height: 0)
+        }
+        .allowsHitTesting(false)
     }
 
     private func refusalToast(_ text: String) -> some View {

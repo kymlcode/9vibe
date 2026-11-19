@@ -14,6 +14,7 @@
 		2DEF8E0C8190CBC35DE85C30 /* HostsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BE0DE5BBD3902B26C6368EF4 /* HostsView.swift */; };
 		2F317F5865D8993F2466F265 /* TerminalHost.swift in Sources */ = {isa = PBXBuildFile; fileRef = 38BCB30F8132AD78A7CB8A03 /* TerminalHost.swift */; };
 		3079642142968516EE9EEC6E /* AppModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8AA6FDAE638E16BD34503B09 /* AppModel.swift */; };
+		30BDF2AF217D59B6D9A749A2 /* DesktopKeyInputViewTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A29209C608617A4118C0CE1B /* DesktopKeyInputViewTests.swift */; };
 		3400EF5DA5DDC744AFEFB257 /* HostSessionTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0A4AA7BB14307A88244DA0AA /* HostSessionTests.swift */; };
 		3DE09F88DCBD2C36249E409B /* PairingTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 006F4820C84796985415B794 /* PairingTests.swift */; };
 		4C1C7602E9F130285A357CE8 /* HostProfile.swift in Sources */ = {isa = PBXBuildFile; fileRef = DD57C2F5FC5C8D21890320DA /* HostProfile.swift */; };
@@ -86,6 +87,7 @@
 		974489B23B558E584FFF5FC4 /* RemoteDesktopView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RemoteDesktopView.swift; sourceTree = "<group>"; };
 		9CD01A880F36448B4933370F /* VibeAppUITests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = VibeAppUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		9F66959AA6A7944B393F4DE0 /* SecretStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SecretStore.swift; sourceTree = "<group>"; };
+		A29209C608617A4118C0CE1B /* DesktopKeyInputViewTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DesktopKeyInputViewTests.swift; sourceTree = "<group>"; };
 		AA5A837B5AA681B7CC0EC2D8 /* AppUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppUITests.swift; sourceTree = "<group>"; };
 		ABBA3A3B01EDE51F8A088E77 /* VibeApp.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = VibeApp.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		B121AF4EAF4DAA054CE2C80D /* StoreTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StoreTests.swift; sourceTree = "<group>"; };
@@ -99,7 +101,7 @@
 		DEDA8C36A29D0E8AFA8C258F /* HostDraftTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HostDraftTests.swift; sourceTree = "<group>"; };
 		EEA28291ED4F246E8D06D874 /* VibeAppTests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = VibeAppTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		F03DE425AE8478B9A11C9248 /* Localizable.xcstrings */ = {isa = PBXFileReference; lastKnownFileType = text.json.xcstrings; path = Localizable.xcstrings; sourceTree = "<group>"; };
-		"TEMP_83DF16E9-B210-4CE8-AAD8-FD9D1015AE4B" /* VibeTransport */ = {isa = PBXFileReference; lastKnownFileType = folder; name = VibeTransport; path = ../VibeTransport; sourceTree = SOURCE_ROOT; };
+		"TEMP_6628C98A-CE93-4DD4-A03E-35812E185690" /* VibeTransport */ = {isa = PBXFileReference; lastKnownFileType = folder; name = VibeTransport; path = ../VibeTransport; sourceTree = SOURCE_ROOT; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -153,6 +155,7 @@
 		42D6AFE9EDCAAB7F65075685 /* Tests */ = {
 			isa = PBXGroup;
 			children = (
+				A29209C608617A4118C0CE1B /* DesktopKeyInputViewTests.swift */,
 				720A59166D609E6850A0DF56 /* FilesModelTests.swift */,
 				DEDA8C36A29D0E8AFA8C258F /* HostDraftTests.swift */,
 				0A4AA7BB14307A88244DA0AA /* HostSessionTests.swift */,
@@ -399,6 +402,7 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				30BDF2AF217D59B6D9A749A2 /* DesktopKeyInputViewTests.swift in Sources */,
 				C52950EDEF28410FDAD117C5 /* FilesModelTests.swift in Sources */,
 				9D5030D27E4A8E1DCA21A080 /* HostDraftTests.swift in Sources */,
 				3400EF5DA5DDC744AFEFB257 /* HostSessionTests.swift in Sources */,
