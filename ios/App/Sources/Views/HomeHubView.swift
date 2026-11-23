@@ -68,17 +68,12 @@ struct HomeHubView: View {
         .toolbar(.hidden, for: .navigationBar)
         .sheet(isPresented: $adding) { AddHostView() }
         .sheet(item: $newTerminalTarget) { target in
-            NewTerminalSheet(workspaceName: target.workspaceName) { name, kind in
-                let agentTag: String? = switch kind {
-                case .terminal: nil
-                case .claude: "claude"
-                case .codex: "codex"
-                }
-                let launchCmd: String? = switch kind {
-                case .terminal: nil
-                case .claude: "claude"
-                case .codex: "codex"
-                }
+            NewTerminalSheet(
+                session: target.session,
+                workspaceName: target.workspaceName,
+                cwd: target.cwd,
+                nextNumber: target.session.terminals.count + 1
+            ) { name, agentTag, launchCmd in
                 if let created = await target.session.createTerminal(
                     name: name, workspaceId: target.workspaceId, cwd: target.cwd,
                     agent: agentTag, launchCommand: launchCmd
@@ -88,7 +83,7 @@ struct HomeHubView: View {
             }
         }
         .sheet(item: $newWorkspaceTarget) { target in
-            NewWorkspaceSheet { name, path in
+            DirectoryPickerSheet(session: target.session) { name, path in
                 _ = try await target.session.createWorkspace(name: name, path: path)
             }
         }
@@ -592,30 +587,6 @@ struct HomeHubView: View {
             ForEach(group.sessions, id: \.id) { item in
                 sessionGridCard(item, profile: profile, session: session)
             }
-            Button {
-                newTerminalTarget = TerminalTarget(
-                    profile: profile, session: session,
-                    workspaceId: group.workspaceId, workspaceName: group.title, cwd: group.path
-                )
-            } label: {
-                VStack(spacing: 6) {
-                    Image(systemName: "plus")
-                        .font(.system(size: 18, weight: .medium))
-                    Text("New terminal")
-                        .font(.caption.weight(.medium))
-                }
-                .foregroundStyle(.secondary)
-                .frame(maxWidth: .infinity)
-                .frame(height: 126)
-                .background(Color.white.opacity(0.03), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .strokeBorder(style: StrokeStyle(lineWidth: 1, dash: [5, 4]))
-                        .foregroundStyle(Color.white.opacity(0.16))
-                )
-            }
-            .buttonStyle(.plain)
-            .accessibilityIdentifier("hub-grid-new-terminal")
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 6)
@@ -977,133 +948,598 @@ struct HomeHubView: View {
 
 // MARK: sheets
 
+/// New Terminal modal inspired by modern agent launchers:
+/// - Top tabs: New terminal | History (resumes past Claude/Codex sessions from the host)
+/// - 2-column engine grid (Terminal, Claude Code, Codex, OpenCode, Gemini CLI)
+/// - Optional skip-permissions checkbox for Claude Code / Codex
+/// - Custom terminal name + full-width Cancel / Create buttons.
 private struct NewTerminalSheet: View {
-    let workspaceName: String?
-    let onCreate: (String?, AgentKind) async -> Void
-    @Environment(\.dismiss) private var dismiss
-    @State private var name = ""
-    @State private var kind: AgentKind = .terminal
-    @State private var creating = false
-
-    var body: some View {
-        NavigationStack {
-            Form {
-                if let workspaceName {
-                    Section("Workspace") {
-                        Label(workspaceName, systemImage: "folder")
-                            .foregroundStyle(.secondary)
-                    }
-                }
-                Section("Terminal name") {
-                    TextField("Optional (auto-named if empty)", text: $name)
-                        .accessibilityIdentifier("new-terminal-name")
-                }
-                Section("Launch") {
-                    optionRow(.terminal, title: "Terminal", subtitle: "Standard shell")
-                    optionRow(.claude, title: "Claude CLI", subtitle: "Launch Claude Code")
-                    optionRow(.codex, title: "ChatGPT / Codex CLI", subtitle: "Launch Codex CLI")
-                }
-            }
-            .navigationTitle("New terminal")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") { dismiss() }
-                }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Create") {
-                        creating = true
-                        Task {
-                            let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
-                            await onCreate(trimmed.isEmpty ? nil : trimmed, kind)
-                            dismiss()
-                        }
-                    }
-                    .disabled(creating)
-                    .accessibilityIdentifier("new-terminal-confirm")
-                }
+    enum Tab { case create, history }
+    enum Engine: String, CaseIterable, Identifiable {
+        case terminal, claude, codex, opencode, gemini
+        var id: String { rawValue }
+        var title: String {
+            switch self {
+            case .terminal: "Terminal"
+            case .claude: "Claude Code"
+            case .codex: "Codex"
+            case .opencode: "OpenCode"
+            case .gemini: "Gemini CLI"
             }
         }
-        .preferredColorScheme(.dark)
+        var agentTag: String? { self == .terminal ? nil : rawValue }
+        var skipFlag: String? {
+            switch self {
+            case .claude: "--dangerously-skip-permissions"
+            case .codex: "--full-auto"
+            default: nil
+            }
+        }
+        func launchCommand(skipPermissions: Bool) -> String? {
+            switch self {
+            case .terminal: return nil
+            case .claude: return skipPermissions ? "claude --dangerously-skip-permissions" : "claude"
+            case .codex: return skipPermissions ? "codex --full-auto" : "codex"
+            case .opencode: return "opencode"
+            case .gemini: return "gemini"
+            }
+        }
     }
 
-    private func optionRow(_ value: AgentKind, title: LocalizedStringKey, subtitle: LocalizedStringKey) -> some View {
-        Button { kind = value } label: {
-            HStack(spacing: 12) {
-                AgentIconView(kind: value, size: 22)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(title).font(.body.weight(.medium)).foregroundStyle(.white)
-                    Text(subtitle).font(.caption).foregroundStyle(.secondary)
-                }
+    let session: HostSession
+    let workspaceName: String?
+    let cwd: String?
+    let nextNumber: Int
+    let onCreate: (String?, String?, String?) async -> Void
+
+    @Environment(\.dismiss) private var dismiss
+    @AppStorage("newTerminalSkipPermissions") private var skipPermissions = false
+    @State private var tab: Tab = .create
+    @State private var engine: Engine = .claude
+    @State private var name = ""
+    @State private var creating = false
+    @State private var history: [TerminalSession.AgentHistoryItem] = []
+    @State private var loadingHistory = false
+
+    private static let accent = Color(red: 217 / 255, green: 119 / 255, blue: 87 / 255)
+    private static let sheetBg = Color(red: 22 / 255, green: 22 / 255, blue: 26 / 255)
+
+    private var placeholderName: String {
+        switch engine {
+        case .terminal: "Term \(nextNumber)"
+        case .claude: "Claude \(nextNumber)"
+        case .codex: "Codex \(nextNumber)"
+        case .opencode: "OpenCode \(nextNumber)"
+        case .gemini: "Gemini \(nextNumber)"
+        }
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            // Top modal tab header
+            HStack(spacing: 18) {
+                modalTab(.create, symbol: "apple.terminal", title: "New terminal")
+                modalTab(.history, symbol: "clock.arrow.circlepath", title: "History")
                 Spacer()
-                if kind == value {
-                    Image(systemName: "checkmark.circle.fill").foregroundStyle(.tint)
+                Button { dismiss() } label: {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 15, weight: .medium))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 32, height: 32)
                 }
+                .buttonStyle(.plain)
             }
-            .contentShape(Rectangle())
+            .padding(.horizontal, 18)
+            .padding(.top, 14)
+            .overlay(alignment: .bottom) { Color.white.opacity(0.08).frame(height: 0.5) }
+
+            if tab == .create {
+                createBody
+            } else {
+                historyBody
+            }
+        }
+        .background(Self.sheetBg.ignoresSafeArea())
+        .preferredColorScheme(.dark)
+        .presentationDetents([.large])
+        .presentationDragIndicator(.visible)
+        .task(id: tab) {
+            guard tab == .history, history.isEmpty else { return }
+            loadingHistory = true
+            history = await session.listAgentSessions(cwd: cwd)
+            loadingHistory = false
+        }
+    }
+
+    private func modalTab(_ value: Tab, symbol: String, title: LocalizedStringKey) -> some View {
+        let selected = tab == value
+        return Button { tab = value } label: {
+            VStack(spacing: 8) {
+                HStack(spacing: 6) {
+                    Image(systemName: symbol).font(.system(size: 13))
+                    Text(title).font(.subheadline.weight(selected ? .semibold : .medium))
+                }
+                .foregroundStyle(selected ? .white : .secondary)
+                (selected ? Self.accent : Color.clear).frame(height: 2)
+            }
         }
         .buttonStyle(.plain)
     }
+
+    private var createBody: some View {
+        VStack(spacing: 0) {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 16) {
+                    if let workspaceName {
+                        HStack(spacing: 8) {
+                            Image(systemName: "folder").foregroundStyle(.secondary)
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text(verbatim: workspaceName).font(.subheadline.weight(.medium)).foregroundStyle(.white)
+                                if let cwd, !cwd.isEmpty {
+                                    Text(verbatim: cwd).font(.caption2.monospaced()).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
+                                }
+                            }
+                            Spacer()
+                        }
+                        .padding(12)
+                        .background(Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Color.white.opacity(0.1), lineWidth: 1))
+                    }
+
+                    // 2-column engine grid
+                    let cols = [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)]
+                    LazyVGrid(columns: cols, spacing: 10) {
+                        ForEach(Engine.allCases) { item in
+                            engineCell(item)
+                        }
+                    }
+
+                    // Skip permissions toggle (for Claude Code / Codex)
+                    if let flag = engine.skipFlag {
+                        Button { skipPermissions.toggle() } label: {
+                            HStack(spacing: 10) {
+                                Image(systemName: skipPermissions ? "checkmark.square.fill" : "square")
+                                    .font(.system(size: 18))
+                                    .foregroundStyle(skipPermissions ? Self.accent : .secondary)
+                                Text(verbatim: flag)
+                                    .font(.system(size: 13, design: .monospaced))
+                                    .foregroundStyle(.white.opacity(0.85))
+                                Spacer()
+                            }
+                            .padding(.vertical, 4)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                    }
+
+                    // Optional name field
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("Name (optional)")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        TextField(placeholderName, text: $name)
+                            .font(.body)
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 12)
+                            .frame(height: 42)
+                            .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                            .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Color.white.opacity(0.12), lineWidth: 1))
+                            .accessibilityIdentifier("new-terminal-name")
+                    }
+                }
+                .padding(18)
+            }
+
+            // Full-width Cancel / Create footer
+            HStack(spacing: 12) {
+                Button { dismiss() } label: {
+                    Text("Cancel")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(.white.opacity(0.85))
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 44)
+                        .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                }
+                .buttonStyle(.plain)
+
+                Button {
+                    creating = true
+                    Task {
+                        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+                        let finalName = trimmed.isEmpty ? placeholderName : trimmed
+                        await onCreate(finalName, engine.agentTag, engine.launchCommand(skipPermissions: skipPermissions))
+                        dismiss()
+                    }
+                } label: {
+                    Group {
+                        if creating { ProgressView().tint(.white) }
+                        else { Text("Create").font(.subheadline.weight(.semibold)).foregroundStyle(.white) }
+                    }
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 44)
+                    .background(Self.accent, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                }
+                .buttonStyle(.plain)
+                .disabled(creating)
+                .accessibilityIdentifier("new-terminal-confirm")
+            }
+            .padding(.horizontal, 18)
+            .padding(.vertical, 14)
+            .background(Color.black.opacity(0.2))
+        }
+    }
+
+    private func engineCell(_ item: Engine) -> some View {
+        let selected = engine == item
+        return Button { engine = item } label: {
+            HStack(spacing: 9) {
+                engineIcon(item)
+                Text(verbatim: item.title)
+                    .font(.subheadline.weight(selected ? .semibold : .medium))
+                    .foregroundStyle(selected ? .white : .white.opacity(0.75))
+                    .lineLimit(1)
+                Spacer(minLength: 2)
+                if selected {
+                    Image(systemName: "checkmark")
+                        .font(.system(size: 12, weight: .bold))
+                        .foregroundStyle(Self.accent)
+                }
+            }
+            .padding(.horizontal, 12)
+            .frame(height: 44)
+            .background(selected ? Self.accent.opacity(0.14) : Color.white.opacity(0.04), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .strokeBorder(selected ? Self.accent.opacity(0.8) : Color.white.opacity(0.08), lineWidth: 1)
+            )
+        }
+        .buttonStyle(.plain)
+    }
+
+    @ViewBuilder
+    private func engineIcon(_ item: Engine) -> some View {
+        switch item {
+        case .terminal: AgentIconView(kind: .terminal, size: 18)
+        case .claude: AgentIconView(kind: .claude, size: 18)
+        case .codex: AgentIconView(kind: .codex, size: 18)
+        case .opencode:
+            Image(systemName: "square.inset.filled").font(.system(size: 15)).foregroundStyle(.white.opacity(0.9)).frame(width: 18, height: 18)
+        case .gemini:
+            Image(systemName: "sparkles").font(.system(size: 15)).foregroundStyle(.blue).frame(width: 18, height: 18)
+        }
+    }
+
+    private var historyBody: some View {
+        Group {
+            if loadingHistory {
+                VStack { Spacer(); ProgressView(); Spacer() }
+            } else if history.isEmpty {
+                ContentUnavailableView {
+                    Label("No recent conversations", systemImage: "clock")
+                } description: {
+                    Text("Past Claude Code or Codex sessions in this folder appear here.")
+                }
+            } else {
+                List(history) { item in
+                    let kind = AgentKind.from(agent: item.agent, title: item.title)
+                    Button {
+                        creating = true
+                        Task {
+                            await onCreate(item.title, item.agent, item.resume)
+                            dismiss()
+                        }
+                    } label: {
+                        HStack(spacing: 10) {
+                            AgentIconView(kind: kind, size: 18)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(verbatim: AgentKind.cleanTitle(item.title, kind: kind))
+                                    .font(.subheadline.weight(.medium))
+                                    .foregroundStyle(.white)
+                                    .lineLimit(1)
+                                if let cwd = item.cwd {
+                                    Text(verbatim: cwd).font(.caption2.monospaced()).foregroundStyle(.secondary).lineLimit(1).truncationMode(.head)
+                                }
+                            }
+                            Spacer()
+                            Image(systemName: "arrow.uturn.forward")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                        .padding(.vertical, 4)
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(creating)
+                    .listRowBackground(Color.clear)
+                }
+                .listStyle(.plain)
+                .scrollContentBackground(.hidden)
+            }
+        }
+    }
 }
 
-private struct NewWorkspaceSheet: View {
-    let onCreate: (String, String?) async throws -> Void
+/// Interactive folder picker for creating a host workspace: browses real directories on the computer via `RemoteFiles`
+/// with breadcrumbs, search/jump bar, recent workspace shortcuts, and a bottom "Choose <folder>" CTA.
+private struct DirectoryPickerSheet: View {
+    let session: HostSession
+    let onChoose: (String, String) async throws -> Void
+
     @Environment(\.dismiss) private var dismiss
-    @State private var name = ""
-    @State private var path = ""
+    @State private var currentPath = ""
+    @State private var parentPath: String?
+    @State private var folders: [RemoteFiles.Entry] = []
+    @State private var query = ""
+    @State private var loading = false
     @State private var error: String?
     @State private var creating = false
 
+    private static let accent = Color(red: 217 / 255, green: 119 / 255, blue: 87 / 255)
+    private static let sheetBg = Color(red: 22 / 255, green: 22 / 255, blue: 26 / 255)
+
+    private var currentName: String {
+        let base = URL(fileURLWithPath: currentPath).lastPathComponent
+        return base.isEmpty || base == "/" ? currentPath : base
+    }
+
+    private var filteredFolders: [RemoteFiles.Entry] {
+        let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !q.isEmpty, !q.hasPrefix("/"), !q.hasPrefix("~") else { return folders }
+        return folders.filter { $0.name.localizedCaseInsensitiveContains(q) }
+    }
+
+    private var breadcrumbs: [(label: String, path: String)] {
+        guard !currentPath.isEmpty else { return [] }
+        let parts = currentPath.split(separator: "/").map(String.init)
+        var acc = ""
+        var out: [(String, String)] = [("/", "/")]
+        for part in parts {
+            acc += "/" + part
+            out.append((part, acc))
+        }
+        return out
+    }
+
+    private var recentPaths: [TerminalSession.HostWorkspace] {
+        session.workspaces.filter { $0.path?.isEmpty == false }
+    }
+
     var body: some View {
-        NavigationStack {
-            Form {
-                if let error {
-                    Section {
-                        Text(verbatim: error).font(.footnote).foregroundStyle(.red)
-                    }
+        VStack(spacing: 0) {
+            // Header
+            HStack {
+                Text("New workspace folder")
+                    .font(.headline.weight(.semibold))
+                    .foregroundStyle(.white)
+                Spacer()
+                Button { dismiss() } label: {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 15, weight: .medium))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 32, height: 32)
                 }
-                Section("Folder name") {
-                    TextField("e.g. My Project", text: $name)
-                        .accessibilityIdentifier("new-workspace-name")
-                }
-                Section {
-                    TextField("Optional path on computer (e.g. /Users/you/app)", text: $path)
-                        .autocorrectionDisabled()
-                        .textInputAutocapitalization(.never)
-                        .accessibilityIdentifier("new-workspace-path")
-                } header: {
-                    Text("Directory path")
-                } footer: {
-                    Text("Leave blank to create a virtual folder, or enter an existing folder on your computer.")
-                }
+                .buttonStyle(.plain)
             }
-            .navigationTitle("New workspace folder")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") { dismiss() }
+            .padding(.horizontal, 18)
+            .padding(.vertical, 14)
+            .overlay(alignment: .bottom) { Color.white.opacity(0.08).frame(height: 0.5) }
+
+            // Breadcrumb bar: Up, Home, clickable path segments
+            HStack(spacing: 8) {
+                Button {
+                    if let parent = parentPath { Task { await load(parent) } }
+                } label: {
+                    Image(systemName: "arrow.up")
+                        .font(.system(size: 14, weight: .medium))
+                        .foregroundStyle(parentPath != nil ? .white.opacity(0.85) : .secondary.opacity(0.4))
+                        .frame(width: 28, height: 28)
                 }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Create") {
-                        creating = true
-                        error = nil
-                        Task {
-                            do {
-                                let n = name.trimmingCharacters(in: .whitespacesAndNewlines)
-                                let p = path.trimmingCharacters(in: .whitespacesAndNewlines)
-                                try await onCreate(n.isEmpty ? "Workspace" : n, p.isEmpty ? nil : p)
-                                dismiss()
-                            } catch {
-                                self.error = String(describing: error)
-                                creating = false
+                .buttonStyle(.plain)
+                .disabled(parentPath == nil)
+
+                Button { Task { await load(nil) } } label: {
+                    Image(systemName: "house")
+                        .font(.system(size: 14, weight: .medium))
+                        .foregroundStyle(.white.opacity(0.85))
+                        .frame(width: 28, height: 28)
+                }
+                .buttonStyle(.plain)
+
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 4) {
+                        ForEach(Array(breadcrumbs.enumerated()), id: \.offset) { idx, crumb in
+                            if idx > 0 {
+                                Image(systemName: "chevron.right")
+                                    .font(.system(size: 9, weight: .semibold))
+                                    .foregroundStyle(.secondary)
                             }
+                            let isLast = idx == breadcrumbs.count - 1
+                            Button { Task { await load(crumb.path) } } label: {
+                                Text(verbatim: crumb.label)
+                                    .font(.caption.weight(isLast ? .semibold : .regular))
+                                    .foregroundStyle(isLast ? .white : .secondary)
+                            }
+                            .buttonStyle(.plain)
                         }
                     }
-                    .disabled(creating || (name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && path.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty))
-                    .accessibilityIdentifier("new-workspace-confirm")
                 }
             }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 8)
+
+            // Search / jump bar
+            HStack(spacing: 8) {
+                Image(systemName: "magnifyingglass").foregroundStyle(.secondary).font(.subheadline)
+                TextField("Search folders, or enter path like /Users/me", text: $query)
+                    .font(.subheadline)
+                    .foregroundStyle(.white)
+                    .autocorrectionDisabled()
+                    .textInputAutocapitalization(.never)
+                    .submitLabel(.go)
+                    .onSubmit {
+                        let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
+                        if q.hasPrefix("/") || q.hasPrefix("~") {
+                            Task { await load(q) }
+                        }
+                    }
+                if !query.isEmpty {
+                    Button { query = "" } label: {
+                        Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(.horizontal, 12)
+            .frame(height: 36)
+            .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(Color.white.opacity(0.1), lineWidth: 1))
+            .padding(.horizontal, 14)
+            .padding(.bottom, 10)
+
+            // Recent workspace shortcuts
+            if !recentPaths.isEmpty {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("RECENT")
+                        .font(.system(size: 10.5, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 16)
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 8) {
+                            ForEach(recentPaths) { ws in
+                                if let path = ws.path {
+                                    Button { Task { await load(path) } } label: {
+                                        HStack(spacing: 7) {
+                                            Image(systemName: "folder").font(.caption).foregroundStyle(.secondary)
+                                            VStack(alignment: .leading, spacing: 1) {
+                                                Text(verbatim: ws.name).font(.caption.weight(.medium)).foregroundStyle(.white).lineLimit(1)
+                                                Text(verbatim: path).font(.system(size: 10, design: .monospaced)).foregroundStyle(.secondary).lineLimit(1).truncationMode(.head)
+                                            }
+                                        }
+                                        .padding(.horizontal, 10)
+                                        .padding(.vertical, 7)
+                                        .frame(maxWidth: 170, alignment: .leading)
+                                        .background(Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                                        .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(Color.white.opacity(0.1), lineWidth: 1))
+                                    }
+                                    .buttonStyle(.plain)
+                                }
+                            }
+                        }
+                        .padding(.horizontal, 14)
+                    }
+                }
+                .padding(.bottom, 8)
+            }
+
+            if let error {
+                Text(verbatim: error)
+                    .font(.caption)
+                    .foregroundStyle(.red)
+                    .padding(.horizontal, 16)
+                    .padding(.bottom, 6)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+
+            // Directory list
+            Group {
+                if loading && folders.isEmpty {
+                    VStack { Spacer(); ProgressView(); Spacer() }
+                } else if filteredFolders.isEmpty {
+                    VStack(spacing: 6) {
+                        Spacer()
+                        Image(systemName: "folder").font(.title2).foregroundStyle(.secondary)
+                        Text("No subfolders here").font(.subheadline).foregroundStyle(.secondary)
+                        Spacer()
+                    }
+                } else {
+                    List(filteredFolders, id: \.path) { entry in
+                        Button {
+                            query = ""
+                            Task { await load(entry.path) }
+                        } label: {
+                            HStack(spacing: 12) {
+                                Image(systemName: "folder")
+                                    .font(.body)
+                                    .foregroundStyle(.secondary)
+                                Text(verbatim: entry.name)
+                                    .font(.body)
+                                    .foregroundStyle(.white.opacity(0.92))
+                                    .lineLimit(1)
+                                Spacer()
+                                Image(systemName: "chevron.right")
+                                    .font(.caption2)
+                                    .foregroundStyle(.tertiary)
+                            }
+                            .padding(.vertical, 3)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .listRowBackground(Color.clear)
+                        .listRowSeparator(.hidden)
+                    }
+                    .listStyle(.plain)
+                    .scrollContentBackground(.hidden)
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+            // Bottom Choose CTA
+            VStack(alignment: .leading, spacing: 8) {
+                if !currentPath.isEmpty {
+                    Text(verbatim: currentPath)
+                        .font(.system(size: 11, design: .monospaced))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .truncationMode(.head)
+                }
+                Button {
+                    guard !currentPath.isEmpty else { return }
+                    creating = true
+                    error = nil
+                    Task {
+                        do {
+                            try await onChoose(currentName, currentPath)
+                            dismiss()
+                        } catch {
+                            self.error = String(describing: error)
+                            creating = false
+                        }
+                    }
+                } label: {
+                    Group {
+                        if creating { ProgressView().tint(.white) }
+                        else { Text("Choose \"\(currentName)\"").font(.subheadline.weight(.semibold)).foregroundStyle(.white) }
+                    }
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 44)
+                    .background(currentPath.isEmpty ? Self.accent.opacity(0.4) : Self.accent, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                }
+                .buttonStyle(.plain)
+                .disabled(creating || currentPath.isEmpty)
+                .accessibilityIdentifier("new-workspace-confirm")
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 12)
+            .background(Color.black.opacity(0.24))
+            .overlay(alignment: .top) { Color.white.opacity(0.08).frame(height: 0.5) }
         }
+        .background(Self.sheetBg.ignoresSafeArea())
         .preferredColorScheme(.dark)
+        .presentationDetents([.large])
+        .presentationDragIndicator(.visible)
+        .task { await load(nil) }
+    }
+
+    private func load(_ path: String?) async {
+        loading = true
+        error = nil
+        do {
+            let listing = try await session.files.list(path, showHidden: false)
+            currentPath = listing.path
+            parentPath = listing.isTop ? nil : listing.parent
+            folders = listing.entries.filter { $0.kind == RemoteFiles.Kind.folder }
+        } catch {
+            self.error = String(describing: error)
+        }
+        loading = false
     }
 }

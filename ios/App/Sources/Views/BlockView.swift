@@ -24,15 +24,21 @@ struct BlockView: View {
     private var session: HostSession { model.session }
 
     var body: some View {
+        let edgeToEdge = mode == .tabs
         VStack(spacing: 0) {
-            header
+            if !edgeToEdge { header }
             content
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .clipped()
         }
         .background(Color.black)
-        .clipShape(RoundedRectangle(cornerRadius: 8))
-        .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(focused ? Color.accentColor : Color.white.opacity(0.18), lineWidth: focused ? 2 : 1))
+        .clipShape(RoundedRectangle(cornerRadius: edgeToEdge ? 0 : 8))
+        .overlay {
+            if !edgeToEdge {
+                RoundedRectangle(cornerRadius: 8)
+                    .strokeBorder(focused ? Color.white.opacity(0.45) : Color.white.opacity(0.14), lineWidth: focused ? 1.5 : 1)
+            }
+        }
         .overlay(alignment: .bottomTrailing) { if mode == .windows && !maximised { resizeHandle } }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("block-\(kindName)")
@@ -58,7 +64,7 @@ struct BlockView: View {
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(Text(verbatim: title))
             Spacer(minLength: 2)
-            if case .terminal = block.kind, let pane = model.pane(for: block.id) { TerminalMenu(session: session, pane: pane) }
+            if case .terminal = block.kind, let pane = model.pane(for: block.id) { TerminalMenu(model: model, pane: pane) }
             if mode == .windows && !maximised {
                 headerButton("minus", label: "Minimise", id: "block-minimise") { model.update { $0.minimise(block.id) } }
             }
@@ -170,11 +176,12 @@ struct BlockView: View {
     }
 }
 
-/// Pick which of the computer's terminals a pane shows, start a new one, or end this one. A terminal another block
-/// shows is listed but cannot be picked: two blocks on one terminal would fight over its size.
+/// Pick which of the computer's terminals a pane shows, start a new one, or end this one. Picking a terminal already
+/// open in another block switches focus to that block instead of disabling it.
 struct TerminalMenu: View {
-    let session: HostSession
+    let model: WorkspaceModel
     let pane: TerminalPane
+    private var session: HostSession { model.session }
 
     var body: some View {
         Menu {
@@ -183,12 +190,14 @@ struct TerminalMenu: View {
                     let elsewhere = session.panes.contains { $0 !== pane && $0.terminalID == terminal.id }
                     let kind = AgentKind.from(agent: terminal.agent, title: terminal.name)
                     let name = AgentKind.cleanTitle(terminal.name, kind: kind)
-                    Button { session.select(terminal.id, in: pane) } label: {
+                    Button {
+                        if elsewhere { model.openTerminal(terminal.id) }
+                        else { session.select(terminal.id, in: pane) }
+                    } label: {
                         if terminal.id == pane.terminalID { Label(name, systemImage: "checkmark") }
                         else if elsewhere { Label(name, systemImage: "rectangle.split.2x1") }
                         else { Text(name) }
                     }
-                    .disabled(elsewhere)
                 }
             }
             Button { Task { await session.newTerminal(in: pane) } } label: { Label("New terminal", systemImage: "plus") }

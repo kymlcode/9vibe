@@ -408,6 +408,11 @@ final class HostSession {
         await refreshTerminals()
     }
 
+    func listAgentSessions(cwd: String?) async -> [TerminalSession.AgentHistoryItem] {
+        guard phase == .connected, let conn = connection else { return [] }
+        return (try? await TerminalSession.listAgentSessions(on: conn, cwd: cwd)) ?? []
+    }
+
     /// Creates a new terminal on the computer (optionally inside a host workspace, with an agent CLI command) and returns its id.
     func createTerminal(name: String? = nil, workspaceId: String? = nil, cwd: String? = nil, agent: String? = nil, launchCommand: String? = nil) async -> String? {
         guard phase == .connected, let conn = connection else { return nil }

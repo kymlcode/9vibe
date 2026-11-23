@@ -34,6 +34,7 @@
 		8EFF8ACF17D075DFEA88B53E /* SessionView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 74A5FB023BBAEBDFA70A5D5E /* SessionView.swift */; };
 		8F0D007F84575D9572BF8DA7 /* KeychainTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 16A4E33347210F5F6134E758 /* KeychainTests.swift */; };
 		957E6D564926DEC574717B71 /* HostSession.swift in Sources */ = {isa = PBXBuildFile; fileRef = 33338F280319BD9C4954FB9D /* HostSession.swift */; };
+		985979C654D508816091033C /* TerminalCommandBar.swift in Sources */ = {isa = PBXBuildFile; fileRef = E54E95DCEE66A296D58A7E90 /* TerminalCommandBar.swift */; };
 		989827B0877C000F028BA2D2 /* WorkspaceStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 57CB6C808103108CB44EB4AC /* WorkspaceStore.swift */; };
 		9D33FD403B583D888C7B9471 /* QRScannerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 28C2B32A8B756F489D8F09DA /* QRScannerView.swift */; };
 		9D5030D27E4A8E1DCA21A080 /* HostDraftTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = DEDA8C36A29D0E8AFA8C258F /* HostDraftTests.swift */; };
@@ -112,11 +113,12 @@
 		DD57C2F5FC5C8D21890320DA /* HostProfile.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HostProfile.swift; sourceTree = "<group>"; };
 		DDEB9797AF9AD189B5D7D303 /* WorkspaceModelTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkspaceModelTests.swift; sourceTree = "<group>"; };
 		DEDA8C36A29D0E8AFA8C258F /* HostDraftTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HostDraftTests.swift; sourceTree = "<group>"; };
+		E54E95DCEE66A296D58A7E90 /* TerminalCommandBar.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TerminalCommandBar.swift; sourceTree = "<group>"; };
 		EEA28291ED4F246E8D06D874 /* VibeAppTests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = VibeAppTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		F03DE425AE8478B9A11C9248 /* Localizable.xcstrings */ = {isa = PBXFileReference; lastKnownFileType = text.json.xcstrings; path = Localizable.xcstrings; sourceTree = "<group>"; };
 		F231A68FF513B632B8D29B96 /* VibeWorkspace */ = {isa = PBXFileReference; lastKnownFileType = folder; name = VibeWorkspace; path = ../VibeWorkspace; sourceTree = SOURCE_ROOT; };
 		FE0D887FBC5F7E5C5D382881 /* WorkspaceView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkspaceView.swift; sourceTree = "<group>"; };
-		"TEMP_CE3EC26E-11F8-4ACC-8DFC-FA182B1CE923" /* VibeTransport */ = {isa = PBXFileReference; lastKnownFileType = folder; name = VibeTransport; path = ../VibeTransport; sourceTree = SOURCE_ROOT; };
+		"TEMP_165941AB-9A2F-4092-AD24-8D1C0F45993E" /* VibeTransport */ = {isa = PBXFileReference; lastKnownFileType = folder; name = VibeTransport; path = ../VibeTransport; sourceTree = SOURCE_ROOT; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -159,6 +161,7 @@
 				28C2B32A8B756F489D8F09DA /* QRScannerView.swift */,
 				974489B23B558E584FFF5FC4 /* RemoteDesktopView.swift */,
 				74A5FB023BBAEBDFA70A5D5E /* SessionView.swift */,
+				E54E95DCEE66A296D58A7E90 /* TerminalCommandBar.swift */,
 				FE0D887FBC5F7E5C5D382881 /* WorkspaceView.swift */,
 			);
 			path = Views;
@@ -422,6 +425,7 @@
 				A92D1460D845AADB3888B104 /* RemoteDesktopView.swift in Sources */,
 				2769077F63D2F6F86555DC99 /* SecretStore.swift in Sources */,
 				8EFF8ACF17D075DFEA88B53E /* SessionView.swift in Sources */,
+				985979C654D508816091033C /* TerminalCommandBar.swift in Sources */,
 				2F317F5865D8993F2466F265 /* TerminalHost.swift in Sources */,
 				C74BA719D88C6C42FAE1CC94 /* VibeApp.swift in Sources */,
 				D6CD8E73E8A436FEB79A24AB /* WorkspaceModel.swift in Sources */,
@@ -576,7 +580,7 @@
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
-				MARKETING_VERSION = 0.1.8;
+				MARKETING_VERSION = 0.1.9;
 				MTL_ENABLE_DEBUG_INFO = NO;
 				MTL_FAST_MATH = YES;
 				PRODUCT_NAME = "$(TARGET_NAME)";
@@ -701,7 +705,7 @@
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
-				MARKETING_VERSION = 0.1.8;
+				MARKETING_VERSION = 0.1.9;
 				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
 				MTL_FAST_MATH = YES;
 				ONLY_ACTIVE_ARCH = YES;

@@ -12,9 +12,15 @@ struct SessionView: View {
         content
             .navigationTitle(session.profile.name)
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar(.visible, for: .navigationBar)
+            .toolbar(showingWorkspace ? .hidden : .visible, for: .navigationBar)
             .task { await session.connect() }
             .onChange(of: session.phase) { _, phase in if phase == .connected { hadWorkspace = true } }
+    }
+
+    private var showingWorkspace: Bool {
+        if case .connected = session.phase { return true }
+        if case .failed = session.phase, hadWorkspace && session.isReconnecting { return true }
+        return false
     }
 
     @ViewBuilder

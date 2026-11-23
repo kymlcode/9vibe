@@ -1,0 +1,237 @@
+import SwiftUI
+import UIKit
+
+/// Bottom command composer + always-ready terminal key row (inspired by modern mobile terminal workflows):
+/// - CWD path line
+/// - Text input pill with command history and terracotta Send button (supports Chinese IME natively)
+/// - Quick key strip: Esc, Up, Down, ^C, sticky Ctrl/Opt/Shift, Tab, /, Enter, and More keys + Hide keyboard.
+struct TerminalCommandBar: View {
+    let pane: TerminalPane
+    let cwd: String?
+    @State private var draft = ""
+    @State private var history: [String] = []
+    @State private var armedCtrl = false
+    @State private var armedOpt = false
+    @State private var armedShift = false
+
+    private static let sendAccent = Color(red: 217 / 255, green: 119 / 255, blue: 87 / 255)
+    private static let keyFill = Color(white: 0.14)
+    private static let barBg = Color(red: 14 / 255, green: 14 / 255, blue: 17 / 255)
+
+    var body: some View {
+        VStack(spacing: 6) {
+            if let path = cwd, !path.isEmpty {
+                HStack(spacing: 5) {
+                    Image(systemName: "folder")
+                        .font(.system(size: 10))
+                    Text(verbatim: path)
+                        .font(.system(size: 11, design: .monospaced))
+                        .lineLimit(1)
+                        .truncationMode(.head)
+                    Spacer()
+                }
+                .foregroundStyle(.secondary)
+                .padding(.horizontal, 12)
+                .padding(.top, 5)
+            }
+
+            // Command composer row
+            HStack(spacing: 8) {
+                HStack(spacing: 6) {
+                    TextField("Type a command…", text: $draft)
+                        .font(.system(size: 14))
+                        .foregroundStyle(.white)
+                        .autocorrectionDisabled()
+                        .textInputAutocapitalization(.never)
+                        .submitLabel(.send)
+                        .onSubmit { sendDraft() }
+                        .accessibilityIdentifier("terminal-command-input")
+
+                    if !history.isEmpty {
+                        Menu {
+                            ForEach(history, id: \.self) { item in
+                                Button {
+                                    draft = item
+                                } label: {
+                                    Text(verbatim: item)
+                                }
+                            }
+                        } label: {
+                            Image(systemName: "clock.arrow.circlepath")
+                                .font(.system(size: 15))
+                                .foregroundStyle(.secondary)
+                                .frame(width: 28, height: 28)
+                        }
+                        .accessibilityLabel("Command history")
+                    }
+                }
+                .padding(.horizontal, 12)
+                .frame(height: 36)
+                .background(Color(white: 0.11), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .strokeBorder(Color.white.opacity(0.14), lineWidth: 0.8)
+                )
+
+                Button { sendDraft() } label: {
+                    Image(systemName: "return")
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .frame(width: 44, height: 36)
+                        .background(Self.sendAccent, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Send")
+                .accessibilityIdentifier("terminal-command-send")
+            }
+            .padding(.horizontal, 10)
+            .padding(.top, cwd?.isEmpty == false ? 0 : 6)
+
+            // Quick special keys row
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 4) {
+                    keyButton("Esc") { sendBytes([0x1b]) }
+                    symbolKey("arrow.up", label: "Up") { sendArrow(0x41) }
+                    symbolKey("arrow.down", label: "Down") { sendArrow(0x42) }
+                    keyButton("^C") { sendBytes([0x03]) }
+                    modifierButton("Ctrl", active: armedCtrl) { armedCtrl.toggle() }
+                    modifierButton("Opt", active: armedOpt) { armedOpt.toggle() }
+                    modifierButton("Shift", active: armedShift) { armedShift.toggle() }
+                    keyButton("Tab") {
+                        if armedShift {
+                            sendBytes([0x1b, 0x5b, 0x5a]) // Shift+Tab (CSI Z)
+                            clearModifiers()
+                        } else {
+                            sendBytes([0x09])
+                        }
+                    }
+                    keyButton("/") { sendText("/") }
+                    symbolKey("return", label: "Enter", accent: true) { sendBytes([0x0d]) }
+                    moreKeysMenu
+                }
+                .padding(.horizontal, 8)
+            }
+            .padding(.bottom, 6)
+        }
+        .background(Self.barBg)
+        .overlay(alignment: .top) { Color.white.opacity(0.1).frame(height: 0.5) }
+        .environment(\.colorScheme, .dark)
+    }
+
+    private var moreKeysMenu: some View {
+        Menu {
+            Button { sendArrow(0x44) } label: { Label("Left", systemImage: "arrow.left") }
+            Button { sendArrow(0x43) } label: { Label("Right", systemImage: "arrow.right") }
+            Button { sendBytes([0x1b, 0x5b, 0x48]) } label: { Text("Home") }
+            Button { sendBytes([0x1b, 0x5b, 0x46]) } label: { Text("End") }
+            Button { sendBytes([0x1b, 0x5b, 0x35, 0x7e]) } label: { Text("PgUp") }
+            Button { sendBytes([0x1b, 0x5b, 0x36, 0x7e]) } label: { Text("PgDn") }
+            Divider()
+            Button { sendText("-") } label: { Text(verbatim: "-") }
+            Button { sendText("|") } label: { Text(verbatim: "|") }
+            Button { sendText("~") } label: { Text(verbatim: "~") }
+            Button { sendBytes([0x04]) } label: { Text(verbatim: "^D (EOF)") }
+            Button { sendBytes([0x1a]) } label: { Text(verbatim: "^Z (Suspend)") }
+            Button { sendBytes([0x0c]) } label: { Text(verbatim: "^L (Clear)") }
+            Divider()
+            Button {
+                UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+            } label: {
+                Label("Hide keyboard", systemImage: "keyboard.chevron.compact.down")
+            }
+        } label: {
+            Image(systemName: "ellipsis")
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(Self.sendAccent)
+                .frame(minWidth: 34, minHeight: 30)
+                .background(Self.keyFill, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+        }
+        .accessibilityLabel("More keys")
+    }
+
+    private func keyButton(_ title: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(verbatim: title)
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(.white.opacity(0.92))
+                .padding(.horizontal, 7)
+                .frame(minWidth: 28, minHeight: 30)
+                .background(Self.keyFill, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func symbolKey(_ symbol: String, label: LocalizedStringKey, accent: Bool = false, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(accent ? Self.sendAccent : .white.opacity(0.92))
+                .frame(minWidth: 28, minHeight: 30)
+                .background(accent ? Self.sendAccent.opacity(0.18) : Self.keyFill, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(label)
+    }
+
+    private func modifierButton(_ title: String, active: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(verbatim: title)
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(.white)
+                .padding(.horizontal, 7)
+                .frame(minWidth: 30, minHeight: 30)
+                .background(active ? Self.sendAccent : Self.keyFill, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func sendDraft() {
+        let text = draft
+        draft = ""
+        if !text.isEmpty {
+            history.removeAll { $0 == text }
+            history.insert(text, at: 0)
+            if history.count > 20 { history.removeLast() }
+            sendText(text + "\r")
+        } else {
+            sendBytes([0x0d])
+        }
+    }
+
+    private func sendText(_ text: String) {
+        if armedCtrl, text.count == 1, let ascii = text.lowercased().utf8.first, ascii >= 97, ascii <= 122 {
+            pane.sendInput(Data([ascii - 96]))
+            clearModifiers()
+            return
+        }
+        var payload = text
+        if armedShift { payload = payload.uppercased() }
+        if armedOpt { payload = "\u{1B}" + payload }
+        pane.sendInput(Data(payload.utf8))
+        clearModifiers()
+    }
+
+    private func sendBytes(_ bytes: [UInt8]) {
+        pane.sendInput(Data(bytes))
+        clearModifiers()
+    }
+
+    private func sendArrow(_ code: UInt8) {
+        if armedShift || armedOpt || armedCtrl {
+            var mod = 1
+            if armedShift { mod += 1 }
+            if armedOpt { mod += 2 }
+            if armedCtrl { mod += 4 }
+            pane.sendInput(Data("\u{1B}[1;\(mod)\(UnicodeScalar(code))".utf8))
+            clearModifiers()
+            return
+        }
+        pane.sendInput(Data([0x1b, 0x5b, code]))
+    }
+
+    private func clearModifiers() {
+        armedCtrl = false
+        armedOpt = false
+        armedShift = false
+    }
+}

@@ -301,10 +301,11 @@ final class AppUITests: XCTestCase {
         app.buttons["New terminal"].tap()
         Thread.sleep(forTimeInterval: 1.5)
         app.buttons["terminal-menu"].tap()
-        XCTAssertTrue(app.buttons["Terminal 1"].waitForExistence(timeout: 5), "the first terminal is listed")
-        XCTAssertTrue(app.buttons["Terminal 2"].exists, "and the new one")
+        let menuItem = app.buttons.matching(NSPredicate(format: "label == %@ AND identifier != %@", "Terminal 1", "workspace-tab")).firstMatch
+        XCTAssertTrue(menuItem.waitForExistence(timeout: 5), "the first terminal is listed")
+        XCTAssertTrue(app.buttons.matching(NSPredicate(format: "label == %@ AND identifier != %@", "Terminal 2", "workspace-tab")).firstMatch.exists, "and the new one")
         shot("21-terminal-menu-two")
-        app.buttons["Terminal 1"].tap()
+        menuItem.tap()
         Thread.sleep(forTimeInterval: 1.0)
         shot("22-switched-back")
     }
@@ -340,10 +341,10 @@ final class AppUITests: XCTestCase {
         XCTAssertTrue(try approvePendingDevice())
         XCTAssertTrue(app.descendants(matching: .any)["terminal"].waitForExistence(timeout: 20))
         addBlock(app, "add-files")
-        // Upright, the files block shares the screen with the terminal: give it the whole workspace, as a person would.
+        // In Tabs mode the files block already fills the whole canvas; maximise only if in a split mode.
         let filesBlock = app.descendants(matching: .any)["block-files"]
         XCTAssertTrue(filesBlock.waitForExistence(timeout: 5))
-        filesBlock.buttons["block-maximise"].tap()
+        if filesBlock.buttons["block-maximise"].exists { filesBlock.buttons["block-maximise"].tap() }
 
         // Home first, then into the fixture folder through its own path shown in the list.
         XCTAssertTrue(app.descendants(matching: .any)["files-list"].waitForExistence(timeout: 15), "the home folder is listed")
@@ -415,8 +416,8 @@ final class AppUITests: XCTestCase {
         XCTAssertTrue(app.buttons["file-work"].waitForExistence(timeout: 5), "and they are still in the folder they came from, with the list")
         XCTAssertFalse(app.descendants(matching: .any)["files-failed"].exists, "no dead-end error screen")
 
-        // Restored, switching back to the terminal tab shows the terminal block.
-        filesBlock.buttons["block-maximise"].tap()
+        // Switch back to the terminal tab and verify the terminal block is still live.
+        if filesBlock.buttons["block-maximise"].exists { filesBlock.buttons["block-maximise"].tap() }
         let firstTab = app.buttons.matching(identifier: "workspace-tab").firstMatch
         if firstTab.waitForExistence(timeout: 2) { firstTab.tap() }
         XCTAssertTrue(app.descendants(matching: .any)["terminal"].waitForExistence(timeout: 5))
@@ -450,15 +451,15 @@ final class AppUITests: XCTestCase {
         XCTAssertEqual(tabs.count, 3, "three full-screen tabs in the top tab strip")
         shot("80-workspace-tabs")
 
-        // Switch to Tiled mode in landscape: dividers appear between split blocks.
+        // Switch to Grid split mode in landscape: dividers appear between split blocks.
         XCUIDevice.shared.orientation = .landscapeLeft
         Thread.sleep(forTimeInterval: 1.0)
         app.buttons["workspace-layout"].tap()
-        let tiled = app.buttons["Tiled"]
-        XCTAssertTrue(tiled.waitForExistence(timeout: 5))
-        tiled.tap()
+        let grid = app.buttons["Grid"]
+        XCTAssertTrue(grid.waitForExistence(timeout: 5))
+        grid.tap()
         Thread.sleep(forTimeInterval: 1.0)
-        XCTAssertTrue(app.descendants(matching: .any)["workspace-divider"].firstMatch.waitForExistence(timeout: 5), "tiled split with dividers")
+        XCTAssertTrue(app.descendants(matching: .any)["workspace-divider"].firstMatch.waitForExistence(timeout: 5), "grid split with dividers")
         shot("81-workspace-landscape")
 
         app.buttons["workspace-layout"].tap()

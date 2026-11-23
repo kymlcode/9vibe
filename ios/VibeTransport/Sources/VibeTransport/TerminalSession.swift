@@ -18,6 +18,25 @@ public final class TerminalSession {
         }
     }
 
+    public struct AgentHistoryItem: Equatable, Identifiable, Sendable {
+        public var id: String { "\(agent):\(sessionId)" }
+        public var agent: String
+        public var sessionId: String
+        public var title: String
+        public var cwd: String?
+        public var updatedAt: Double?
+        public var resume: String?
+
+        public init(agent: String, sessionId: String, title: String, cwd: String? = nil, updatedAt: Double? = nil, resume: String? = nil) {
+            self.agent = agent
+            self.sessionId = sessionId
+            self.title = title
+            self.cwd = cwd
+            self.updatedAt = updatedAt
+            self.resume = resume
+        }
+    }
+
     public struct Summary: Equatable, Sendable {
         public var id: String
         public var name: String
@@ -123,6 +142,25 @@ public final class TerminalSession {
         let reply = try await connection.request("deleteWorkspace", ["workspaceId": id])
         guard let dict = reply as? [String: Any], dict["success"] as? Bool == true else {
             throw HostError.badReply("deleteWorkspace: \(reply)")
+        }
+    }
+
+    public static func listAgentSessions(on connection: HostConnection, cwd: String?, limit: Int = 30) async throws -> [AgentHistoryItem] {
+        var payload: [String: Any] = ["limit": limit]
+        if let cwd, !cwd.isEmpty { payload["cwd"] = cwd }
+        let reply = try await connection.request("getAgentSessions", payload)
+        guard let dict = reply as? [String: Any], let rows = dict["sessions"] as? [[String: Any]] else {
+            throw HostError.badReply("getAgentSessions: \(reply)")
+        }
+        return rows.compactMap { row in
+            guard let agent = row["agent"] as? String, let sid = row["sessionId"] as? String else { return nil }
+            let updated = (row["updatedAt"] as? Double) ?? (row["updatedAt"] as? Int).map(Double.init)
+            let title = (row["title"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+            return AgentHistoryItem(
+                agent: agent, sessionId: sid,
+                title: (title?.isEmpty == false ? title! : sid),
+                cwd: row["cwd"] as? String, updatedAt: updated, resume: row["resume"] as? String
+            )
         }
     }
 
