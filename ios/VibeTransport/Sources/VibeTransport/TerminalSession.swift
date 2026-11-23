@@ -145,6 +145,13 @@ public final class TerminalSession {
         }
     }
 
+    public static func rename(on connection: HostConnection, id: String, name: String) async throws {
+        let reply = try await connection.request("renameSession", ["sessionId": id, "name": name])
+        guard let dict = reply as? [String: Any], dict["success"] as? Bool == true else {
+            throw HostError.badReply("renameSession: \(reply)")
+        }
+    }
+
     public static func listAgentSessions(on connection: HostConnection, cwd: String?, limit: Int = 30) async throws -> [AgentHistoryItem] {
         var payload: [String: Any] = ["limit": limit]
         if let cwd, !cwd.isEmpty { payload["cwd"] = cwd }

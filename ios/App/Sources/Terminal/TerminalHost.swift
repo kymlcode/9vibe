@@ -170,22 +170,22 @@ final class TerminalAccessoryBar: UIInputView, UIInputViewAudioFeedback {
     }
 }
 
-/// The terminal on screen, with a clean custom accessory bar and automatic keyboard resign when hidden.
+/// The terminal on screen, with a clean custom accessory bar, live theme & font-size updates, and automatic resign when hidden.
 struct TerminalHost: UIViewRepresentable {
     let pane: TerminalPane
     var isHidden: Bool = false
+    var theme: TerminalTheme = TerminalSettings.shared.theme
+    var fontSize: Double = TerminalSettings.shared.fontSize
 
     func makeCoordinator() -> Coordinator { Coordinator(pane: pane) }
 
     func makeUIView(context: Context) -> HostTerminalView {
-        let view = HostTerminalView(frame: .zero, font: UIFont.monospacedSystemFont(ofSize: 14, weight: .regular))
+        let view = HostTerminalView(frame: .zero, font: UIFont.monospacedSystemFont(ofSize: CGFloat(fontSize), weight: .regular))
         let coordinator = context.coordinator
         coordinator.view = view
         view.terminalDelegate = coordinator
         view.onLayout = { [weak coordinator] cols, rows in coordinator?.laidOut(cols: cols, rows: rows) }
-        view.nativeBackgroundColor = .black
-        view.nativeForegroundColor = UIColor(white: 0.92, alpha: 1)
-        view.keyboardAppearance = .dark
+        applyAppearance(to: view, context: context)
         view.inputAccessoryView = TerminalAccessoryBar(terminalView: view)
         view.accessibilityIdentifier = "terminal"
         #if DEBUG
@@ -198,8 +198,25 @@ struct TerminalHost: UIViewRepresentable {
     }
 
     func updateUIView(_ view: HostTerminalView, context: Context) {
+        applyAppearance(to: view, context: context)
         if isHidden && view.isFirstResponder {
             view.resignFirstResponder()
+        }
+    }
+
+    private func applyAppearance(to view: HostTerminalView, context: Context) {
+        let coordinator = context.coordinator
+        if coordinator.appliedTheme != theme {
+            coordinator.appliedTheme = theme
+            view.nativeBackgroundColor = theme.backgroundColor
+            view.nativeForegroundColor = theme.foregroundColor
+            view.caretColor = theme.accentColor
+            view.keyboardAppearance = theme.isLight ? .light : .dark
+        }
+        if coordinator.appliedFontSize != fontSize {
+            coordinator.appliedFontSize = fontSize
+            view.font = UIFont.monospacedSystemFont(ofSize: CGFloat(fontSize), weight: .regular)
+            view.setNeedsLayout()
         }
     }
 
@@ -207,6 +224,8 @@ struct TerminalHost: UIViewRepresentable {
     final class Coordinator: NSObject, @preconcurrency TerminalViewDelegate, TerminalSink {
         let pane: TerminalPane
         weak var view: HostTerminalView?
+        var appliedTheme: TerminalTheme?
+        var appliedFontSize: Double?
         private var bound = false
         /// True only while replayed output is being fed. SwiftTerm answers queries synchronously inside `feed`, on this
         /// (main) thread, so nothing the person types can arrive in between.

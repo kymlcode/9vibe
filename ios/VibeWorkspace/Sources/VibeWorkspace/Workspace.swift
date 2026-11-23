@@ -10,6 +10,8 @@ public enum BlockKind: Codable, Equatable, Sendable {
     case files(path: String?)
     /// The computer's screen. At most one per workspace: the host streams one picture per client.
     case desktop
+    /// A streamed remote browser tab hosted on the computer (`url` is nil for the default landing page).
+    case browser(url: String?)
 
     public var isDesktop: Bool { self == .desktop }
     public var terminalSessionID: String? { if case .terminal(let id) = self { id } else { nil } }
@@ -138,6 +140,11 @@ public struct Workspace: Equatable, Sendable {
     public mutating func setFilesPath(_ id: UUID, path: String?) {
         guard let index = blocks.firstIndex(where: { $0.id == id }), case .files = blocks[index].kind else { return }
         blocks[index].kind = .files(path: path)
+    }
+
+    public mutating func setBrowserURL(_ id: UUID, url: String?) {
+        guard let index = blocks.firstIndex(where: { $0.id == id }), case .browser = blocks[index].kind else { return }
+        blocks[index].kind = .browser(url: url)
     }
 
     /// The block showing this terminal, if any.

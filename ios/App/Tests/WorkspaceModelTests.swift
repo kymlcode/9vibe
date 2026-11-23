@@ -135,11 +135,25 @@ final class WorkspaceModelTests: XCTestCase {
         XCTAssertEqual(AgentKind.from(agent: "claude", title: "Remote_basic"), .claude)
         XCTAssertEqual(AgentKind.from(agent: "claude-ui", title: "Task"), .claude)
         XCTAssertEqual(AgentKind.from(agent: "codex", title: "Session"), .codex)
+        XCTAssertEqual(AgentKind.from(agent: "antigravity", title: "Task"), .antigravity)
+        XCTAssertEqual(AgentKind.from(agent: "agy", title: "Task"), .antigravity)
         XCTAssertEqual(AgentKind.from(agent: nil, title: "✳ My Claude Task"), .claude)
         XCTAssertEqual(AgentKind.from(agent: nil, title: "Term 14"), .terminal)
         XCTAssertEqual(AgentKind.cleanTitle("✳️ Remote_basic", kind: .claude), "Remote_basic")
         XCTAssertEqual(AgentKind.cleanTitle("✳ AI编程", kind: .claude), "AI编程")
         XCTAssertEqual(AgentKind.cleanTitle("Term 14", kind: .terminal), "Term 14")
+    }
+
+    func testTerminalSettingsClampFontSizeAndNormalizeBrowserURLs() {
+        let s = TerminalSettings()
+        s.fontSize = 5
+        XCTAssertEqual(s.fontSize, TerminalSettings.minFontSize)
+        s.fontSize = 40
+        XCTAssertEqual(s.fontSize, TerminalSettings.maxFontSize)
+        s.fontSize = 14
+        XCTAssertEqual(RemoteBrowser.normalizeURL("example.com"), "https://example.com")
+        XCTAssertEqual(RemoteBrowser.normalizeURL("https://9vibe.cc"), "https://9vibe.cc")
+        XCTAssertEqual(RemoteBrowser.normalizeURL("swift ui"), "https://www.google.com/search?q=swift%20ui")
     }
 
     func testOpenTerminalFocusesExistingOrSwitchesCurrentBlock() async throws {

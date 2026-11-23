@@ -15,6 +15,8 @@ struct WorkspaceView: View {
     @State private var docking: Docking?
     /// The window's frame (unit coordinates) when a move or resize began.
     @State private var dragStart: CGRect?
+    @State private var renamingSessionID: String?
+    @State private var renameSessionText = ""
 
     struct Docking {
         let id: UUID
@@ -98,6 +100,20 @@ struct WorkspaceView: View {
         } message: {
             Text(verbatim: model.storageProblem ?? "")
         }
+        .alert("Rename session", isPresented: Binding(
+            get: { renamingSessionID != nil },
+            set: { if !$0 { renamingSessionID = nil } }
+        )) {
+            TextField("Session name", text: $renameSessionText)
+            Button("Save") {
+                if let sid = renamingSessionID {
+                    let next = renameSessionText.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if !next.isEmpty { Task { await session.renameTerminal(sid, to: next) } }
+                }
+                renamingSessionID = nil
+            }
+            Button("Cancel", role: .cancel) { renamingSessionID = nil }
+        }
     }
 
     private func dismissKeyboard() {
@@ -135,12 +151,14 @@ struct WorkspaceView: View {
                                 HStack(spacing: 6) {
                                     dockIcon(block)
                                     Text(verbatim: dockTitle(block))
-                                        .font(.system(size: 13.5, weight: selected ? .semibold : .regular))
+                                        .font(.system(size: 13, weight: selected ? .semibold : .regular))
                                         .foregroundStyle(selected ? .white : .white.opacity(0.65))
                                         .lineLimit(1)
+                                        .truncationMode(.tail)
+                                    Spacer(minLength: 0)
                                 }
-                                .padding(.horizontal, 12)
-                                .frame(height: 40)
+                                .padding(.horizontal, 10)
+                                .frame(width: 112, height: 40)
                                 .background(selected ? Color.white.opacity(0.11) : Color.clear, in: Rectangle())
                                 .overlay(alignment: .bottom) {
                                     if selected {
@@ -151,6 +169,29 @@ struct WorkspaceView: View {
                                 .contentShape(Rectangle())
                             }
                             .buttonStyle(.plain)
+                            .contextMenu {
+                                if case .terminal = block.kind, let tid = model.pane(for: block.id)?.terminalID {
+                                    Button {
+                                        renameSessionText = dockTitle(block)
+                                        renamingSessionID = tid
+                                    } label: {
+                                        Label("Rename session", systemImage: "pencil")
+                                    }
+                                }
+                                if workspace.blocks.count > 1 {
+                                    Button { model.remove(block.id) } label: {
+                                        Label("Remove from workspace", systemImage: "minus.rectangle")
+                                    }
+                                }
+                                if case .terminal = block.kind, let tid = model.pane(for: block.id)?.terminalID {
+                                    Divider()
+                                    Button(role: .destructive) {
+                                        Task { await session.destroyTerminal(tid) }
+                                    } label: {
+                                        Label("Delete session", systemImage: "trash")
+                                    }
+                                }
+                            }
                             .id(block.id)
                             .accessibilityIdentifier("workspace-tab")
                         }
@@ -358,7 +399,7 @@ struct WorkspaceView: View {
             let summary = session.summary(for: pane?.terminalID)
             let raw = pane?.title ?? summary?.name
             AgentIconView(kind: AgentKind.from(agent: summary?.agent, title: raw), size: 14)
-        case .files, .desktop:
+        case .files, .desktop, .browser:
             Image(systemName: BlockView.symbol(for: block.kind))
                 .font(.system(size: 13))
         }
@@ -373,6 +414,9 @@ struct WorkspaceView: View {
             return AgentKind.cleanTitle(raw, kind: AgentKind.from(agent: summary?.agent, title: raw))
         case .files: return String(localized: "Files")
         case .desktop: return String(localized: "Remote desktop")
+        case .browser(let url):
+            if let url, let host = URL(string: url)?.host, !host.isEmpty { return host }
+            return String(localized: "Remote browser")
         }
     }
 
@@ -387,6 +431,9 @@ struct WorkspaceView: View {
             Button { model.add(.desktop) } label: { Label("Remote desktop", systemImage: "display") }
                 .disabled(!workspace.canAdd(.desktop))
                 .accessibilityIdentifier("add-desktop")
+            Button { model.openBrowser() } label: { Label("Remote browser", systemImage: "globe") }
+                .disabled(!workspace.canAdd(.browser(url: nil)))
+                .accessibilityIdentifier("add-browser")
         } label: {
             Image(systemName: "plus")
                 .font(.system(size: 18, weight: .medium))

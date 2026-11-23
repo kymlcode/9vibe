@@ -4,13 +4,15 @@ import SwiftUI
 enum AgentKind: Equatable, Sendable {
     case claude
     case codex
+    case antigravity
     case terminal
 
-    /// Infers the agent from the host's `agent` tag, falling back to Claude Code's OSC title prefix when untagged.
+    /// Infers the agent from the host's `agent` tag, falling back to OSC title prefixes when untagged.
     static func from(agent: String?, title: String? = nil) -> AgentKind {
         if let raw = agent?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(), !raw.isEmpty {
             if raw.hasPrefix("claude") { return .claude }
             if raw.hasPrefix("codex") || raw.hasPrefix("openai") { return .codex }
+            if raw.hasPrefix("antigravity") || raw == "agy" { return .antigravity }
         }
         if let title {
             let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -18,6 +20,7 @@ enum AgentKind: Equatable, Sendable {
             let lower = trimmed.lowercased()
             if lower == "claude" || lower.hasPrefix("claude ") || lower.hasPrefix("claude-") { return .claude }
             if lower == "codex" || lower.hasPrefix("codex ") { return .codex }
+            if lower == "antigravity" || lower.hasPrefix("antigravity ") || lower == "agy" { return .antigravity }
         }
         return .terminal
     }
@@ -44,7 +47,7 @@ enum AgentKind: Equatable, Sendable {
     }
 }
 
-/// Crisp icon for a session: official pixel-art Claude mascot, geometric Codex knot, or `>_` terminal badge.
+/// Crisp icon for a session: official pixel-art Claude mascot, geometric Codex knot, Antigravity mark, or `>_` terminal badge.
 struct AgentIconView: View {
     let kind: AgentKind
     var size: CGFloat = 16
@@ -56,6 +59,8 @@ struct AgentIconView: View {
                 ClaudePixelMascot()
             case .codex:
                 CodexKnotBadge()
+            case .antigravity:
+                AntigravityLogoView()
             case .terminal:
                 TerminalBadge()
             }
@@ -65,11 +70,68 @@ struct AgentIconView: View {
     }
 }
 
+/// Official Antigravity vector silhouette (from viewBox 0 0 180 180) with its 4-color gradient mesh.
+struct AntigravityLogoShape: Shape {
+    func path(in rect: CGRect) -> Path {
+        let sx = rect.width / 180
+        let sy = rect.height / 180
+        func pt(_ x: CGFloat, _ y: CGFloat) -> CGPoint {
+            CGPoint(x: rect.minX + x * sx, y: rect.minY + y * sy)
+        }
+        var p = Path()
+        p.move(to: pt(144.248, 149.062))
+        p.addCurve(to: pt(152.685, 140.625), control1: pt(151.748, 154.688), control2: pt(162.998, 150.938))
+        p.addCurve(to: pt(89.8727, 28.125), control1: pt(121.748, 110.625), control2: pt(128.31, 28.125))
+        p.addCurve(to: pt(27.0602, 140.625), control1: pt(51.4352, 28.125), control2: pt(57.9977, 110.625))
+        p.addCurve(to: pt(35.4977, 149.062), control1: pt(15.8102, 151.875), control2: pt(27.9977, 154.688))
+        p.addCurve(to: pt(89.8727, 94.6875), control1: pt(64.5602, 129.375), control2: pt(62.6852, 94.6875))
+        p.addCurve(to: pt(144.248, 149.062), control1: pt(117.06, 94.6875), control2: pt(115.185, 129.375))
+        p.closeSubpath()
+        return p
+    }
+}
+
+struct AntigravityLogoView: View {
+    var body: some View {
+        GeometryReader { geo in
+            let s = min(geo.size.width, geo.size.height)
+            ZStack {
+                Color(red: 49 / 255, green: 134 / 255, blue: 255 / 255)
+                // Green left glow (#00B95C)
+                Circle()
+                    .fill(Color(red: 0, green: 185 / 255, blue: 92 / 255))
+                    .frame(width: s * 0.72, height: s * 0.72)
+                    .offset(x: -s * 0.36, y: -s * 0.08)
+                    .blur(radius: s * 0.18)
+                // Yellow top glow (#FFE432 / #FBBC04)
+                Circle()
+                    .fill(Color(red: 255 / 255, green: 224 / 255, blue: 50 / 255))
+                    .frame(width: s * 0.62, height: s * 0.62)
+                    .offset(x: -s * 0.14, y: -s * 0.34)
+                    .blur(radius: s * 0.16)
+                // Red top-right glow (#FC413D)
+                Circle()
+                    .fill(Color(red: 252 / 255, green: 65 / 255, blue: 61 / 255))
+                    .frame(width: s * 0.72, height: s * 0.72)
+                    .offset(x: s * 0.32, y: -s * 0.22)
+                    .blur(radius: s * 0.18)
+                // Blue bottom-right lift (#3186FF / #749BFF)
+                Circle()
+                    .fill(Color(red: 49 / 255, green: 134 / 255, blue: 255 / 255))
+                    .frame(width: s * 0.75, height: s * 0.75)
+                    .offset(x: s * 0.12, y: s * 0.36)
+                    .blur(radius: s * 0.18)
+            }
+            .frame(width: s, height: s)
+            .clipShape(AntigravityLogoShape())
+        }
+    }
+}
+
 /// Official Claude Code pixel-art mascot rendered on its exact 16x10 pixel grid in terracotta (#D97757).
 struct ClaudePixelMascot: View {
     static let terracotta = Color(red: 217 / 255, green: 119 / 255, blue: 87 / 255)
 
-    // Exact 16x10 pixel rectangles: head, eye row (3 segments), arms+body, lower body, 4 legs.
     private static let rects: [(x: CGFloat, y: CGFloat, w: CGFloat, h: CGFloat)] = [
         (2, 0, 12, 2),
         (2, 2, 2, 2), (5, 2, 6, 2), (12, 2, 2, 2),

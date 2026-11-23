@@ -143,6 +143,18 @@ final class WorkspaceModel {
         _ = add(.files(path: path))
     }
 
+    /// Opens a Remote Browser block (reusing an existing one if present, else adding one).
+    func openBrowser(url: String? = nil) {
+        if let existing = workspace.blocks.first(where: { if case .browser = $0.kind { return true } else { return false } }) {
+            update {
+                if let url { $0.setBrowserURL(existing.id, url: url) }
+                if $0.window(existing.id)?.minimised == true { $0.restore(existing.id) } else { $0.focus(existing.id) }
+            }
+            return
+        }
+        _ = add(.browser(url: url))
+    }
+
     /// Any other change to the layout. `save: false` while a finger is still dragging; the drag's end saves.
     func update(save: Bool = true, _ change: (inout Workspace) -> Void) {
         change(&workspace)

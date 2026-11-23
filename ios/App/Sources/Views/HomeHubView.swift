@@ -40,6 +40,10 @@ struct HomeHubView: View {
     @State private var renameComputerText = ""
     @State private var renamingWorkspace: RenameWorkspaceTarget?
     @State private var renameWorkspaceText = ""
+    @State private var renamingSession: (session: HostSession, id: String)?
+    @State private var renameSessionText = ""
+
+    private var terminalSettings: TerminalSettings { TerminalSettings.shared }
 
     private var viewMode: ViewMode { ViewMode(rawValue: viewModeRaw) ?? .list }
 
@@ -72,7 +76,10 @@ struct HomeHubView: View {
                 session: target.session,
                 workspaceName: target.workspaceName,
                 cwd: target.cwd,
-                nextNumber: target.session.terminals.count + 1
+                nextNumber: target.session.terminals.count + 1,
+                onOpenBrowser: {
+                    app.openBrowser(url: nil, on: target.profile)
+                }
             ) { name, agentTag, launchCmd in
                 if let created = await target.session.createTerminal(
                     name: name, workspaceId: target.workspaceId, cwd: target.cwd,
@@ -111,6 +118,20 @@ struct HomeHubView: View {
                 renamingWorkspace = nil
             }
             Button("Cancel", role: .cancel) { renamingWorkspace = nil }
+        }
+        .alert("Rename session", isPresented: Binding(
+            get: { renamingSession != nil },
+            set: { if !$0 { renamingSession = nil } }
+        )) {
+            TextField("Session name", text: $renameSessionText)
+            Button("Save") {
+                if let target = renamingSession {
+                    let next = renameSessionText.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if !next.isEmpty { Task { await target.session.renameTerminal(target.id, to: next) } }
+                }
+                renamingSession = nil
+            }
+            Button("Cancel", role: .cancel) { renamingSession = nil }
         }
         .task {
             guard !didAutoActivate else { return }
@@ -620,6 +641,10 @@ struct HomeHubView: View {
                 Menu {
                     Button { app.openTerminal(item.id, on: profile) } label: { Label("Open in canvas", systemImage: "terminal") }
                     Button { app.addTerminalToCanvas(item.id, on: profile) } label: { Label("Add to canvas", systemImage: "plus.rectangle.on.rectangle") }
+                    Button {
+                        renameSessionText = label
+                        renamingSession = (session, item.id)
+                    } label: { Label("Rename session", systemImage: "pencil") }
                     Divider()
                     Button(role: .destructive) { Task { await session.destroyTerminal(item.id) } } label: {
                         Label("Close this terminal", systemImage: "xmark")
@@ -697,6 +722,7 @@ struct HomeHubView: View {
         switch kind {
         case .claude: "$ claude"
         case .codex: "$ codex"
+        case .antigravity: "$ agy"
         case .terminal: "$ \(shell ?? "zsh")"
         }
     }
@@ -749,6 +775,10 @@ struct HomeHubView: View {
             Menu {
                 Button { app.openTerminal(item.id, on: profile) } label: { Label("Open in canvas", systemImage: "terminal") }
                 Button { app.addTerminalToCanvas(item.id, on: profile) } label: { Label("Add to canvas", systemImage: "plus.rectangle.on.rectangle") }
+                Button {
+                    renameSessionText = label
+                    renamingSession = (session, item.id)
+                } label: { Label("Rename session", systemImage: "pencil") }
                 Divider()
                 Button(role: .destructive) { Task { await session.destroyTerminal(item.id) } } label: {
                     Label("Close this terminal", systemImage: "xmark")
@@ -846,11 +876,103 @@ struct HomeHubView: View {
                     Label("Add computer", systemImage: "plus")
                 }
             }
+            Section("Terminal appearance") {
+                // Live theme & font-size preview
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(verbatim: "$ claude --version")
+                        .foregroundStyle(terminalSettings.theme.swiftUIAccent)
+                    Text(verbatim: "9Vibe Terminal · \(Int(terminalSettings.fontSize)) pt")
+                        .foregroundStyle(terminalSettings.theme.swiftUIForeground)
+                }
+                .font(.system(size: terminalSettings.fontSize, design: .monospaced))
+                .padding(12)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(terminalSettings.theme.swiftUIBackground, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Color.white.opacity(0.14), lineWidth: 1))
+                .listRowInsets(EdgeInsets(top: 8, leading: 16, bottom: 8, trailing: 16))
+
+                // Theme color selector
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("Theme")
+                        .font(.subheadline.weight(.medium))
+                    let cols = [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)]
+                    LazyVGrid(columns: cols, spacing: 8) {
+                        ForEach(TerminalTheme.allCases) { theme in
+                            let selected = terminalSettings.theme == theme
+                            Button { terminalSettings.theme = theme } label: {
+                                HStack(spacing: 8) {
+                                    ZStack {
+                                        Circle().fill(theme.swiftUIBackground).frame(width: 22, height: 22)
+                                        Circle().fill(theme.swiftUIAccent).frame(width: 8, height: 8)
+                                    }
+                                    .overlay(Circle().strokeBorder(Color.white.opacity(0.25), lineWidth: 1))
+                                    Text(theme.localizedName)
+                                        .font(.caption.weight(selected ? .semibold : .regular))
+                                        .foregroundStyle(.white)
+                                        .lineLimit(1)
+                                    Spacer(minLength: 2)
+                                    if selected {
+                                        Image(systemName: "checkmark")
+                                            .font(.system(size: 11, weight: .bold))
+                                            .foregroundStyle(Self.activeAmber)
+                                    }
+                                }
+                                .padding(.horizontal, 10)
+                                .frame(height: 36)
+                                .background(selected ? Self.activeAmber.opacity(0.16) : Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                        .strokeBorder(selected ? Self.activeAmber : Color.white.opacity(0.1), lineWidth: 1)
+                                )
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                }
+                .padding(.vertical, 4)
+
+                // Font size slider & stepper
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack {
+                        Text("Font size")
+                            .font(.subheadline.weight(.medium))
+                        Spacer()
+                        Text(verbatim: "\(Int(terminalSettings.fontSize)) pt")
+                            .font(.subheadline.monospacedDigit())
+                            .foregroundStyle(.secondary)
+                    }
+                    HStack(spacing: 12) {
+                        Button { terminalSettings.fontSize -= 1 } label: {
+                            Image(systemName: "minus.circle.fill")
+                                .font(.title3)
+                                .foregroundStyle(terminalSettings.fontSize > TerminalSettings.minFontSize ? .white : .secondary)
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(terminalSettings.fontSize <= TerminalSettings.minFontSize)
+
+                        Slider(
+                            value: Binding(get: { terminalSettings.fontSize }, set: { terminalSettings.fontSize = $0.rounded() }),
+                            in: TerminalSettings.minFontSize...TerminalSettings.maxFontSize,
+                            step: 1
+                        )
+                        .tint(Self.activeAmber)
+
+                        Button { terminalSettings.fontSize += 1 } label: {
+                            Image(systemName: "plus.circle.fill")
+                                .font(.title3)
+                                .foregroundStyle(terminalSettings.fontSize < TerminalSettings.maxFontSize ? .white : .secondary)
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(terminalSettings.fontSize >= TerminalSettings.maxFontSize)
+                    }
+                }
+                .padding(.vertical, 4)
+            }
             Section("About") {
                 HStack {
                     Text("Version")
                     Spacer()
-                    Text(verbatim: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.1.8")
+                    Text(verbatim: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.1.10")
                         .foregroundStyle(.secondary)
                 }
             }
@@ -956,31 +1078,35 @@ struct HomeHubView: View {
 private struct NewTerminalSheet: View {
     enum Tab { case create, history }
     enum Engine: String, CaseIterable, Identifiable {
-        case terminal, claude, codex, opencode, gemini
+        case terminal, browser, claude, codex, opencode, antigravity, gemini
         var id: String { rawValue }
         var title: String {
             switch self {
             case .terminal: "Terminal"
+            case .browser: "Remote browser"
             case .claude: "Claude Code"
             case .codex: "Codex"
             case .opencode: "OpenCode"
+            case .antigravity: "Antigravity"
             case .gemini: "Gemini CLI"
             }
         }
-        var agentTag: String? { self == .terminal ? nil : rawValue }
+        var agentTag: String? { (self == .terminal || self == .browser) ? nil : rawValue }
         var skipFlag: String? {
             switch self {
             case .claude: "--dangerously-skip-permissions"
             case .codex: "--full-auto"
+            case .antigravity: "--dangerously-skip-permissions"
             default: nil
             }
         }
         func launchCommand(skipPermissions: Bool) -> String? {
             switch self {
-            case .terminal: return nil
+            case .terminal, .browser: return nil
             case .claude: return skipPermissions ? "claude --dangerously-skip-permissions" : "claude"
             case .codex: return skipPermissions ? "codex --full-auto" : "codex"
             case .opencode: return "opencode"
+            case .antigravity: return skipPermissions ? "agy --dangerously-skip-permissions" : "agy"
             case .gemini: return "gemini"
             }
         }
@@ -990,6 +1116,7 @@ private struct NewTerminalSheet: View {
     let workspaceName: String?
     let cwd: String?
     let nextNumber: Int
+    let onOpenBrowser: () -> Void
     let onCreate: (String?, String?, String?) async -> Void
 
     @Environment(\.dismiss) private var dismiss
@@ -1007,9 +1134,11 @@ private struct NewTerminalSheet: View {
     private var placeholderName: String {
         switch engine {
         case .terminal: "Term \(nextNumber)"
+        case .browser: "Remote browser"
         case .claude: "Claude \(nextNumber)"
         case .codex: "Codex \(nextNumber)"
         case .opencode: "OpenCode \(nextNumber)"
+        case .antigravity: "Antigravity \(nextNumber)"
         case .gemini: "Gemini \(nextNumber)"
         }
     }
@@ -1143,6 +1272,11 @@ private struct NewTerminalSheet: View {
                 .buttonStyle(.plain)
 
                 Button {
+                    if engine == .browser {
+                        dismiss()
+                        onOpenBrowser()
+                        return
+                    }
                     creating = true
                     Task {
                         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -1200,10 +1334,13 @@ private struct NewTerminalSheet: View {
     private func engineIcon(_ item: Engine) -> some View {
         switch item {
         case .terminal: AgentIconView(kind: .terminal, size: 18)
+        case .browser:
+            Image(systemName: "globe").font(.system(size: 16)).foregroundStyle(.white.opacity(0.9)).frame(width: 18, height: 18)
         case .claude: AgentIconView(kind: .claude, size: 18)
         case .codex: AgentIconView(kind: .codex, size: 18)
         case .opencode:
             Image(systemName: "square.inset.filled").font(.system(size: 15)).foregroundStyle(.white.opacity(0.9)).frame(width: 18, height: 18)
+        case .antigravity: AgentIconView(kind: .antigravity, size: 18)
         case .gemini:
             Image(systemName: "sparkles").font(.system(size: 15)).foregroundStyle(.blue).frame(width: 18, height: 18)
         }

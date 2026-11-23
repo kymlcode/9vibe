@@ -22,6 +22,7 @@ struct BlockView: View {
     static let headerHeight: CGFloat = 32
 
     private var session: HostSession { model.session }
+    private var terminalSettings: TerminalSettings { TerminalSettings.shared }
 
     var body: some View {
         let edgeToEdge = mode == .tabs
@@ -49,6 +50,7 @@ struct BlockView: View {
         case .terminal: "terminal"
         case .files: "files"
         case .desktop: "desktop"
+        case .browser: "browser"
         }
     }
 
@@ -90,7 +92,7 @@ struct BlockView: View {
         switch block.kind {
         case .terminal:
             AgentIconView(kind: terminalAgentKind, size: 14)
-        case .files, .desktop:
+        case .files, .desktop, .browser:
             Image(systemName: Self.symbol(for: block.kind))
                 .font(.caption)
                 .foregroundStyle(.secondary)
@@ -114,6 +116,9 @@ struct BlockView: View {
             return AgentKind.cleanTitle(raw, kind: terminalAgentKind)
         case .files: return String(localized: "Files")
         case .desktop: return String(localized: "Remote desktop")
+        case .browser(let url):
+            if let url, let host = URL(string: url)?.host, !host.isEmpty { return host }
+            return String(localized: "Remote browser")
         }
     }
 
@@ -122,6 +127,7 @@ struct BlockView: View {
         case .terminal: "terminal"
         case .files: "folder"
         case .desktop: "display"
+        case .browser: "globe"
         }
     }
 
@@ -160,7 +166,7 @@ struct BlockView: View {
         switch block.kind {
         case .terminal:
             if let pane = model.pane(for: block.id) {
-                TerminalHost(pane: pane, isHidden: hidden)
+                TerminalHost(pane: pane, isHidden: hidden, theme: terminalSettings.theme, fontSize: terminalSettings.fontSize)
                     .id(pane.terminalID ?? "none")        // a different terminal is a fresh view, bound from scratch
                     .simultaneousGesture(TapGesture().onEnded { focus() })
             }
@@ -172,6 +178,10 @@ struct BlockView: View {
             .environment(\.colorScheme, .dark)
         case .desktop:
             RemoteDesktopView(session: session, embedded: true, focused: focused, hidden: hidden) { focus() }
+        case .browser(let url):
+            RemoteBrowserView(session: session, initialURL: url, hidden: hidden) { [model, id = block.id] navigated in
+                model.update { $0.setBrowserURL(id, url: navigated) }
+            }
         }
     }
 }
@@ -182,6 +192,7 @@ struct TerminalMenu: View {
     let model: WorkspaceModel
     let pane: TerminalPane
     private var session: HostSession { model.session }
+    private var terminalSettings: TerminalSettings { TerminalSettings.shared }
 
     var body: some View {
         Menu {

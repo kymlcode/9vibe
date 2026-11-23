@@ -95,6 +95,8 @@ final class HostSession {
     @ObservationIgnored private(set) lazy var files = RemoteFiles(connection: { [weak self] in self?.connection })
     /// Remote desktop on this computer. Like `files` it finds the CURRENT connection on every call.
     @ObservationIgnored private(set) lazy var remoteDesktop = RemoteDesktopSession(connection: { [weak self] in self?.connection })
+    /// Remote browser on this computer. Like `files` it finds the CURRENT connection on every call.
+    @ObservationIgnored private(set) lazy var browser = RemoteBrowser(connection: { [weak self] in self?.connection })
     /// One per terminal block on screen, in the order they were made.
     @ObservationIgnored private(set) var panes: [TerminalPane] = []
     @ObservationIgnored private var creatingTerminal = false
@@ -252,7 +254,7 @@ final class HostSession {
 
     private func subscribeToHostChanges(on conn: HostConnection) {
         for sub in hostSubscriptions { sub.cancel() }
-        hostSubscriptions = ["sessionsChanged", "workspacesChanged", "sessionClosed"].map { event in
+        hostSubscriptions = ["sessionsChanged", "workspacesChanged", "sessionClosed", "session-renamed"].map { event in
             conn.on(event) { [weak self, weak conn] _ in
                 guard let self, let conn, self.connection === conn, self.phase == .connected else { return }
                 Task { await self.refreshTerminals() }
@@ -434,6 +436,16 @@ final class HostSession {
         existing?.session?.detach()
         existing?.session = nil
         try? await session.destroy()
+        await refreshTerminals()
+    }
+
+    /// Renames a terminal on the host and updates local titles immediately.
+    func renameTerminal(_ id: String, to name: String) async {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, phase == .connected, let conn = connection else { return }
+        try? await TerminalSession.rename(on: conn, id: id, name: trimmed)
+        if let idx = terminals.firstIndex(where: { $0.id == id }) { terminals[idx].name = trimmed }
+        if let pane = panes.first(where: { $0.terminalID == id }) { pane.title = trimmed }
         await refreshTerminals()
     }
 

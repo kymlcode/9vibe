@@ -155,6 +155,12 @@ final class AppModel {
         showCanvas = true
     }
 
+    func openBrowser(url: String? = nil, on profile: HostProfile) {
+        activate(profile, connect: true)
+        workspace?.openBrowser(url: url)
+        showCanvas = true
+    }
+
     /// Leaves the canvas screen back to the Home Hub while keeping the connection and terminals alive.
     func closeCanvas() {
         showCanvas = false
