@@ -27,46 +27,56 @@ struct WorkspaceView: View {
     private var session: HostSession { model.session }
 
     var body: some View {
-        GeometryReader { geo in
-            let rect = CGRect(origin: .zero, size: geo.size).insetBy(dx: Self.gap / 2, dy: Self.gap / 2)
-            // Never force vertical stacking on narrow screens: every tiled arrangement and split works on iPhone portrait too.
-            let stacked = false
-            let tiled = workspace.tiledLayout(in: rect, gap: Self.gap, stacked: stacked)
-            let shown = workspace.mode == .tiled ? tiled.frames : workspace.windowLayout(in: rect)
-            let hidden = workspace.hiddenPlacements(in: rect, gap: Self.gap, stacked: stacked)
-            let shownOrder = Dictionary(uniqueKeysWithValues: shown.enumerated().map { ($1.id, $0) })
-            let frames = Dictionary(uniqueKeysWithValues: (shown + hidden).map { ($0.id, $0.frame) })
-            ZStack(alignment: .topLeading) {
-                Color.black.zIndex(0)
-                // One ForEach over all blocks keeps each block's view identity across maximise/minimise, so terminals
-                // stay attached at their usual size and files views keep their folder instead of being torn down.
-                ForEach(workspace.blocks) { block in
-                    if let frame = frames[block.id] {
-                        let order = shownOrder[block.id]
-                        let isHidden = order == nil
-                        blockView(block, size: rect.size, tiled: tiled, hidden: isHidden)
-                            .frame(width: frame.width, height: frame.height)
-                            .offset(x: frame.minX, y: frame.minY)
-                            .opacity(isHidden ? 0 : 1)
-                            .allowsHitTesting(!isHidden)
-                            .accessibilityHidden(isHidden)
-                            .zIndex(order.map { Double($0 + 1) } ?? -1)
+        VStack(spacing: 0) {
+            if workspace.mode == .tabs && !workspace.blocks.isEmpty {
+                topTabBar
+            }
+            GeometryReader { geo in
+                let rect = CGRect(origin: .zero, size: geo.size).insetBy(dx: Self.gap / 2, dy: Self.gap / 2)
+                let stacked = false
+                let tiled = workspace.tiledLayout(in: rect, gap: Self.gap, stacked: stacked)
+                let shown: [TiledLayout.Placement] = switch workspace.mode {
+                case .tabs: workspace.tabLayout(in: rect)
+                case .tiled: tiled.frames
+                case .windows: workspace.windowLayout(in: rect)
+                }
+                let hidden = workspace.hiddenPlacements(in: rect, gap: Self.gap, stacked: stacked)
+                let shownOrder = Dictionary(uniqueKeysWithValues: shown.enumerated().map { ($1.id, $0) })
+                let frames = Dictionary(uniqueKeysWithValues: (shown + hidden).map { ($0.id, $0.frame) })
+                ZStack(alignment: .topLeading) {
+                    Color.black.zIndex(0)
+                    // One ForEach over all blocks keeps each block's view identity across tab switches and maximise/minimise,
+                    // so terminals stay attached at full size and files views keep their folder instead of being torn down.
+                    ForEach(workspace.blocks) { block in
+                        if let frame = frames[block.id] {
+                            let order = shownOrder[block.id]
+                            let isHidden = order == nil
+                            blockView(block, size: rect.size, tiled: tiled, hidden: isHidden)
+                                .frame(width: frame.width, height: frame.height)
+                                .offset(x: frame.minX, y: frame.minY)
+                                .opacity(isHidden ? 0 : 1)
+                                .allowsHitTesting(!isHidden)
+                                .accessibilityHidden(isHidden)
+                                .zIndex(order.map { Double($0 + 1) } ?? -1)
+                        }
+                    }
+                    if workspace.mode == .tiled && workspace.maximised == nil && !stacked {
+                        ForEach(tiled.dividers, id: \.path) { divider in dividerHandle(divider) }
+                            .zIndex(Double(shown.count) + 2)
+                    }
+                    if let docking, let target = docking.target, target.id != docking.id, let frame = tiled.frame(of: target.id) {
+                        dockHint(frame, target.edge).zIndex(Double(shown.count) + 3)
                     }
                 }
-                if workspace.mode == .tiled && workspace.maximised == nil && !stacked {
-                    ForEach(tiled.dividers, id: \.path) { divider in dividerHandle(divider) }
-                        .zIndex(Double(shown.count) + 2)
-                }
-                if let docking, let target = docking.target, target.id != docking.id, let frame = tiled.frame(of: target.id) {
-                    dockHint(frame, target.edge).zIndex(Double(shown.count) + 3)
-                }
+                .coordinateSpace(name: Self.space)
             }
-            .coordinateSpace(name: Self.space)
         }
         .background(Color.black)
         .overlay(alignment: .bottom) { if workspace.mode == .windows && workspace.maximised == nil { minimisedDock } }
         .overlay { if workspace.blocks.isEmpty { emptyState } }
         .overlay(alignment: .top) { reconnectBanner }
+        .onChange(of: workspace.mode) { _, _ in dismissKeyboard() }
+        .onChange(of: workspace.activeTabID) { _, _ in dismissKeyboard() }
         // The workspace is always black. With the system's light bar, the status bar text (time, battery) and the
         // title are dark on black and cannot be seen; the dark bar style keeps them white.
         .toolbarColorScheme(.dark, for: .navigationBar)
@@ -83,6 +93,71 @@ struct WorkspaceView: View {
         }
     }
 
+    private func dismissKeyboard() {
+        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+    }
+
+    /// Top horizontal tab bar for `.tabs` mode: each block owns the full canvas below and switches cleanly on tap.
+    private var topTabBar: some View {
+        let activeID = workspace.activeTabID
+        return ScrollViewReader { proxy in
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 6) {
+                    ForEach(workspace.blocks) { block in
+                        let selected = block.id == activeID
+                        HStack(spacing: 6) {
+                            Button {
+                                model.update { $0.focus(block.id) }
+                            } label: {
+                                HStack(spacing: 6) {
+                                    dockIcon(block)
+                                    Text(verbatim: dockTitle(block))
+                                        .font(.caption.weight(selected ? .semibold : .medium))
+                                        .lineLimit(1)
+                                }
+                                .foregroundStyle(selected ? .white : .white.opacity(0.68))
+                                .padding(.leading, 10)
+                                .padding(.trailing, selected && workspace.blocks.count > 1 ? 4 : 10)
+                                .padding(.vertical, 6)
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityIdentifier("workspace-tab")
+
+                            if selected && workspace.blocks.count > 1 {
+                                Button { model.remove(block.id) } label: {
+                                    Image(systemName: "xmark")
+                                        .font(.system(size: 10, weight: .bold))
+                                        .foregroundStyle(.white.opacity(0.75))
+                                        .frame(width: 22, height: 26)
+                                }
+                                .buttonStyle(.plain)
+                                .accessibilityLabel("Remove from workspace")
+                            }
+                        }
+                        .background(
+                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                .fill(selected ? Color.accentColor.opacity(0.32) : Color.white.opacity(0.08))
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                .strokeBorder(selected ? Color.accentColor : Color.white.opacity(0.12), lineWidth: 1)
+                        )
+                        .id(block.id)
+                    }
+                }
+                .padding(.horizontal, 8)
+                .padding(.vertical, 6)
+            }
+            .background(Color(white: 0.06))
+            .overlay(alignment: .bottom) { Color.white.opacity(0.1).frame(height: 0.5) }
+            .onChange(of: activeID) { _, id in
+                if let id { withAnimation(.easeOut(duration: 0.2)) { proxy.scrollTo(id, anchor: .center) } }
+            }
+        }
+        .accessibilityIdentifier("workspace-tab-bar")
+    }
+
     private func blockView(_ block: Block, size: CGSize, tiled: TiledLayout, hidden: Bool) -> some View {
         BlockView(block: block, model: model, focused: workspace.focused == block.id, maximised: workspace.maximised == block.id,
                   mode: workspace.mode, hidden: hidden,
@@ -97,6 +172,8 @@ struct WorkspaceView: View {
     private func titleDragged(_ id: UUID, _ value: DragGesture.Value, size: CGSize, tiled: TiledLayout) {
         guard workspace.maximised == nil else { return }
         switch workspace.mode {
+        case .tabs:
+            return
         case .tiled:
             // Nothing moves while docking, so the layout this drag started on is still the one on screen.
             docking = Docking(id: id, target: tiled.dropTarget(at: value.location))
@@ -115,6 +192,8 @@ struct WorkspaceView: View {
         defer { docking = nil; dragStart = nil }
         guard workspace.maximised == nil else { return }
         switch workspace.mode {
+        case .tabs:
+            return
         case .tiled:
             guard let target = docking?.target, target.id != id else { return }
             model.update { $0.dock(id, onto: target.id, edge: target.edge) }
@@ -244,20 +323,30 @@ struct WorkspaceView: View {
     private var layoutMenu: some View {
         Menu {
             Picker("Layout", selection: Binding(get: { workspace.mode }, set: { mode in model.update { $0.mode = mode } })) {
+                Label("Tabs", systemImage: "rectangle.topthird.inset.filled").tag(Workspace.Mode.tabs)
                 Label("Tiled", systemImage: "rectangle.split.2x2").tag(Workspace.Mode.tiled)
                 Label("Windows", systemImage: "macwindow.on.rectangle").tag(Workspace.Mode.windows)
             }
             if workspace.blocks.count > 1 {
                 Section("Arrange") {
-                    Button { model.update { $0.arrange(.columns) } } label: { Label("Side by side", systemImage: "rectangle.split.3x1") }
+                    Button { model.update { $0.mode = .tabs } } label: { Label("Side by side", systemImage: "rectangle.topthird.inset.filled") }
                     Button { model.update { $0.arrange(.rows) } } label: { Label("Stacked", systemImage: "rectangle.split.1x2") }
                     Button { model.update { $0.arrange(.mainAndStack) } } label: { Label("One large, others stacked", systemImage: "rectangle.leadinghalf.inset.filled") }
                     Button { model.update { $0.arrange(.grid) } } label: { Label("Grid", systemImage: "square.grid.2x2") }
+                    Button { model.update { $0.arrange(.columns) } } label: { Label("Split columns", systemImage: "rectangle.split.3x1") }
                 }
             }
         } label: {
-            Image(systemName: workspace.mode == .tiled ? "rectangle.split.2x2" : "macwindow.on.rectangle")
+            Image(systemName: layoutIcon)
                 .accessibilityLabel("Layout").accessibilityIdentifier("workspace-layout")
+        }
+    }
+
+    private var layoutIcon: String {
+        switch workspace.mode {
+        case .tabs: "rectangle.topthird.inset.filled"
+        case .tiled: "rectangle.split.2x2"
+        case .windows: "macwindow.on.rectangle"
         }
     }
 

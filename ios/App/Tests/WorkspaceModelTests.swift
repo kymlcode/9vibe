@@ -87,16 +87,23 @@ final class WorkspaceModelTests: XCTestCase {
         let store = WorkspaceStore(directory: dir)
         let model = WorkspaceModel(session: s, store: store)
         await s.connect()
-        XCTAssertTrue(model.add(.terminal(sessionID: nil)))
-        let added = model.workspace.blocks[1].id
-        XCTAssertEqual(model.pane(for: added)?.terminalID, "session-2", "a terminal no other block shows")
-        XCTAssertEqual(model.workspace.block(added)?.kind, .terminal(sessionID: "session-2"))
+        // Both live host terminals are synced into the canvas automatically.
+        XCTAssertEqual(model.workspace.blocks.count, 2)
+        XCTAssertEqual(model.workspace.holder(of: "session-1"), model.workspace.blocks[0].id)
+        XCTAssertEqual(model.workspace.holder(of: "session-2"), model.workspace.blocks[1].id)
         XCTAssertTrue(model.add(.desktop))
         XCTAssertFalse(model.add(.desktop), "one remote desktop per workspace")
-        model.remove(added)
-        XCTAssertNil(model.pane(for: added), "its pane is gone, the terminal keeps running on the computer")
+        let second = model.workspace.blocks[1].id
+        model.remove(second)
+        XCTAssertNil(model.pane(for: second), "its pane is gone, the terminal keeps running on the computer")
         XCTAssertTrue(world.wires[0].emitted("deleteSession").isEmpty)
         XCTAssertEqual(store.load(for: profile.id)?.blocks.count, 2)
+        // Refreshing does not resurrect a terminal the user explicitly removed from the canvas.
+        await s.refreshTerminals()
+        XCTAssertEqual(model.workspace.blocks.count, 2)
+        // Opening it again from the Hub brings it right back.
+        model.openTerminal("session-2")
+        XCTAssertNotNil(model.workspace.holder(of: "session-2"))
     }
 
     func testAFolderOpenedInAFilesBlockIsRemembered() throws {
@@ -148,9 +155,21 @@ final class WorkspaceModelTests: XCTestCase {
         XCTAssertEqual(s.summary(for: "session-1")?.agent, "claude")
         XCTAssertEqual(s.summary(for: "session-2")?.agent, "codex")
         model.openTerminal("session-2")
-        XCTAssertEqual(model.pane(for: model.workspace.blocks[0].id)?.terminalID, "session-2")
-        model.addTerminal("session-1")
-        XCTAssertEqual(model.workspace.blocks.count, 2)
-        XCTAssertEqual(model.workspace.holder(of: "session-1"), model.workspace.blocks[1].id)
+        XCTAssertEqual(model.workspace.focused, model.workspace.holder(of: "session-2"))
+        // Destroying session-2 on the host removes its block from the canvas automatically.
+        await s.destroyTerminal("session-2")
+        XCTAssertNil(model.workspace.holder(of: "session-2"))
+        XCTAssertEqual(model.workspace.blocks.count, 1)
+    }
+
+    func testRenameComputerPersistsAndUpdatesOpenSession() throws {
+        let profiles = ProfileStore(url: dir.appendingPathComponent("hosts.json"))
+        let app = AppModel(store: profiles, secrets: InMemorySecretStore())
+        let added = try app.add(HostDraft(name: "Old Name", address: "http://10.0.0.2:2308", key: "sk-abcd1234-qrstuvwx-mnpqrstu", hostKey: ""))
+        app.open(added)
+        app.rename(added, to: "Studio Pro")
+        XCTAssertEqual(app.profiles.first?.name, "Studio Pro")
+        XCTAssertEqual(app.session?.profile.name, "Studio Pro")
+        XCTAssertEqual(profiles.load().profiles.first?.name, "Studio Pro")
     }
 }

@@ -32,7 +32,7 @@ public struct Block: Codable, Equatable, Identifiable, Sendable {
 /// screen keeps them on screen. Every change goes through a method here, and every method leaves the value valid:
 /// each block is exactly once in the tree and once among the windows, at most one desktop, no terminal in two blocks.
 public struct Workspace: Equatable, Sendable {
-    public enum Mode: String, Codable, Sendable { case tiled, windows }
+    public enum Mode: String, Codable, Sendable { case tabs, tiled, windows }
 
     public struct Window: Codable, Equatable, Sendable {
         public let id: UUID
@@ -55,8 +55,8 @@ public struct Workspace: Equatable, Sendable {
 
     /// Version of the saved form. A file written by a newer app (a higher number) is not read.
     public static let formatVersion = 1
-    /// More live terminals and pictures than this is more than a phone shows usefully, and each costs memory and bandwidth.
-    public static let maxBlocks = 6
+    /// Upper bound on open blocks in one workspace.
+    public static let maxBlocks = 24
     /// No split gives either side less than this share of its space.
     public static let minRatio = 0.15
     /// Smallest window, unit coordinates, whatever the caller asks for.
@@ -224,14 +224,30 @@ public struct Workspace: Equatable, Sendable {
         return layout
     }
 
-    /// Blocks that are not on screen right now (behind a maximised block, or minimised), at the frame they would have if
-    /// shown. The app keeps their views alive there, invisible, so a terminal is neither torn down nor resized while hidden.
+    /// The single block shown full-screen in `.tabs` mode.
+    public var activeTabID: UUID? {
+        if let maximised, block(maximised) != nil { return maximised }
+        if let focused, block(focused) != nil { return focused }
+        return blocks.first?.id
+    }
+
+    /// In `.tabs` mode, only the active tab occupies the full workspace area; the top tab strip switches between blocks.
+    public func tabLayout(in rect: CGRect) -> [TiledLayout.Placement] {
+        guard let id = activeTabID else { return [] }
+        return [.init(id: id, frame: rect)]
+    }
+
+    /// Blocks that are not on screen right now (inactive tabs, behind a maximised block, or minimised), at the frame they
+    /// would have if shown. The app keeps their views alive there, invisible, so a terminal is neither torn down nor resized.
     public func hiddenPlacements(in rect: CGRect, gap: CGFloat = 6, stacked: Bool = false) -> [TiledLayout.Placement] {
         var unhidden = self
         unhidden.maximised = nil
         for i in unhidden.windows.indices { unhidden.windows[i].minimised = false }
         let shown: [TiledLayout.Placement], all: [TiledLayout.Placement]
         switch mode {
+        case .tabs:
+            shown = tabLayout(in: rect)
+            all = blocks.map { .init(id: $0.id, frame: rect) }
         case .tiled:
             shown = tiledLayout(in: rect, gap: gap, stacked: stacked).frames
             all = unhidden.tiledLayout(in: rect, gap: gap, stacked: stacked).frames

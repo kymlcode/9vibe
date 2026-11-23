@@ -343,13 +343,24 @@ final class WorkspaceTests: XCTestCase {
         assertConsistent(w)
     }
 
-    func testSixBlocksMaximumEvenFromAFile() throws {
-        let ids = (0..<9).map { _ in UUID() }
+    func testMaxBlocksEnforcedEvenFromAFile() throws {
+        let ids = (0..<(Workspace.maxBlocks + 3)).map { _ in UUID() }
         let blocks = ids.map { #"{"id": "\#($0)", "kind": {"terminal": {}}}"# }.joined(separator: ",")
         let json = #"{"version": 1, "blocks": [\#(blocks)], "windows": []}"#
         let w = try JSONDecoder().decode(Workspace.self, from: Data(json.utf8))
         XCTAssertEqual(w.blocks.map(\.id), Array(ids.prefix(Workspace.maxBlocks)))
         assertConsistent(w)
+    }
+
+    func testTabsModeGivesActiveTabFullScreenAndKeepsOthersHiddenAtFullSize() {
+        var w = Workspace(mode: .tabs)
+        let a = w.add(.terminal(sessionID: "s1"))!
+        let b = w.add(.terminal(sessionID: "s2"))!
+        XCTAssertEqual(w.tabLayout(in: screen), [.init(id: b, frame: screen)])
+        XCTAssertEqual(w.hiddenPlacements(in: screen), [.init(id: a, frame: screen)])
+        w.focus(a)
+        XCTAssertEqual(w.tabLayout(in: screen), [.init(id: a, frame: screen)])
+        XCTAssertEqual(w.hiddenPlacements(in: screen), [.init(id: b, frame: screen)])
     }
 
     func testHiddenBlocksKeepTheFrameTheyWouldHave() {

@@ -1,14 +1,47 @@
 import SwiftUI
 import VibeTransport
 
-/// Default home screen: shows saved computers, their project workspaces and live sessions (with pixel Claude / Codex /
-/// terminal icons), plus a floating bottom bar to switch between Sessions, Canvas, Remote Desktop and Settings.
+/// Default home screen: shows saved computers, their project workspaces and live sessions (in Tree List or 2-column
+/// Grid preview cards), with rename computer, new workspace folder, new terminal (Terminal / Claude CLI / ChatGPT CLI +
+/// custom name), and a floating bottom bar to switch between Sessions, Canvas, Remote Desktop and Settings.
 struct HomeHubView: View {
+    enum ViewMode: String { case list, grid }
+
+    private struct TerminalTarget: Identifiable {
+        let id = UUID()
+        let profile: HostProfile
+        let session: HostSession
+        let workspaceId: String?
+        let workspaceName: String?
+        let cwd: String?
+    }
+
+    private struct WorkspaceTarget: Identifiable {
+        let id = UUID()
+        let session: HostSession
+    }
+
+    private struct RenameWorkspaceTarget: Identifiable {
+        let id: String
+        let session: HostSession
+        let currentName: String
+    }
+
     @Environment(AppModel.self) private var app
+    @AppStorage("hubViewMode") private var viewModeRaw: String = ViewMode.list.rawValue
     @State private var adding = false
     @State private var collapsedComputers: Set<UUID> = []
     @State private var collapsedWorkspaces: Set<String> = []
     @State private var didAutoActivate = false
+
+    @State private var newTerminalTarget: TerminalTarget?
+    @State private var newWorkspaceTarget: WorkspaceTarget?
+    @State private var renamingComputer: HostProfile?
+    @State private var renameComputerText = ""
+    @State private var renamingWorkspace: RenameWorkspaceTarget?
+    @State private var renameWorkspaceText = ""
+
+    private var viewMode: ViewMode { ViewMode(rawValue: viewModeRaw) ?? .list }
 
     private static let surface = Color(red: 14 / 255, green: 14 / 255, blue: 16 / 255)
     private static let activeAmber = Color(red: 235 / 255, green: 164 / 255, blue: 68 / 255)
@@ -34,8 +67,57 @@ struct HomeHubView: View {
         .preferredColorScheme(.dark)
         .toolbar(.hidden, for: .navigationBar)
         .sheet(isPresented: $adding) { AddHostView() }
+        .sheet(item: $newTerminalTarget) { target in
+            NewTerminalSheet(workspaceName: target.workspaceName) { name, kind in
+                let agentTag: String? = switch kind {
+                case .terminal: nil
+                case .claude: "claude"
+                case .codex: "codex"
+                }
+                let launchCmd: String? = switch kind {
+                case .terminal: nil
+                case .claude: "claude"
+                case .codex: "codex"
+                }
+                if let created = await target.session.createTerminal(
+                    name: name, workspaceId: target.workspaceId, cwd: target.cwd,
+                    agent: agentTag, launchCommand: launchCmd
+                ) {
+                    app.openTerminal(created, on: target.profile)
+                }
+            }
+        }
+        .sheet(item: $newWorkspaceTarget) { target in
+            NewWorkspaceSheet { name, path in
+                _ = try await target.session.createWorkspace(name: name, path: path)
+            }
+        }
+        .alert("Rename computer", isPresented: Binding(
+            get: { renamingComputer != nil },
+            set: { if !$0 { renamingComputer = nil } }
+        )) {
+            TextField("Computer name", text: $renameComputerText)
+            Button("Save") {
+                if let profile = renamingComputer { app.rename(profile, to: renameComputerText) }
+                renamingComputer = nil
+            }
+            Button("Cancel", role: .cancel) { renamingComputer = nil }
+        }
+        .alert("Rename folder", isPresented: Binding(
+            get: { renamingWorkspace != nil },
+            set: { if !$0 { renamingWorkspace = nil } }
+        )) {
+            TextField("Folder name", text: $renameWorkspaceText)
+            Button("Save") {
+                if let target = renamingWorkspace {
+                    let next = renameWorkspaceText.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if !next.isEmpty { Task { await target.session.renameWorkspace(target.id, to: next) } }
+                }
+                renamingWorkspace = nil
+            }
+            Button("Cancel", role: .cancel) { renamingWorkspace = nil }
+        }
         .task {
-            // Auto-connect to the first saved computer on normal launch so the workspace tree loads right away.
             guard !didAutoActivate else { return }
             didAutoActivate = true
             if app.session == nil, let first = app.profiles.first, first.isPinned {
@@ -47,7 +129,7 @@ struct HomeHubView: View {
     // MARK: top bar
 
     private var topBar: some View {
-        HStack(spacing: 10) {
+        HStack(spacing: 8) {
             HStack(spacing: 8) {
                 ZStack {
                     Circle().fill(Color.white.opacity(0.1))
@@ -68,6 +150,19 @@ struct HomeHubView: View {
 
             Spacer()
 
+            if app.activeTab == .sessions && !app.profiles.isEmpty {
+                Button {
+                    viewModeRaw = (viewMode == .list ? ViewMode.grid : ViewMode.list).rawValue
+                } label: {
+                    Image(systemName: viewMode == .list ? "square.grid.2x2" : "list.bullet")
+                        .font(.system(size: 16, weight: .medium))
+                        .foregroundStyle(.white.opacity(0.85))
+                        .frame(width: 34, height: 34)
+                }
+                .accessibilityLabel(viewMode == .list ? "Grid view" : "List view")
+                .accessibilityIdentifier("hub-view-mode")
+            }
+
             if let session = app.session {
                 Button {
                     Task {
@@ -76,9 +171,9 @@ struct HomeHubView: View {
                     }
                 } label: {
                     Image(systemName: "arrow.clockwise")
-                        .font(.system(size: 17, weight: .medium))
+                        .font(.system(size: 16, weight: .medium))
                         .foregroundStyle(.white.opacity(0.85))
-                        .frame(width: 36, height: 36)
+                        .frame(width: 34, height: 34)
                 }
                 .accessibilityLabel("Refresh")
                 .accessibilityIdentifier("hub-refresh")
@@ -86,9 +181,9 @@ struct HomeHubView: View {
 
             Button { adding = true } label: {
                 Image(systemName: "key")
-                    .font(.system(size: 17, weight: .medium))
+                    .font(.system(size: 16, weight: .medium))
                     .foregroundStyle(.white.opacity(0.85))
-                    .frame(width: 36, height: 36)
+                    .frame(width: 34, height: 34)
             }
             .accessibilityLabel("Add computer")
             .accessibilityIdentifier("add-computer")
@@ -131,7 +226,6 @@ struct HomeHubView: View {
                     ForEach(app.profiles) { profile in
                         computerSection(profile)
                     }
-                    // Bottom breathing room above the floating pill bar.
                     Color.clear
                         .frame(height: 84)
                         .listRowBackground(Color.clear)
@@ -157,7 +251,6 @@ struct HomeHubView: View {
         let activeSession = isActive ? app.session : nil
         let isExpanded = !collapsedComputers.contains(profile.id)
 
-        // Computer header row: keeps accessibilityIdentifier("host-row") and swipe-to-delete for tests and quick management.
         HStack(spacing: 8) {
             Button {
                 if isActive {
@@ -210,24 +303,24 @@ struct HomeHubView: View {
             .accessibilityIdentifier("host-row")
 
             if let session = activeSession, session.phase == .connected {
-                Button { app.openFiles(path: nil, on: profile) } label: {
-                    Image(systemName: "folder")
+                Button { newWorkspaceTarget = WorkspaceTarget(session: session) } label: {
+                    Image(systemName: "folder.badge.plus")
                         .font(.system(size: 15))
                         .foregroundStyle(.secondary)
                         .frame(width: 30, height: 30)
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel("Files")
+                .accessibilityLabel("New workspace folder")
+                .accessibilityIdentifier("hub-new-workspace")
 
-                Button { app.open(profile) } label: {
-                    Image(systemName: "rectangle.split.2x2")
-                        .font(.system(size: 14))
+                Button { app.openFiles(path: nil, on: profile) } label: {
+                    Image(systemName: "folder")
+                        .font(.system(size: 15))
                         .foregroundStyle(.secondary)
-                        .frame(width: 30, height: 30)
+                        .frame(width: 28, height: 30)
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel("Canvas")
-                .accessibilityIdentifier("hub-open-canvas")
+                .accessibilityLabel("Files")
             }
 
             Menu {
@@ -236,6 +329,21 @@ struct HomeHubView: View {
                     app.activate(profile, connect: true)
                     app.activeTab = .desktop
                 } label: { Label("Remote desktop", systemImage: "display") }
+                if let session = activeSession, session.phase == .connected {
+                    Button { newWorkspaceTarget = WorkspaceTarget(session: session) } label: {
+                        Label("New workspace folder", systemImage: "folder.badge.plus")
+                    }
+                    Button {
+                        newTerminalTarget = TerminalTarget(profile: profile, session: session, workspaceId: nil, workspaceName: nil, cwd: nil)
+                    } label: {
+                        Label("New terminal", systemImage: "plus")
+                    }
+                }
+                Divider()
+                Button {
+                    renameComputerText = profile.name
+                    renamingComputer = profile
+                } label: { Label("Rename computer", systemImage: "pencil") }
                 if let session = activeSession {
                     if session.phase == .connected {
                         Button { Task { await session.refreshTerminals() } } label: { Label("Refresh", systemImage: "arrow.clockwise") }
@@ -387,6 +495,9 @@ struct HomeHubView: View {
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(.white.opacity(0.9))
                         .lineLimit(1)
+                    Text(verbatim: "\(group.sessions.count)")
+                        .font(.caption2.monospacedDigit())
+                        .foregroundStyle(.secondary)
                     Spacer(minLength: 4)
                 }
                 .contentShape(Rectangle())
@@ -394,11 +505,10 @@ struct HomeHubView: View {
             .buttonStyle(.plain)
 
             Button {
-                Task {
-                    if let created = await session.createTerminal(workspaceId: group.workspaceId, cwd: group.path) {
-                        app.openTerminal(created, on: profile)
-                    }
-                }
+                newTerminalTarget = TerminalTarget(
+                    profile: profile, session: session,
+                    workspaceId: group.workspaceId, workspaceName: group.title, cwd: group.path
+                )
             } label: {
                 Image(systemName: "plus")
                     .font(.system(size: 15, weight: .medium))
@@ -410,14 +520,23 @@ struct HomeHubView: View {
 
             Menu {
                 Button {
-                    Task {
-                        if let created = await session.createTerminal(workspaceId: group.workspaceId, cwd: group.path) {
-                            app.openTerminal(created, on: profile)
-                        }
-                    }
+                    newTerminalTarget = TerminalTarget(
+                        profile: profile, session: session,
+                        workspaceId: group.workspaceId, workspaceName: group.title, cwd: group.path
+                    )
                 } label: { Label("New terminal", systemImage: "plus") }
                 if let path = group.path {
                     Button { app.openFiles(path: path, on: profile) } label: { Label("Open folder", systemImage: "folder") }
+                }
+                if let wsId = group.workspaceId {
+                    Divider()
+                    Button {
+                        renameWorkspaceText = group.title
+                        renamingWorkspace = RenameWorkspaceTarget(id: wsId, session: session, currentName: group.title)
+                    } label: { Label("Rename folder", systemImage: "pencil") }
+                    Button(role: .destructive) {
+                        Task { await session.deleteWorkspace(wsId) }
+                    } label: { Label("Delete folder", systemImage: "trash") }
                 }
             } label: {
                 Image(systemName: "ellipsis")
@@ -427,44 +546,209 @@ struct HomeHubView: View {
             }
             .buttonStyle(.plain)
         }
-        .padding(.leading, 22)
+        .padding(.leading, viewMode == .grid ? 8 : 22)
         .listRowBackground(Color.clear)
         .listRowSeparator(.hidden)
         .listRowInsets(EdgeInsets(top: 6, leading: 12, bottom: 2, trailing: 10))
 
         if expanded {
-            ForEach(group.sessions, id: \.id) { item in
-                sessionRow(item, profile: profile, session: session)
-            }
-            Button {
-                Task {
-                    if let created = await session.createTerminal(workspaceId: group.workspaceId, cwd: group.path) {
-                        app.openTerminal(created, on: profile)
+            if viewMode == .grid {
+                gridGroupContent(group, profile: profile, session: session)
+            } else {
+                ForEach(group.sessions, id: \.id) { item in
+                    sessionRow(item, profile: profile, session: session)
+                }
+                Button {
+                    newTerminalTarget = TerminalTarget(
+                        profile: profile, session: session,
+                        workspaceId: group.workspaceId, workspaceName: group.title, cwd: group.path
+                    )
+                } label: {
+                    HStack(spacing: 8) {
+                        Image(systemName: "plus")
+                            .font(.system(size: 13))
+                        Text("New terminal")
+                            .font(.subheadline)
                     }
+                    .foregroundStyle(.secondary)
+                    .padding(.leading, 46)
+                    .padding(.vertical, 6)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .contentShape(Rectangle())
                 }
-            } label: {
-                HStack(spacing: 8) {
-                    Image(systemName: "plus")
-                        .font(.system(size: 13))
-                    Text("New terminal")
-                        .font(.subheadline)
-                }
-                .foregroundStyle(.secondary)
-                .padding(.leading, 46)
-                .padding(.vertical, 6)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .contentShape(Rectangle())
+                .buttonStyle(.plain)
+                .listRowBackground(Color.clear)
+                .listRowSeparator(.hidden)
+                .listRowInsets(EdgeInsets(top: 2, leading: 12, bottom: 4, trailing: 12))
             }
-            .buttonStyle(.plain)
-            .listRowBackground(Color.clear)
-            .listRowSeparator(.hidden)
-            .listRowInsets(EdgeInsets(top: 2, leading: 12, bottom: 4, trailing: 12))
         }
     }
 
+    // MARK: grid view (2-column terminal preview cards)
+
+    private func gridGroupContent(_ group: SessionGroup, profile: HostProfile, session: HostSession) -> some View {
+        let columns = [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)]
+        return LazyVGrid(columns: columns, spacing: 10) {
+            ForEach(group.sessions, id: \.id) { item in
+                sessionGridCard(item, profile: profile, session: session)
+            }
+            Button {
+                newTerminalTarget = TerminalTarget(
+                    profile: profile, session: session,
+                    workspaceId: group.workspaceId, workspaceName: group.title, cwd: group.path
+                )
+            } label: {
+                VStack(spacing: 6) {
+                    Image(systemName: "plus")
+                        .font(.system(size: 18, weight: .medium))
+                    Text("New terminal")
+                        .font(.caption.weight(.medium))
+                }
+                .foregroundStyle(.secondary)
+                .frame(maxWidth: .infinity)
+                .frame(height: 126)
+                .background(Color.white.opacity(0.03), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .strokeBorder(style: StrokeStyle(lineWidth: 1, dash: [5, 4]))
+                        .foregroundStyle(Color.white.opacity(0.16))
+                )
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("hub-grid-new-terminal")
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 6)
+        .listRowBackground(Color.clear)
+        .listRowSeparator(.hidden)
+        .listRowInsets(EdgeInsets(top: 2, leading: 0, bottom: 6, trailing: 0))
+    }
+
+    private func sessionGridCard(_ item: TerminalSession.Summary, profile: HostProfile, session: HostSession) -> some View {
+        let pane = session.panes.first { $0.terminalID == item.id }
+        let rawTitle = (pane?.title?.isEmpty == false ? pane?.title : nil) ?? item.name
+        let kind = AgentKind.from(agent: item.agent, title: rawTitle)
+        let label = AgentKind.cleanTitle(rawTitle, kind: kind)
+        let preview = pane?.previewLines ?? []
+        let timeText = Self.relativeTime(from: item.createdAt)
+
+        return VStack(spacing: 0) {
+            // Card top chrome: macOS traffic lights + agent icon + title + menu
+            HStack(spacing: 5) {
+                HStack(spacing: 3.5) {
+                    Circle().fill(Color(red: 1, green: 95 / 255, blue: 86 / 255)).frame(width: 6.5, height: 6.5)
+                    Circle().fill(Color(red: 1, green: 189 / 255, blue: 46 / 255)).frame(width: 6.5, height: 6.5)
+                    Circle().fill(Color(red: 39 / 255, green: 201 / 255, blue: 63 / 255)).frame(width: 6.5, height: 6.5)
+                }
+                AgentIconView(kind: kind, size: 12)
+                Text(verbatim: label)
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(.white.opacity(0.92))
+                    .lineLimit(1)
+                Spacer(minLength: 2)
+                Menu {
+                    Button { app.openTerminal(item.id, on: profile) } label: { Label("Open in canvas", systemImage: "terminal") }
+                    Button { app.addTerminalToCanvas(item.id, on: profile) } label: { Label("Add to canvas", systemImage: "plus.rectangle.on.rectangle") }
+                    Divider()
+                    Button(role: .destructive) { Task { await session.destroyTerminal(item.id) } } label: {
+                        Label("Close this terminal", systemImage: "xmark")
+                    }
+                } label: {
+                    Image(systemName: "ellipsis")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 22, height: 22)
+                }
+                .buttonStyle(.plain)
+            }
+            .padding(.horizontal, 8)
+            .frame(height: 28)
+            .background(Color(white: 0.13))
+
+            // Card interior: live terminal lines or status + timestamp
+            Button { app.openTerminal(item.id, on: profile) } label: {
+                VStack(alignment: .leading, spacing: 4) {
+                    if !preview.isEmpty {
+                        ForEach(Array(preview.enumerated()), id: \.offset) { _, line in
+                            Text(verbatim: line)
+                                .font(.system(size: 10, design: .monospaced))
+                                .foregroundStyle(.white.opacity(0.75))
+                                .lineLimit(1)
+                        }
+                    } else {
+                        Text(verbatim: Self.shortPath(item.cwd ?? item.workspacePath) ?? "~")
+                            .font(.system(size: 10, design: .monospaced))
+                            .foregroundStyle(.white.opacity(0.55))
+                            .lineLimit(1)
+                        Text(verbatim: Self.statusLine(for: kind, shell: item.shellLabel))
+                            .font(.system(size: 10.5, weight: .medium, design: .monospaced))
+                            .foregroundStyle(kind == .claude ? ClaudePixelMascot.terracotta : .white.opacity(0.8))
+                            .lineLimit(1)
+                    }
+                    Spacer(minLength: 4)
+                    HStack(spacing: 5) {
+                        Circle().fill(Color.green).frame(width: 6, height: 6)
+                        Text("Active")
+                            .font(.system(size: 10, weight: .medium))
+                            .foregroundStyle(.secondary)
+                        Spacer()
+                        if let timeText {
+                            Text(verbatim: timeText)
+                                .font(.system(size: 10, design: .monospaced))
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                }
+                .padding(8)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .frame(height: 98)
+                .background(Color(red: 11 / 255, green: 12 / 255, blue: 15 / 255))
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("hub-session-card")
+        }
+        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .strokeBorder(Color.white.opacity(0.14), lineWidth: 1)
+        )
+    }
+
+    private static func shortPath(_ path: String?) -> String? {
+        guard let path, !path.isEmpty else { return nil }
+        let parts = path.split(separator: "/")
+        if parts.count <= 2 { return path }
+        return "…/" + parts.suffix(2).joined(separator: "/")
+    }
+
+    private static func statusLine(for kind: AgentKind, shell: String?) -> String {
+        switch kind {
+        case .claude: "$ claude"
+        case .codex: "$ codex"
+        case .terminal: "$ \(shell ?? "zsh")"
+        }
+    }
+
+    private static func relativeTime(from epochMs: Double?) -> String? {
+        guard let epochMs, epochMs > 0 else { return nil }
+        let date = Date(timeIntervalSince1970: epochMs > 1e12 ? epochMs / 1000 : epochMs)
+        let seconds = max(0, Int(Date().timeIntervalSince(date)))
+        if seconds < 60 { return String(localized: "Just now") }
+        if seconds < 3600 { return "\(seconds / 60)m" }
+        if seconds < 86400 { return "\(seconds / 3600)h" }
+        let fmt = DateFormatter()
+        fmt.dateFormat = "MM/dd"
+        return fmt.string(from: date)
+    }
+
+    // MARK: tree list row
+
     private func sessionRow(_ item: TerminalSession.Summary, profile: HostProfile, session: HostSession) -> some View {
-        let kind = AgentKind.from(agent: item.agent, title: item.name)
-        let label = AgentKind.cleanTitle(item.name, kind: kind)
+        let pane = session.panes.first { $0.terminalID == item.id }
+        let rawTitle = (pane?.title?.isEmpty == false ? pane?.title : nil) ?? item.name
+        let kind = AgentKind.from(agent: item.agent, title: rawTitle)
+        let label = AgentKind.cleanTitle(rawTitle, kind: kind)
         let inCanvas = app.workspace?.workspace.holder(of: item.id) != nil
 
         return HStack(spacing: 10) {
@@ -572,6 +856,13 @@ struct HomeHubView: View {
                         if app.session?.profile.id == profile.id && app.session?.phase == .connected {
                             Text("Connected").font(.caption).foregroundStyle(.green)
                         }
+                        Button {
+                            renameComputerText = profile.name
+                            renamingComputer = profile
+                        } label: {
+                            Image(systemName: "pencil").font(.footnote).foregroundStyle(.secondary)
+                        }
+                        .buttonStyle(.plain)
                     }
                     .contentShape(Rectangle())
                     .onTapGesture {
@@ -588,7 +879,7 @@ struct HomeHubView: View {
                 HStack {
                     Text("Version")
                     Spacer()
-                    Text(verbatim: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.1.7")
+                    Text(verbatim: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.1.8")
                         .foregroundStyle(.secondary)
                 }
             }
@@ -681,5 +972,138 @@ struct HomeHubView: View {
 
     private func toggleWorkspace(_ key: String) {
         if collapsedWorkspaces.contains(key) { collapsedWorkspaces.remove(key) } else { collapsedWorkspaces.insert(key) }
+    }
+}
+
+// MARK: sheets
+
+private struct NewTerminalSheet: View {
+    let workspaceName: String?
+    let onCreate: (String?, AgentKind) async -> Void
+    @Environment(\.dismiss) private var dismiss
+    @State private var name = ""
+    @State private var kind: AgentKind = .terminal
+    @State private var creating = false
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                if let workspaceName {
+                    Section("Workspace") {
+                        Label(workspaceName, systemImage: "folder")
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                Section("Terminal name") {
+                    TextField("Optional (auto-named if empty)", text: $name)
+                        .accessibilityIdentifier("new-terminal-name")
+                }
+                Section("Launch") {
+                    optionRow(.terminal, title: "Terminal", subtitle: "Standard shell")
+                    optionRow(.claude, title: "Claude CLI", subtitle: "Launch Claude Code")
+                    optionRow(.codex, title: "ChatGPT / Codex CLI", subtitle: "Launch Codex CLI")
+                }
+            }
+            .navigationTitle("New terminal")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel") { dismiss() }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Create") {
+                        creating = true
+                        Task {
+                            let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+                            await onCreate(trimmed.isEmpty ? nil : trimmed, kind)
+                            dismiss()
+                        }
+                    }
+                    .disabled(creating)
+                    .accessibilityIdentifier("new-terminal-confirm")
+                }
+            }
+        }
+        .preferredColorScheme(.dark)
+    }
+
+    private func optionRow(_ value: AgentKind, title: LocalizedStringKey, subtitle: LocalizedStringKey) -> some View {
+        Button { kind = value } label: {
+            HStack(spacing: 12) {
+                AgentIconView(kind: value, size: 22)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title).font(.body.weight(.medium)).foregroundStyle(.white)
+                    Text(subtitle).font(.caption).foregroundStyle(.secondary)
+                }
+                Spacer()
+                if kind == value {
+                    Image(systemName: "checkmark.circle.fill").foregroundStyle(.tint)
+                }
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+private struct NewWorkspaceSheet: View {
+    let onCreate: (String, String?) async throws -> Void
+    @Environment(\.dismiss) private var dismiss
+    @State private var name = ""
+    @State private var path = ""
+    @State private var error: String?
+    @State private var creating = false
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                if let error {
+                    Section {
+                        Text(verbatim: error).font(.footnote).foregroundStyle(.red)
+                    }
+                }
+                Section("Folder name") {
+                    TextField("e.g. My Project", text: $name)
+                        .accessibilityIdentifier("new-workspace-name")
+                }
+                Section {
+                    TextField("Optional path on computer (e.g. /Users/you/app)", text: $path)
+                        .autocorrectionDisabled()
+                        .textInputAutocapitalization(.never)
+                        .accessibilityIdentifier("new-workspace-path")
+                } header: {
+                    Text("Directory path")
+                } footer: {
+                    Text("Leave blank to create a virtual folder, or enter an existing folder on your computer.")
+                }
+            }
+            .navigationTitle("New workspace folder")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel") { dismiss() }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Create") {
+                        creating = true
+                        error = nil
+                        Task {
+                            do {
+                                let n = name.trimmingCharacters(in: .whitespacesAndNewlines)
+                                let p = path.trimmingCharacters(in: .whitespacesAndNewlines)
+                                try await onCreate(n.isEmpty ? "Workspace" : n, p.isEmpty ? nil : p)
+                                dismiss()
+                            } catch {
+                                self.error = String(describing: error)
+                                creating = false
+                            }
+                        }
+                    }
+                    .disabled(creating || (name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && path.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty))
+                    .accessibilityIdentifier("new-workspace-confirm")
+                }
+            }
+        }
+        .preferredColorScheme(.dark)
     }
 }

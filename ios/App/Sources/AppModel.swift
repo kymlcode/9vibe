@@ -100,6 +100,14 @@ final class AppModel {
         persist()
     }
 
+    func rename(_ profile: HostProfile, to newName: String) {
+        let trimmed = newName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, let index = profiles.firstIndex(where: { $0.id == profile.id }) else { return }
+        profiles[index].name = trimmed
+        if session?.profile.id == profile.id { session?.renameProfile(to: trimmed) }
+        persist()
+    }
+
     // MARK: session
 
     /// Connects to a computer and opens its multi-block canvas immediately (also used by DevLaunch and tests).

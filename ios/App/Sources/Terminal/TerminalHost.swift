@@ -2,8 +2,8 @@ import SwiftTerm
 import SwiftUI
 import UIKit
 
-/// SwiftTerm's view, plus one thing it does not give us: a callback when the grid size is known or changes. The
-/// size must be told to the host on join, and `layoutSubviews` is where SwiftTerm recomputes it (synchronously).
+/// SwiftTerm's view, plus grid-size layout callbacks and a clean accessory bar whose hide-keyboard button actually
+/// dismisses the keyboard (SwiftTerm's built-in `TerminalAccessory` swaps in a second custom `KeyboardView` instead).
 final class HostTerminalView: TerminalView {
     var onLayout: ((_ cols: Int, _ rows: Int) -> Void)?
     private var reported: (cols: Int, rows: Int)?
@@ -18,9 +18,162 @@ final class HostTerminalView: TerminalView {
     }
 }
 
-/// The terminal on screen. SwiftTerm brings its own accessory row (Esc, Ctrl, Tab, arrows, F-keys) above the keyboard.
+/// Compact dark keyboard accessory row for terminals: Esc, Ctrl (sticky via `TerminalView.controlModifier`), Tab, arrows,
+/// common shell symbols, and a real Hide Keyboard button that dismisses every first responder.
+final class TerminalAccessoryBar: UIInputView, UIInputViewAudioFeedback {
+    weak var terminalView: TerminalView?
+    private let ctrlButton = UIButton(type: .system)
+    private var resetObserver: NSObjectProtocol?
+
+    var enableInputClicksWhenVisible: Bool { true }
+
+    init(terminalView: TerminalView) {
+        self.terminalView = terminalView
+        super.init(frame: CGRect(x: 0, y: 0, width: 320, height: 42), inputViewStyle: .keyboard)
+        allowsSelfSizing = true
+        buildUI()
+        resetObserver = NotificationCenter.default.addObserver(
+            forName: .terminalViewControlModifierReset, object: terminalView, queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor in self?.syncCtrlStyle() }
+        }
+    }
+
+    @available(*, unavailable) required init?(coder: NSCoder) { fatalError("not used") }
+
+    deinit {
+        if let resetObserver { NotificationCenter.default.removeObserver(resetObserver) }
+    }
+
+    private func buildUI() {
+        let scroll = UIScrollView()
+        scroll.showsHorizontalScrollIndicator = false
+        scroll.translatesAutoresizingMaskIntoConstraints = false
+
+        let stack = UIStackView()
+        stack.axis = .horizontal
+        stack.spacing = 6
+        stack.alignment = .center
+        stack.translatesAutoresizingMaskIntoConstraints = false
+
+        configureKey(ctrlButton, title: "Ctrl")
+        ctrlButton.addTarget(self, action: #selector(toggleCtrl), for: .touchUpInside)
+
+        let items: [UIView] = [
+            makeTextKey("Esc", action: #selector(sendEsc)),
+            ctrlButton,
+            makeTextKey("Tab", action: #selector(sendTab)),
+            makeSymbolKey("arrow.left", label: "Left", action: #selector(sendLeft)),
+            makeSymbolKey("arrow.up", label: "Up", action: #selector(sendUp)),
+            makeSymbolKey("arrow.down", label: "Down", action: #selector(sendDown)),
+            makeSymbolKey("arrow.right", label: "Right", action: #selector(sendRight)),
+            makeTextKey("-", action: #selector(sendDash)),
+            makeTextKey("/", action: #selector(sendSlash)),
+            makeTextKey("|", action: #selector(sendPipe)),
+            makeTextKey("~", action: #selector(sendTilde)),
+        ]
+        for item in items { stack.addArrangedSubview(item) }
+        scroll.addSubview(stack)
+
+        let hide = makeSymbolKey("keyboard.chevron.compact.down", label: "Hide keyboard", action: #selector(hideKeyboard))
+        hide.accessibilityIdentifier = "terminal-hide-keyboard"
+        hide.translatesAutoresizingMaskIntoConstraints = false
+
+        addSubview(scroll)
+        addSubview(hide)
+
+        NSLayoutConstraint.activate([
+            heightAnchor.constraint(equalToConstant: 42),
+            scroll.leadingAnchor.constraint(equalTo: safeAreaLayoutGuide.leadingAnchor, constant: 6),
+            scroll.topAnchor.constraint(equalTo: topAnchor),
+            scroll.bottomAnchor.constraint(equalTo: bottomAnchor),
+            scroll.trailingAnchor.constraint(equalTo: hide.leadingAnchor, constant: -6),
+
+            stack.leadingAnchor.constraint(equalTo: scroll.contentLayoutGuide.leadingAnchor),
+            stack.trailingAnchor.constraint(equalTo: scroll.contentLayoutGuide.trailingAnchor),
+            stack.topAnchor.constraint(equalTo: scroll.frameLayoutGuide.topAnchor),
+            stack.bottomAnchor.constraint(equalTo: scroll.frameLayoutGuide.bottomAnchor),
+
+            hide.trailingAnchor.constraint(equalTo: safeAreaLayoutGuide.trailingAnchor, constant: -6),
+            hide.centerYAnchor.constraint(equalTo: centerYAnchor),
+            hide.widthAnchor.constraint(equalToConstant: 42),
+            hide.heightAnchor.constraint(equalToConstant: 32),
+        ])
+    }
+
+    private func configureKey(_ button: UIButton, title: String? = nil, symbol: String? = nil) {
+        button.backgroundColor = UIColor(white: 1, alpha: 0.16)
+        button.tintColor = .white
+        button.setTitleColor(.white, for: .normal)
+        button.titleLabel?.font = .systemFont(ofSize: 13, weight: .medium)
+        button.layer.cornerRadius = 6
+        if let title { button.setTitle(title, for: .normal) }
+        if let symbol {
+            let cfg = UIImage.SymbolConfiguration(pointSize: 13, weight: .medium)
+            button.setImage(UIImage(systemName: symbol, withConfiguration: cfg), for: .normal)
+        }
+        button.contentEdgeInsets = UIEdgeInsets(top: 0, left: 10, bottom: 0, right: 10)
+        button.translatesAutoresizingMaskIntoConstraints = false
+        button.heightAnchor.constraint(equalToConstant: 32).isActive = true
+        button.widthAnchor.constraint(greaterThanOrEqualToConstant: 36).isActive = true
+    }
+
+    private func makeTextKey(_ title: String, action: Selector) -> UIButton {
+        let b = UIButton(type: .system)
+        configureKey(b, title: title)
+        b.addTarget(self, action: action, for: .touchUpInside)
+        return b
+    }
+
+    private func makeSymbolKey(_ symbol: String, label: String, action: Selector) -> UIButton {
+        let b = UIButton(type: .system)
+        configureKey(b, symbol: symbol)
+        b.accessibilityLabel = label
+        b.addTarget(self, action: action, for: .touchUpInside)
+        return b
+    }
+
+    private func syncCtrlStyle() {
+        let on = terminalView?.controlModifier ?? false
+        ctrlButton.backgroundColor = on ? tintColor : UIColor(white: 1, alpha: 0.16)
+    }
+
+    private func click() { UIDevice.current.playInputClick() }
+
+    @objc private func sendEsc() { click(); terminalView?.send([0x1b]) }
+    @objc private func sendTab() { click(); terminalView?.send([0x09]) }
+    @objc private func toggleCtrl() {
+        click()
+        terminalView?.controlModifier.toggle()
+        syncCtrlStyle()
+    }
+    private func sendArrow(_ code: UInt8) {
+        click()
+        let appCursor = terminalView?.getTerminal().applicationCursor ?? false
+        terminalView?.send([0x1b, appCursor ? 0x4f : 0x5b, code])
+    }
+
+    @objc private func sendUp() { sendArrow(0x41) }
+    @objc private func sendDown() { sendArrow(0x42) }
+    @objc private func sendRight() { sendArrow(0x43) }
+    @objc private func sendLeft() { sendArrow(0x44) }
+    @objc private func sendDash() { click(); terminalView?.send(txt: "-") }
+    @objc private func sendSlash() { click(); terminalView?.send(txt: "/") }
+    @objc private func sendPipe() { click(); terminalView?.send(txt: "|") }
+    @objc private func sendTilde() { click(); terminalView?.send(txt: "~") }
+
+    @objc private func hideKeyboard() {
+        click()
+        terminalView?.inputView = nil
+        terminalView?.resignFirstResponder()
+        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+    }
+}
+
+/// The terminal on screen, with a clean custom accessory bar and automatic keyboard resign when hidden.
 struct TerminalHost: UIViewRepresentable {
     let pane: TerminalPane
+    var isHidden: Bool = false
 
     func makeCoordinator() -> Coordinator { Coordinator(pane: pane) }
 
@@ -33,12 +186,10 @@ struct TerminalHost: UIViewRepresentable {
         view.nativeBackgroundColor = .black
         view.nativeForegroundColor = UIColor(white: 0.92, alpha: 1)
         view.keyboardAppearance = .dark
+        view.inputAccessoryView = TerminalAccessoryBar(terminalView: view)
         view.accessibilityIdentifier = "terminal"
         #if DEBUG
-        // Automated runs only (VIBE_DEV_EPHEMERAL, see DevLaunch): the blinking caret is a never-ending animation, and
-        // XCUITest waits for the app to be idle after every key, so typing took 4.65 s per key (measured: 26 keys in
-        // 120.8 s; 0.7 s with a steady caret). People are not affected, only the test harness, so the product keeps
-        // the normal blinking caret and just the test runs get a steady one.
+        // Automated runs only (VIBE_DEV_EPHEMERAL, see DevLaunch): steady caret keeps XCUITest fast.
         if ProcessInfo.processInfo.environment["VIBE_DEV_EPHEMERAL"] == "1" {
             view.getTerminal().setCursorStyle(.steadyBlock)
         }
@@ -46,7 +197,11 @@ struct TerminalHost: UIViewRepresentable {
         return view
     }
 
-    func updateUIView(_ view: HostTerminalView, context: Context) {}
+    func updateUIView(_ view: HostTerminalView, context: Context) {
+        if isHidden && view.isFirstResponder {
+            view.resignFirstResponder()
+        }
+    }
 
     @MainActor
     final class Coordinator: NSObject, @preconcurrency TerminalViewDelegate, TerminalSink {
@@ -101,8 +256,7 @@ struct TerminalHost: UIViewRepresentable {
             UIApplication.shared.open(url)
         }
 
-        /// A program in the terminal asking to WRITE the clipboard (OSC 52) is ignored: it could swap in a command the
-        /// user then pastes. Copying text the user selected goes through the system menu, not through here.
+        /// A program in the terminal asking to WRITE the clipboard (OSC 52) is ignored.
         func clipboardCopy(source: TerminalView, content: Data) {}
 
         /// A program reading the clipboard (OSC 52) is never allowed.

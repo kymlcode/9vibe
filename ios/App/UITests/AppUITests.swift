@@ -415,8 +415,10 @@ final class AppUITests: XCTestCase {
         XCTAssertTrue(app.buttons["file-work"].waitForExistence(timeout: 5), "and they are still in the folder they came from, with the list")
         XCTAssertFalse(app.descendants(matching: .any)["files-failed"].exists, "no dead-end error screen")
 
-        // Restored, the terminal block is still there beside the files block.
+        // Restored, switching back to the terminal tab shows the terminal block.
         filesBlock.buttons["block-maximise"].tap()
+        let firstTab = app.buttons.matching(identifier: "workspace-tab").firstMatch
+        if firstTab.waitForExistence(timeout: 2) { firstTab.tap() }
         XCTAssertTrue(app.descendants(matching: .any)["terminal"].waitForExistence(timeout: 5))
         shot("75-files-beside-terminal")
     }
@@ -433,8 +435,8 @@ final class AppUITests: XCTestCase {
 
     // MARK: workspace
 
-    /// Several blocks on one computer: stacked upright, side by side in landscape, as windows, minimised to the dock and
-    /// back, removed. Screenshots land in $VIBE_SHOTS and are meant to be LOOKED at.
+    /// Several blocks on one computer: full-screen tabs with top tab strip, tiled split with dividers, windows with
+    /// minimise to the dock and restore, remove. Screenshots land in $VIBE_SHOTS and are meant to be LOOKED at.
     func testAWorkspaceWithSeveralBlocks() throws {
         let app = launch(try devEnvironment())
         XCTAssertTrue(waitForStatus(app, containing: "Waiting for approval"))
@@ -442,15 +444,21 @@ final class AppUITests: XCTestCase {
         let terminals = app.descendants(matching: .any).matching(identifier: "terminal")
         XCTAssertTrue(terminals.firstMatch.waitForExistence(timeout: 20))
         addBlock(app, "add-terminal")
-        let two = XCTNSPredicateExpectation(predicate: NSPredicate(format: "count == 2"), object: terminals)
-        XCTAssertEqual(XCTWaiter().wait(for: [two], timeout: 15), .completed, "two terminal blocks")
         addBlock(app, "add-files")
         XCTAssertTrue(app.descendants(matching: .any)["files-list"].waitForExistence(timeout: 15))
-        shot("80-workspace-stacked")
+        let tabs = app.buttons.matching(identifier: "workspace-tab")
+        XCTAssertEqual(tabs.count, 3, "three full-screen tabs in the top tab strip")
+        shot("80-workspace-tabs")
 
+        // Switch to Tiled mode in landscape: dividers appear between split blocks.
         XCUIDevice.shared.orientation = .landscapeLeft
-        Thread.sleep(forTimeInterval: 1.5)
-        XCTAssertTrue(app.descendants(matching: .any)["workspace-divider"].firstMatch.waitForExistence(timeout: 5), "tiled side by side, with dividers")
+        Thread.sleep(forTimeInterval: 1.0)
+        app.buttons["workspace-layout"].tap()
+        let tiled = app.buttons["Tiled"]
+        XCTAssertTrue(tiled.waitForExistence(timeout: 5))
+        tiled.tap()
+        Thread.sleep(forTimeInterval: 1.0)
+        XCTAssertTrue(app.descendants(matching: .any)["workspace-divider"].firstMatch.waitForExistence(timeout: 5), "tiled split with dividers")
         shot("81-workspace-landscape")
 
         app.buttons["workspace-layout"].tap()

@@ -25,15 +25,20 @@ public final class TerminalSession {
         public var workspaceId: String?
         public var workspacePath: String?
         public var agent: String?
+        public var createdAt: Double?
+        public var shellLabel: String?
 
         public init(id: String, name: String, cwd: String? = nil, workspaceId: String? = nil,
-                    workspacePath: String? = nil, agent: String? = nil) {
+                    workspacePath: String? = nil, agent: String? = nil, createdAt: Double? = nil,
+                    shellLabel: String? = nil) {
             self.id = id
             self.name = name
             self.cwd = cwd
             self.workspaceId = workspaceId
             self.workspacePath = workspacePath
             self.agent = agent
+            self.createdAt = createdAt
+            self.shellLabel = shellLabel
         }
     }
 
@@ -76,8 +81,10 @@ public final class TerminalSession {
             guard let id = row["id"] as? String else { return nil }
             let agent: String? = (row["agent"] as? String) ?? (row["agent"] as? [String: Any])?["id"] as? String
             let wsId = (row["workspaceId"] as? String) ?? (row["groupId"] as? String)
+            let created = (row["createdAt"] as? Double) ?? (row["createdAt"] as? Int).map(Double.init)
             return Summary(id: id, name: row["name"] as? String ?? id, cwd: row["cwd"] as? String,
-                           workspaceId: wsId, workspacePath: row["workspacePath"] as? String, agent: agent)
+                           workspaceId: wsId, workspacePath: row["workspacePath"] as? String, agent: agent,
+                           createdAt: created, shellLabel: row["shellLabel"] as? String)
         }
     }
 
@@ -88,6 +95,34 @@ public final class TerminalSession {
             guard let id = row["id"] as? String else { return nil }
             let created = (row["createdAt"] as? Double) ?? (row["createdAt"] as? Int).map(Double.init)
             return HostWorkspace(id: id, name: row["name"] as? String ?? id, path: row["path"] as? String, createdAt: created)
+        }
+    }
+
+    public static func createWorkspace(on connection: HostConnection, name: String, path: String? = nil) async throws -> HostWorkspace {
+        var payload: [String: Any] = ["name": name]
+        if let path, !path.isEmpty { payload["path"] = path }
+        let reply = try await connection.request("createWorkspace", payload)
+        guard let dict = reply as? [String: Any], dict["success"] as? Bool == true,
+              let ws = (dict["workspace"] as? [String: Any]) ?? (dict["group"] as? [String: Any]),
+              let id = ws["id"] as? String else {
+            let err = (reply as? [String: Any])?["error"] as? String ?? "createWorkspace failed"
+            throw HostError.badReply(err)
+        }
+        let created = (ws["createdAt"] as? Double) ?? (ws["createdAt"] as? Int).map(Double.init)
+        return HostWorkspace(id: id, name: ws["name"] as? String ?? name, path: ws["path"] as? String, createdAt: created)
+    }
+
+    public static func renameWorkspace(on connection: HostConnection, id: String, name: String) async throws {
+        let reply = try await connection.request("renameWorkspace", ["workspaceId": id, "name": name])
+        guard let dict = reply as? [String: Any], dict["success"] as? Bool == true else {
+            throw HostError.badReply("renameWorkspace: \(reply)")
+        }
+    }
+
+    public static func deleteWorkspace(on connection: HostConnection, id: String) async throws {
+        let reply = try await connection.request("deleteWorkspace", ["workspaceId": id])
+        guard let dict = reply as? [String: Any], dict["success"] as? Bool == true else {
+            throw HostError.badReply("deleteWorkspace: \(reply)")
         }
     }
 

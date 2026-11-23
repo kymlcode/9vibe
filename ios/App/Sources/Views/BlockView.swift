@@ -154,7 +154,7 @@ struct BlockView: View {
         switch block.kind {
         case .terminal:
             if let pane = model.pane(for: block.id) {
-                TerminalHost(pane: pane)
+                TerminalHost(pane: pane, isHidden: hidden)
                     .id(pane.terminalID ?? "none")        // a different terminal is a fresh view, bound from scratch
                     .simultaneousGesture(TapGesture().onEnded { focus() })
             }

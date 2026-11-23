@@ -69,6 +69,10 @@ final class HostSession {
     var onProfileChanged: ((HostProfile) -> Void)?
     /// Runs once after the first terminal has been joined, with its pane. Used by the debug auto-connect to type a command.
     var afterFirstJoin: ((TerminalPane) -> Void)?
+    /// Runs whenever the computer's live terminal list is refreshed, so the canvas stays in sync with the hub.
+    @ObservationIgnored var onTerminalsUpdated: (([TerminalSession.Summary]) -> Void)?
+    /// Commands queued to run right after a newly created agent CLI session finishes joining (e.g. `claude` / `codex`).
+    @ObservationIgnored private var pendingLaunchCommands: [String: String] = [:]
 
     @ObservationIgnored private let deviceId: String
     /// What the computer shows when it asks to allow this device (host/lib/constants.js DEVICE_ID_DISPLAY_CHARS), so the
@@ -365,11 +369,18 @@ final class HostSession {
         panes.remove(at: index)
     }
 
+    func renameProfile(to name: String) {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        profile.name = trimmed
+    }
+
     func refreshTerminals() async {
         guard phase == .connected, let conn = connection else { return }
         guard let list = try? await TerminalSession.list(on: conn) else { return }
         terminals = list
         if let ws = try? await TerminalSession.listWorkspaces(on: conn) { workspaces = ws }
+        onTerminalsUpdated?(list)
         await assignTerminals()
     }
 
@@ -378,11 +389,34 @@ final class HostSession {
         return terminals.first { $0.id == terminalID }
     }
 
-    /// Creates a new terminal on the computer (optionally inside a host workspace) and returns its id.
-    func createTerminal(name: String? = nil, workspaceId: String? = nil, cwd: String? = nil, agent: String? = nil) async -> String? {
+    func createWorkspace(name: String, path: String? = nil) async throws -> TerminalSession.HostWorkspace {
+        guard phase == .connected, let conn = connection else { throw HostError.notAdmitted }
+        let ws = try await TerminalSession.createWorkspace(on: conn, name: name, path: path)
+        await refreshTerminals()
+        return ws
+    }
+
+    func renameWorkspace(_ id: String, to name: String) async {
+        guard phase == .connected, let conn = connection else { return }
+        try? await TerminalSession.renameWorkspace(on: conn, id: id, name: name)
+        await refreshTerminals()
+    }
+
+    func deleteWorkspace(_ id: String) async {
+        guard phase == .connected, let conn = connection else { return }
+        try? await TerminalSession.deleteWorkspace(on: conn, id: id)
+        await refreshTerminals()
+    }
+
+    /// Creates a new terminal on the computer (optionally inside a host workspace, with an agent CLI command) and returns its id.
+    func createTerminal(name: String? = nil, workspaceId: String? = nil, cwd: String? = nil, agent: String? = nil, launchCommand: String? = nil) async -> String? {
         guard phase == .connected, let conn = connection else { return nil }
-        let label = name ?? "Terminal \(terminals.count + 1)"
+        let trimmed = name?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let label = (trimmed?.isEmpty == false ? trimmed! : "Terminal \(terminals.count + 1)")
         guard let created = try? await TerminalSession.create(on: conn, name: label, cwd: cwd, workspaceId: workspaceId, agent: agent) else { return nil }
+        if let cmd = launchCommand, !cmd.isEmpty {
+            pendingLaunchCommands[created.id] = cmd
+        }
         await refreshTerminals()
         return created.id
     }
@@ -392,9 +426,9 @@ final class HostSession {
         guard phase == .connected, let conn = connection else { return }
         let existing = panes.first { $0.terminalID == id }
         let session = existing?.session ?? TerminalSession.attach(to: id, on: conn)
+        existing?.session?.detach()
         existing?.session = nil
         try? await session.destroy()
-        existing?.show(nil)
         await refreshTerminals()
     }
 
@@ -453,13 +487,13 @@ final class HostSession {
         return true
     }
 
-    /// Ends the pane's terminal on the computer; the pane then shows another one.
+    /// Ends the pane's terminal on the computer; if other blocks exist its block is removed, else it gets another terminal.
     func closeTerminal(in pane: TerminalPane) async {
         guard let conn = connection, let id = pane.terminalID else { return }
         let session = pane.session ?? TerminalSession.attach(to: id, on: conn)
+        pane.session?.detach()
         pane.session = nil
         try? await session.destroy()
-        pane.show(nil)
         await refreshTerminals()
     }
 
@@ -480,13 +514,26 @@ final class HostSession {
               panes.contains(where: { $0 === pane }) else { return }
         pane.session?.detach()
         let session = TerminalSession.attach(to: id, on: conn)
-        session.onData = { [weak sink] data in sink?.feed(data) }
-        session.onReplayData = { [weak sink] data in sink?.feedReplay(data) }
+        session.onData = { [weak sink, weak pane] data in
+            pane?.recordPreview(data)
+            sink?.feed(data)
+        }
+        session.onReplayData = { [weak sink, weak pane] data in
+            pane?.recordPreview(data)
+            sink?.feedReplay(data)
+        }
         session.onReset = { [weak sink] in sink?.reset() }
         pane.session = session
         do {
             try await session.join(cols: pane.size.cols, rows: pane.size.rows)
             pane.failedJoins = 0
+            if let cmd = pendingLaunchCommands.removeValue(forKey: id) {
+                // Give the fresh shell a beat to show its prompt before launching the CLI.
+                Task { @MainActor [weak pane] in
+                    try? await Task.sleep(nanoseconds: 350_000_000)
+                    pane?.sendInput(Data((cmd + "\r").utf8))
+                }
+            }
             if let hook = afterFirstJoin { afterFirstJoin = nil; hook(pane) }
         } catch {
             guard pane.session === session, panes.contains(where: { $0 === pane }) else { return }
@@ -521,6 +568,8 @@ final class TerminalPane {
     fileprivate(set) var terminalID: String?
     /// Title the shell set (OSC 0/2), if any.
     var title: String?
+    /// Last few plain-text output lines for the Hub's grid preview cards.
+    private(set) var previewLines: [String] = []
     /// Runs when the pane shows another terminal (so a saved layout can remember it).
     @ObservationIgnored var onTerminalChanged: ((String?) -> Void)?
 
@@ -561,5 +610,48 @@ final class TerminalPane {
     func resize(cols: Int, rows: Int) {
         size = (cols, rows)
         try? session?.resize(cols: cols, rows: rows)
+    }
+
+    /// Extracts up to 3 recent readable lines (ANSI escape codes stripped) for grid-card previews.
+    fileprivate func recordPreview(_ data: Data) {
+        let raw = String(decoding: data, as: UTF8.self)
+        let stripped = Self.stripANSI(raw)
+        let lines = stripped.components(separatedBy: CharacterSet.newlines)
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+        guard !lines.isEmpty else { return }
+        let merged = (previewLines + lines).suffix(3)
+        previewLines = Array(merged)
+    }
+
+    private static func stripANSI(_ s: String) -> String {
+        var out = ""
+        var i = s.startIndex
+        while i < s.endIndex {
+            let c = s[i]
+            if c == "\u{1B}" {
+                i = s.index(after: i)
+                if i < s.endIndex, s[i] == "[" {
+                    i = s.index(after: i)
+                    while i < s.endIndex {
+                        let ch = s[i]
+                        i = s.index(after: i)
+                        if ch >= "@" && ch <= "~" { break }
+                    }
+                } else if i < s.endIndex, s[i] == "]" {
+                    i = s.index(after: i)
+                    while i < s.endIndex {
+                        let ch = s[i]
+                        i = s.index(after: i)
+                        if ch == "\u{07}" { break }
+                        if ch == "\u{1B}", i < s.endIndex, s[i] == "\\" { i = s.index(after: i); break }
+                    }
+                }
+                continue
+            }
+            if c >= " " || c == "\n" || c == "\r" || c == "\t" { out.append(c) }
+            i = s.index(after: i)
+        }
+        return out
     }
 }
