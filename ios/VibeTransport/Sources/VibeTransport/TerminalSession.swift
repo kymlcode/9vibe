@@ -4,10 +4,37 @@ import Foundation
 /// session outlives this object and the connection: after a reconnect, `list` finds it and `join` replays it.
 @MainActor
 public final class TerminalSession {
+    public struct HostWorkspace: Equatable, Identifiable, Sendable {
+        public var id: String
+        public var name: String
+        public var path: String?
+        public var createdAt: Double?
+
+        public init(id: String, name: String, path: String? = nil, createdAt: Double? = nil) {
+            self.id = id
+            self.name = name
+            self.path = path
+            self.createdAt = createdAt
+        }
+    }
+
     public struct Summary: Equatable, Sendable {
         public var id: String
         public var name: String
         public var cwd: String?
+        public var workspaceId: String?
+        public var workspacePath: String?
+        public var agent: String?
+
+        public init(id: String, name: String, cwd: String? = nil, workspaceId: String? = nil,
+                    workspacePath: String? = nil, agent: String? = nil) {
+            self.id = id
+            self.name = name
+            self.cwd = cwd
+            self.workspaceId = workspaceId
+            self.workspacePath = workspacePath
+            self.agent = agent
+        }
     }
 
     public struct JoinInfo: Equatable, Sendable {
@@ -47,13 +74,29 @@ public final class TerminalSession {
         guard let rows = reply as? [[String: Any]] else { throw HostError.badReply("getSessions: \(reply)") }
         return rows.compactMap { row in
             guard let id = row["id"] as? String else { return nil }
-            return Summary(id: id, name: row["name"] as? String ?? id, cwd: row["cwd"] as? String)
+            let agent: String? = (row["agent"] as? String) ?? (row["agent"] as? [String: Any])?["id"] as? String
+            let wsId = (row["workspaceId"] as? String) ?? (row["groupId"] as? String)
+            return Summary(id: id, name: row["name"] as? String ?? id, cwd: row["cwd"] as? String,
+                           workspaceId: wsId, workspacePath: row["workspacePath"] as? String, agent: agent)
         }
     }
 
-    public static func create(on connection: HostConnection, name: String, cwd: String? = nil) async throws -> TerminalSession {
+    public static func listWorkspaces(on connection: HostConnection) async throws -> [HostWorkspace] {
+        let reply = try await connection.request("getWorkspaces")
+        guard let rows = reply as? [[String: Any]] else { throw HostError.badReply("getWorkspaces: \(reply)") }
+        return rows.compactMap { row in
+            guard let id = row["id"] as? String else { return nil }
+            let created = (row["createdAt"] as? Double) ?? (row["createdAt"] as? Int).map(Double.init)
+            return HostWorkspace(id: id, name: row["name"] as? String ?? id, path: row["path"] as? String, createdAt: created)
+        }
+    }
+
+    public static func create(on connection: HostConnection, name: String, cwd: String? = nil,
+                              workspaceId: String? = nil, agent: String? = nil) async throws -> TerminalSession {
         var payload: [String: Any] = ["name": name]
         if let cwd { payload["cwd"] = cwd }
+        if let workspaceId { payload["workspaceId"] = workspaceId }
+        if let agent { payload["agent"] = agent }
         let reply = try await connection.request("createSession", payload)
         guard let dict = reply as? [String: Any], dict["success"] as? Bool == true, let id = dict["sessionId"] as? String else {
             throw HostError.badReply("createSession: \(reply)")

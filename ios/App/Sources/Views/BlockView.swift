@@ -50,11 +50,14 @@ struct BlockView: View {
 
     private var header: some View {
         HStack(spacing: 2) {
-            // One element, labelled by the title alone: an exposed symbol would be named after itself ("terminal").
-            (Text(Image(systemName: Self.symbol(for: block.kind))).foregroundStyle(.secondary) + Text(verbatim: "  " + title))
-                .font(.footnote.weight(.semibold)).lineLimit(1).truncationMode(.middle)
-                .accessibilityLabel(Text(verbatim: title))
-            Spacer(minLength: 4)
+            HStack(spacing: 5) {
+                headerIcon
+                Text(verbatim: title)
+                    .font(.footnote.weight(.semibold)).lineLimit(1).truncationMode(.middle)
+            }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(Text(verbatim: title))
+            Spacer(minLength: 2)
             if case .terminal = block.kind, let pane = model.pane(for: block.id) { TerminalMenu(session: session, pane: pane) }
             if mode == .windows && !maximised {
                 headerButton("minus", label: "Minimise", id: "block-minimise") { model.update { $0.minimise(block.id) } }
@@ -76,12 +79,33 @@ struct BlockView: View {
         .environment(\.colorScheme, .dark)
     }
 
+    @ViewBuilder
+    private var headerIcon: some View {
+        switch block.kind {
+        case .terminal:
+            AgentIconView(kind: terminalAgentKind, size: 14)
+        case .files, .desktop:
+            Image(systemName: Self.symbol(for: block.kind))
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .accessibilityHidden(true)
+        }
+    }
+
+    private var terminalAgentKind: AgentKind {
+        let pane = model.pane(for: block.id)
+        let summary = session.summary(for: pane?.terminalID)
+        let raw = (pane?.title?.isEmpty == false ? pane?.title : nil) ?? summary?.name
+        return AgentKind.from(agent: summary?.agent, title: raw)
+    }
+
     private var title: String {
         switch block.kind {
         case .terminal:
             let pane = model.pane(for: block.id)
-            if let title = pane?.title, !title.isEmpty { return title }
-            return session.terminals.first { $0.id == pane?.terminalID }?.name ?? String(localized: "Terminal")
+            let summary = session.summary(for: pane?.terminalID)
+            let raw = (pane?.title?.isEmpty == false ? pane?.title : nil) ?? summary?.name ?? String(localized: "Terminal")
+            return AgentKind.cleanTitle(raw, kind: terminalAgentKind)
         case .files: return String(localized: "Files")
         case .desktop: return String(localized: "Remote desktop")
         }
@@ -97,7 +121,7 @@ struct BlockView: View {
 
     private func headerButton(_ symbol: String, label: LocalizedStringKey, id: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            Image(systemName: symbol).font(.system(size: 13, weight: .semibold)).frame(width: 32, height: Self.headerHeight)
+            Image(systemName: symbol).font(.system(size: 12, weight: .semibold)).frame(width: 26, height: Self.headerHeight)
         }
         .accessibilityLabel(label)
         .accessibilityIdentifier(id)
@@ -157,10 +181,12 @@ struct TerminalMenu: View {
             Section("Terminals") {
                 ForEach(session.terminals, id: \.id) { terminal in
                     let elsewhere = session.panes.contains { $0 !== pane && $0.terminalID == terminal.id }
+                    let kind = AgentKind.from(agent: terminal.agent, title: terminal.name)
+                    let name = AgentKind.cleanTitle(terminal.name, kind: kind)
                     Button { session.select(terminal.id, in: pane) } label: {
-                        if terminal.id == pane.terminalID { Label(terminal.name, systemImage: "checkmark") }
-                        else if elsewhere { Label(terminal.name, systemImage: "rectangle.split.2x1") }
-                        else { Text(terminal.name) }
+                        if terminal.id == pane.terminalID { Label(name, systemImage: "checkmark") }
+                        else if elsewhere { Label(name, systemImage: "rectangle.split.2x1") }
+                        else { Text(name) }
                     }
                     .disabled(elsewhere)
                 }
@@ -168,7 +194,7 @@ struct TerminalMenu: View {
             Button { Task { await session.newTerminal(in: pane) } } label: { Label("New terminal", systemImage: "plus") }
             Button(role: .destructive) { Task { await session.closeTerminal(in: pane) } } label: { Label("Close this terminal", systemImage: "xmark") }
         } label: {
-            Image(systemName: "ellipsis.circle").font(.system(size: 14, weight: .semibold)).frame(width: 32, height: BlockView.headerHeight)
+            Image(systemName: "ellipsis.circle").font(.system(size: 13, weight: .semibold)).frame(width: 26, height: BlockView.headerHeight)
                 .accessibilityLabel("Terminals").accessibilityIdentifier("terminal-menu")
         }
     }

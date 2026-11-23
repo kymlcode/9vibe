@@ -20,10 +20,8 @@ struct WorkspaceView: View {
 
     static let space = "workspace"
     static let gap: CGFloat = 6
-    /// Narrower than this (a phone held upright) the tiled blocks are stacked: side by side would be too narrow to use.
-    static let stackWidth: CGFloat = 500
     /// A window is never made smaller than this, in points.
-    static let minWindow = CGSize(width: 180, height: 140)
+    static let minWindow = CGSize(width: 150, height: 120)
 
     private var workspace: Workspace { model.workspace }
     private var session: HostSession { model.session }
@@ -31,7 +29,8 @@ struct WorkspaceView: View {
     var body: some View {
         GeometryReader { geo in
             let rect = CGRect(origin: .zero, size: geo.size).insetBy(dx: Self.gap / 2, dy: Self.gap / 2)
-            let stacked = geo.size.width < Self.stackWidth
+            // Never force vertical stacking on narrow screens: every tiled arrangement and split works on iPhone portrait too.
+            let stacked = false
             let tiled = workspace.tiledLayout(in: rect, gap: Self.gap, stacked: stacked)
             let shown = workspace.mode == .tiled ? tiled.frames : workspace.windowLayout(in: rect)
             let hidden = workspace.hiddenPlacements(in: rect, gap: Self.gap, stacked: stacked)
@@ -181,10 +180,13 @@ struct WorkspaceView: View {
                         ForEach(ids, id: \.self) { id in
                             if let block = workspace.block(id) {
                                 Button { model.update { $0.restore(id) } } label: {
-                                    Label(dockTitle(block), systemImage: BlockView.symbol(for: block.kind))
-                                        .font(.footnote.weight(.medium)).lineLimit(1)
-                                        .padding(.horizontal, 12).padding(.vertical, 7)
-                                        .background(.thinMaterial, in: Capsule())
+                                    HStack(spacing: 6) {
+                                        dockIcon(block)
+                                        Text(verbatim: dockTitle(block))
+                                    }
+                                    .font(.footnote.weight(.medium)).lineLimit(1)
+                                    .padding(.horizontal, 12).padding(.vertical, 7)
+                                    .background(.thinMaterial, in: Capsule())
                                 }
                                 .accessibilityIdentifier("dock-item")
                             }
@@ -198,11 +200,26 @@ struct WorkspaceView: View {
         }
     }
 
+    @ViewBuilder
+    private func dockIcon(_ block: Block) -> some View {
+        switch block.kind {
+        case .terminal:
+            let pane = model.pane(for: block.id)
+            let summary = session.summary(for: pane?.terminalID)
+            let raw = pane?.title ?? summary?.name
+            AgentIconView(kind: AgentKind.from(agent: summary?.agent, title: raw), size: 14)
+        case .files, .desktop:
+            Image(systemName: BlockView.symbol(for: block.kind))
+        }
+    }
+
     private func dockTitle(_ block: Block) -> String {
         switch block.kind {
         case .terminal:
             let pane = model.pane(for: block.id)
-            return pane?.title ?? session.terminals.first { $0.id == pane?.terminalID }?.name ?? String(localized: "Terminal")
+            let summary = session.summary(for: pane?.terminalID)
+            let raw = (pane?.title?.isEmpty == false ? pane?.title : nil) ?? summary?.name ?? String(localized: "Terminal")
+            return AgentKind.cleanTitle(raw, kind: AgentKind.from(agent: summary?.agent, title: raw))
         case .files: return String(localized: "Files")
         case .desktop: return String(localized: "Remote desktop")
         }

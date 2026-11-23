@@ -6,12 +6,22 @@ import VibeTransport
 /// App-wide state: the list of computers and the one open session.
 @MainActor @Observable
 final class AppModel {
+    enum HomeTab: String, CaseIterable, Sendable {
+        case sessions
+        case desktop
+        case settings
+    }
+
     private(set) var profiles: [HostProfile]
     private(set) var deviceId: String
     /// The computer currently open (connecting, waiting, or showing its workspace).
     var session: HostSession?
     /// The open computer's blocks and their layout.
     private(set) var workspace: WorkspaceModel?
+    /// Active tab on the Home Hub (defaults to the Sessions/Workspaces overview).
+    var activeTab: HomeTab = .sessions
+    /// True while the user is viewing the multi-block terminal/files/desktop canvas.
+    var showCanvas = false
     /// Set when saving or reading local data failed; shown once.
     var storageProblem: String?
 
@@ -92,7 +102,23 @@ final class AppModel {
 
     // MARK: session
 
+    /// Connects to a computer and opens its multi-block canvas immediately (also used by DevLaunch and tests).
     func open(_ profile: HostProfile) {
+        activate(profile, connect: false)
+        showCanvas = true
+    }
+
+    /// Makes a computer the active session without forcing navigation away from the Home Hub.
+    func activate(_ profile: HostProfile, connect: Bool = false) {
+        if session?.profile.id == profile.id {
+            if connect, let existing = session {
+                switch existing.phase {
+                case .idle, .failed: Task { await existing.connect() }
+                default: break
+                }
+            }
+            return
+        }
         session?.disconnect()
         let opened = HostSession(profile: profile, deviceId: deviceId, secrets: secrets, makeWire: makeWire,
                                  makeBackend: makeBackend, timing: timing)
@@ -100,12 +126,37 @@ final class AppModel {
         // Before the first connect, so the connect already gives each terminal block its terminal.
         workspace = WorkspaceModel(session: opened, store: workspaces)
         session = opened
+        if connect { Task { await opened.connect() } }
+    }
+
+    func openTerminal(_ terminalID: String, on profile: HostProfile) {
+        activate(profile, connect: true)
+        workspace?.openTerminal(terminalID)
+        showCanvas = true
+    }
+
+    func addTerminalToCanvas(_ terminalID: String, on profile: HostProfile) {
+        activate(profile, connect: true)
+        workspace?.addTerminal(terminalID)
+        showCanvas = true
+    }
+
+    func openFiles(path: String?, on profile: HostProfile) {
+        activate(profile, connect: true)
+        workspace?.openFiles(path: path)
+        showCanvas = true
+    }
+
+    /// Leaves the canvas screen back to the Home Hub while keeping the connection and terminals alive.
+    func closeCanvas() {
+        showCanvas = false
     }
 
     func closeSession() {
         session?.disconnect()
         session = nil
         workspace = nil
+        showCanvas = false
     }
 
     /// A session changed its own profile (a first pairing completed).

@@ -40,6 +40,7 @@ final class HostSessionTests: XCTestCase {
             w.ackReply = { [self] e, items in
                 switch e {
                 case "getSessions": return [sessions]
+                case "getWorkspaces": return [[]]
                 case "createSession":
                     let id = "session-\(sessions.count + 1)"
                     sessions.append(["id": id, "name": "t"])

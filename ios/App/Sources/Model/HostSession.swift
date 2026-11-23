@@ -59,6 +59,7 @@ final class HostSession {
     private(set) var profile: HostProfile
     private(set) var phase: Phase = .idle
     private(set) var terminals: [TerminalSession.Summary] = []
+    private(set) var workspaces: [TerminalSession.HostWorkspace] = []
     /// How many automatic reconnects have been tried since the connection dropped (0 when none is pending).
     private(set) var reconnectAttempt = 0
     /// True while automatic reconnects are scheduled or running. When it turns false with the phase still failed,
@@ -84,6 +85,7 @@ final class HostSession {
     /// the user left (or retried) in the meantime and does nothing.
     @ObservationIgnored private var attempt = 0
     @ObservationIgnored private var connection: HostConnection?
+    @ObservationIgnored private var hostSubscriptions: [HostConnection.Subscription] = []
     /// File browsing on this computer. It asks for the CURRENT connection on every call: `connection` is replaced on each
     /// reconnect, so anything holding the old object would be talking to a dead socket.
     @ObservationIgnored private(set) lazy var files = RemoteFiles(connection: { [weak self] in self?.connection })
@@ -164,6 +166,7 @@ final class HostSession {
             guard connection === conn else { return }                  // the user left or a newer attempt took over
             phase = .connected
             reconnectAttempt = 0
+            subscribeToHostChanges(on: conn)
             remoteDesktop.releaseOwed()                                // a mouse button the old connection left down on the computer
             await refreshTerminals()
             await bindAll()
@@ -219,6 +222,7 @@ final class HostSession {
         tearDown()
         phase = .idle
         terminals = []
+        workspaces = []
     }
 
     /// Retry button.
@@ -234,10 +238,22 @@ final class HostSession {
     }
 
     private func tearDown() {
+        for sub in hostSubscriptions { sub.cancel() }
+        hostSubscriptions.removeAll()
         detachAll()
         let old = connection
         connection = nil                 // first: its close callback must find itself stale and be ignored
         old?.close()
+    }
+
+    private func subscribeToHostChanges(on conn: HostConnection) {
+        for sub in hostSubscriptions { sub.cancel() }
+        hostSubscriptions = ["sessionsChanged", "workspacesChanged", "sessionClosed"].map { event in
+            conn.on(event) { [weak self, weak conn] _ in
+                guard let self, let conn, self.connection === conn, self.phase == .connected else { return }
+                Task { await self.refreshTerminals() }
+            }
+        }
     }
 
     private func connectionStateChanged(_ state: HostConnection.State, from conn: HostConnection) {
@@ -253,6 +269,8 @@ final class HostSession {
     }
 
     private func connectionLost() {
+        for sub in hostSubscriptions { sub.cancel() }
+        hostSubscriptions.removeAll()
         detachAll()
         connection = nil
         phase = .failed(.lost)
@@ -351,7 +369,33 @@ final class HostSession {
         guard phase == .connected, let conn = connection else { return }
         guard let list = try? await TerminalSession.list(on: conn) else { return }
         terminals = list
+        if let ws = try? await TerminalSession.listWorkspaces(on: conn) { workspaces = ws }
         await assignTerminals()
+    }
+
+    func summary(for terminalID: String?) -> TerminalSession.Summary? {
+        guard let terminalID else { return nil }
+        return terminals.first { $0.id == terminalID }
+    }
+
+    /// Creates a new terminal on the computer (optionally inside a host workspace) and returns its id.
+    func createTerminal(name: String? = nil, workspaceId: String? = nil, cwd: String? = nil, agent: String? = nil) async -> String? {
+        guard phase == .connected, let conn = connection else { return nil }
+        let label = name ?? "Terminal \(terminals.count + 1)"
+        guard let created = try? await TerminalSession.create(on: conn, name: label, cwd: cwd, workspaceId: workspaceId, agent: agent) else { return nil }
+        await refreshTerminals()
+        return created.id
+    }
+
+    /// Ends a terminal by id from outside a specific pane (e.g. from the sessions list).
+    func destroyTerminal(_ id: String) async {
+        guard phase == .connected, let conn = connection else { return }
+        let existing = panes.first { $0.terminalID == id }
+        let session = existing?.session ?? TerminalSession.attach(to: id, on: conn)
+        existing?.session = nil
+        try? await session.destroy()
+        existing?.show(nil)
+        await refreshTerminals()
     }
 
     /// Every pane gets a terminal: the one it has if the computer still has it, else one no other pane shows, else a new

@@ -22,10 +22,10 @@ struct RootView: View {
 
     var body: some View {
         NavigationStack {
-            HostsView()
+            HomeHubView()
                 .navigationDestination(isPresented: Binding(
-                    get: { app.session != nil },
-                    set: { if !$0 { app.closeSession() } }
+                    get: { app.showCanvas && app.session != nil },
+                    set: { if !$0 { app.closeCanvas() } }
                 )) {
                     if let session = app.session, let workspace = app.workspace { SessionView(session: session, workspace: workspace) }
                 }

@@ -12,6 +12,7 @@ struct SessionView: View {
         content
             .navigationTitle(session.profile.name)
             .navigationBarTitleDisplayMode(.inline)
+            .toolbar(.visible, for: .navigationBar)
             .task { await session.connect() }
             .onChange(of: session.phase) { _, phase in if phase == .connected { hadWorkspace = true } }
     }

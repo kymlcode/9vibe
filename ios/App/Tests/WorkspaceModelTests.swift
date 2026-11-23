@@ -123,4 +123,34 @@ final class WorkspaceModelTests: XCTestCase {
         XCTAssertNil(app.workspace)
         XCTAssertNil(workspaces.load(for: added.id))
     }
+
+    func testAgentKindIdentifiesClaudeCodexAndCleansEmojiPrefix() {
+        XCTAssertEqual(AgentKind.from(agent: "claude", title: "Remote_basic"), .claude)
+        XCTAssertEqual(AgentKind.from(agent: "claude-ui", title: "Task"), .claude)
+        XCTAssertEqual(AgentKind.from(agent: "codex", title: "Session"), .codex)
+        XCTAssertEqual(AgentKind.from(agent: nil, title: "✳ My Claude Task"), .claude)
+        XCTAssertEqual(AgentKind.from(agent: nil, title: "Term 14"), .terminal)
+        XCTAssertEqual(AgentKind.cleanTitle("✳️ Remote_basic", kind: .claude), "Remote_basic")
+        XCTAssertEqual(AgentKind.cleanTitle("✳ AI编程", kind: .claude), "AI编程")
+        XCTAssertEqual(AgentKind.cleanTitle("Term 14", kind: .terminal), "Term 14")
+    }
+
+    func testOpenTerminalFocusesExistingOrSwitchesCurrentBlock() async throws {
+        let world = HostSessionTests.World()
+        world.sessions = [
+            ["id": "session-1", "name": "Term 1", "agent": "claude", "workspaceId": "ws-1"],
+            ["id": "session-2", "name": "Term 2", "agent": "codex", "workspaceId": "ws-1"]
+        ]
+        let s = session(world)
+        let store = WorkspaceStore(directory: dir)
+        let model = WorkspaceModel(session: s, store: store)
+        await s.connect()
+        XCTAssertEqual(s.summary(for: "session-1")?.agent, "claude")
+        XCTAssertEqual(s.summary(for: "session-2")?.agent, "codex")
+        model.openTerminal("session-2")
+        XCTAssertEqual(model.pane(for: model.workspace.blocks[0].id)?.terminalID, "session-2")
+        model.addTerminal("session-1")
+        XCTAssertEqual(model.workspace.blocks.count, 2)
+        XCTAssertEqual(model.workspace.holder(of: "session-1"), model.workspace.blocks[1].id)
+    }
 }
