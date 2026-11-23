@@ -1,6 +1,62 @@
 import UIKit
 import VibeTransport
 
+/// Authentic macOS-style arrow cursor (solid black body with crisp white outer outline and subtle shadow),
+/// drawn so the exact arrow tip sits at `(0, 0)` for pixel-accurate click targeting.
+final class MacPointerView: UIView {
+    private let outlineLayer = CAShapeLayer()
+    private let fillLayer = CAShapeLayer()
+
+    override init(frame: CGRect) {
+        super.init(frame: CGRect(x: 0, y: 0, width: 24, height: 28))
+        isUserInteractionEnabled = false
+        isAccessibilityElement = false
+        backgroundColor = .clear
+        layer.anchorPoint = .zero   // (0, 0) IS the exact click hotspot!
+
+        // Classic macOS arrow pointer coordinates anchored with sharp tip at (0, 0).
+        let path = UIBezierPath()
+        path.move(to: CGPoint(x: 0.0, y: 0.0))
+        path.addLine(to: CGPoint(x: 0.0, y: 17.5))
+        path.addLine(to: CGPoint(x: 4.3, y: 13.4))
+        path.addLine(to: CGPoint(x: 7.4, y: 20.6))
+        path.addLine(to: CGPoint(x: 10.2, y: 19.3))
+        path.addLine(to: CGPoint(x: 7.1, y: 12.2))
+        path.addLine(to: CGPoint(x: 12.6, y: 12.2))
+        path.close()
+
+        outlineLayer.path = path.cgPath
+        outlineLayer.fillColor = UIColor.white.cgColor
+        outlineLayer.strokeColor = UIColor.white.cgColor
+        outlineLayer.lineWidth = 2.6
+        outlineLayer.lineJoin = .round
+        outlineLayer.lineCap = .round
+        outlineLayer.shadowColor = UIColor.black.cgColor
+        outlineLayer.shadowOpacity = 0.45
+        outlineLayer.shadowRadius = 2.0
+        outlineLayer.shadowOffset = CGSize(width: 0.5, height: 1.5)
+        layer.addSublayer(outlineLayer)
+
+        fillLayer.path = path.cgPath
+        fillLayer.fillColor = UIColor.black.cgColor
+        layer.addSublayer(fillLayer)
+    }
+
+    @available(*, unavailable) required init?(coder: NSCoder) { fatalError("not used") }
+}
+
+/// Adaptive macOS-style pointer acceleration curve for trackpad mode:
+/// slow micro-movements stay ultra-precise (< 1.0x gain) for small UI controls, while fast swipes accelerate smoothly.
+enum PointerAcceleration {
+    static func gain(pointsPerSecond speed: Double) -> Double {
+        let v = max(0, speed.isFinite ? speed : 0)
+        if v <= 90 { return 0.65 + (v / 90) * 0.20 }            // 0.65 -> 0.85 (precision zone)
+        if v <= 360 { return 0.85 + ((v - 90) / 270) * 0.55 }   // 0.85 -> 1.40 (normal zone)
+        let extra = min(1.0, (v - 360) / 640)
+        return 1.40 + extra * 0.85                               // 1.40 -> 2.25 (fast swipe across display)
+    }
+}
+
 /// The computer's screen in a zoomable, pannable view. The picture is one layer whose contents are replaced by finished
 /// snapshots from `DesktopRenderer`, at most once per display refresh; each snapshot's frame timestamp is then reported
 /// through `onPainted` so the host can send the next frame.
@@ -9,8 +65,8 @@ import VibeTransport
 /// minimum zoom is "the whole screen fits" and is where the view starts, and stays through rotation until the person zooms.
 final class DesktopScrollView: UIScrollView {
     let contentView = UIView()
-    /// The pointer mark (touchpad mode). It lives inside the content so it moves with the picture.
-    let cursorView = UIImageView(image: UIImage(systemName: "cursorarrow"))
+    /// The macOS-style pointer mark (touchpad mode). It lives inside the content so it moves with the picture.
+    let cursorView = MacPointerView()
 
     var renderer: DesktopRenderer? {
         didSet {
@@ -43,15 +99,6 @@ final class DesktopScrollView: UIScrollView {
         contentView.layer.minificationFilter = .trilinear
         addSubview(contentView)
 
-        cursorView.tintColor = .white
-        cursorView.layer.anchorPoint = .zero                 // the arrow's tip is its top-left corner
-        cursorView.bounds = CGRect(x: 0, y: 0, width: 22, height: 22)
-        cursorView.layer.shadowColor = UIColor.black.cgColor
-        cursorView.layer.shadowOpacity = 0.9
-        cursorView.layer.shadowRadius = 1.5
-        cursorView.layer.shadowOffset = .zero
-        cursorView.isUserInteractionEnabled = false
-        cursorView.isAccessibilityElement = false
         contentView.addSubview(cursorView)
     }
 
@@ -160,17 +207,52 @@ final class DesktopScrollView: UIScrollView {
     /// The mark keeps one size on screen however far the picture is zoomed.
     private func updateCursorScale() {
         let z = max(zoomScale, 0.01)
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
         cursorView.transform = CGAffineTransform(scaleX: 1 / z, y: 1 / z)
+        CATransaction.commit()
     }
 
     /// Put the mark at a position in percent of the screen. When zoomed in, the view follows it if it would leave the window.
     func placeCursor(percent: CGPoint, follow: Bool) {
         let size = contentView.bounds.size
         let point = CGPoint(x: percent.x / 100 * size.width, y: percent.y / 100 * size.height)
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
         cursorView.layer.position = point
+        CATransaction.commit()
         guard follow, zoomScale > minimumZoomScale + 0.001 else { return }
         let margin = 48 / zoomScale
         scrollRectToVisible(CGRect(x: point.x - margin, y: point.y - margin, width: margin * 2, height: margin * 2), animated: false)
+    }
+
+    /// Brief precision ripple at the exact arrow tip when clicking so the person sees the exact target pixel.
+    func showClickPulse(percent: CGPoint) {
+        let size = contentView.bounds.size
+        guard size.width > 0, size.height > 0 else { return }
+        let point = CGPoint(x: percent.x / 100 * size.width, y: percent.y / 100 * size.height)
+        let ring = CAShapeLayer()
+        let r: CGFloat = 9 / max(zoomScale, 0.01)
+        ring.path = UIBezierPath(ovalIn: CGRect(x: -r, y: -r, width: r * 2, height: r * 2)).cgPath
+        ring.position = point
+        ring.fillColor = UIColor.clear.cgColor
+        ring.strokeColor = UIColor.white.withAlphaComponent(0.9).cgColor
+        ring.lineWidth = 1.6 / max(zoomScale, 0.01)
+        contentView.layer.addSublayer(ring)
+
+        let scale = CABasicAnimation(keyPath: "transform.scale")
+        scale.fromValue = 0.45
+        scale.toValue = 1.35
+        let fade = CABasicAnimation(keyPath: "opacity")
+        fade.fromValue = 0.9
+        fade.toValue = 0.0
+        let group = CAAnimationGroup()
+        group.animations = [scale, fade]
+        group.duration = 0.24
+        group.isRemovedOnCompletion = false
+        group.fillMode = .forwards
+        ring.add(group, forKey: "click-pulse")
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.26) { ring.removeFromSuperlayer() }
     }
 
     /// A point in the picture as percent of the screen. nil when the picture has no size yet or the point is in the black

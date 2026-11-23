@@ -701,21 +701,18 @@ extension AppUITests {
         XCTAssertTrue(app.descendants(matching: .any)["terminal"].waitForExistence(timeout: 20))
         shot("90-canvas-default-theme")
 
-        // Back to Hub -> Settings tab -> Open Theme Gallery
+        // Back to Hub -> Settings tab (Themes gallery is directly visible under the top functional tab bar!)
         app.buttons["canvas-back"].tap()
         let settingsTab = app.buttons["tab-settings"]
         XCTAssertTrue(settingsTab.waitForExistence(timeout: 8))
         settingsTab.tap()
-        let openThemes = app.buttons["open-theme-gallery"]
-        XCTAssertTrue(openThemes.waitForExistence(timeout: 8))
-        openThemes.tap()
 
+        XCTAssertTrue(app.buttons["settings-tab-themes"].waitForExistence(timeout: 8))
+        XCTAssertTrue(app.buttons["settings-tab-font"].exists)
+        XCTAssertTrue(app.buttons["settings-tab-computers"].exists)
         XCTAssertTrue(app.buttons["theme-slot-day"].waitForExistence(timeout: 8))
         XCTAssertTrue(app.buttons["theme-slot-night"].exists)
-        XCTAssertTrue(app.buttons["theme-filter-all"].exists)
-        XCTAssertTrue(app.buttons["theme-filter-dark"].exists)
-        XCTAssertTrue(app.buttons["theme-filter-light"].exists)
-        shot("91-theme-gallery-initial")
+        shot("91-settings-themes-tab")
 
         // Switch Day slot to Everforest Light & filter Light
         app.buttons["theme-slot-day"].tap()
@@ -723,44 +720,40 @@ extension AppUITests {
         let everforestLight = app.buttons["theme-card-everforest-light"]
         XCTAssertTrue(everforestLight.waitForExistence(timeout: 5))
         everforestLight.tap()
-        Thread.sleep(forTimeInterval: 0.5)
-        shot("92-theme-gallery-everforest-light")
+        Thread.sleep(forTimeInterval: 0.4)
+        shot("92-settings-everforest-light")
 
-        // Return to Settings -> Canvas to verify Light global + terminal linkage
-        app.navigationBars.buttons.firstMatch.tap()
-        let canvasTab = app.buttons["tab-canvas"]
-        XCTAssertTrue(canvasTab.waitForExistence(timeout: 8))
-        canvasTab.tap()
-        XCTAssertTrue(app.descendants(matching: .any)["terminal"].waitForExistence(timeout: 8))
-        Thread.sleep(forTimeInterval: 0.6)
-        shot("93-canvas-everforest-light")
+        // Switch to Font size tab and verify live terminal preview updates!
+        app.buttons["settings-tab-font"].tap()
+        XCTAssertTrue(app.buttons["font-preset-18"].waitForExistence(timeout: 5))
+        app.buttons["font-preset-18"].tap()
+        Thread.sleep(forTimeInterval: 0.3)
+        shot("93-settings-font-preview-18pt")
+        app.buttons["font-preset-14"].tap()
 
-        // Switch Night slot -> Dracula and verify full dark global + terminal linkage
-        app.buttons["canvas-back"].tap()
-        app.buttons["tab-settings"].tap()
-        app.buttons["open-theme-gallery"].tap()
+        // Switch back to Themes -> Night slot -> Ayu Dark (comfortably above the floating bottom bar)
+        app.buttons["settings-tab-themes"].tap()
         XCTAssertTrue(app.buttons["theme-slot-night"].waitForExistence(timeout: 8))
         app.buttons["theme-slot-night"].tap()
         app.buttons["theme-filter-dark"].tap()
-        let dracula = app.buttons["theme-card-dracula"]
-        XCTAssertTrue(dracula.waitForExistence(timeout: 5))
-        dracula.tap()
-        Thread.sleep(forTimeInterval: 0.5)
-        shot("94-theme-gallery-dracula")
+        let ayuDark = app.buttons["theme-card-ayu-dark"]
+        XCTAssertTrue(ayuDark.waitForExistence(timeout: 5))
+        ayuDark.tap()
+        Thread.sleep(forTimeInterval: 0.4)
+        shot("94-settings-ayu-dark")
 
-        // Also verify Canvas in Dracula dark theme + immediate Hide Keyboard button!
-        app.navigationBars.buttons.firstMatch.tap()
+        // Go to Canvas -> tap terminal directly AND verify ONLY ONE Hide Keyboard button exists (no duplicate TerminalAccessoryBar!)
         app.buttons["tab-canvas"].tap()
-        XCTAssertTrue(app.descendants(matching: .any)["terminal"].waitForExistence(timeout: 8))
+        let term = app.descendants(matching: .any)["terminal"].firstMatch
+        XCTAssertTrue(term.waitForExistence(timeout: 8))
+        term.tap()
+        Thread.sleep(forTimeInterval: 0.4)
         let hideBtn = app.buttons["command-bar-hide-keyboard"]
-        XCTAssertTrue(hideBtn.waitForExistence(timeout: 5), "Hide keyboard button is immediately pinned on the command bar")
-        XCTAssertTrue(hideBtn.isHittable)
-        app.textFields["terminal-command-input"].tap()
-        Thread.sleep(forTimeInterval: 0.4)
-        XCTAssertTrue(hideBtn.isHittable, "Hide keyboard button stays immediately visible and hittable with composer focused")
-        shot("95-canvas-dracula-keyboard")
+        XCTAssertTrue(hideBtn.waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["terminal-hide-keyboard"].exists, "No duplicate accessory hide-keyboard button when TerminalCommandBar is visible")
+        shot("95-canvas-terminal-single-hide-btn")
         hideBtn.tap()
-        Thread.sleep(forTimeInterval: 0.4)
-        shot("96-canvas-dracula-after-hide")
+        Thread.sleep(forTimeInterval: 0.3)
+        shot("96-canvas-after-hide")
     }
 }

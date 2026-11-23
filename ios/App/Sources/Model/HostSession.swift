@@ -60,6 +60,9 @@ final class HostSession {
     private(set) var phase: Phase = .idle
     private(set) var terminals: [TerminalSession.Summary] = []
     private(set) var workspaces: [TerminalSession.HostWorkspace] = []
+    /// Last-known sessions & workspaces loaded synchronously from local cache on cold start (0ms preview while connecting).
+    private(set) var cachedTerminals: [TerminalSession.Summary] = []
+    private(set) var cachedWorkspaces: [TerminalSession.HostWorkspace] = []
     /// How many automatic reconnects have been tried since the connection dropped (0 when none is pending).
     private(set) var reconnectAttempt = 0
     /// True while automatic reconnects are scheduled or running. When it turns false with the phase still failed,
@@ -114,6 +117,10 @@ final class HostSession {
         self.makeWire = makeWire
         self.makeBackend = makeBackend
         self.timing = timing
+        if let snapshot = HostSessionSnapshotCache.load(for: profile.id) {
+            self.cachedTerminals = snapshot.terminals
+            self.cachedWorkspaces = snapshot.workspaces
+        }
     }
 
     // MARK: connecting
@@ -379,9 +386,15 @@ final class HostSession {
 
     func refreshTerminals() async {
         guard phase == .connected, let conn = connection else { return }
-        guard let list = try? await TerminalSession.list(on: conn) else { return }
+        async let sessionsReq = try? TerminalSession.list(on: conn)
+        async let workspacesReq = try? TerminalSession.listWorkspaces(on: conn)
+        guard let list = await sessionsReq else { return }
+        let ws = await workspacesReq
         terminals = list
-        if let ws = try? await TerminalSession.listWorkspaces(on: conn) { workspaces = ws }
+        if let ws { workspaces = ws }
+        cachedTerminals = list
+        if let ws { cachedWorkspaces = ws }
+        HostSessionSnapshotCache.save(terminals: list, workspaces: workspaces, for: profile.id)
         onTerminalsUpdated?(list)
         await assignTerminals()
     }
@@ -514,10 +527,17 @@ final class HostSession {
         await refreshTerminals()
     }
 
-    /// Joins every pane whose view is on screen and that is not joined yet (a view may have joined while the list was
-    /// loading); the others join when their view lays out.
+    /// Joins every pane whose view is on screen and that is not joined yet (in parallel for faster startup);
+    /// the others join when their view lays out.
     private func bindAll() async {
-        for pane in panes where pane.session == nil { await bindIfPossible(pane) }
+        let unbound = panes.filter { $0.session == nil }
+        await withTaskGroup(of: Void.self) { group in
+            for pane in unbound {
+                group.addTask { @MainActor in
+                    await self.bindIfPossible(pane)
+                }
+            }
+        }
     }
 
     fileprivate func bind(_ pane: TerminalPane, sink: TerminalSink, cols: Int, rows: Int) async {
@@ -670,5 +690,67 @@ final class TerminalPane {
             i = s.index(after: i)
         }
         return out
+    }
+}
+
+/// Lightweight local cache of each computer's last-known workspaces & sessions so cold launches render immediately
+/// while the encrypted connection establishes in the background.
+enum HostSessionSnapshotCache {
+    struct Snapshot: Codable {
+        struct CachedTerminal: Codable {
+            let id: String
+            let name: String
+            let cwd: String?
+            let workspaceId: String?
+            let workspacePath: String?
+            let agent: String?
+            let createdAt: Double?
+            let shellLabel: String?
+        }
+        struct CachedWorkspace: Codable {
+            let id: String
+            let name: String
+            let path: String?
+            let createdAt: Double?
+        }
+        let terminals: [CachedTerminal]
+        let workspaces: [CachedWorkspace]
+    }
+
+    private static func url(for profileID: UUID) -> URL? {
+        FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first?
+            .appendingPathComponent("9vibe-hub-\(profileID.uuidString).json")
+    }
+
+    static func save(terminals: [TerminalSession.Summary], workspaces: [TerminalSession.HostWorkspace], for profileID: UUID) {
+        guard let dest = url(for: profileID) else { return }
+        let snap = Snapshot(
+            terminals: terminals.map {
+                .init(id: $0.id, name: $0.name, cwd: $0.cwd, workspaceId: $0.workspaceId,
+                      workspacePath: $0.workspacePath, agent: $0.agent, createdAt: $0.createdAt, shellLabel: $0.shellLabel)
+            },
+            workspaces: workspaces.map {
+                .init(id: $0.id, name: $0.name, path: $0.path, createdAt: $0.createdAt)
+            }
+        )
+        if let data = try? JSONEncoder().encode(snap) {
+            try? data.write(to: dest, options: .atomic)
+        }
+    }
+
+    static func load(for profileID: UUID) -> (terminals: [TerminalSession.Summary], workspaces: [TerminalSession.HostWorkspace])? {
+        guard let src = url(for: profileID),
+              let data = try? Data(contentsOf: src),
+              let snap = try? JSONDecoder().decode(Snapshot.self, from: data) else { return nil }
+        return (
+            terminals: snap.terminals.map {
+                TerminalSession.Summary(id: $0.id, name: $0.name, cwd: $0.cwd, workspaceId: $0.workspaceId,
+                                        workspacePath: $0.workspacePath, agent: $0.agent, createdAt: $0.createdAt,
+                                        shellLabel: $0.shellLabel)
+            },
+            workspaces: snap.workspaces.map {
+                TerminalSession.HostWorkspace(id: $0.id, name: $0.name, path: $0.path, createdAt: $0.createdAt)
+            }
+        )
     }
 }

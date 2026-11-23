@@ -33,11 +33,85 @@ final class TerminalContainerView: UIView {
     }
 }
 
-/// SwiftTerm's view, plus grid-size layout callbacks and a clean accessory bar whose hide-keyboard button actually
-/// dismisses the keyboard (SwiftTerm's built-in `TerminalAccessory` swaps in a second custom `KeyboardView` instead).
-final class HostTerminalView: TerminalView {
+/// SwiftTerm's view, configured for full 10,000-line scrollback, uninterrupted 1-finger scrolling (mouse reporting
+/// disabled so TUIs never hijack native `UIScrollView` pan), plus automatic wheel/arrow translation when an app is in
+/// the alternate screen buffer (such as `tmux` or `less`).
+final class HostTerminalView: TerminalView, UIGestureRecognizerDelegate {
+    static let scrollbackLines = 10_000
+
     var onLayout: ((_ cols: Int, _ rows: Int) -> Void)?
     private var reported: (cols: Int, rows: Int)?
+    private var altScrollPan: UIPanGestureRecognizer?
+    private var altScrollRemainder: CGFloat = 0
+
+    override init(frame: CGRect, font: UIFont? = nil) {
+        super.init(frame: frame, font: font)
+        // Always prioritize natural iOS touch scrolling over xterm mouse-drag reporting.
+        allowMouseReporting = false
+        showsVerticalScrollIndicator = true
+        alwaysBounceVertical = true
+        isScrollEnabled = true
+        isDirectionalLockEnabled = true
+        delaysContentTouches = false
+        contentInsetAdjustmentBehavior = .never
+        changeScrollback(Self.scrollbackLines)
+        setupAlternateBufferScroll()
+    }
+
+    @available(*, unavailable) required init?(coder: NSCoder) { fatalError("not used") }
+
+    /// Prevent TUIs enabling xterm mouse mode from attaching SwiftTerm's `panMouseGesture` which blocks vertical scrollback.
+    override func mouseModeChanged(source: Terminal) {
+        // Intentionally do NOT attach `panMouseGesture`; keep UIScrollView scrolling uninterrupted.
+    }
+
+    private func setupAlternateBufferScroll() {
+        let pan = UIPanGestureRecognizer(target: self, action: #selector(handleAlternateBufferScroll(_:)))
+        pan.maximumNumberOfTouches = 1
+        pan.delegate = self
+        addGestureRecognizer(pan)
+        altScrollPan = pan
+    }
+
+    /// Activate alternate-screen swipe-to-scroll ONLY when the remote app is in the alternate screen buffer (no scrollback).
+    override func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+        if gestureRecognizer === altScrollPan {
+            guard getTerminal().isCurrentBufferAlternate else { return false }
+            let v = altScrollPan?.velocity(in: self) ?? .zero
+            return abs(v.y) > abs(v.x)
+        }
+        return super.gestureRecognizerShouldBegin(gestureRecognizer)
+    }
+
+    @objc private func handleAlternateBufferScroll(_ pan: UIPanGestureRecognizer) {
+        let terminal = getTerminal()
+        guard terminal.isCurrentBufferAlternate else { return }
+        switch pan.state {
+        case .began:
+            altScrollRemainder = 0
+        case .changed:
+            let dy = pan.translation(in: self).y
+            pan.setTranslation(.zero, in: self)
+            altScrollRemainder += dy
+            let step: CGFloat = 22
+            while abs(altScrollRemainder) >= step {
+                let scrollUp = altScrollRemainder > 0    // finger swiping down reveals earlier history
+                altScrollRemainder += scrollUp ? -step : step
+                if terminal.mouseMode != .off {
+                    // Send standard SGR wheel up (64) / down (65) at viewport center.
+                    let col = max(1, terminal.cols / 2)
+                    let row = max(1, terminal.rows / 2)
+                    let code = scrollUp ? 64 : 65
+                    send(txt: "\u{1B}[<\(code);\(col);\(row)M")
+                } else {
+                    let appCursor = terminal.applicationCursor
+                    send([0x1b, appCursor ? 0x4f : 0x5b, scrollUp ? 0x41 : 0x42])
+                }
+            }
+        default:
+            altScrollRemainder = 0
+        }
+    }
 
     override func layoutSubviews() {
         super.layoutSubviews()
@@ -236,6 +310,8 @@ final class TerminalAccessoryBar: UIInputView, UIInputViewAudioFeedback {
 struct TerminalHost: UIViewRepresentable {
     let pane: TerminalPane
     var isHidden: Bool = false
+    /// Set to `false` when `TerminalCommandBar` is already docked below the terminal so only ONE hide-keyboard bar appears.
+    var showAccessoryBar: Bool = true
     var theme: TerminalTheme = TerminalSettings.shared.theme
     var appTheme: AppTheme = TerminalSettings.shared.appTheme
     var fontSize: Double = TerminalSettings.shared.fontSize
@@ -253,7 +329,8 @@ struct TerminalHost: UIViewRepresentable {
         view.inputAssistantItem.leadingBarButtonGroups = []
         view.inputAssistantItem.trailingBarButtonGroups = []
         #endif
-        view.inputAccessoryView = TerminalAccessoryBar(terminalView: view, appTheme: appTheme)
+        view.inputAccessoryView = showAccessoryBar ? TerminalAccessoryBar(terminalView: view, appTheme: appTheme) : nil
+        coordinator.appliedShowAccessoryBar = showAccessoryBar
         applyAppearance(to: container, context: context)
         view.accessibilityIdentifier = "terminal"
         #if DEBUG
@@ -266,6 +343,16 @@ struct TerminalHost: UIViewRepresentable {
     }
 
     func updateUIView(_ container: TerminalContainerView, context: Context) {
+        let coordinator = context.coordinator
+        if coordinator.appliedShowAccessoryBar != showAccessoryBar {
+            coordinator.appliedShowAccessoryBar = showAccessoryBar
+            container.terminalView.inputAccessoryView = showAccessoryBar
+                ? TerminalAccessoryBar(terminalView: container.terminalView, appTheme: appTheme)
+                : nil
+            if container.terminalView.isFirstResponder {
+                container.terminalView.reloadInputViews()
+            }
+        }
         applyAppearance(to: container, context: context)
         if isHidden && container.terminalView.isFirstResponder {
             container.terminalView.resignFirstResponder()
@@ -283,6 +370,7 @@ struct TerminalHost: UIViewRepresentable {
             view.nativeForegroundColor = theme.foregroundColor
             view.caretColor = theme.accentColor
             view.selectedTextBackgroundColor = theme.selectionColor
+            view.indicatorStyle = theme.isLight ? .black : .white
         }
         if coordinator.appliedAppTheme != appTheme {
             coordinator.appliedAppTheme = appTheme
@@ -305,6 +393,7 @@ struct TerminalHost: UIViewRepresentable {
         var appliedTheme: TerminalTheme?
         var appliedAppTheme: AppTheme?
         var appliedFontSize: Double?
+        var appliedShowAccessoryBar: Bool?
         private var bound = false
         /// True only while replayed output is being fed. SwiftTerm answers queries synchronously inside `feed`, on this
         /// (main) thread, so nothing the person types can arrive in between.

@@ -12,6 +12,9 @@ struct BlockView: View {
     let mode: Workspace.Mode
     /// True when the block is minimised or behind another maximised block (kept alive off-screen).
     var hidden = false
+    /// True when the workspace is already showing `TerminalCommandBar` directly below the terminal, so `TerminalHost`
+    /// hides its redundant `TerminalAccessoryBar` (avoiding two stacked hide-keyboard buttons).
+    var hasCommandBar = false
     /// The title bar is being dragged (workspace coordinates) and let go.
     var onDrag: (DragGesture.Value) -> Void = { _ in }
     var onDragEnd: (DragGesture.Value) -> Void = { _ in }
@@ -173,7 +176,7 @@ struct BlockView: View {
         switch block.kind {
         case .terminal:
             if let pane = model.pane(for: block.id) {
-                TerminalHost(pane: pane, isHidden: hidden, theme: terminalSettings.activeTheme, appTheme: terminalSettings.appTheme, fontSize: terminalSettings.fontSize)
+                TerminalHost(pane: pane, isHidden: hidden, showAccessoryBar: !hasCommandBar, theme: terminalSettings.activeTheme, appTheme: terminalSettings.appTheme, fontSize: terminalSettings.fontSize)
                     .id(pane.terminalID ?? "none")        // a different terminal is a fresh view, bound from scratch
                     .simultaneousGesture(TapGesture().onEnded { focus() })
             }

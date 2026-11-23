@@ -12,6 +12,8 @@ struct ThemeGalleryView: View {
         var id: String { rawValue }
     }
 
+    var embedded: Bool = false
+
     private var settings: TerminalSettings { TerminalSettings.shared }
     @State private var selectedSlot: TerminalSettings.Slot = .night
     @State private var filter: Filter = .all
@@ -72,12 +74,7 @@ struct ThemeGalleryView: View {
             .padding(.bottom, 84)
         }
         .background(theme.swiftUIBackground.ignoresSafeArea())
-        .navigationTitle("Themes")
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar(.visible, for: .navigationBar)
-        .toolbarBackground(theme.swiftUISurface, for: .navigationBar)
-        .toolbarBackground(.visible, for: .navigationBar)
-        .toolbarColorScheme(theme.isLight ? .light : .dark, for: .navigationBar)
+        .modifier(ThemeGalleryNavChrome(embedded: embedded, theme: theme))
         .onAppear {
             selectedSlot = settings.isAppLight ? .day : .night
         }
@@ -284,5 +281,24 @@ struct ThemeGalleryView: View {
             .padding(.horizontal, 6)
             .padding(.vertical, 2)
             .background(fill, in: Capsule())
+    }
+}
+
+private struct ThemeGalleryNavChrome: ViewModifier {
+    let embedded: Bool
+    let theme: AppTheme
+
+    func body(content: Content) -> some View {
+        if embedded {
+            content
+        } else {
+            content
+                .navigationTitle("Themes")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar(.visible, for: .navigationBar)
+                .toolbarBackground(theme.swiftUISurface, for: .navigationBar)
+                .toolbarBackground(.visible, for: .navigationBar)
+                .toolbarColorScheme(theme.isLight ? .light : .dark, for: .navigationBar)
+        }
     }
 }

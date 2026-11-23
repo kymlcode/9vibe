@@ -53,6 +53,11 @@ extension AppModel {
         #if DEBUG
         if let dev = DevLaunch(environment: ProcessInfo.processInfo.environment) { return dev.makeModel() }
         #endif
-        return AppModel(store: ProfileStore(url: ProfileStore.defaultURL), secrets: KeychainSecretStore())
+        let model = AppModel(store: ProfileStore(url: ProfileStore.defaultURL), secrets: KeychainSecretStore())
+        // Kick off connection immediately at app launch (before the first SwiftUI frame settles) for fastest cold start.
+        if let first = model.profiles.first, first.isPinned {
+            model.activate(first, connect: true)
+        }
+        return model
     }
 }

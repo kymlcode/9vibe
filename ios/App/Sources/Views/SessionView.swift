@@ -31,7 +31,11 @@ struct SessionView: View {
         case .failed where hadWorkspace && session.isReconnecting:
             WorkspaceView(model: workspace)
         case .idle, .connecting:
-            StatusView(symbol: nil, title: "Connecting to \(session.profile.name)…", detail: nil, retry: nil)
+            PatientLoadingView(kind: .computer(name: session.profile.name))
+                .padding(28)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .accessibilityElement(children: .combine)
+                .accessibilityIdentifier("status")
         case .awaitingApproval:
             StatusView(symbol: "lock.shield", title: "Waiting for approval",
                        detail: "On your computer, allow this device to connect.", retry: nil,

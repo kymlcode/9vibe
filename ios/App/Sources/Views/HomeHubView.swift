@@ -6,6 +6,10 @@ import VibeTransport
 /// custom name), and a floating bottom bar to switch between Sessions, Canvas, Remote Desktop and Settings.
 struct HomeHubView: View {
     enum ViewMode: String { case list, grid }
+    enum SettingsSection: String, CaseIterable, Identifiable {
+        case themes, font, computers, about
+        var id: String { rawValue }
+    }
 
     private struct TerminalTarget: Identifiable {
         let id = UUID()
@@ -42,6 +46,7 @@ struct HomeHubView: View {
     @State private var renameWorkspaceText = ""
     @State private var renamingSession: (session: HostSession, id: String)?
     @State private var renameSessionText = ""
+    @State private var settingsSection: SettingsSection = .themes
 
     private var terminalSettings: TerminalSettings { TerminalSettings.shared }
     private var theme: AppTheme { terminalSettings.appTheme }
@@ -405,15 +410,20 @@ struct HomeHubView: View {
             .listRowSeparator(.hidden)
 
         case .connecting:
-            HStack(spacing: 8) {
-                ProgressView().controlSize(.small)
-                Text("Connecting to \(profile.name)…")
-                    .font(.footnote)
-                    .foregroundStyle(theme.swiftUIMuted)
+            PatientLoadingView(kind: .computer(name: profile.name), compact: true)
+                .padding(.leading, 24)
+                .padding(.trailing, 8)
+                .padding(.vertical, 4)
+                .listRowBackground(Color.clear)
+                .listRowSeparator(.hidden)
+            if !session.cachedTerminals.isEmpty {
+                let groups = groupedSessions(terminals: session.cachedTerminals, workspaces: session.cachedWorkspaces)
+                ForEach(groups) { group in
+                    workspaceGroupRows(group, profile: profile, session: session)
+                        .opacity(0.65)
+                        .disabled(true)
+                }
             }
-            .padding(.leading, 32)
-            .listRowBackground(Color.clear)
-            .listRowSeparator(.hidden)
 
         case .awaitingApproval:
             VStack(alignment: .leading, spacing: 6) {
@@ -476,14 +486,18 @@ struct HomeHubView: View {
     }
 
     private func groupedSessions(_ session: HostSession) -> [SessionGroup] {
+        groupedSessions(terminals: session.terminals, workspaces: session.workspaces)
+    }
+
+    private func groupedSessions(terminals: [TerminalSession.Summary], workspaces: [TerminalSession.HostWorkspace]) -> [SessionGroup] {
         var result: [SessionGroup] = []
         var claimed = Set<String>()
-        for ws in session.workspaces {
-            let matching = session.terminals.filter { $0.workspaceId == ws.id }
+        for ws in workspaces {
+            let matching = terminals.filter { $0.workspaceId == ws.id }
             for s in matching { claimed.insert(s.id) }
             result.append(SessionGroup(id: ws.id, workspaceId: ws.id, title: ws.name, path: ws.path, sessions: matching))
         }
-        let ungrouped = session.terminals.filter { !claimed.contains($0.id) }
+        let ungrouped = terminals.filter { !claimed.contains($0.id) }
         if !ungrouped.isEmpty || result.isEmpty {
             let fallbackTitle = result.isEmpty ? String(localized: "Workspace") : String(localized: "Other terminals")
             result.append(SessionGroup(id: "__other__", workspaceId: nil, title: fallbackTitle, path: nil, sessions: ungrouped))
@@ -810,8 +824,8 @@ struct HomeHubView: View {
                     topBar
                     Spacer()
                     if session.phase == .connecting {
-                        ProgressView().controlSize(.large)
-                        Text("Connecting to \(session.profile.name)…").foregroundStyle(.secondary)
+                        PatientLoadingView(kind: .computer(name: session.profile.name))
+                            .padding(.horizontal, 24)
                     } else if session.phase == .awaitingApproval {
                         Image(systemName: "lock.shield").font(.system(size: 40)).foregroundStyle(theme.swiftUIAccent)
                         Text("Waiting for approval").font(.headline)
@@ -844,6 +858,175 @@ struct HomeHubView: View {
     // MARK: settings tab
 
     private var settingsTab: some View {
+        VStack(spacing: 0) {
+            // Top functional tab bar — directly displays each setting category with live previews
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    settingsSectionPill(.themes, symbol: "paintpalette", title: "Themes")
+                    settingsSectionPill(.font, symbol: "textformat.size", title: "Font size")
+                    settingsSectionPill(.computers, symbol: "desktopcomputer", title: "Computers")
+                    settingsSectionPill(.about, symbol: "info.circle", title: "About")
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 10)
+            }
+            .background(theme.swiftUISurface)
+            .overlay(alignment: .bottom) { theme.swiftUIBorder.frame(height: 0.5) }
+
+            Group {
+                switch settingsSection {
+                case .themes:
+                    ThemeGalleryView(embedded: true)
+                case .font:
+                    fontSettingsPane
+                case .computers:
+                    computersSettingsPane
+                case .about:
+                    aboutSettingsPane
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+    }
+
+    private func settingsSectionPill(_ section: SettingsSection, symbol: String, title: LocalizedStringKey) -> some View {
+        let selected = settingsSection == section
+        return Button {
+            withAnimation(.easeInOut(duration: 0.16)) { settingsSection = section }
+        } label: {
+            HStack(spacing: 5) {
+                Image(systemName: symbol)
+                    .font(.system(size: 12, weight: .semibold))
+                Text(title)
+                    .font(.subheadline.weight(selected ? .semibold : .medium))
+            }
+            .foregroundStyle(selected ? .white : theme.swiftUIForeground)
+            .padding(.horizontal, 13)
+            .padding(.vertical, 7)
+            .background(selected ? theme.swiftUIAccent : theme.swiftUISurfaceElevated, in: Capsule())
+            .overlay(Capsule().strokeBorder(selected ? Color.clear : theme.swiftUIBorder, lineWidth: 1))
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("settings-tab-\(section.rawValue)")
+    }
+
+    /// Dedicated Font Size settings panel with real-time simulated terminal preview rendered in the active terminal theme.
+    private var fontSettingsPane: some View {
+        let term = terminalSettings.activeTheme
+        let size = CGFloat(terminalSettings.fontSize)
+        let presets: [Double] = [11, 13, 14, 16, 18, 20]
+        return ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                // Live terminal preview box
+                VStack(alignment: .leading, spacing: 0) {
+                    HStack(spacing: 6) {
+                        Circle().fill(term.previewRed).frame(width: 9, height: 9)
+                        Circle().fill(term.previewYellow).frame(width: 9, height: 9)
+                        Circle().fill(term.previewGreen).frame(width: 9, height: 9)
+                        Spacer()
+                        Text(verbatim: "\(term.name) · \(Int(terminalSettings.fontSize)) pt")
+                            .font(.caption2.monospaced())
+                            .foregroundStyle(term.swiftUIMuted)
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 9)
+                    .background(term.swiftUISurface)
+
+                    VStack(alignment: .leading, spacing: 5) {
+                        (Text(verbatim: "~/remotecoding ").foregroundStyle(term.previewCyan)
+                         + Text(verbatim: "$ ").foregroundStyle(term.previewGreen)
+                         + Text(verbatim: "git status -sb").foregroundStyle(term.swiftUIForeground))
+                        (Text(verbatim: "## ").foregroundStyle(term.swiftUIMuted)
+                         + Text(verbatim: "main...origin/main").foregroundStyle(term.previewBlue))
+                        (Text(verbatim: " M ").foregroundStyle(term.previewYellow)
+                         + Text(verbatim: "TerminalHost.swift").foregroundStyle(term.swiftUIForeground))
+                        (Text(verbatim: "func ").foregroundStyle(term.previewMagenta)
+                         + Text(verbatim: "render").foregroundStyle(term.previewBlue)
+                         + Text(verbatim: "(size: ").foregroundStyle(term.swiftUIForeground)
+                         + Text(verbatim: "\(Int(terminalSettings.fontSize))").foregroundStyle(term.previewYellow)
+                         + Text(verbatim: ")").foregroundStyle(term.swiftUIForeground))
+                        (Text(verbatim: "✓ ").foregroundStyle(term.previewGreen)
+                         + Text(verbatim: "中文与 English 等宽预览 123456").foregroundStyle(term.swiftUIForeground))
+                    }
+                    .font(.system(size: size, design: .monospaced))
+                    .lineSpacing(3)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 14)
+                    .frame(maxWidth: .infinity, minHeight: 168, alignment: .topLeading)
+                    .background(term.swiftUIBackground)
+                }
+                .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(theme.swiftUIBorder, lineWidth: 1))
+                .accessibilityIdentifier("font-live-preview")
+
+                // Slider & +/- stepper card
+                VStack(alignment: .leading, spacing: 14) {
+                    HStack {
+                        Text("Font size")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(theme.swiftUIForeground)
+                        Spacer()
+                        Text(verbatim: "\(Int(terminalSettings.fontSize)) pt")
+                            .font(.subheadline.weight(.semibold).monospacedDigit())
+                            .foregroundStyle(theme.swiftUIAccent)
+                            .accessibilityIdentifier("font-size-value")
+                    }
+
+                    HStack(spacing: 12) {
+                        Button { terminalSettings.fontSize -= 1 } label: {
+                            Image(systemName: "minus.circle.fill")
+                                .font(.title2)
+                                .foregroundStyle(terminalSettings.fontSize > TerminalSettings.minFontSize ? theme.swiftUIForeground : theme.swiftUIMuted)
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(terminalSettings.fontSize <= TerminalSettings.minFontSize)
+                        .accessibilityIdentifier("font-size-minus")
+
+                        Slider(
+                            value: Binding(get: { terminalSettings.fontSize }, set: { terminalSettings.fontSize = $0.rounded() }),
+                            in: TerminalSettings.minFontSize...TerminalSettings.maxFontSize,
+                            step: 1
+                        )
+                        .tint(theme.swiftUIAccent)
+
+                        Button { terminalSettings.fontSize += 1 } label: {
+                            Image(systemName: "plus.circle.fill")
+                                .font(.title2)
+                                .foregroundStyle(terminalSettings.fontSize < TerminalSettings.maxFontSize ? theme.swiftUIForeground : theme.swiftUIMuted)
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(terminalSettings.fontSize >= TerminalSettings.maxFontSize)
+                        .accessibilityIdentifier("font-size-plus")
+                    }
+
+                    // Quick size presets
+                    HStack(spacing: 8) {
+                        ForEach(presets, id: \.self) { preset in
+                            let active = Int(terminalSettings.fontSize) == Int(preset)
+                            Button { terminalSettings.fontSize = preset } label: {
+                                Text(verbatim: "\(Int(preset))")
+                                    .font(.caption.weight(active ? .semibold : .medium).monospacedDigit())
+                                    .foregroundStyle(active ? .white : theme.swiftUIForeground)
+                                    .frame(maxWidth: .infinity)
+                                    .padding(.vertical, 7)
+                                    .background(active ? theme.swiftUIAccent : theme.swiftUIBackground, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                                    .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(active ? Color.clear : theme.swiftUIBorder, lineWidth: 0.8))
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityIdentifier("font-preset-\(Int(preset))")
+                        }
+                    }
+                }
+                .padding(14)
+                .background(theme.swiftUISurfaceElevated, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(theme.swiftUIBorder, lineWidth: 1))
+            }
+            .padding(16)
+            .padding(.bottom, 84)
+        }
+    }
+
+    private var computersSettingsPane: some View {
         List {
             Section("Computers") {
                 ForEach(app.profiles) { profile in
@@ -878,78 +1061,33 @@ struct HomeHubView: View {
             }
             .listRowBackground(theme.swiftUISurfaceElevated)
 
-            Section("Themes & Appearance") {
-                let termTheme = terminalSettings.activeTheme
-                NavigationLink {
-                    ThemeGalleryView()
-                } label: {
-                    HStack(spacing: 12) {
-                        HStack(spacing: 3) {
-                            Circle().fill(termTheme.previewRed).frame(width: 8, height: 8)
-                            Circle().fill(termTheme.previewGreen).frame(width: 8, height: 8)
-                            Circle().fill(termTheme.swiftUIAccent).frame(width: 8, height: 8)
-                        }
-                        .padding(6)
-                        .background(termTheme.swiftUIBackground, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
-                        .overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(termTheme.swiftUIBorder, lineWidth: 1))
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("Themes")
-                                .font(.body.weight(.medium))
-                                .foregroundStyle(theme.swiftUIForeground)
-                            Text(verbatim: "\(termTheme.name) · \(TerminalTheme.catalog.count)")
-                                .font(.caption)
-                                .foregroundStyle(theme.swiftUIMuted)
-                        }
-                        Spacer()
-                    }
-                }
-                .accessibilityIdentifier("open-theme-gallery")
+            Color.clear
+                .frame(height: 84)
+                .listRowBackground(Color.clear)
+                .listRowSeparator(.hidden)
+        }
+        .scrollContentBackground(.hidden)
+    }
 
-                // Font size slider & stepper
-                VStack(alignment: .leading, spacing: 8) {
-                    HStack {
-                        Text("Font size")
-                            .font(.subheadline.weight(.medium))
-                            .foregroundStyle(theme.swiftUIForeground)
-                        Spacer()
-                        Text(verbatim: "\(Int(terminalSettings.fontSize)) pt")
-                            .font(.subheadline.monospacedDigit())
-                            .foregroundStyle(theme.swiftUIMuted)
-                    }
-                    HStack(spacing: 12) {
-                        Button { terminalSettings.fontSize -= 1 } label: {
-                            Image(systemName: "minus.circle.fill")
-                                .font(.title3)
-                                .foregroundStyle(terminalSettings.fontSize > TerminalSettings.minFontSize ? theme.swiftUIForeground : theme.swiftUIMuted)
-                        }
-                        .buttonStyle(.plain)
-                        .disabled(terminalSettings.fontSize <= TerminalSettings.minFontSize)
-
-                        Slider(
-                            value: Binding(get: { terminalSettings.fontSize }, set: { terminalSettings.fontSize = $0.rounded() }),
-                            in: TerminalSettings.minFontSize...TerminalSettings.maxFontSize,
-                            step: 1
-                        )
-                        .tint(theme.swiftUIAccent)
-
-                        Button { terminalSettings.fontSize += 1 } label: {
-                            Image(systemName: "plus.circle.fill")
-                                .font(.title3)
-                                .foregroundStyle(terminalSettings.fontSize < TerminalSettings.maxFontSize ? theme.swiftUIForeground : theme.swiftUIMuted)
-                        }
-                        .buttonStyle(.plain)
-                        .disabled(terminalSettings.fontSize >= TerminalSettings.maxFontSize)
-                    }
-                }
-                .padding(.vertical, 4)
-            }
-            .listRowBackground(theme.swiftUISurfaceElevated)
-
+    private var aboutSettingsPane: some View {
+        List {
             Section("About") {
                 HStack {
                     Text("Version").foregroundStyle(theme.swiftUIForeground)
                     Spacer()
-                    Text(verbatim: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.1.12")
+                    Text(verbatim: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.1.13")
+                        .foregroundStyle(theme.swiftUIMuted)
+                }
+                HStack {
+                    Text("Terminal themes").foregroundStyle(theme.swiftUIForeground)
+                    Spacer()
+                    Text(verbatim: "\(terminalSettings.activeTheme.name) (\(TerminalTheme.catalog.count))")
+                        .foregroundStyle(theme.swiftUIMuted)
+                }
+                HStack {
+                    Text("Font size").foregroundStyle(theme.swiftUIForeground)
+                    Spacer()
+                    Text(verbatim: "\(Int(terminalSettings.fontSize)) pt")
                         .foregroundStyle(theme.swiftUIMuted)
                 }
             }

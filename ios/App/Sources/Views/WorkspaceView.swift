@@ -272,12 +272,16 @@ struct WorkspaceView: View {
     }
 
     private func blockView(_ block: Block, size: CGSize, tiled: TiledLayout, hidden: Bool) -> some View {
-        BlockView(block: block, model: model, focused: workspace.focused == block.id, maximised: workspace.maximised == block.id,
-                  mode: workspace.mode, hidden: hidden,
-                  onDrag: { value in titleDragged(block.id, value, size: size, tiled: tiled) },
-                  onDragEnd: { value in titleDropped(block.id, value) },
-                  onResize: { value in cornerDragged(block.id, value, size: size) },
-                  onResizeEnd: { _ in dragStart = nil; model.persist() })
+        let showingCommandBar: Bool = {
+            if let active = activeBlock, case .terminal = active.kind, model.pane(for: active.id) != nil { return true }
+            return false
+        }()
+        return BlockView(block: block, model: model, focused: workspace.focused == block.id, maximised: workspace.maximised == block.id,
+                         mode: workspace.mode, hidden: hidden, hasCommandBar: showingCommandBar,
+                         onDrag: { value in titleDragged(block.id, value, size: size, tiled: tiled) },
+                         onDragEnd: { value in titleDropped(block.id, value) },
+                         onResize: { value in cornerDragged(block.id, value, size: size) },
+                         onResizeEnd: { _ in dragStart = nil; model.persist() })
     }
 
     // MARK: fingers

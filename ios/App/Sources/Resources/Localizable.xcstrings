@@ -2420,6 +2420,105 @@
           }
         }
       }
+    },
+    "Terminal themes": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "终端主题"
+          }
+        }
+      }
+    },
+    "Locating your computer…": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在定位您的电脑…"
+          }
+        }
+      }
+    },
+    "Establishing encrypted tunnel…": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在建立端到端加密通道…"
+          }
+        }
+      }
+    },
+    "Syncing workspaces and sessions…": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在同步工作区与会话…"
+          }
+        }
+      }
+    },
+    "Waking remote display…": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在唤醒远程屏幕…"
+          }
+        }
+      }
+    },
+    "Capturing and encoding first frame…": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在采集并编码首帧画面…"
+          }
+        }
+      }
+    },
+    "Still preparing screen capture — first frame can take a few seconds…": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在准备 macOS 屏幕画面，首帧可能需要几秒钟，请稍候…"
+          }
+        }
+      }
+    },
+    "Restoring encrypted connection…": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在恢复加密连接…"
+          }
+        }
+      }
+    },
+    "Waiting for your computer to respond…": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在等待您的电脑响应…"
+          }
+        }
+      }
     }
   },
   "version": "1.0"

@@ -202,6 +202,30 @@ final class WorkspaceModelTests: XCTestCase {
         XCTAssertEqual(s.appTheme, .night)
     }
 
+    func testPointerAccelerationIsPreciseWhenSlowAndFastWhenSwiping() {
+        let slow = PointerAcceleration.gain(pointsPerSecond: 30)
+        let medium = PointerAcceleration.gain(pointsPerSecond: 250)
+        let fast = PointerAcceleration.gain(pointsPerSecond: 900)
+        XCTAssertLessThan(slow, 0.85, "Slow movement stays sub-1x for pixel precision")
+        XCTAssertGreaterThan(medium, slow)
+        XCTAssertGreaterThan(fast, 1.8, "Fast swipe accelerates across wide displays")
+        XCTAssertEqual(PointerAcceleration.gain(pointsPerSecond: .nan), 0.65)
+    }
+
+    func testHostSessionSnapshotCacheRoundTrip() {
+        let id = UUID()
+        let terminals = [
+            TerminalSession.Summary(id: "t1", name: "Claude", cwd: "/tmp/app", workspaceId: "w1", agent: "claude")
+        ]
+        let workspaces = [
+            TerminalSession.HostWorkspace(id: "w1", name: "MyApp", path: "/tmp/app")
+        ]
+        HostSessionSnapshotCache.save(terminals: terminals, workspaces: workspaces, for: id)
+        let loaded = HostSessionSnapshotCache.load(for: id)
+        XCTAssertEqual(loaded?.terminals, terminals)
+        XCTAssertEqual(loaded?.workspaces, workspaces)
+    }
+
     func testOpenTerminalFocusesExistingOrSwitchesCurrentBlock() async throws {
         let world = HostSessionTests.World()
         world.sessions = [

@@ -244,14 +244,13 @@ struct RemoteDesktopView: View {
         case .none:
             EmptyView()
         case .connecting:
-            card(symbol: nil, title: "Connecting to the screen…", detail: nil, retry: false)
+            loadingCard(kind: .screen, detailOverride: nil)
         case .stillWaiting:
             // Not a failure: no permission is claimed to be missing.
-            card(symbol: nil, title: "Still waiting for the screen",
-                 detail: "The computer may be slow, or 9Vibe on it may need Screen Recording and Accessibility permission (System Settings, Privacy & Security). Nothing has gone wrong yet.",
-                 retry: false)
+            loadingCard(kind: .screen,
+                        detailOverride: "The computer may be slow, or 9Vibe on it may need Screen Recording and Accessibility permission (System Settings, Privacy & Security). Nothing has gone wrong yet.")
         case .reconnecting:
-            card(symbol: nil, title: "Reconnecting…", detail: nil, retry: false)
+            loadingCard(kind: .reconnecting, detailOverride: nil)
         case .nothingArrived:
             card(symbol: "lock.display", title: "Nothing arrived from the screen",
                  detail: "On the computer, allow Screen Recording and Accessibility for 9Vibe (System Settings, Privacy & Security), then try again.",
@@ -260,6 +259,16 @@ struct RemoteDesktopView: View {
             card(symbol: "exclamationmark.triangle", title: "The computer can't share its screen",
                  detail: "Screen sharing may be off in 9Vibe on the computer, or no display is available.", retry: true, extra: text)
         }
+    }
+
+    private func loadingCard(kind: PatientLoadingView.Kind, detailOverride: LocalizedStringKey?) -> some View {
+        PatientLoadingView(kind: kind, detailOverride: detailOverride)
+            .accessibilityElement(children: .combine)
+            .accessibilityIdentifier("desktop-status")
+            .padding(24)
+            .frame(maxWidth: 380)
+            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16))
+            .padding(24)
     }
 
     private func card(symbol: String?, title: LocalizedStringKey, detail: LocalizedStringKey?, retry: Bool, extra: String? = nil) -> some View {

@@ -13,6 +13,7 @@ final class DesktopTapRecognizer: UIGestureRecognizer {
     var contentView: UIView?
 
     private var down: [UITouch: CGPoint] = [:]
+    private var beganContentLocation = CGPoint.zero
     private var beganAt: TimeInterval = 0
     private var mostFingers = 0
     private var farthest = 0.0
@@ -26,7 +27,14 @@ final class DesktopTapRecognizer: UIGestureRecognizer {
     }
 
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
-        if down.isEmpty { beganAt = event.timestamp; mostFingers = 0; farthest = 0 }
+        if down.isEmpty {
+            beganAt = event.timestamp
+            mostFingers = 0
+            farthest = 0
+            if let first = touches.first {
+                beganContentLocation = first.location(in: contentView)
+            }
+        }
         for t in touches { down[t] = t.location(in: nil) }
         mostFingers = max(mostFingers, down.count)
         if mostFingers > fingers { state = .failed }
@@ -54,7 +62,8 @@ final class DesktopTapRecognizer: UIGestureRecognizer {
         guard down.isEmpty else { return }                                   // wait for the last finger
         if mostFingers == fingers, TouchPolicy.isTap(movement: farthest, duration: event.timestamp - beganAt) {
             windowLocation = lastLocation
-            contentLocation = c
+            // Single-finger Direct taps aim at the initial touchdown spot, avoiding slight thumb roll during lift-off.
+            contentLocation = (fingers == 1) ? beganContentLocation : c
             state = .ended
         } else {
             state = .failed
@@ -106,6 +115,7 @@ struct DesktopSurface: UIViewRepresentable {
         private let longPress = UILongPressGestureRecognizer()
 
         private var lastPoint = CGPoint.zero
+        private var lastMoveTime: TimeInterval = 0
         private var sequencer = TapSequencer()
         private var doubleTapTask: Task<Void, Never>?
         private var longPressDrag = LongPressDrag()
@@ -117,9 +127,6 @@ struct DesktopSurface: UIViewRepresentable {
         private var appliedMode: RemoteDesktopModel.Mode?
         private var appliedFit = 0
         private var appliedSize: (Int, Int)?
-
-        /// How far the pointer moves per unit of finger travel in touchpad mode.
-        private static let gain = 1.6
 
         init(model: RemoteDesktopModel) { self.model = model }
 
@@ -228,14 +235,22 @@ struct DesktopSurface: UIViewRepresentable {
 
         @objc private func padPanned(_ g: UIPanGestureRecognizer) {
             guard let view else { return }
-            let now = windowPoint(g)
+            let pt = windowPoint(g)
+            let t = now
             switch g.state {
             case .began:
-                lastPoint = now
+                lastPoint = pt
+                lastMoveTime = t
             case .changed:
-                let d = view.percentDelta(ofScreenPoints: CGPoint(x: now.x - lastPoint.x, y: now.y - lastPoint.y))
-                lastPoint = now
-                model.moveCursor(byPercent: Double(d.x) * Self.gain, Double(d.y) * Self.gain)
+                let dx = pt.x - lastPoint.x
+                let dy = pt.y - lastPoint.y
+                let dt = max(t - lastMoveTime, 0.008)
+                lastPoint = pt
+                lastMoveTime = t
+                let speed = Double(hypot(dx, dy)) / dt
+                let gain = PointerAcceleration.gain(pointsPerSecond: speed)
+                let d = view.percentDelta(ofScreenPoints: CGPoint(x: dx, y: dy))
+                model.moveCursor(byPercent: Double(d.x) * gain, Double(d.y) * gain)
                 view.placeCursor(percent: model.cursor, follow: true)
             default:
                 break
@@ -254,13 +269,17 @@ struct DesktopSurface: UIViewRepresentable {
             case .double:
                 doubleTapTask?.cancel(); doubleTapTask = nil
                 model.click(double: true, at: target)
+                view.showClickPulse(percent: model.cursor)
             case .deferSingle(let token):
                 // A double click must not be preceded by a single one: the single click waits for the second tap.
                 doubleTapTask?.cancel()
                 doubleTapTask = Task { [weak self] in
                     try? await Task.sleep(nanoseconds: UInt64(TouchPolicy.doubleTapWindow * 1_000_000_000))
                     guard !Task.isCancelled, let self else { return }
-                    if self.sequencer.windowEnded(token: token) { self.model.click(at: target) }
+                    if self.sequencer.windowEnded(token: token) {
+                        self.model.click(at: target)
+                        self.view?.showClickPulse(percent: self.model.cursor)
+                    }
                 }
             }
             if let view = self.view { view.placeCursor(percent: model.cursor, follow: false) }
@@ -273,6 +292,7 @@ struct DesktopSurface: UIViewRepresentable {
             if direct, target == nil { return }
             model.click(button: .right, at: target)
             view.placeCursor(percent: model.cursor, follow: false)
+            view.showClickPulse(percent: model.cursor)
         }
 
         // MARK: hold, then drag
@@ -285,11 +305,12 @@ struct DesktopSurface: UIViewRepresentable {
                 guard model.isStreaming else { return }
                 UIImpactFeedbackGenerator(style: .medium).impactOccurred()
                 lastPoint = windowPoint(g)
+                lastMoveTime = now
                 longPressDrag.fired()
             case .changed:
-                let now = windowPoint(g)
-                let dx = Double(now.x - lastPoint.x), dy = Double(now.y - lastPoint.y)
-                lastPoint = now
+                let pt = windowPoint(g)
+                let dx = Double(pt.x - lastPoint.x), dy = Double(pt.y - lastPoint.y)
+                lastPoint = pt
                 for action in longPressDrag.moved(dx: dx, dy: dy) { perform(action, direct: direct, view: view, gesture: g) }
             case .ended, .cancelled, .failed:
                 for action in longPressDrag.ended() { perform(action, direct: direct, view: view, gesture: g, cancelled: g.state != .ended) }
@@ -313,8 +334,13 @@ struct DesktopSurface: UIViewRepresentable {
                 if direct {
                     if let p = view.percent(of: g.location(in: view.contentView), clamped: true) { model.setCursor(x: Double(p.x), y: Double(p.y)) }
                 } else {
+                    let t = now
+                    let dt = max(t - lastMoveTime, 0.008)
+                    lastMoveTime = t
+                    let speed = hypot(dx, dy) / dt
+                    let gain = PointerAcceleration.gain(pointsPerSecond: speed)
                     let d = view.percentDelta(ofScreenPoints: CGPoint(x: dx, y: dy))
-                    model.moveCursor(byPercent: Double(d.x) * Self.gain, Double(d.y) * Self.gain)
+                    model.moveCursor(byPercent: Double(d.x) * gain, Double(d.y) * gain)
                 }
                 view.placeCursor(percent: model.cursor, follow: true)
             case .release:
