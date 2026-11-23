@@ -151,6 +151,12 @@ struct TerminalCommandBar: View {
     private func dismissKeyboard() {
         composerFocused = false
         keyboardVisible = false
+        NotificationCenter.default.post(name: .vibeDismissTerminalKeyboard, object: nil)
+        for scene in UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }) {
+            for window in scene.windows {
+                window.endEditing(true)
+            }
+        }
         UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
     }
 
@@ -171,7 +177,7 @@ struct TerminalCommandBar: View {
             Button { sendBytes([0x0c]) } label: { Text(verbatim: "^L (Clear)") }
             Divider()
             Button {
-                UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+                dismissKeyboard()
             } label: {
                 Label("Hide keyboard", systemImage: "keyboard.chevron.compact.down")
             }

@@ -10,9 +10,9 @@ struct VibeApp: App {
             RootView()
                 .environment(model)
         }
-        // Phones suspend network connections in the background: on return, check the link and patch up missed output.
+        // Phones suspend network connections in the background: on return, check every live link and patch up missed output.
         .onChange(of: scenePhase) { _, phase in
-            if phase == .active { Task { await model.session?.resumeIfNeeded() } }
+            if phase == .active { Task { await model.resumeAllSessionsIfNeeded() } }
         }
     }
 }

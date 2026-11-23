@@ -1,7 +1,6 @@
 import SwiftUI
 
-/// Reassuring, multi-stage loading indicator used when cold-starting a connection or waiting for the first
-/// remote desktop frame so unavoidable network/capture waits feel responsive and transparent instead of stuck.
+/// Minimalist, refined text + hairline progress bar for connection and screen-capture startup waits.
 struct PatientLoadingView: View {
     enum Kind {
         case computer(name: String)
@@ -14,17 +13,8 @@ struct PatientLoadingView: View {
     var compact: Bool = false
 
     @State private var startedAt = Date()
-    @State private var pulse = false
 
     private var theme: AppTheme { TerminalSettings.shared.appTheme }
-
-    private var iconName: String {
-        switch kind {
-        case .computer: "desktopcomputer"
-        case .screen: "display"
-        case .reconnecting: "arrow.triangle.2.circlepath"
-        }
-    }
 
     private var titleText: LocalizedStringKey {
         switch kind {
@@ -51,9 +41,8 @@ struct PatientLoadingView: View {
     }
 
     private func progressFraction(elapsed: Int) -> Double {
-        // Asymptotic gentle progress (18% -> 92%) so users always see steady forward motion without falsely hitting 100%.
         let t = Double(max(elapsed, 0))
-        return min(0.92, 0.18 + 0.74 * (1 - exp(-t / 6.0)))
+        return min(0.92, 0.16 + 0.76 * (1 - exp(-t / 6.0)))
     }
 
     var body: some View {
@@ -65,108 +54,73 @@ struct PatientLoadingView: View {
                 fullBody(elapsed: elapsed)
             }
         }
-        .onAppear {
-            startedAt = Date()
-            withAnimation(.easeInOut(duration: 1.3).repeatForever(autoreverses: true)) {
-                pulse = true
-            }
-        }
+        .onAppear { startedAt = Date() }
     }
 
     private func compactBody(elapsed: Int) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 10) {
-                ZStack {
-                    Circle()
-                        .fill(theme.swiftUIAccent.opacity(pulse ? 0.28 : 0.10))
-                        .frame(width: 26, height: 26)
-                        .scaleEffect(pulse ? 1.12 : 0.92)
-                    Image(systemName: iconName)
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(theme.swiftUIAccent)
-                }
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(titleText)
-                        .font(.footnote.weight(.semibold))
-                        .foregroundStyle(theme.swiftUIForeground)
-                    Text(stageText(elapsed: elapsed))
-                        .font(.caption2)
-                        .foregroundStyle(theme.swiftUIMuted)
-                }
-                Spacer(minLength: 6)
-                if elapsed >= 1 {
-                    Text(verbatim: "\(elapsed)s")
-                        .font(.caption2.monospacedDigit())
-                        .foregroundStyle(theme.swiftUIMuted)
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 2)
-                        .background(theme.swiftUISurfaceElevated, in: Capsule())
-                }
+        VStack(alignment: .leading, spacing: 7) {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Text(titleText)
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(theme.swiftUIForeground)
+                    .lineLimit(1)
+                Spacer(minLength: 4)
+                Text(verbatim: String(format: "%02ds", elapsed))
+                    .font(.system(size: 11, weight: .medium, design: .monospaced))
+                    .foregroundStyle(theme.swiftUIMuted)
             }
 
-            GeometryReader { geo in
-                ZStack(alignment: .leading) {
-                    Capsule().fill(theme.swiftUIBorder.opacity(0.6))
-                    Capsule()
-                        .fill(theme.swiftUIAccent)
-                        .frame(width: max(24, geo.size.width * progressFraction(elapsed: elapsed)))
-                        .animation(.easeOut(duration: 0.7), value: elapsed)
-                }
-            }
-            .frame(height: 3)
+            progressTrack(fraction: progressFraction(elapsed: elapsed), height: 2)
+
+            Text(detailOverride ?? stageText(elapsed: elapsed))
+                .font(.system(size: 11))
+                .foregroundStyle(theme.swiftUIMuted)
+                .lineLimit(1)
         }
-        .padding(10)
+        .padding(.horizontal, 12)
+        .padding(.vertical, 9)
         .background(theme.swiftUISurfaceElevated, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(theme.swiftUIBorder, lineWidth: 0.8))
+        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(theme.swiftUIBorder, lineWidth: 0.7))
     }
 
     private func fullBody(elapsed: Int) -> some View {
-        VStack(spacing: 14) {
-            ZStack {
-                Circle()
-                    .stroke(theme.swiftUIAccent.opacity(pulse ? 0.35 : 0.12), lineWidth: 2)
-                    .frame(width: 72, height: 72)
-                    .scaleEffect(pulse ? 1.18 : 0.92)
-                Circle()
-                    .fill(theme.swiftUIAccent.opacity(0.14))
-                    .frame(width: 54, height: 54)
-                Image(systemName: iconName)
-                    .font(.system(size: 24, weight: .semibold))
-                    .foregroundStyle(theme.swiftUIAccent)
-            }
-
-            VStack(spacing: 6) {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .firstTextBaseline, spacing: 10) {
                 Text(titleText)
-                    .font(.headline)
-                    .multilineTextAlignment(.center)
-                Text(detailOverride ?? stageText(elapsed: elapsed))
-                    .font(.subheadline)
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(.primary)
+                Spacer(minLength: 8)
+                Text(verbatim: String(format: "%02ds", elapsed))
+                    .font(.system(size: 12, weight: .medium, design: .monospaced))
                     .foregroundStyle(.secondary)
-                    .multilineTextAlignment(.center)
             }
 
-            GeometryReader { geo in
-                ZStack(alignment: .leading) {
-                    Capsule().fill(Color.primary.opacity(0.12))
-                    Capsule()
-                        .fill(theme.swiftUIAccent)
-                        .frame(width: max(28, geo.size.width * progressFraction(elapsed: elapsed)))
-                        .animation(.easeOut(duration: 0.7), value: elapsed)
-                }
-            }
-            .frame(maxWidth: 220, maxHeight: 4)
+            progressTrack(fraction: progressFraction(elapsed: elapsed), height: 2.5)
 
-            if elapsed >= 2 {
-                HStack(spacing: 6) {
-                    Circle().fill(theme.swiftUIAccent).frame(width: 6, height: 6).opacity(pulse ? 1 : 0.35)
-                    Text(verbatim: "\(elapsed)s")
-                        .font(.caption.monospacedDigit())
-                        .foregroundStyle(.secondary)
-                }
-                .padding(.horizontal, 10)
-                .padding(.vertical, 4)
-                .background(.ultraThinMaterial, in: Capsule())
+            Text(detailOverride ?? stageText(elapsed: elapsed))
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .frame(maxWidth: 268, alignment: .leading)
+    }
+
+    private func progressTrack(fraction: Double, height: CGFloat) -> some View {
+        GeometryReader { geo in
+            ZStack(alignment: .leading) {
+                Capsule()
+                    .fill(Color.primary.opacity(0.12))
+                Capsule()
+                    .fill(
+                        LinearGradient(
+                            colors: [theme.swiftUIAccent.opacity(0.72), theme.swiftUIAccent],
+                            startPoint: .leading, endPoint: .trailing
+                        )
+                    )
+                    .frame(width: max(22, geo.size.width * fraction))
+                    .animation(.easeOut(duration: 0.8), value: fraction)
             }
         }
+        .frame(height: height)
     }
 }

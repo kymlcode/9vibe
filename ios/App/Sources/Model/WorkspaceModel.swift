@@ -3,18 +3,21 @@ import Observation
 import VibeTransport
 import VibeWorkspace
 
-/// One computer's workspace on screen: the saved layout (`Workspace`, rules and geometry in `VibeWorkspace`) tied to the
-/// live connection. A terminal block gets a `TerminalPane` from the session; what the pane ends up showing is written back
-/// into the layout, so the next visit opens the same terminals in the same places.
+/// A workspace on screen: the saved layout (`Workspace`, rules and geometry in `VibeWorkspace`) tied to one or more
+/// live computer sessions (`HostSession`). Each block resolves its own computer's `HostSession` and `TerminalPane`, so
+/// terminals, files, remote desktops and browsers from several computers live side by side in one workspace.
 @MainActor @Observable
 final class WorkspaceModel {
     private(set) var workspace: Workspace
+    /// Primary computer's session (owns the saved layout file; blocks with `computerID == nil` belong to this computer).
     let session: HostSession
     /// Set when the layout could not be saved; shown once.
     var storageProblem: String?
 
     @ObservationIgnored private let store: WorkspaceStore?
-    @ObservationIgnored private let computer: UUID
+    @ObservationIgnored let computer: UUID
+    @ObservationIgnored private let sessionResolver: (UUID) -> HostSession?
+    @ObservationIgnored private var observedComputers: Set<UUID> = []
     /// Terminals the user explicitly removed from the canvas (still running on the computer; tapping them in the Hub re-adds them).
     @ObservationIgnored private var dismissedTerminalIDs: Set<String> = []
 
@@ -25,25 +28,82 @@ final class WorkspaceModel {
         return w
     }
 
-    init(session: HostSession, store: WorkspaceStore?) {
+    init(session: HostSession, store: WorkspaceStore?, sessionForComputer: ((UUID) -> HostSession?)? = nil) {
         self.session = session
         self.store = store
         computer = session.profile.id
+        self.sessionResolver = sessionForComputer ?? { [weak session] id in
+            id == session?.profile.id ? session : nil
+        }
         workspace = store?.load(for: session.profile.id) ?? Self.firstLayout
+        observeSession(session, isPrimary: true)
         for block in workspace.blocks { attach(block) }
-        session.onTerminalsUpdated = { [weak self] list in self?.syncWithHost(list) }
     }
 
-    /// Keeps Canvas terminal blocks in sync with the computer's live terminals: removes blocks whose terminal ended on
-    /// the computer, and adds newly created terminals (unless the user explicitly dismissed them from the canvas).
+    // MARK: multi-computer lookup
+
+    /// Resolves a block's computer id (`nil` -> primary computer).
+    func effectiveComputerID(for block: Block) -> UUID {
+        block.computerID ?? computer
+    }
+
+    /// Normalizes a computer id for storage in `Workspace` (`primary -> nil`, secondary -> explicit UUID).
+    func storedComputerID(for computerID: UUID?) -> UUID? {
+        guard let computerID, computerID != computer else { return nil }
+        return computerID
+    }
+
+    /// True when the workspace currently has blocks spanning more than one computer.
+    var isMultiComputer: Bool {
+        workspace.distinctComputers(default: computer).count > 1
+    }
+
+    /// True when the workspace uses this computer (either as primary or via at least one secondary block).
+    func usesComputer(_ computerID: UUID) -> Bool {
+        computerID == computer || workspace.blocks.contains { $0.computerID == computerID }
+    }
+
+    /// The `HostSession` backing a given computer id (may trigger creation/connection via `sessionResolver`).
+    func session(forComputer computerID: UUID) -> HostSession? {
+        if computerID == computer { return session }
+        guard let resolved = sessionResolver(computerID) else { return nil }
+        observeSession(resolved, isPrimary: false)
+        return resolved
+    }
+
+    /// The `HostSession` backing a specific block.
+    func session(for block: Block) -> HostSession? {
+        session(forComputer: effectiveComputerID(for: block))
+    }
+
+    /// The pane of a terminal block (made when the block was added or loaded). Looking it up never makes one.
+    func pane(for id: UUID) -> TerminalPane? {
+        guard let block = workspace.block(id), let s = session(for: block) else { return nil }
+        return s.panes.first { $0.id == id }
+    }
+
+    // MARK: host sync
+
+    private func observeSession(_ hostSession: HostSession, isPrimary: Bool) {
+        let cid = hostSession.profile.id
+        guard observedComputers.insert(cid).inserted else { return }
+        hostSession.onTerminalsUpdated = { [weak self] list in
+            guard let self else { return }
+            if isPrimary { self.syncWithHost(list) }
+            else { self.syncSecondaryHost(cid, terminals: list) }
+        }
+    }
+
+    /// Keeps Canvas terminal blocks for the primary computer in sync with its live terminals: removes blocks whose
+    /// terminal ended on the computer, and adds newly created terminals (unless explicitly dismissed).
     func syncWithHost(_ list: [TerminalSession.Summary]) {
         let liveIDs = Set(list.map(\.id))
         dismissedTerminalIDs = dismissedTerminalIDs.intersection(liveIDs)
         var changed = false
 
-        // 1. Remove blocks whose terminal no longer exists on the computer (keep at least one placeholder if none exist yet).
+        // 1. Remove primary blocks whose terminal no longer exists on the computer.
         let stale = workspace.blocks.filter { block in
-            guard let sid = block.kind.terminalSessionID else { return false }
+            guard block.computerID == nil, let sid = block.kind.terminalSessionID else { return false }
             return !liveIDs.contains(sid)
         }
         for block in stale {
@@ -54,16 +114,16 @@ final class WorkspaceModel {
             }
         }
 
-        // 2. Add any live host terminal that isn't already represented on the canvas (and wasn't dismissed).
+        // 2. Add any live primary terminal that isn't already represented on the canvas (and wasn't dismissed).
         let savedFocus = workspace.focused
         let savedMaximised = workspace.maximised
-        for item in list where !dismissedTerminalIDs.contains(item.id) && workspace.holder(of: item.id) == nil {
-            if let placeholder = workspace.blocks.first(where: { $0.kind == .terminal(sessionID: nil) }) {
+        for item in list where !dismissedTerminalIDs.contains(item.id) && workspace.holder(of: item.id, on: nil) == nil {
+            if let placeholder = workspace.blocks.first(where: { $0.computerID == nil && $0.kind == .terminal(sessionID: nil) }) {
                 if let pane = pane(for: placeholder.id), session.select(item.id, in: pane) {
                     workspace.setTerminal(placeholder.id, sessionID: item.id)
                     changed = true
                 }
-            } else if let newID = workspace.add(.terminal(sessionID: item.id)), let newBlock = workspace.block(newID) {
+            } else if let newID = workspace.add(.terminal(sessionID: item.id), on: nil), let newBlock = workspace.block(newID) {
                 attach(newBlock)
                 changed = true
             }
@@ -77,82 +137,133 @@ final class WorkspaceModel {
         if changed { persist() }
     }
 
-    /// The pane of a terminal block (made when the block was added or loaded). Looking it up never makes one.
-    func pane(for id: UUID) -> TerminalPane? { session.panes.first { $0.id == id } }
+    /// For secondary computers mixed into the workspace, remove stale terminal blocks whose PTY ended on that computer
+    /// without auto-spawning every unrelated terminal from that computer.
+    private func syncSecondaryHost(_ computerID: UUID, terminals list: [TerminalSession.Summary]) {
+        let liveIDs = Set(list.map(\.id))
+        guard let hostSession = session(forComputer: computerID) else { return }
+        let stale = workspace.blocks.filter { block in
+            guard block.computerID == computerID, let sid = block.kind.terminalSessionID else { return false }
+            return !liveIDs.contains(sid)
+        }
+        guard !stale.isEmpty else { return }
+        for block in stale {
+            hostSession.releasePane(block.id)
+            workspace.remove(block.id)
+        }
+        persist()
+    }
 
     // MARK: changes
 
-    /// Adds a block next to the focused one. False when refused (the limit, or a second remote desktop).
+    /// Adds a block for `computerID` (`nil` = primary computer) next to the focused one.
     @discardableResult
-    func add(_ kind: BlockKind) -> Bool {
-        guard let id = workspace.add(kind), let block = workspace.block(id) else { return false }
+    func add(_ kind: BlockKind, on computerID: UUID? = nil) -> Bool {
+        let stored = storedComputerID(for: computerID)
+        guard let id = workspace.add(kind, on: stored), let block = workspace.block(id) else { return false }
         attach(block)
         persist()
         return true
     }
 
     func remove(_ id: UUID) {
-        if case .terminal(let sid)? = workspace.block(id)?.kind {
-            if let sid { dismissedTerminalIDs.insert(sid) }
-            session.releasePane(id)
+        if let block = workspace.block(id), case .terminal(let sid) = block.kind {
+            if block.computerID == nil, let sid { dismissedTerminalIDs.insert(sid) }
+            session(for: block)?.releasePane(id)
         }
         workspace.remove(id)
         persist()
     }
 
-    /// Brings an existing terminal into view on the canvas: focuses the block already showing it, or adds a new block
-    /// for it so all open terminals stay synced between the Hub and Canvas.
-    func openTerminal(_ terminalID: String) {
-        dismissedTerminalIDs.remove(terminalID)
-        if let existing = workspace.holder(of: terminalID) {
+    /// Removes all blocks belonging to a secondary computer that was deleted from the phone.
+    func removeBlocks(on computerID: UUID) {
+        guard computerID != computer else { return }
+        let removed = workspace.blocks.filter { $0.computerID == computerID }
+        guard !removed.isEmpty else { return }
+        for block in removed {
+            if case .terminal = block.kind { session(for: block)?.releasePane(block.id) }
+        }
+        workspace.removeBlocks(on: computerID)
+        persist()
+    }
+
+    /// Switches which computer a block connects to (e.g., from the per-block computer picker).
+    @discardableResult
+    func switchComputer(of blockID: UUID, to targetComputerID: UUID) -> Bool {
+        guard let existing = workspace.block(blockID) else { return false }
+        let storedTarget = storedComputerID(for: targetComputerID)
+        if existing.computerID == storedTarget { return true }
+        let oldSession = session(for: existing)
+        guard workspace.setComputer(blockID, to: storedTarget) else { return false }
+        if case .terminal = existing.kind { oldSession?.releasePane(blockID) }
+        if let updated = workspace.block(blockID) { attach(updated) }
+        persist()
+        return true
+    }
+
+    /// Brings an existing terminal on `computerID` into view on the canvas: focuses the block already showing it,
+    /// or adds a new block for it (enabling mixing terminals from multiple computers in one workspace).
+    func openTerminal(_ terminalID: String, on computerID: UUID? = nil) {
+        let stored = storedComputerID(for: computerID)
+        let targetSession = session(forComputer: computerID ?? computer)
+        if stored == nil { dismissedTerminalIDs.remove(terminalID) }
+        if let existing = workspace.holder(of: terminalID, on: stored) {
             update {
                 if $0.window(existing)?.minimised == true { $0.restore(existing) } else { $0.focus(existing) }
                 if let max = $0.maximised, max != existing { $0.toggleMaximised(existing) }
             }
             return
         }
-        if let placeholder = workspace.blocks.first(where: { $0.kind == .terminal(sessionID: nil) }),
-           let pane = pane(for: placeholder.id), session.select(terminalID, in: pane) {
+        if let placeholder = workspace.blocks.first(where: { $0.computerID == stored && $0.kind == .terminal(sessionID: nil) }),
+           let pane = pane(for: placeholder.id), targetSession?.select(terminalID, in: pane) == true {
             update {
                 $0.setTerminal(placeholder.id, sessionID: terminalID)
                 $0.focus(placeholder.id)
             }
             return
         }
-        if add(.terminal(sessionID: terminalID)) { return }
-        if let firstTerm = workspace.blocks.first(where: { if case .terminal = $0.kind { return true } else { return false } }),
-           let pane = pane(for: firstTerm.id), session.select(terminalID, in: pane) {
+        if add(.terminal(sessionID: terminalID), on: computerID) { return }
+        if let firstTerm = workspace.blocks.first(where: { $0.computerID == stored && $0.kind.terminalSessionID != nil }),
+           let pane = pane(for: firstTerm.id), targetSession?.select(terminalID, in: pane) == true {
             update { $0.focus(firstTerm.id) }
         }
     }
 
     /// Adds a terminal as a new block (or focuses it if already open on the canvas).
-    func addTerminal(_ terminalID: String) {
-        openTerminal(terminalID)
+    func addTerminal(_ terminalID: String, on computerID: UUID? = nil) {
+        openTerminal(terminalID, on: computerID)
     }
 
-    /// Opens a Files block at the given path (reusing an existing Files block if present, else adding one).
-    func openFiles(path: String?) {
-        if let existing = workspace.blocks.first(where: { if case .files = $0.kind { return true } else { return false } }) {
+    /// Opens a Files block on `computerID` at the given path (reusing an existing Files block on that computer if present).
+    func openFiles(path: String?, on computerID: UUID? = nil) {
+        let stored = storedComputerID(for: computerID)
+        if let existing = workspace.blocks.first(where: { block in
+            guard block.computerID == stored, case .files = block.kind else { return false }
+            return true
+        }) {
             update {
                 if let path { $0.setFilesPath(existing.id, path: path) }
                 if $0.window(existing.id)?.minimised == true { $0.restore(existing.id) } else { $0.focus(existing.id) }
             }
             return
         }
-        _ = add(.files(path: path))
+        _ = add(.files(path: path), on: computerID)
     }
 
-    /// Opens a Remote Browser block (reusing an existing one if present, else adding one).
-    func openBrowser(url: String? = nil) {
-        if let existing = workspace.blocks.first(where: { if case .browser = $0.kind { return true } else { return false } }) {
+    /// Opens a Remote Browser block on `computerID` (reusing an existing one on that computer if present).
+    func openBrowser(url: String? = nil, on computerID: UUID? = nil) {
+        let stored = storedComputerID(for: computerID)
+        if let existing = workspace.blocks.first(where: { block in
+            guard block.computerID == stored, case .browser = block.kind else { return false }
+            return true
+        }) {
             update {
                 if let url { $0.setBrowserURL(existing.id, url: url) }
                 if $0.window(existing.id)?.minimised == true { $0.restore(existing.id) } else { $0.focus(existing.id) }
             }
             return
         }
-        _ = add(.browser(url: url))
+        _ = add(.browser(url: url), on: computerID)
     }
 
     /// Any other change to the layout. `save: false` while a finger is still dragging; the drag's end saves.
@@ -167,8 +278,9 @@ final class WorkspaceModel {
     }
 
     private func attach(_ block: Block) {
+        guard let targetSession = session(for: block) else { return }
         guard case .terminal(let preferred) = block.kind else { return }
-        let pane = session.pane(block.id, preferring: preferred)
+        let pane = targetSession.pane(block.id, preferring: preferred)
         let id = block.id
         pane.onTerminalChanged = { [weak self] terminalID in
             guard let self else { return }

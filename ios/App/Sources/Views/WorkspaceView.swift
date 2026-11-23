@@ -11,11 +11,12 @@ import VibeWorkspace
 /// - **Windows**: free floating draggable/resizable windows with a minimised dock.
 struct WorkspaceView: View {
     let model: WorkspaceModel
+    @Environment(AppModel.self) private var app
     @Environment(\.dismiss) private var dismiss
     @State private var docking: Docking?
     /// The window's frame (unit coordinates) when a move or resize began.
     @State private var dragStart: CGRect?
-    @State private var renamingSessionID: String?
+    @State private var renamingSession: (session: HostSession, id: String)?
     @State private var renameSessionText = ""
 
     struct Docking {
@@ -37,6 +38,12 @@ struct WorkspaceView: View {
     private var activeBlock: Block? {
         if let id = workspace.activeTabID { return workspace.block(id) }
         return workspace.blocks.first
+    }
+
+    /// The `HostSession` backing the currently focused block (falls back to primary computer).
+    private var activeSession: HostSession {
+        if let block = activeBlock, let s = model.session(for: block) { return s }
+        return session
     }
 
     var body: some View {
@@ -83,15 +90,16 @@ struct WorkspaceView: View {
                 }
                 .coordinateSpace(name: Self.space)
             }
-            if let block = activeBlock, case .terminal = block.kind, let pane = model.pane(for: block.id) {
-                let cwd = session.summary(for: pane.terminalID)?.cwd ?? session.summary(for: pane.terminalID)?.workspacePath
+            if let block = activeBlock, case .terminal = block.kind,
+               let blockSession = model.session(for: block), blockSession.phase == .connected,
+               let pane = model.pane(for: block.id) {
+                let cwd = blockSession.summary(for: pane.terminalID)?.cwd ?? blockSession.summary(for: pane.terminalID)?.workspacePath
                 TerminalCommandBar(pane: pane, cwd: cwd)
             }
         }
         .background(theme.swiftUIBackground)
         .overlay(alignment: .bottom) { if workspace.mode == .windows && workspace.maximised == nil { minimisedDock } }
         .overlay { if workspace.blocks.isEmpty { emptyState } }
-        .overlay(alignment: .top) { reconnectBanner }
         .onChange(of: workspace.mode) { _, _ in dismissKeyboard() }
         .onChange(of: workspace.activeTabID) { _, _ in dismissKeyboard() }
         .alert("Could not save the layout", isPresented: Binding(get: { model.storageProblem != nil }, set: { if !$0 { model.storageProblem = nil } })) {
@@ -100,22 +108,26 @@ struct WorkspaceView: View {
             Text(verbatim: model.storageProblem ?? "")
         }
         .alert("Rename session", isPresented: Binding(
-            get: { renamingSessionID != nil },
-            set: { if !$0 { renamingSessionID = nil } }
+            get: { renamingSession != nil },
+            set: { if !$0 { renamingSession = nil } }
         )) {
             TextField("Session name", text: $renameSessionText)
             Button("Save") {
-                if let sid = renamingSessionID {
+                if let target = renamingSession {
                     let next = renameSessionText.trimmingCharacters(in: .whitespacesAndNewlines)
-                    if !next.isEmpty { Task { await session.renameTerminal(sid, to: next) } }
+                    if !next.isEmpty { Task { await target.session.renameTerminal(target.id, to: next) } }
                 }
-                renamingSessionID = nil
+                renamingSession = nil
             }
-            Button("Cancel", role: .cancel) { renamingSessionID = nil }
+            Button("Cancel", role: .cancel) { renamingSession = nil }
         }
     }
 
     private func dismissKeyboard() {
+        NotificationCenter.default.post(name: .vibeDismissTerminalKeyboard, object: nil)
+        for scene in UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }) {
+            for window in scene.windows { window.endEditing(true) }
+        }
         UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
     }
 
@@ -140,6 +152,7 @@ struct WorkspaceView: View {
                     HStack(spacing: 2) {
                         ForEach(workspace.blocks) { block in
                             let selected = block.id == activeID
+                            let blockSession = model.session(for: block)
                             Button {
                                 model.update {
                                     if $0.window(block.id)?.minimised == true { $0.restore(block.id) }
@@ -149,11 +162,25 @@ struct WorkspaceView: View {
                             } label: {
                                 HStack(spacing: 6) {
                                     dockIcon(block)
-                                    Text(verbatim: dockTitle(block))
-                                        .font(.system(size: 13, weight: selected ? .semibold : .regular))
-                                        .foregroundStyle(selected ? theme.swiftUIForeground : theme.swiftUIMuted)
-                                        .lineLimit(1)
-                                        .truncationMode(.tail)
+                                    VStack(alignment: .leading, spacing: 1) {
+                                        Text(verbatim: dockTitle(block))
+                                            .font(.system(size: model.isMultiComputer ? 12 : 13, weight: selected ? .semibold : .regular))
+                                            .foregroundStyle(selected ? theme.swiftUIForeground : theme.swiftUIMuted)
+                                            .lineLimit(1)
+                                            .truncationMode(.tail)
+                                        if model.isMultiComputer, let name = blockSession?.profile.name {
+                                            HStack(spacing: 3) {
+                                                Circle()
+                                                    .fill(phaseDotColor(blockSession?.phase))
+                                                    .frame(width: 5, height: 5)
+                                                Text(verbatim: name)
+                                                    .font(.system(size: 9.5))
+                                                    .foregroundStyle(theme.swiftUIMuted)
+                                                    .lineLimit(1)
+                                                    .truncationMode(.tail)
+                                            }
+                                        }
+                                    }
                                     Spacer(minLength: 0)
                                 }
                                 .padding(.horizontal, 10)
@@ -169,12 +196,30 @@ struct WorkspaceView: View {
                             }
                             .buttonStyle(.plain)
                             .contextMenu {
-                                if case .terminal = block.kind, let tid = model.pane(for: block.id)?.terminalID {
+                                if case .terminal = block.kind, let bs = blockSession, let tid = model.pane(for: block.id)?.terminalID {
                                     Button {
                                         renameSessionText = dockTitle(block)
-                                        renamingSessionID = tid
+                                        renamingSession = (bs, tid)
                                     } label: {
                                         Label("Rename session", systemImage: "pencil")
+                                    }
+                                }
+                                if app.profiles.count > 1 {
+                                    Menu {
+                                        let currentID = model.effectiveComputerID(for: block)
+                                        ForEach(app.profiles) { profile in
+                                            let stored = model.storedComputerID(for: profile.id)
+                                            let blocked = block.kind.isDesktop && profile.id != currentID && workspace.hasDesktop(on: stored)
+                                            Button {
+                                                _ = model.switchComputer(of: block.id, to: profile.id)
+                                            } label: {
+                                                if profile.id == currentID { Label(profile.name, systemImage: "checkmark") }
+                                                else { Label(profile.name, systemImage: "desktopcomputer") }
+                                            }
+                                            .disabled(blocked)
+                                        }
+                                    } label: {
+                                        Label("Switch computer", systemImage: "desktopcomputer")
                                     }
                                 }
                                 if workspace.blocks.count > 1 {
@@ -182,10 +227,10 @@ struct WorkspaceView: View {
                                         Label("Remove from workspace", systemImage: "minus.rectangle")
                                     }
                                 }
-                                if case .terminal = block.kind, let tid = model.pane(for: block.id)?.terminalID {
+                                if case .terminal = block.kind, let bs = blockSession, let tid = model.pane(for: block.id)?.terminalID {
                                     Divider()
                                     Button(role: .destructive) {
-                                        Task { await session.destroyTerminal(tid) }
+                                        Task { await bs.destroyTerminal(tid) }
                                     } label: {
                                         Label("Delete session", systemImage: "trash")
                                     }
@@ -209,14 +254,57 @@ struct WorkspaceView: View {
         .overlay(alignment: .bottom) { theme.swiftUIBorder.frame(height: 0.5) }
     }
 
-    /// Row 2: slim status & quick action sub-bar (live dot + active block title + terminal menu + layout + files + desktop).
+    private func phaseDotColor(_ phase: HostSession.Phase?) -> Color {
+        switch phase {
+        case .connected: .green
+        case .connecting, .awaitingApproval: .orange
+        case .failed: .red
+        default: .gray
+        }
+    }
+
+    /// Row 2: slim status & quick action sub-bar (live dot + optional computer switcher + active block title + terminal menu + layout + files + desktop).
     private var subStatusBar: some View {
-        HStack(spacing: 8) {
+        let currentSession = activeSession
+        let targetComputerID = activeBlock.map { model.effectiveComputerID(for: $0) } ?? model.computer
+        return HStack(spacing: 8) {
             Circle()
-                .fill(session.phase == .connected ? Color.green : Color.orange)
+                .fill(phaseDotColor(currentSession.phase))
                 .frame(width: 7, height: 7)
 
-            Text(verbatim: activeBlock.map(dockTitle) ?? session.profile.name)
+            if app.profiles.count > 1, let block = activeBlock {
+                Menu {
+                    Section("Switch computer") {
+                        ForEach(app.profiles) { profile in
+                            let stored = model.storedComputerID(for: profile.id)
+                            let blocked = block.kind.isDesktop && profile.id != targetComputerID && workspace.hasDesktop(on: stored)
+                            Button {
+                                _ = model.switchComputer(of: block.id, to: profile.id)
+                            } label: {
+                                if profile.id == targetComputerID { Label(profile.name, systemImage: "checkmark") }
+                                else { Label(profile.name, systemImage: "desktopcomputer") }
+                            }
+                            .disabled(blocked)
+                        }
+                    }
+                } label: {
+                    HStack(spacing: 3) {
+                        Text(verbatim: currentSession.profile.name)
+                            .font(.system(size: 11.5, weight: .semibold))
+                            .lineLimit(1)
+                        Image(systemName: "chevron.down")
+                            .font(.system(size: 9, weight: .semibold))
+                    }
+                    .foregroundStyle(theme.swiftUIForeground)
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 3)
+                    .background(theme.swiftUISurfaceElevated, in: Capsule())
+                    .overlay(Capsule().strokeBorder(theme.swiftUIBorder, lineWidth: 0.7))
+                }
+                .accessibilityIdentifier("active-computer-picker")
+            }
+
+            Text(verbatim: activeBlock.map(dockTitle) ?? currentSession.profile.name)
                 .font(.system(size: 12.5, weight: .medium))
                 .foregroundStyle(theme.swiftUIForeground)
                 .lineLimit(1)
@@ -224,7 +312,7 @@ struct WorkspaceView: View {
             Spacer(minLength: 4)
 
             if workspace.mode == .tabs, let block = activeBlock, case .terminal = block.kind, let pane = model.pane(for: block.id) {
-                TerminalMenu(model: model, pane: pane)
+                TerminalMenu(model: model, session: currentSession, pane: pane)
             }
 
             if workspace.mode == .tabs, let block = activeBlock, workspace.blocks.count > 1 {
@@ -241,7 +329,7 @@ struct WorkspaceView: View {
 
             layoutMenu
 
-            Button { model.openFiles(path: nil) } label: {
+            Button { model.openFiles(path: nil, on: targetComputerID) } label: {
                 Image(systemName: "folder")
                     .font(.system(size: 14, weight: .medium))
                     .foregroundStyle(theme.swiftUIForeground.opacity(0.85))
@@ -251,10 +339,11 @@ struct WorkspaceView: View {
             .accessibilityLabel("Files")
 
             Button {
-                if let existing = workspace.blocks.first(where: { $0.kind.isDesktop }) {
+                let stored = model.storedComputerID(for: targetComputerID)
+                if let existing = workspace.blocks.first(where: { $0.kind.isDesktop && $0.computerID == stored }) {
                     model.update { $0.focus(existing.id) }
                 } else {
-                    model.add(.desktop)
+                    model.add(.desktop, on: targetComputerID)
                 }
             } label: {
                 Image(systemName: "display")
@@ -273,7 +362,9 @@ struct WorkspaceView: View {
 
     private func blockView(_ block: Block, size: CGSize, tiled: TiledLayout, hidden: Bool) -> some View {
         let showingCommandBar: Bool = {
-            if let active = activeBlock, case .terminal = active.kind, model.pane(for: active.id) != nil { return true }
+            if let active = activeBlock, case .terminal = active.kind,
+               let bs = model.session(for: active), bs.phase == .connected,
+               model.pane(for: active.id) != nil { return true }
             return false
         }()
         return BlockView(block: block, model: model, focused: workspace.focused == block.id, maximised: workspace.maximised == block.id,
@@ -398,7 +489,7 @@ struct WorkspaceView: View {
         switch block.kind {
         case .terminal:
             let pane = model.pane(for: block.id)
-            let summary = session.summary(for: pane?.terminalID)
+            let summary = model.session(for: block)?.summary(for: pane?.terminalID)
             let raw = pane?.title ?? summary?.name
             AgentIconView(kind: AgentKind.from(agent: summary?.agent, title: raw), size: 14)
         case .files, .desktop, .browser:
@@ -411,7 +502,7 @@ struct WorkspaceView: View {
         switch block.kind {
         case .terminal:
             let pane = model.pane(for: block.id)
-            let summary = session.summary(for: pane?.terminalID)
+            let summary = model.session(for: block)?.summary(for: pane?.terminalID)
             let raw = (pane?.title?.isEmpty == false ? pane?.title : nil) ?? summary?.name ?? String(localized: "Terminal")
             return AgentKind.cleanTitle(raw, kind: AgentKind.from(agent: summary?.agent, title: raw))
         case .files: return String(localized: "Files")
@@ -423,19 +514,42 @@ struct WorkspaceView: View {
     }
 
     private var addMenu: some View {
-        Menu {
-            Button { model.add(.terminal(sessionID: nil)) } label: { Label("Terminal", systemImage: "terminal") }
-                .disabled(!workspace.canAdd(.terminal(sessionID: nil)))
+        let targetID = activeBlock.map { model.effectiveComputerID(for: $0) } ?? model.computer
+        let storedTarget = model.storedComputerID(for: targetID)
+        let others = app.profiles.filter { $0.id != targetID }
+        return Menu {
+            Button { model.add(.terminal(sessionID: nil), on: targetID) } label: { Label("Terminal", systemImage: "terminal") }
+                .disabled(!workspace.canAdd(.terminal(sessionID: nil), on: storedTarget))
                 .accessibilityIdentifier("add-terminal")
-            Button { model.add(.files(path: nil)) } label: { Label("Files", systemImage: "folder") }
-                .disabled(!workspace.canAdd(.files(path: nil)))
+            Button { model.add(.files(path: nil), on: targetID) } label: { Label("Files", systemImage: "folder") }
+                .disabled(!workspace.canAdd(.files(path: nil), on: storedTarget))
                 .accessibilityIdentifier("add-files")
-            Button { model.add(.desktop) } label: { Label("Remote desktop", systemImage: "display") }
-                .disabled(!workspace.canAdd(.desktop))
+            Button { model.add(.desktop, on: targetID) } label: { Label("Remote desktop", systemImage: "display") }
+                .disabled(!workspace.canAdd(.desktop, on: storedTarget))
                 .accessibilityIdentifier("add-desktop")
-            Button { model.openBrowser() } label: { Label("Remote browser", systemImage: "globe") }
-                .disabled(!workspace.canAdd(.browser(url: nil)))
+            Button { model.openBrowser(on: targetID) } label: { Label("Remote browser", systemImage: "globe") }
+                .disabled(!workspace.canAdd(.browser(url: nil), on: storedTarget))
                 .accessibilityIdentifier("add-browser")
+
+            if !others.isEmpty {
+                Section("Other computers") {
+                    ForEach(others) { other in
+                        let otherStored = model.storedComputerID(for: other.id)
+                        Menu {
+                            Button { model.add(.terminal(sessionID: nil), on: other.id) } label: { Label("Terminal", systemImage: "terminal") }
+                                .disabled(!workspace.canAdd(.terminal(sessionID: nil), on: otherStored))
+                            Button { model.add(.files(path: nil), on: other.id) } label: { Label("Files", systemImage: "folder") }
+                                .disabled(!workspace.canAdd(.files(path: nil), on: otherStored))
+                            Button { model.add(.desktop, on: other.id) } label: { Label("Remote desktop", systemImage: "display") }
+                                .disabled(!workspace.canAdd(.desktop, on: otherStored))
+                            Button { model.openBrowser(on: other.id) } label: { Label("Remote browser", systemImage: "globe") }
+                                .disabled(!workspace.canAdd(.browser(url: nil), on: otherStored))
+                        } label: {
+                            Label(other.name, systemImage: "desktopcomputer")
+                        }
+                    }
+                }
+            }
         } label: {
             Image(systemName: "plus")
                 .font(.system(size: 18, weight: .medium))
@@ -489,18 +603,6 @@ struct WorkspaceView: View {
             Button { model.add(.terminal(sessionID: nil)) } label: { Label("Terminal", systemImage: "terminal") }.buttonStyle(.borderedProminent)
             Button { model.add(.files(path: nil)) } label: { Label("Files", systemImage: "folder") }
             Button { model.add(.desktop) } label: { Label("Remote desktop", systemImage: "display") }
-        }
-    }
-
-    @ViewBuilder
-    private var reconnectBanner: some View {
-        if session.phase != .connected {
-            Label("Reconnecting…", systemImage: "arrow.triangle.2.circlepath")
-                .font(.footnote.weight(.medium))
-                .padding(.horizontal, 12).padding(.vertical, 6)
-                .background(.thinMaterial, in: Capsule())
-                .padding(.top, 8)
-                .accessibilityIdentifier("reconnecting")
         }
     }
 }

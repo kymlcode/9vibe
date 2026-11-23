@@ -2519,6 +2519,50 @@
           }
         }
       }
+    },
+    "Switch computer": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "切换电脑"
+          }
+        }
+      }
+    },
+    "Other computers": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "其他电脑"
+          }
+        }
+      }
+    },
+    "Computer removed": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "该电脑已移除"
+          }
+        }
+      }
+    },
+    "Remove block": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "移除此面板"
+          }
+        }
+      }
     }
   },
   "version": "1.0"

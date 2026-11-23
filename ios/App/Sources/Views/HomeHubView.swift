@@ -214,12 +214,19 @@ struct HomeHubView: View {
     }
 
     private var statusDotColor: Color {
-        guard let phase = app.session?.phase else { return .gray.opacity(0.6) }
+        let all = Array(app.sessions.values)
+        if all.contains(where: { $0.phase == .connected }) { return .green }
+        if all.contains(where: { $0.phase == .connecting || $0.phase == .awaitingApproval }) { return .orange }
+        if all.contains(where: { if case .failed = $0.phase { return true } else { return false } }) { return .red }
+        return .gray.opacity(0.6)
+    }
+
+    private func phaseDotColor(_ phase: HostSession.Phase?) -> Color {
         switch phase {
-        case .connected: return .green
-        case .connecting, .awaitingApproval: return .orange
-        case .idle: return .gray.opacity(0.6)
-        case .failed: return .red
+        case .connected: .green
+        case .connecting, .awaitingApproval: .orange
+        case .failed: .red
+        default: .gray.opacity(0.6)
         }
     }
 
@@ -254,9 +261,16 @@ struct HomeHubView: View {
                 .listStyle(.plain)
                 .scrollContentBackground(.hidden)
                 .refreshable {
-                    if let session = app.session {
-                        if session.phase == .connected { await session.refreshTerminals() }
-                        else { await session.retry() }
+                    let live = Array(app.sessions.values)
+                    if !live.isEmpty {
+                        await withTaskGroup(of: Void.self) { group in
+                            for s in live {
+                                group.addTask { @MainActor in
+                                    if s.phase == .connected { await s.refreshTerminals() }
+                                    else { await s.retry() }
+                                }
+                            }
+                        }
                     } else if let first = app.profiles.first {
                         app.activate(first, connect: true)
                     }
@@ -267,17 +281,21 @@ struct HomeHubView: View {
 
     @ViewBuilder
     private func computerSection(_ profile: HostProfile) -> some View {
-        let isActive = app.session?.profile.id == profile.id
-        let activeSession = isActive ? app.session : nil
+        let activeSession = app.sessions[profile.id]
+        let isLive = activeSession != nil
         let isExpanded = !collapsedComputers.contains(profile.id)
 
         HStack(spacing: 8) {
             Button {
-                if isActive {
+                if isLive {
                     toggleComputer(profile.id)
                 } else {
                     collapsedComputers.remove(profile.id)
-                    app.activate(profile, connect: true)
+                    if app.session == nil {
+                        app.activate(profile, connect: true)
+                    } else {
+                        _ = app.session(for: profile.id, connect: true)
+                    }
                 }
             } label: {
                 HStack(spacing: 8) {
@@ -290,9 +308,9 @@ struct HomeHubView: View {
                         Image(systemName: "desktopcomputer")
                             .font(.system(size: 16, weight: .medium))
                             .foregroundStyle(theme.swiftUIForeground.opacity(0.9))
-                        if isActive {
+                        if let s = activeSession {
                             Circle()
-                                .fill(statusDotColor)
+                                .fill(phaseDotColor(s.phase))
                                 .frame(width: 7, height: 7)
                                 .offset(x: 2, y: 2)
                         }
@@ -303,7 +321,7 @@ struct HomeHubView: View {
                             .font(.subheadline.weight(.semibold))
                             .foregroundStyle(theme.swiftUIForeground)
                             .lineLimit(1)
-                        if !isActive || activeSession?.phase != .connected {
+                        if activeSession?.phase != .connected {
                             Text(profile.serverURL.absoluteString)
                                 .font(.caption2)
                                 .foregroundStyle(theme.swiftUIMuted)
@@ -367,12 +385,15 @@ struct HomeHubView: View {
                 if let session = activeSession {
                     if session.phase == .connected {
                         Button { Task { await session.refreshTerminals() } } label: { Label("Refresh", systemImage: "arrow.clockwise") }
-                        Button { app.closeSession() } label: { Label("Disconnect", systemImage: "bolt.slash") }
+                        Button { app.disconnect(profile) } label: { Label("Disconnect", systemImage: "bolt.slash") }
                     } else {
                         Button { Task { await session.retry() } } label: { Label("Reconnect", systemImage: "arrow.clockwise") }
                     }
                 } else {
-                    Button { app.activate(profile, connect: true) } label: { Label("Connect", systemImage: "bolt.fill") }
+                    Button {
+                        if app.session == nil { app.activate(profile, connect: true) }
+                        else { _ = app.session(for: profile.id, connect: true) }
+                    } label: { Label("Connect", systemImage: "bolt.fill") }
                 }
                 Divider()
                 Button(role: .destructive) { app.delete(profile) } label: { Label("Delete", systemImage: "trash") }
@@ -760,7 +781,10 @@ struct HomeHubView: View {
         let rawTitle = (pane?.title?.isEmpty == false ? pane?.title : nil) ?? item.name
         let kind = AgentKind.from(agent: item.agent, title: rawTitle)
         let label = AgentKind.cleanTitle(rawTitle, kind: kind)
-        let inCanvas = app.workspace?.workspace.holder(of: item.id) != nil
+        let inCanvas: Bool = {
+            guard let ws = app.workspace else { return false }
+            return ws.workspace.holder(of: item.id, on: ws.storedComputerID(for: profile.id)) != nil
+        }()
 
         return HStack(spacing: 10) {
             Button { app.openTerminal(item.id, on: profile) } label: {
@@ -1037,7 +1061,7 @@ struct HomeHubView: View {
                             Text(profile.serverURL.absoluteString).font(.caption).foregroundStyle(theme.swiftUIMuted).lineLimit(1)
                         }
                         Spacer()
-                        if app.session?.profile.id == profile.id && app.session?.phase == .connected {
+                        if app.sessions[profile.id]?.phase == .connected {
                             Text("Connected").font(.caption).foregroundStyle(.green)
                         }
                         Button {

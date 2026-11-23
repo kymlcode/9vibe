@@ -20,10 +20,13 @@ public enum BlockKind: Codable, Equatable, Sendable {
 public struct Block: Codable, Equatable, Identifiable, Sendable {
     public let id: UUID
     public var kind: BlockKind
+    /// Which computer this block connects to. `nil` means the workspace's primary computer (keeps Stage 1 files compatible).
+    public var computerID: UUID?
 
-    public init(id: UUID = UUID(), kind: BlockKind) {
+    public init(id: UUID = UUID(), kind: BlockKind, computerID: UUID? = nil) {
         self.id = id
         self.kind = kind
+        self.computerID = computerID
     }
 }
 
@@ -91,22 +94,39 @@ public struct Workspace: Equatable, Sendable {
 
     public func block(_ id: UUID) -> Block? { blocks.first { $0.id == id } }
     public func window(_ id: UUID) -> Window? { windows.first { $0.id == id } }
-    public var hasDesktop: Bool { blocks.contains { $0.kind.isDesktop } }
+    public var hasDesktop: Bool { hasDesktop(on: nil) }
 
-    public func canAdd(_ kind: BlockKind) -> Bool {
-        blocks.count < Self.maxBlocks && !(kind.isDesktop && hasDesktop)
+    /// Whether the given computer (`nil` = primary computer) already has a remote desktop block in this workspace.
+    public func hasDesktop(on computerID: UUID?) -> Bool {
+        blocks.contains { $0.kind.isDesktop && $0.computerID == computerID }
+    }
+
+    public func canAdd(_ kind: BlockKind, on computerID: UUID? = nil) -> Bool {
+        blocks.count < Self.maxBlocks && !(kind.isDesktop && hasDesktop(on: computerID))
+    }
+
+    /// Distinct computers represented across all blocks (`nil` resolves to `defaultComputerID`), in order of first appearance.
+    public func distinctComputers(default defaultComputerID: UUID) -> [UUID] {
+        var result: [UUID] = []
+        var seen = Set<UUID>()
+        for b in blocks {
+            let cid = b.computerID ?? defaultComputerID
+            if seen.insert(cid).inserted { result.append(cid) }
+        }
+        return result
     }
 
     // MARK: blocks
 
     /// Adds a block next to `target` (default: the focused block, else the last one) and focuses it. Returns its id, or
-    /// nil when refused (too many blocks, or a second desktop). A terminal already shown in another block is added empty.
+    /// nil when refused (too many blocks, or a second desktop on that computer). A terminal already shown in another block
+    /// on the same computer is added empty.
     @discardableResult
-    public mutating func add(_ kind: BlockKind, id: UUID = UUID(), beside target: UUID? = nil, edge: DockEdge = .trailing) -> UUID? {
-        guard canAdd(kind), block(id) == nil else { return nil }
+    public mutating func add(_ kind: BlockKind, on computerID: UUID? = nil, id: UUID = UUID(), beside target: UUID? = nil, edge: DockEdge = .trailing) -> UUID? {
+        guard canAdd(kind, on: computerID), block(id) == nil else { return nil }
         var kind = kind
-        if let session = kind.terminalSessionID, holder(of: session) != nil { kind = .terminal(sessionID: nil) }
-        blocks.append(Block(id: id, kind: kind))
+        if let session = kind.terminalSessionID, holder(of: session, on: computerID) != nil { kind = .terminal(sessionID: nil) }
+        blocks.append(Block(id: id, kind: kind, computerID: computerID))
         if let tree {
             let anchor = target.flatMap { tree.leaves.contains($0) ? $0 : nil } ?? focused.flatMap { tree.leaves.contains($0) ? $0 : nil } ?? tree.leaves.last!
             self.tree = tree.inserting(id, beside: anchor, edge: edge)
@@ -128,11 +148,33 @@ public struct Workspace: Equatable, Sendable {
         if focused == id { focused = nil }
     }
 
-    /// Shows another terminal in a terminal block. Refused (false) when another block already shows it.
+    /// Removes every block tied to a specific secondary computer (e.g., when that computer is deleted).
+    public mutating func removeBlocks(on computerID: UUID) {
+        let targets = blocks.filter { $0.computerID == computerID }.map(\.id)
+        for id in targets { remove(id) }
+    }
+
+    /// Switches which computer a block belongs to. Refused (false) if this is a desktop block and the target computer
+    /// already has a desktop block. Switching computers clears any computer-specific terminal session id or folder path.
+    @discardableResult
+    public mutating func setComputer(_ id: UUID, to computerID: UUID?) -> Bool {
+        guard let index = blocks.firstIndex(where: { $0.id == id }) else { return false }
+        if blocks[index].computerID == computerID { return true }
+        if blocks[index].kind.isDesktop && hasDesktop(on: computerID) { return false }
+        blocks[index].computerID = computerID
+        switch blocks[index].kind {
+        case .terminal: blocks[index].kind = .terminal(sessionID: nil)
+        case .files: blocks[index].kind = .files(path: nil)
+        case .desktop, .browser: break
+        }
+        return true
+    }
+
+    /// Shows another terminal in a terminal block. Refused (false) when another block on the same computer already shows it.
     @discardableResult
     public mutating func setTerminal(_ id: UUID, sessionID: String?) -> Bool {
         guard let index = blocks.firstIndex(where: { $0.id == id }), case .terminal = blocks[index].kind else { return false }
-        if let sessionID, let other = holder(of: sessionID), other != id { return false }
+        if let sessionID, let other = holder(of: sessionID, on: blocks[index].computerID), other != id { return false }
         blocks[index].kind = .terminal(sessionID: sessionID)
         return true
     }
@@ -147,9 +189,9 @@ public struct Workspace: Equatable, Sendable {
         blocks[index].kind = .browser(url: url)
     }
 
-    /// The block showing this terminal, if any.
-    public func holder(of sessionID: String) -> UUID? {
-        blocks.first { $0.kind.terminalSessionID == sessionID }?.id
+    /// The block showing this terminal on the given computer (`nil` = primary computer), if any.
+    public func holder(of sessionID: String, on computerID: UUID? = nil) -> UUID? {
+        blocks.first { $0.kind.terminalSessionID == sessionID && $0.computerID == computerID }?.id
     }
 
     // MARK: focus and maximise
@@ -340,14 +382,21 @@ public struct Workspace: Equatable, Sendable {
         return CGRect(x: x, y: y, width: w, height: h)
     }
 
+    private struct SessionKey: Hashable {
+        let computerID: UUID?
+        let sessionID: String
+    }
+
     /// Brings a value read from disk back within the rules: a damaged or hand-edited file opens as the nearest valid
-    /// workspace instead of failing. Repeated ids, a second desktop, a terminal in two blocks and blocks past the limit are
-    /// dropped or emptied; the tree and the windows are made to hold exactly the remaining blocks.
+    /// workspace instead of failing. Repeated ids, a second desktop on the same computer, a terminal in two blocks on
+    /// the same computer, and blocks past the limit are dropped or emptied; the tree and windows hold the rest.
     mutating func repair() {
-        var seen = Set<UUID>(), sessions = Set<String>(), desktop = false, kept: [Block] = []
+        var seen = Set<UUID>(), sessions = Set<SessionKey>(), desktops = Set<UUID?>(), kept: [Block] = []
         for var b in blocks where kept.count < Self.maxBlocks && seen.insert(b.id).inserted {
-            if b.kind.isDesktop { if desktop { continue }; desktop = true }
-            if let s = b.kind.terminalSessionID, !sessions.insert(s).inserted { b.kind = .terminal(sessionID: nil) }
+            if b.kind.isDesktop { if !desktops.insert(b.computerID).inserted { continue } }
+            if let s = b.kind.terminalSessionID, !sessions.insert(SessionKey(computerID: b.computerID, sessionID: s)).inserted {
+                b.kind = .terminal(sessionID: nil)
+            }
             kept.append(b)
         }
         blocks = kept

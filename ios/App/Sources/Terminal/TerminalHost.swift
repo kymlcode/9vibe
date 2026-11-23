@@ -2,6 +2,11 @@ import SwiftTerm
 import SwiftUI
 import UIKit
 
+extension Notification.Name {
+    /// Posted when any Hide Keyboard button is tapped so `HostTerminalView` directly resigns first responder on iOS.
+    static let vibeDismissTerminalKeyboard = Notification.Name("cc.9vibe.dismissTerminalKeyboard")
+}
+
 /// Padded container around `HostTerminalView` so terminal text keeps comfortable breathing room from the screen edges
 /// while the terminal background fills edge-to-edge seamlessly.
 final class TerminalContainerView: UIView {
@@ -43,6 +48,7 @@ final class HostTerminalView: TerminalView, UIGestureRecognizerDelegate {
     private var reported: (cols: Int, rows: Int)?
     private var altScrollPan: UIPanGestureRecognizer?
     private var altScrollRemainder: CGFloat = 0
+    private var dismissKeyboardObserver: NSObjectProtocol?
 
     override init(frame: CGRect, font: UIFont? = nil) {
         super.init(frame: frame, font: font)
@@ -56,9 +62,24 @@ final class HostTerminalView: TerminalView, UIGestureRecognizerDelegate {
         contentInsetAdjustmentBehavior = .never
         changeScrollback(Self.scrollbackLines)
         setupAlternateBufferScroll()
+        dismissKeyboardObserver = NotificationCenter.default.addObserver(
+            forName: .vibeDismissTerminalKeyboard, object: nil, queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor in
+                guard let self else { return }
+                self.inputView = nil
+                if self.isFirstResponder {
+                    _ = self.resignFirstResponder()
+                }
+            }
+        }
     }
 
     @available(*, unavailable) required init?(coder: NSCoder) { fatalError("not used") }
+
+    deinit {
+        if let dismissKeyboardObserver { NotificationCenter.default.removeObserver(dismissKeyboardObserver) }
+    }
 
     /// Prevent TUIs enabling xterm mouse mode from attaching SwiftTerm's `panMouseGesture` which blocks vertical scrollback.
     override func mouseModeChanged(source: Terminal) {

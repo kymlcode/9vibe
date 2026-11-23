@@ -18,6 +18,7 @@ struct SessionView: View {
     }
 
     private var showingWorkspace: Bool {
+        if workspace.isMultiComputer { return true }
         if case .connected = session.phase { return true }
         if case .failed = session.phase, hadWorkspace && session.isReconnecting { return true }
         return false
@@ -25,24 +26,28 @@ struct SessionView: View {
 
     @ViewBuilder
     private var content: some View {
-        switch session.phase {
-        case .connected:
+        if workspace.isMultiComputer {
             WorkspaceView(model: workspace)
-        case .failed where hadWorkspace && session.isReconnecting:
-            WorkspaceView(model: workspace)
-        case .idle, .connecting:
-            PatientLoadingView(kind: .computer(name: session.profile.name))
-                .padding(28)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .accessibilityElement(children: .combine)
-                .accessibilityIdentifier("status")
-        case .awaitingApproval:
-            StatusView(symbol: "lock.shield", title: "Waiting for approval",
-                       detail: "On your computer, allow this device to connect.", retry: nil,
-                       code: (label: "Your computer shows this device as", value: session.deviceCode))
-        case .failed(let failure):
-            StatusView(symbol: "exclamationmark.triangle", title: "Could not connect",
-                       detail: Self.message(for: failure), retry: { Task { await session.retry() } })
+        } else {
+            switch session.phase {
+            case .connected:
+                WorkspaceView(model: workspace)
+            case .failed where hadWorkspace && session.isReconnecting:
+                WorkspaceView(model: workspace)
+            case .idle, .connecting:
+                PatientLoadingView(kind: .computer(name: session.profile.name))
+                    .padding(28)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .accessibilityElement(children: .combine)
+                    .accessibilityIdentifier("status")
+            case .awaitingApproval:
+                StatusView(symbol: "lock.shield", title: "Waiting for approval",
+                           detail: "On your computer, allow this device to connect.", retry: nil,
+                           code: (label: "Your computer shows this device as", value: session.deviceCode))
+            case .failed(let failure):
+                StatusView(symbol: "exclamationmark.triangle", title: "Could not connect",
+                           detail: Self.message(for: failure), retry: { Task { await session.retry() } })
+            }
         }
     }
 

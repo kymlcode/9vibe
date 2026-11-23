@@ -14,9 +14,15 @@ final class WorkspaceTests: XCTestCase {
                        "tree holds exactly the blocks", file: file, line: line)
         XCTAssertEqual(w.windows.map(\.id).sorted { $0.uuidString < $1.uuidString }, ids.sorted { $0.uuidString < $1.uuidString },
                        "windows hold exactly the blocks", file: file, line: line)
-        XCTAssertLessThanOrEqual(w.blocks.filter { $0.kind.isDesktop }.count, 1, file: file, line: line)
-        let sessions = w.blocks.compactMap(\.kind.terminalSessionID)
-        XCTAssertEqual(Set(sessions).count, sessions.count, "no terminal in two blocks", file: file, line: line)
+        let desktopsByComputer = Dictionary(grouping: w.blocks.filter { $0.kind.isDesktop }, by: \.computerID)
+        for (_, group) in desktopsByComputer {
+            XCTAssertLessThanOrEqual(group.count, 1, "at most one desktop per computer", file: file, line: line)
+        }
+        let sessionPairs = w.blocks.compactMap { b -> String? in
+            guard let sid = b.kind.terminalSessionID else { return nil }
+            return "\(b.computerID?.uuidString ?? "primary"):\(sid)"
+        }
+        XCTAssertEqual(Set(sessionPairs).count, sessionPairs.count, "no terminal in two blocks on the same computer", file: file, line: line)
         func ratios(_ node: SplitNode?) -> [Double] {
             guard case .split(_, let r, let a, let b)? = node else { return [] }
             return [r] + ratios(a) + ratios(b)
@@ -378,5 +384,62 @@ final class WorkspaceTests: XCTestCase {
         XCTAssertEqual(w.hiddenPlacements(in: screen), [.init(id: b, frame: window)], "minimised, at its window frame")
         w.toggleMaximised(a)
         XCTAssertEqual(Set(w.hiddenPlacements(in: screen).map(\.id)), [b])
+    }
+
+    // MARK: stage 2 — multiple computers in one workspace
+
+    func testMultipleComputersCanEachHaveADesktopAndSameTerminalID() throws {
+        let macB = UUID()
+        let linuxC = UUID()
+        var w = Workspace.starting(with: .terminal(sessionID: "s1"))
+        let primaryDesktop = w.add(.desktop)
+        XCTAssertNotNil(primaryDesktop)
+        XCTAssertFalse(w.canAdd(.desktop), "primary already has a desktop")
+        XCTAssertTrue(w.canAdd(.desktop, on: macB), "second computer may have its own desktop")
+        let macBDesktop = w.add(.desktop, on: macB)
+        XCTAssertNotNil(macBDesktop)
+        XCTAssertFalse(w.canAdd(.desktop, on: macB), "second desktop on macB refused")
+
+        let macBTerm = w.add(.terminal(sessionID: "s1"), on: macB)
+        XCTAssertNotNil(macBTerm)
+        XCTAssertEqual(w.block(macBTerm!)?.kind, .terminal(sessionID: "s1"), "same session id allowed on a different computer")
+        XCTAssertEqual(w.holder(of: "s1", on: nil), w.blocks[0].id)
+        XCTAssertEqual(w.holder(of: "s1", on: macB), macBTerm)
+
+        let linuxTerm = w.add(.terminal(sessionID: "s1"), on: linuxC)
+        XCTAssertNotNil(linuxTerm)
+        let primaryID = UUID()
+        XCTAssertEqual(w.distinctComputers(default: primaryID), [primaryID, macB, linuxC])
+        assertConsistent(w)
+
+        // Round-trips cleanly through JSON and keeps computerIDs intact.
+        let data = try JSONEncoder().encode(w)
+        let decoded = try JSONDecoder().decode(Workspace.self, from: data)
+        XCTAssertEqual(decoded, w)
+
+        w.removeBlocks(on: macB)
+        XCTAssertEqual(w.distinctComputers(default: primaryID), [primaryID, linuxC])
+        assertConsistent(w)
+    }
+
+    func testSwitchingABlockComputerResetsSessionAndRespectsDesktopLimit() {
+        let macB = UUID()
+        var w = Workspace.starting(with: .terminal(sessionID: "s1"))
+        let t = w.blocks[0].id
+        let f = w.add(.files(path: "/Users/me"))!
+        let d1 = w.add(.desktop)!
+        let d2 = w.add(.desktop, on: macB)!
+
+        XCTAssertTrue(w.setComputer(t, to: macB))
+        XCTAssertEqual(w.block(t)?.computerID, macB)
+        XCTAssertEqual(w.block(t)?.kind, .terminal(sessionID: nil), "terminal session cleared on computer switch")
+
+        XCTAssertTrue(w.setComputer(f, to: macB))
+        XCTAssertEqual(w.block(f)?.kind, .files(path: nil), "files path cleared on computer switch")
+
+        XCTAssertFalse(w.setComputer(d1, to: macB), "macB already has a desktop block")
+        XCTAssertEqual(w.block(d1)?.computerID, nil)
+        XCTAssertEqual(w.block(d2)?.computerID, macB)
+        assertConsistent(w)
     }
 }

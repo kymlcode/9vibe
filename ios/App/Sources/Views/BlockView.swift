@@ -2,8 +2,10 @@ import SwiftUI
 import VibeTransport
 import VibeWorkspace
 
-/// One block of the workspace: a title bar (drag it to move or dock the block; buttons to maximise, minimise, remove) over
-/// a live terminal, file browser or remote desktop.
+/// One block of the workspace: a title bar (drag it to move or dock the block; computer switcher when multiple
+/// computers exist; buttons to maximise, minimise, remove) over a live terminal, file browser, remote desktop or
+/// remote browser. Each block resolves its OWN computer's `HostSession` and shows per-block connection state so
+/// one computer reconnecting never blocks the rest of the workspace.
 struct BlockView: View {
     let block: Block
     let model: WorkspaceModel
@@ -24,7 +26,10 @@ struct BlockView: View {
 
     static let headerHeight: CGFloat = 32
 
-    private var session: HostSession { model.session }
+    @Environment(AppModel.self) private var app
+    @State private var hadConnected = false
+
+    private var blockSession: HostSession? { model.session(for: block) }
     private var terminalSettings: TerminalSettings { TerminalSettings.shared }
 
     var body: some View {
@@ -33,7 +38,7 @@ struct BlockView: View {
         let contentBg = isTerminal ? terminalSettings.activeTheme.swiftUIBackground : appTheme.swiftUIBackground
         VStack(spacing: 0) {
             if !edgeToEdge { header }
-            content
+            blockBody
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .clipped()
         }
@@ -46,6 +51,12 @@ struct BlockView: View {
             }
         }
         .overlay(alignment: .bottomTrailing) { if mode == .windows && !maximised { resizeHandle } }
+        .onAppear {
+            if blockSession?.phase == .connected { hadConnected = true }
+        }
+        .onChange(of: blockSession?.phase) { _, phase in
+            if phase == .connected { hadConnected = true }
+        }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("block-\(kindName)")
     }
@@ -64,10 +75,90 @@ struct BlockView: View {
         }
     }
 
+    // MARK: per-block connection state
+
+    @ViewBuilder
+    private var blockBody: some View {
+        if let session = blockSession {
+            switch session.phase {
+            case .connected:
+                content(for: session)
+            case .failed where hadConnected && session.isReconnecting:
+                content(for: session)
+                    .overlay(alignment: .top) {
+                        Label("Reconnecting…", systemImage: "arrow.triangle.2.circlepath")
+                            .font(.caption.weight(.medium))
+                            .padding(.horizontal, 11).padding(.vertical, 5)
+                            .background(.thinMaterial, in: Capsule())
+                            .padding(.top, 8)
+                            .accessibilityIdentifier("reconnecting")
+                    }
+            case .idle, .connecting:
+                PatientLoadingView(kind: .computer(name: session.profile.name))
+                    .padding(24)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .background(terminalSettings.appTheme.swiftUIBackground)
+                    .accessibilityIdentifier("block-connecting")
+            case .awaitingApproval:
+                VStack(spacing: 10) {
+                    Image(systemName: "lock.shield")
+                        .font(.system(size: 32))
+                        .foregroundStyle(terminalSettings.appTheme.swiftUIAccent)
+                    Text("Waiting for approval")
+                        .font(.subheadline.weight(.semibold))
+                    Text("On your computer, allow this device to connect.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
+                    Text(verbatim: session.deviceCode)
+                        .font(.callout.monospaced().weight(.semibold))
+                        .textSelection(.enabled)
+                }
+                .padding(24)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(terminalSettings.appTheme.swiftUIBackground)
+                .accessibilityIdentifier("block-awaiting-approval")
+            case .failed(let failure):
+                VStack(spacing: 10) {
+                    Image(systemName: "exclamationmark.triangle")
+                        .font(.system(size: 30))
+                        .foregroundStyle(.secondary)
+                    Text(verbatim: session.profile.name)
+                        .font(.subheadline.weight(.semibold))
+                    Text(SessionView.message(for: failure))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
+                    Button("Retry") { Task { await session.retry() } }
+                        .buttonStyle(.borderedProminent)
+                        .controlSize(.small)
+                        .accessibilityIdentifier("block-retry")
+                }
+                .padding(24)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(terminalSettings.appTheme.swiftUIBackground)
+            }
+        } else {
+            VStack(spacing: 10) {
+                Image(systemName: "desktopcomputer.trianglebadge.exclamationmark")
+                    .font(.system(size: 30))
+                    .foregroundStyle(.secondary)
+                Text("Computer removed")
+                    .font(.subheadline.weight(.semibold))
+                Button("Remove block", role: .destructive) { model.remove(block.id) }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+            }
+            .padding(24)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(terminalSettings.appTheme.swiftUIBackground)
+        }
+    }
+
     // MARK: title bar
 
     private var header: some View {
-        HStack(spacing: 2) {
+        HStack(spacing: 4) {
             HStack(spacing: 5) {
                 headerIcon
                 Text(verbatim: title)
@@ -75,8 +166,15 @@ struct BlockView: View {
             }
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(Text(verbatim: title))
+
+            if app.profiles.count > 1 {
+                blockComputerPicker
+            }
+
             Spacer(minLength: 2)
-            if case .terminal = block.kind, let pane = model.pane(for: block.id) { TerminalMenu(model: model, pane: pane) }
+            if case .terminal = block.kind, let session = blockSession, let pane = model.pane(for: block.id) {
+                TerminalMenu(model: model, session: session, pane: pane)
+            }
             if mode == .windows && !maximised {
                 headerButton("minus", label: "Minimise", id: "block-minimise") { model.update { $0.minimise(block.id) } }
             }
@@ -97,6 +195,46 @@ struct BlockView: View {
             .onEnded { onDragEnd($0) })
     }
 
+    private var blockComputerPicker: some View {
+        let currentID = model.effectiveComputerID(for: block)
+        let dotColor: Color = switch blockSession?.phase {
+        case .connected: .green
+        case .connecting, .awaitingApproval: .orange
+        case .failed: .red
+        default: .gray
+        }
+        return Menu {
+            Section("Switch computer") {
+                ForEach(app.profiles) { profile in
+                    let stored = model.storedComputerID(for: profile.id)
+                    let blockedByDesktop = block.kind.isDesktop && profile.id != currentID && model.workspace.hasDesktop(on: stored)
+                    Button {
+                        _ = model.switchComputer(of: block.id, to: profile.id)
+                    } label: {
+                        if profile.id == currentID {
+                            Label(profile.name, systemImage: "checkmark")
+                        } else {
+                            Label(profile.name, systemImage: "desktopcomputer")
+                        }
+                    }
+                    .disabled(blockedByDesktop)
+                }
+            }
+        } label: {
+            HStack(spacing: 3) {
+                Circle().fill(dotColor).frame(width: 6, height: 6)
+                Text(verbatim: blockSession?.profile.name ?? "")
+                    .font(.system(size: 10, weight: .medium))
+                    .lineLimit(1)
+            }
+            .foregroundStyle(terminalSettings.appTheme.swiftUIMuted)
+            .padding(.horizontal, 6)
+            .padding(.vertical, 2)
+            .background(terminalSettings.appTheme.swiftUISurfaceElevated, in: Capsule())
+        }
+        .accessibilityIdentifier("block-computer-picker")
+    }
+
     @ViewBuilder
     private var headerIcon: some View {
         switch block.kind {
@@ -112,7 +250,7 @@ struct BlockView: View {
 
     private var terminalAgentKind: AgentKind {
         let pane = model.pane(for: block.id)
-        let summary = session.summary(for: pane?.terminalID)
+        let summary = blockSession?.summary(for: pane?.terminalID)
         let raw = (pane?.title?.isEmpty == false ? pane?.title : nil) ?? summary?.name
         return AgentKind.from(agent: summary?.agent, title: raw)
     }
@@ -121,7 +259,7 @@ struct BlockView: View {
         switch block.kind {
         case .terminal:
             let pane = model.pane(for: block.id)
-            let summary = session.summary(for: pane?.terminalID)
+            let summary = blockSession?.summary(for: pane?.terminalID)
             let raw = (pane?.title?.isEmpty == false ? pane?.title : nil) ?? summary?.name ?? String(localized: "Terminal")
             return AgentKind.cleanTitle(raw, kind: terminalAgentKind)
         case .files: return String(localized: "Files")
@@ -172,36 +310,40 @@ struct BlockView: View {
     // MARK: content
 
     @ViewBuilder
-    private var content: some View {
+    private func content(for session: HostSession) -> some View {
+        let computerKey = session.profile.id.uuidString
         switch block.kind {
         case .terminal:
             if let pane = model.pane(for: block.id) {
-                TerminalHost(pane: pane, isHidden: hidden, showAccessoryBar: !hasCommandBar, theme: terminalSettings.activeTheme, appTheme: terminalSettings.appTheme, fontSize: terminalSettings.fontSize)
-                    .id(pane.terminalID ?? "none")        // a different terminal is a fresh view, bound from scratch
+                TerminalHost(pane: pane, isHidden: hidden, showAccessoryBar: !hasCommandBar,
+                             theme: terminalSettings.activeTheme, appTheme: terminalSettings.appTheme,
+                             fontSize: terminalSettings.fontSize)
+                    .id("\(computerKey):\(pane.terminalID ?? "none")")
                     .simultaneousGesture(TapGesture().onEnded { focus() })
             }
         case .files(let path):
             FilesView(session: session, embedded: true, startPath: path) { [model, id = block.id] loaded in
                 model.update { $0.setFilesPath(id, path: loaded) }
             }
-            // No focusing tap gesture here: on top of a List it swallows the taps of its plain rows (Parent folder).
+            .id("files:\(computerKey)")
         case .desktop:
             RemoteDesktopView(session: session, embedded: true, focused: focused, hidden: hidden) { focus() }
+                .id("desktop:\(computerKey)")
         case .browser(let url):
             RemoteBrowserView(session: session, initialURL: url, hidden: hidden) { [model, id = block.id] navigated in
                 model.update { $0.setBrowserURL(id, url: navigated) }
             }
+            .id("browser:\(computerKey)")
         }
     }
 }
 
-/// Pick which of the computer's terminals a pane shows, start a new one, or end this one. Picking a terminal already
-/// open in another block switches focus to that block instead of disabling it.
+/// Pick which of that block's computer's terminals a pane shows, start a new one, or end this one.
+/// Picking a terminal already open in another block on the same computer switches focus to that block instead of disabling it.
 struct TerminalMenu: View {
     let model: WorkspaceModel
+    let session: HostSession
     let pane: TerminalPane
-    private var session: HostSession { model.session }
-    private var terminalSettings: TerminalSettings { TerminalSettings.shared }
 
     var body: some View {
         Menu {
@@ -211,7 +353,7 @@ struct TerminalMenu: View {
                     let kind = AgentKind.from(agent: terminal.agent, title: terminal.name)
                     let name = AgentKind.cleanTitle(terminal.name, kind: kind)
                     Button {
-                        if elsewhere { model.openTerminal(terminal.id) }
+                        if elsewhere { model.openTerminal(terminal.id, on: session.profile.id) }
                         else { session.select(terminal.id, in: pane) }
                     } label: {
                         if terminal.id == pane.terminalID { Label(name, systemImage: "checkmark") }

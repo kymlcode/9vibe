@@ -14,9 +14,11 @@ final class AppModel {
 
     private(set) var profiles: [HostProfile]
     private(set) var deviceId: String
-    /// The computer currently open (connecting, waiting, or showing its workspace).
+    /// Live sessions keyed by computer id so multiple computers can stay connected in one workspace simultaneously.
+    private(set) var sessions: [UUID: HostSession] = [:]
+    /// The primary computer currently open (connecting, waiting, or showing its workspace).
     var session: HostSession?
-    /// The open computer's blocks and their layout.
+    /// The open workspace's blocks and their layout (may contain blocks from several computers).
     private(set) var workspace: WorkspaceModel?
     /// Active tab on the Home Hub (defaults to the Sessions/Workspaces overview).
     var activeTab: HomeTab = .sessions
@@ -93,10 +95,18 @@ final class AppModel {
     }
 
     func delete(_ profile: HostProfile) {
-        if session?.profile.id == profile.id { closeSession() }
+        // Remove from `profiles` first so no session resolver can resurrect a deleted computer during teardown.
+        profiles.removeAll { $0.id == profile.id }
+        if session?.profile.id == profile.id {
+            session = nil
+            workspace = nil
+            showCanvas = false
+        } else {
+            workspace?.removeBlocks(on: profile.id)
+        }
+        if let removed = sessions.removeValue(forKey: profile.id) { removed.disconnect() }
         do { try secrets.remove(profile.secretAccount) } catch { storageProblem = String(describing: error) }
         workspaces.remove(for: profile.id)
-        profiles.removeAll { $0.id == profile.id }
         persist()
     }
 
@@ -104,11 +114,32 @@ final class AppModel {
         let trimmed = newName.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty, let index = profiles.firstIndex(where: { $0.id == profile.id }) else { return }
         profiles[index].name = trimmed
-        if session?.profile.id == profile.id { session?.renameProfile(to: trimmed) }
+        sessions[profile.id]?.renameProfile(to: trimmed)
         persist()
     }
 
     // MARK: session
+
+    /// Returns (and optionally creates & connects) the live `HostSession` for any saved computer without disconnecting others.
+    @discardableResult
+    func session(for computerID: UUID, connect: Bool = false) -> HostSession? {
+        if let existing = sessions[computerID] {
+            if connect {
+                switch existing.phase {
+                case .idle, .failed: Task { await existing.connect() }
+                default: break
+                }
+            }
+            return existing
+        }
+        guard let profile = profiles.first(where: { $0.id == computerID }) else { return nil }
+        let opened = HostSession(profile: profile, deviceId: deviceId, secrets: secrets, makeWire: makeWire,
+                                 makeBackend: makeBackend, timing: timing)
+        opened.onProfileChanged = { [weak self] updated in self?.replace(updated) }
+        sessions[computerID] = opened
+        if connect { Task { await opened.connect() } }
+        return opened
+    }
 
     /// Connects to a computer and opens its multi-block canvas immediately (also used by DevLaunch and tests).
     func open(_ profile: HostProfile) {
@@ -116,61 +147,103 @@ final class AppModel {
         showCanvas = true
     }
 
-    /// Makes a computer the active session without forcing navigation away from the Home Hub.
+    /// Makes a computer the active primary session while keeping other connected computers alive for multi-computer workspaces.
     func activate(_ profile: HostProfile, connect: Bool = false) {
-        if session?.profile.id == profile.id {
-            if connect, let existing = session {
-                switch existing.phase {
-                case .idle, .failed: Task { await existing.connect() }
-                default: break
-                }
-            }
+        guard let opened = session(for: profile.id, connect: connect) else { return }
+        if session?.profile.id == profile.id, workspace != nil {
             return
         }
-        session?.disconnect()
-        let opened = HostSession(profile: profile, deviceId: deviceId, secrets: secrets, makeWire: makeWire,
-                                 makeBackend: makeBackend, timing: timing)
-        opened.onProfileChanged = { [weak self] updated in self?.replace(updated) }
         // Before the first connect, so the connect already gives each terminal block its terminal.
-        workspace = WorkspaceModel(session: opened, store: workspaces)
+        workspace = WorkspaceModel(session: opened, store: workspaces) { [weak self] cid in
+            self?.session(for: cid, connect: true)
+        }
         session = opened
-        if connect { Task { await opened.connect() } }
     }
 
     func openTerminal(_ terminalID: String, on profile: HostProfile) {
+        if let workspace, workspace.usesComputer(profile.id) {
+            _ = session(for: profile.id, connect: true)
+            workspace.openTerminal(terminalID, on: profile.id)
+            showCanvas = true
+            return
+        }
         activate(profile, connect: true)
-        workspace?.openTerminal(terminalID)
+        workspace?.openTerminal(terminalID, on: profile.id)
         showCanvas = true
     }
 
+    /// Adds a terminal from any computer right into the currently open workspace (creating a multi-computer canvas
+    /// when adding from a second computer), or opens that computer's workspace if none is open yet.
     func addTerminalToCanvas(_ terminalID: String, on profile: HostProfile) {
+        if let workspace {
+            _ = session(for: profile.id, connect: true)
+            workspace.openTerminal(terminalID, on: profile.id)
+            showCanvas = true
+            return
+        }
         activate(profile, connect: true)
-        workspace?.addTerminal(terminalID)
+        workspace?.openTerminal(terminalID, on: profile.id)
         showCanvas = true
     }
 
     func openFiles(path: String?, on profile: HostProfile) {
+        if let workspace, workspace.usesComputer(profile.id) {
+            _ = session(for: profile.id, connect: true)
+            workspace.openFiles(path: path, on: profile.id)
+            showCanvas = true
+            return
+        }
         activate(profile, connect: true)
-        workspace?.openFiles(path: path)
+        workspace?.openFiles(path: path, on: profile.id)
         showCanvas = true
     }
 
     func openBrowser(url: String? = nil, on profile: HostProfile) {
+        if let workspace, workspace.usesComputer(profile.id) {
+            _ = session(for: profile.id, connect: true)
+            workspace.openBrowser(url: url, on: profile.id)
+            showCanvas = true
+            return
+        }
         activate(profile, connect: true)
-        workspace?.openBrowser(url: url)
+        workspace?.openBrowser(url: url, on: profile.id)
         showCanvas = true
     }
 
-    /// Leaves the canvas screen back to the Home Hub while keeping the connection and terminals alive.
+    /// Leaves the canvas screen back to the Home Hub while keeping all connections and terminals alive.
     func closeCanvas() {
         showCanvas = false
     }
 
+    /// Disconnects a specific computer without tearing down other connected computers.
+    func disconnect(_ profile: HostProfile) {
+        if let removed = sessions.removeValue(forKey: profile.id) { removed.disconnect() }
+        if session?.profile.id == profile.id {
+            session = nil
+            workspace = nil
+            showCanvas = false
+        }
+    }
+
     func closeSession() {
-        session?.disconnect()
+        if let current = session {
+            sessions.removeValue(forKey: current.profile.id)?.disconnect()
+        }
         session = nil
         workspace = nil
         showCanvas = false
+    }
+
+    /// Probes & catches up every connected computer concurrently when returning from background.
+    func resumeAllSessionsIfNeeded() async {
+        let live = Array(sessions.values)
+        await withTaskGroup(of: Void.self) { group in
+            for s in live {
+                group.addTask { @MainActor in
+                    await s.resumeIfNeeded()
+                }
+            }
+        }
     }
 
     /// A session changed its own profile (a first pairing completed).

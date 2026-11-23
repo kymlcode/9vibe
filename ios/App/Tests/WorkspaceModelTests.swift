@@ -256,4 +256,79 @@ final class WorkspaceModelTests: XCTestCase {
         XCTAssertEqual(app.session?.profile.name, "Studio Pro")
         XCTAssertEqual(profiles.load().profiles.first?.name, "Studio Pro")
     }
+
+    func testMultiComputerWorkspaceManagesIndependentSessionsAndSwitchesComputers() async throws {
+        let profileB = HostProfile(id: UUID(), name: "Linux Box", serverURL: URL(string: "http://10.0.0.3:2308")!,
+                                   apiKeyHead: "sk-bbbb1234-qrstuvwx", hostX25519: nil, addedAt: Date())
+        let worldA = HostSessionTests.World()
+        worldA.sessions = [["id": "session-1", "name": "Mac Term"]]
+        let worldB = HostSessionTests.World()
+        worldB.sessions = [["id": "session-1", "name": "Linux Term"]]
+
+        let sA = session(worldA)
+        let storeB = InMemorySecretStore()
+        try storeB.set("mnpqrstu", for: profileB.secretAccount)
+        let sB = HostSession(profile: profileB, deviceId: "ios-test", secrets: storeB, makeWire: { _ in worldB.make() }, timing: fast)
+
+        let store = WorkspaceStore(directory: dir)
+        let model = WorkspaceModel(session: sA, store: store) { id in
+            if id == sA.profile.id { return sA }
+            if id == sB.profile.id { return sB }
+            return nil
+        }
+
+        await sA.connect()
+        await sB.connect()
+
+        XCTAssertFalse(model.isMultiComputer)
+        XCTAssertTrue(model.add(.terminal(sessionID: "session-1"), on: profileB.id))
+        XCTAssertTrue(model.isMultiComputer)
+
+        let blockA = model.workspace.blocks[0]
+        let blockB = model.workspace.blocks[1]
+        XCTAssertEqual(model.effectiveComputerID(for: blockA), profile.id)
+        XCTAssertEqual(model.effectiveComputerID(for: blockB), profileB.id)
+        XCTAssertEqual(model.pane(for: blockA.id)?.terminalID, "session-1")
+        XCTAssertEqual(model.pane(for: blockB.id)?.terminalID, "session-1")
+        XCTAssertTrue(model.session(for: blockA) === sA)
+        XCTAssertTrue(model.session(for: blockB) === sB)
+
+        // Each computer can have its own Remote Desktop block in the same workspace.
+        XCTAssertTrue(model.add(.desktop, on: profile.id))
+        XCTAssertTrue(model.add(.desktop, on: profileB.id))
+        XCTAssertFalse(model.add(.desktop, on: profileB.id), "second desktop on the same computer is refused")
+
+        // Switching blockB back to computer A releases its pane on B and attaches a pane on A.
+        XCTAssertTrue(model.switchComputer(of: blockB.id, to: profile.id))
+        XCTAssertNil(sB.panes.first { $0.id == blockB.id })
+        XCTAssertNotNil(sA.panes.first { $0.id == blockB.id })
+
+        // Removing all blocks of computer B cleans up its desktop block while keeping computer A intact.
+        model.removeBlocks(on: profileB.id)
+        XCTAssertFalse(model.isMultiComputer)
+        XCTAssertEqual(model.workspace.blocks.filter { $0.computerID == profileB.id }.count, 0)
+    }
+
+    func testAppModelKeepsMultipleComputerSessionsAliveAndAddsSecondaryTerminalToWorkspace() throws {
+        let profiles = ProfileStore(url: dir.appendingPathComponent("hosts.json"))
+        let app = AppModel(store: profiles, secrets: InMemorySecretStore())
+        let mac = try app.add(HostDraft(name: "Mac Studio", address: "http://10.0.0.2:2308", key: "sk-aaaa1234-qrstuvwx-mnpqrstu", hostKey: ""))
+        let linux = try app.add(HostDraft(name: "Linux Box", address: "http://10.0.0.3:2308", key: "sk-bbbb1234-qrstuvwx-mnpqrstu", hostKey: ""))
+
+        app.activate(mac, connect: false)
+        let linuxSession = app.session(for: linux.id, connect: false)
+        XCTAssertNotNil(linuxSession)
+        XCTAssertEqual(app.sessions.count, 2, "both computer sessions live simultaneously")
+
+        // Adding a terminal from Linux Box mixes it into Mac Studio's open workspace.
+        app.addTerminalToCanvas("linux-term-1", on: linux)
+        XCTAssertEqual(app.workspace?.isMultiComputer, true)
+        XCTAssertEqual(app.workspace?.workspace.holder(of: "linux-term-1", on: linux.id) != nil, true)
+
+        // Deleting Linux Box disconnects only Linux Box and removes only Linux Box's blocks.
+        app.delete(linux)
+        XCTAssertNil(app.sessions[linux.id])
+        XCTAssertNotNil(app.sessions[mac.id])
+        XCTAssertEqual(app.workspace?.isMultiComputer, false)
+    }
 }

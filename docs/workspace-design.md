@@ -1,9 +1,9 @@
 # Workspace: a canvas of live blocks (stage 1 built 2026-11-20, packaged as 0.1.6 on 2026-11-23)
 
 **State.** All three owner decisions below were confirmed on 2026-11-23:
-1. Stage 1 (one computer, local layout, tiled + windows, terminal/files/desktop blocks) ships first as 0.1.6 for real-phone verification.
-2. iPhone portrait stacks tiled blocks, landscape tiles with dividers, iPad gets the full canvas, and floating windows are offered everywhere (current implementation kept).
-3. Next stage after 0.1.6 phone verification is **stage 2 (several computers in one workspace)**, before stage 3 (port pages & notes).
+1. Stage 1 (one computer, local layout, tiled + windows, terminal/files/desktop blocks) shipped as 0.1.6 and iterated through 0.1.13 on a real iPhone.
+2. iPhone portrait now supports full-screen Tabs mode plus all tiled split modes and floating windows.
+3. **Stage 2 (several computers in one workspace)** implemented 2026-11-24 (`Block.computerID`, per-computer desktop & terminal uniqueness in `VibeWorkspace`, concurrent multi-session pool in `AppModel`, per-block session resolution & computer switcher in `WorkspaceModel`/`BlockView`/`WorkspaceView`, simultaneous multi-computer Hub connections in `HomeHubView`). Next stage is **stage 3 (port pages & notes)**.
 
 Built: `ios/VibeWorkspace` (the layout rules and geometry, pure Swift), `TerminalPane` in `HostSession` (one
 terminal per block), `WorkspaceModel`/`WorkspaceStore` (layout saved per computer in `Application Support/9Vibe/workspaces/`),
