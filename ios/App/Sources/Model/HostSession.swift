@@ -343,6 +343,7 @@ final class HostSession {
     func releasePane(_ id: UUID) {
         guard let index = panes.firstIndex(where: { $0.id == id }) else { return }
         panes[index].session?.detach()
+        panes[index].session = nil            // a join still in flight for it then finds itself stale and does nothing
         panes.remove(at: index)
     }
 
@@ -361,20 +362,29 @@ final class HostSession {
         guard !creatingTerminal else { return }
         creatingTerminal = true
         defer { creatingTerminal = false }
-        while phase == .connected, let conn = connection, panes.contains(where: { $0.terminalID == nil }) {
+        while phase == .connected, let conn = connection, panes.contains(where: Self.wantsNewTerminal) {
             guard let created = try? await TerminalSession.create(on: conn, name: "Terminal \(terminals.count + 1)") else { return }
             if let list = try? await TerminalSession.list(on: conn) { terminals = list }
-            guard let pane = panes.first(where: { $0.terminalID == nil }) else { return }
+            guard let pane = panes.first(where: Self.wantsNewTerminal) else { return }
             pane.show(created.id)
             await bindIfPossible(pane)
         }
+    }
+
+    /// Joins in a row that failed because the terminal was gone, after which a pane stops being given new ones (a
+    /// computer whose new terminals end at once would otherwise get one more terminal per round, forever). Picking a
+    /// terminal from the menu or starting one by hand clears it.
+    static let maxFailedJoins = 3
+
+    private static func wantsNewTerminal(_ pane: TerminalPane) -> Bool {
+        pane.terminalID == nil && pane.failedJoins < maxFailedJoins
     }
 
     private func assignFreeTerminals() {
         for pane in panes where pane.terminalID.map({ id in !terminals.contains { $0.id == id } }) ?? false {
             pane.show(nil)
         }
-        for pane in panes where pane.terminalID == nil {
+        for pane in panes where Self.wantsNewTerminal(pane) {
             guard let free = terminals.first(where: { t in !panes.contains { $0.terminalID == t.id } }) else { break }
             pane.show(free.id)
         }
@@ -385,6 +395,7 @@ final class HostSession {
         let name = "Terminal \(terminals.count + 1)"
         guard let created = try? await TerminalSession.create(on: conn, name: name) else { return }
         if let list = try? await TerminalSession.list(on: conn) { terminals = list }
+        pane.failedJoins = 0
         select(created.id, in: pane)
     }
 
@@ -393,6 +404,7 @@ final class HostSession {
     func select(_ terminalID: String, in pane: TerminalPane) -> Bool {
         guard terminalID != pane.terminalID else { return true }
         guard !panes.contains(where: { $0 !== pane && $0.terminalID == terminalID }) else { return false }
+        pane.failedJoins = 0
         pane.show(terminalID)
         return true
     }
@@ -407,9 +419,10 @@ final class HostSession {
         await refreshTerminals()
     }
 
-    /// Joins every pane whose view is on screen; the others join when their view lays out.
+    /// Joins every pane whose view is on screen and that is not joined yet (a view may have joined while the list was
+    /// loading); the others join when their view lays out.
     private func bindAll() async {
-        for pane in panes { await bindIfPossible(pane) }
+        for pane in panes where pane.session == nil { await bindIfPossible(pane) }
     }
 
     fileprivate func bind(_ pane: TerminalPane, sink: TerminalSink, cols: Int, rows: Int) async {
@@ -418,7 +431,7 @@ final class HostSession {
         await bindIfPossible(pane)
     }
 
-    private func bindIfPossible(_ pane: TerminalPane, retries: Int = 3) async {
+    private func bindIfPossible(_ pane: TerminalPane) async {
         guard phase == .connected, let conn = connection, let id = pane.terminalID, let sink = pane.sink,
               panes.contains(where: { $0 === pane }) else { return }
         pane.session?.detach()
@@ -429,15 +442,17 @@ final class HostSession {
         pane.session = session
         do {
             try await session.join(cols: pane.size.cols, rows: pane.size.rows)
+            pane.failedJoins = 0
             if let hook = afterFirstJoin { afterFirstJoin = nil; hook(pane) }
         } catch {
-            guard pane.session === session else { return }
-            // The session may have been ended elsewhere (on the computer itself): pick another instead of failing.
-            if case HostError.badReply = error, retries > 0 {
+            guard pane.session === session, panes.contains(where: { $0 === pane }) else { return }
+            // The session may have been ended elsewhere (on the computer itself): pick another instead of failing. The
+            // pane's view is rebuilt for the new terminal and joins it when it lays out.
+            if case HostError.badReply = error {
                 pane.session = nil
+                pane.failedJoins += 1
                 pane.show(nil)
                 await refreshTerminals()
-                await bindIfPossible(pane, retries: retries - 1)
             } else if phase == .connected {
                 connectionLost()
             }
@@ -469,6 +484,8 @@ final class TerminalPane {
     @ObservationIgnored fileprivate weak var sink: TerminalSink?
     @ObservationIgnored fileprivate var size: (cols: Int, rows: Int) = (80, 24)
     @ObservationIgnored fileprivate var session: TerminalSession?
+    /// Joins in a row that failed because the terminal was gone (`HostSession.maxFailedJoins`).
+    @ObservationIgnored fileprivate var failedJoins = 0
 
     fileprivate init(id: UUID, host: HostSession) {
         self.id = id

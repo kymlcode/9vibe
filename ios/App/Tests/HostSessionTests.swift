@@ -526,4 +526,48 @@ final class HostSessionTests: XCTestCase {
         XCTAssertEqual(sink2.text, "a", "nothing after the block closed")
         XCTAssertEqual(s.panes.map(\.id), [p1.id])
     }
+
+    func testAHostWhoseTerminalsAlwaysFailToJoinStopsAfterTheLimit() async throws {
+        let world = World()
+        var failJoin = true
+        let (s, _) = make(world)
+        let p = s.pane(UUID())
+        let sink = Sink()
+        await s.connect()
+        let wire = world.wires[0]
+        let baseAck = wire.ackReply
+        wire.ackReply = { e, items in
+            if e == "joinSession" && failJoin { return [["success": false, "error": "gone"] as [String: Any]] }
+            return baseAck?(e, items)
+        }
+        // Each failed join drops the terminal and assigns/creates another; the view binds each one until maxFailedJoins.
+        for _ in 0..<HostSession.maxFailedJoins {
+            XCTAssertNotNil(p.terminalID)
+            await p.bind(sink: sink, cols: 80, rows: 24)
+        }
+        XCTAssertEqual(wire.emitted("joinSession").count, HostSession.maxFailedJoins)
+        XCTAssertNil(p.terminalID, "stopped trying automatically after the limit")
+        // Refreshing again does not create yet another terminal.
+        let createsBefore = wire.emitted("createSession").count
+        await s.refreshTerminals()
+        XCTAssertEqual(wire.emitted("createSession").count, createsBefore)
+        // Starting one by hand resets the counter and joins normally once the host behaves.
+        failJoin = false
+        await s.newTerminal(in: p)
+        XCTAssertNotNil(p.terminalID)
+        await p.bind(sink: sink, cols: 80, rows: 24)
+        XCTAssertEqual(wire.emitted("joinSession").count, HostSession.maxFailedJoins + 1)
+    }
+
+    func testBindAllDoesNotRejoinAPaneThatAlreadyJoined() async throws {
+        let world = World()
+        let (s, _) = make(world)
+        let p = s.pane(UUID())
+        let sink = Sink()
+        await s.connect()
+        await p.bind(sink: sink, cols: 80, rows: 24)
+        XCTAssertEqual(world.wires[0].emitted("joinSession").count, 1)
+        await s.refreshTerminals()
+        XCTAssertEqual(world.wires[0].emitted("joinSession").count, 1, "still bound, not detached and rejoined")
+    }
 }

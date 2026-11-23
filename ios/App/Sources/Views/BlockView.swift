@@ -10,6 +10,8 @@ struct BlockView: View {
     let focused: Bool
     let maximised: Bool
     let mode: Workspace.Mode
+    /// True when the block is minimised or behind another maximised block (kept alive off-screen).
+    var hidden = false
     /// The title bar is being dragged (workspace coordinates) and let go.
     var onDrag: (DragGesture.Value) -> Void = { _ in }
     var onDragEnd: (DragGesture.Value) -> Void = { _ in }
@@ -139,7 +141,7 @@ struct BlockView: View {
             // No focusing tap gesture here: on top of a List it swallows the taps of its plain rows (Parent folder).
             .environment(\.colorScheme, .dark)
         case .desktop:
-            RemoteDesktopView(session: session, embedded: true, focused: focused) { focus() }
+            RemoteDesktopView(session: session, embedded: true, focused: focused, hidden: hidden) { focus() }
         }
     }
 }

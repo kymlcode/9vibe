@@ -15,6 +15,15 @@ final class WorkspaceTests: XCTestCase {
         XCTAssertEqual(w.windows.map(\.id).sorted { $0.uuidString < $1.uuidString }, ids.sorted { $0.uuidString < $1.uuidString },
                        "windows hold exactly the blocks", file: file, line: line)
         XCTAssertLessThanOrEqual(w.blocks.filter { $0.kind.isDesktop }.count, 1, file: file, line: line)
+        let sessions = w.blocks.compactMap(\.kind.terminalSessionID)
+        XCTAssertEqual(Set(sessions).count, sessions.count, "no terminal in two blocks", file: file, line: line)
+        func ratios(_ node: SplitNode?) -> [Double] {
+            guard case .split(_, let r, let a, let b)? = node else { return [] }
+            return [r] + ratios(a) + ratios(b)
+        }
+        for r in ratios(w.tree) {
+            XCTAssertTrue(r >= Workspace.minRatio && r <= 1 - Workspace.minRatio, "ratio \(r) within limits", file: file, line: line)
+        }
         for window in w.windows {
             XCTAssertTrue(CGRect(x: 0, y: 0, width: 1, height: 1).insetBy(dx: -1e-9, dy: -1e-9).contains(window.frame),
                           "window inside the workspace: \(window.frame)", file: file, line: line)
@@ -341,5 +350,22 @@ final class WorkspaceTests: XCTestCase {
         let w = try JSONDecoder().decode(Workspace.self, from: Data(json.utf8))
         XCTAssertEqual(w.blocks.map(\.id), Array(ids.prefix(Workspace.maxBlocks)))
         assertConsistent(w)
+    }
+
+    func testHiddenBlocksKeepTheFrameTheyWouldHave() {
+        var w = Workspace.starting(with: .terminal(sessionID: nil))
+        let a = w.blocks[0].id
+        let b = w.add(.files(path: nil))!
+        XCTAssertTrue(w.hiddenPlacements(in: screen, gap: 0).isEmpty, "nothing hidden")
+        let before = w.tiledLayout(in: screen, gap: 0).frame(of: b)
+        w.toggleMaximised(a)
+        XCTAssertEqual(w.hiddenPlacements(in: screen, gap: 0), [.init(id: b, frame: before!)], "behind the maximised block, same size")
+        w.toggleMaximised(a)
+        w.mode = .windows
+        let window = w.windowLayout(in: screen).first { $0.id == b }!.frame
+        w.minimise(b)
+        XCTAssertEqual(w.hiddenPlacements(in: screen), [.init(id: b, frame: window)], "minimised, at its window frame")
+        w.toggleMaximised(a)
+        XCTAssertEqual(Set(w.hiddenPlacements(in: screen).map(\.id)), [b])
     }
 }

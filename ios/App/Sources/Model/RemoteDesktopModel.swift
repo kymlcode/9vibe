@@ -58,6 +58,7 @@ final class RemoteDesktopModel {
     @ObservationIgnored private var viewer: (width: Double, dpr: Double)?
     @ObservationIgnored private var relativeZoom = 1.0
     @ObservationIgnored private var visible = false
+    @ObservationIgnored private var obscured = false
     @ObservationIgnored private var foreground = true
     /// The rules for what may act on the computer and when armed modifiers clear (`DesktopControls`, unit tested).
     @ObservationIgnored private var controls = DesktopControls()
@@ -97,8 +98,8 @@ final class RemoteDesktopModel {
 
     // MARK: lifecycle
 
-    /// The screen is on display. Streaming starts as soon as the view's size is known.
-    func appeared() {
+    /// The screen is on display. Streaming starts as soon as the view's size is known (unless hidden in the workspace).
+    func appeared(hidden: Bool = false) {
         // Wired here, not in init: SwiftUI may build a view (and so a model) that is never shown, and it must not take over the session.
         desktop.begin(owner: self)
         desktop.onBatch = { [weak self] batch in self?.renderer.draw(batch) }
@@ -119,9 +120,25 @@ final class RemoteDesktopModel {
             self.monitors = self.desktop.monitors
             self.activeMonitor = self.desktop.activeMonitorIndex
         }
+        obscured = hidden
         visible = true
-        UIApplication.shared.isIdleTimerDisabled = true
+        UIApplication.shared.isIdleTimerDisabled = !obscured
         startIfPossible()
+    }
+
+    /// Hidden behind a maximised block or minimised in window mode: stop streaming and let the screen sleep until shown again.
+    func hiddenChanged(_ hidden: Bool) {
+        guard obscured != hidden else { return }
+        obscured = hidden
+        if hidden { disarm(.screenClosed) }
+        guard desktop.isOwner(self) else { return }
+        if hidden {
+            UIApplication.shared.isIdleTimerDisabled = false
+            desktop.stop()
+        } else {
+            UIApplication.shared.isIdleTimerDisabled = true
+            if desktopState == .idle { startIfPossible() }
+        }
     }
 
     /// Only the current owner stops the session: a screen that closes after a newer one opened leaves the newer one alone.
@@ -174,7 +191,7 @@ final class RemoteDesktopModel {
     }
 
     private func startIfPossible() {
-        guard visible, foreground, host.phase == .connected, let viewer, desktop.isOwner(self) else { return }
+        guard visible, !obscured, foreground, host.phase == .connected, let viewer, desktop.isOwner(self) else { return }
         // A connection that is not admitted yet throws; the next phase change tries again.
         try? desktop.start(viewerWidth: viewer.width, dpr: viewer.dpr)
     }

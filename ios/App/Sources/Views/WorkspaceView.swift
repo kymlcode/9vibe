@@ -33,23 +33,33 @@ struct WorkspaceView: View {
             let rect = CGRect(origin: .zero, size: geo.size).insetBy(dx: Self.gap / 2, dy: Self.gap / 2)
             let stacked = geo.size.width < Self.stackWidth
             let tiled = workspace.tiledLayout(in: rect, gap: Self.gap, stacked: stacked)
-            let placements = workspace.mode == .tiled ? tiled.frames : workspace.windowLayout(in: rect)
+            let shown = workspace.mode == .tiled ? tiled.frames : workspace.windowLayout(in: rect)
+            let hidden = workspace.hiddenPlacements(in: rect, gap: Self.gap, stacked: stacked)
+            let shownOrder = Dictionary(uniqueKeysWithValues: shown.enumerated().map { ($1.id, $0) })
+            let frames = Dictionary(uniqueKeysWithValues: (shown + hidden).map { ($0.id, $0.frame) })
             ZStack(alignment: .topLeading) {
-                Color.black
-                ForEach(Array(placements.enumerated()), id: \.element.id) { index, placement in
-                    if let block = workspace.block(placement.id) {
-                        blockView(block, size: rect.size, tiled: tiled)
-                            .frame(width: placement.frame.width, height: placement.frame.height)
-                            .offset(x: placement.frame.minX, y: placement.frame.minY)
-                            .zIndex(Double(index))
+                Color.black.zIndex(0)
+                // One ForEach over all blocks keeps each block's view identity across maximise/minimise, so terminals
+                // stay attached at their usual size and files views keep their folder instead of being torn down.
+                ForEach(workspace.blocks) { block in
+                    if let frame = frames[block.id] {
+                        let order = shownOrder[block.id]
+                        let isHidden = order == nil
+                        blockView(block, size: rect.size, tiled: tiled, hidden: isHidden)
+                            .frame(width: frame.width, height: frame.height)
+                            .offset(x: frame.minX, y: frame.minY)
+                            .opacity(isHidden ? 0 : 1)
+                            .allowsHitTesting(!isHidden)
+                            .accessibilityHidden(isHidden)
+                            .zIndex(order.map { Double($0 + 1) } ?? -1)
                     }
                 }
                 if workspace.mode == .tiled && workspace.maximised == nil && !stacked {
                     ForEach(tiled.dividers, id: \.path) { divider in dividerHandle(divider) }
-                        .zIndex(Double(placements.count) + 1)
+                        .zIndex(Double(shown.count) + 2)
                 }
                 if let docking, let target = docking.target, target.id != docking.id, let frame = tiled.frame(of: target.id) {
-                    dockHint(frame, target.edge).zIndex(Double(placements.count) + 2)
+                    dockHint(frame, target.edge).zIndex(Double(shown.count) + 3)
                 }
             }
             .coordinateSpace(name: Self.space)
@@ -74,9 +84,9 @@ struct WorkspaceView: View {
         }
     }
 
-    private func blockView(_ block: Block, size: CGSize, tiled: TiledLayout) -> some View {
+    private func blockView(_ block: Block, size: CGSize, tiled: TiledLayout, hidden: Bool) -> some View {
         BlockView(block: block, model: model, focused: workspace.focused == block.id, maximised: workspace.maximised == block.id,
-                  mode: workspace.mode,
+                  mode: workspace.mode, hidden: hidden,
                   onDrag: { value in titleDragged(block.id, value, size: size, tiled: tiled) },
                   onDragEnd: { value in titleDropped(block.id, value) },
                   onResize: { value in cornerDragged(block.id, value, size: size) },

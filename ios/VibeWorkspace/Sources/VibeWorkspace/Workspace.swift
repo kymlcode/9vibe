@@ -224,6 +224,25 @@ public struct Workspace: Equatable, Sendable {
         return layout
     }
 
+    /// Blocks that are not on screen right now (behind a maximised block, or minimised), at the frame they would have if
+    /// shown. The app keeps their views alive there, invisible, so a terminal is neither torn down nor resized while hidden.
+    public func hiddenPlacements(in rect: CGRect, gap: CGFloat = 6, stacked: Bool = false) -> [TiledLayout.Placement] {
+        var unhidden = self
+        unhidden.maximised = nil
+        for i in unhidden.windows.indices { unhidden.windows[i].minimised = false }
+        let shown: [TiledLayout.Placement], all: [TiledLayout.Placement]
+        switch mode {
+        case .tiled:
+            shown = tiledLayout(in: rect, gap: gap, stacked: stacked).frames
+            all = unhidden.tiledLayout(in: rect, gap: gap, stacked: stacked).frames
+        case .windows:
+            shown = windowLayout(in: rect)
+            all = unhidden.windowLayout(in: rect)
+        }
+        let visible = Set(shown.map(\.id))
+        return all.filter { !visible.contains($0.id) }
+    }
+
     // MARK: windows
 
     /// The windows on screen, back to front, in the workspace's coordinates. Minimised ones are left out (`minimisedIDs`).

@@ -10,21 +10,24 @@ struct RemoteDesktopView: View {
     let session: HostSession
     var embedded = false
     var focused = true
+    /// Hidden behind a maximised block or minimised in window mode: pauses streaming until visible again.
+    var hidden = false
     var onFocus: () -> Void = {}
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var scenePhase
     @State private var model: RemoteDesktopModel
 
-    init(session: HostSession, embedded: Bool = false, focused: Bool = true, onFocus: @escaping () -> Void = {}) {
+    init(session: HostSession, embedded: Bool = false, focused: Bool = true, hidden: Bool = false, onFocus: @escaping () -> Void = {}) {
         self.session = session
         self.embedded = embedded
         self.focused = focused
+        self.hidden = hidden
         self.onFocus = onFocus
         _model = State(initialValue: RemoteDesktopModel(host: session))
     }
 
     /// Touches reach the computer only when the picture is showing and (in a block) the block is focused.
-    private var controlling: Bool { model.isStreaming && (!embedded || focused) }
+    private var controlling: Bool { model.isStreaming && !hidden && (!embedded || focused) }
 
     var body: some View {
         ZStack {
@@ -63,7 +66,11 @@ struct RemoteDesktopView: View {
         .modifier(DarkPresentation(enabled: !embedded))
         // Focus moved to another block: the keyboard and any armed modifier go with it.
         .onChange(of: focused) { _, now in if !now { model.keyboardVisible = false } }
-        .onAppear { model.appeared() }
+        .onChange(of: hidden) { _, now in
+            if now { model.keyboardVisible = false }
+            model.hiddenChanged(now)
+        }
+        .onAppear { model.appeared(hidden: hidden) }
         .onDisappear { model.disappeared() }
         .onChange(of: session.phase) { _, _ in model.connectionPhaseChanged() }
         .onChange(of: scenePhase) { _, phase in
