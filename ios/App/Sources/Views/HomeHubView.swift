@@ -1099,7 +1099,7 @@ struct HomeHubView: View {
                 HStack {
                     Text("Version").foregroundStyle(theme.swiftUIForeground)
                     Spacer()
-                    Text(verbatim: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.1.13")
+                    Text(verbatim: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.1.14")
                         .foregroundStyle(theme.swiftUIMuted)
                 }
                 HStack {

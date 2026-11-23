@@ -8,12 +8,17 @@ public enum BlockKind: Codable, Equatable, Sendable {
     case terminal(sessionID: String?)
     /// The file browser, at a folder (nil: the computer's starting folder).
     case files(path: String?)
-    /// The computer's screen. At most one per workspace: the host streams one picture per client.
+    /// The computer's screen. At most one per workspace per computer: the host streams one picture per client.
     case desktop
     /// A streamed remote browser tab hosted on the computer (`url` is nil for the default landing page).
     case browser(url: String?)
+    /// A forwarded HTTP preview page for a loopback port on the computer (`number` nil until a port is chosen).
+    case port(number: Int?, path: String?)
+    /// A local workspace note block stored right inside the workspace layout file (works even offline).
+    case note(title: String, text: String)
 
     public var isDesktop: Bool { self == .desktop }
+    public var isNote: Bool { if case .note = self { true } else { false } }
     public var terminalSessionID: String? { if case .terminal(let id) = self { id } else { nil } }
 }
 
@@ -165,7 +170,8 @@ public struct Workspace: Equatable, Sendable {
         switch blocks[index].kind {
         case .terminal: blocks[index].kind = .terminal(sessionID: nil)
         case .files: blocks[index].kind = .files(path: nil)
-        case .desktop, .browser: break
+        case .port: blocks[index].kind = .port(number: nil, path: nil)
+        case .desktop, .browser, .note: break
         }
         return true
     }
@@ -187,6 +193,17 @@ public struct Workspace: Equatable, Sendable {
     public mutating func setBrowserURL(_ id: UUID, url: String?) {
         guard let index = blocks.firstIndex(where: { $0.id == id }), case .browser = blocks[index].kind else { return }
         blocks[index].kind = .browser(url: url)
+    }
+
+    public mutating func setPort(_ id: UUID, number: Int?, path: String?) {
+        guard let index = blocks.firstIndex(where: { $0.id == id }), case .port = blocks[index].kind else { return }
+        blocks[index].kind = .port(number: number, path: path)
+    }
+
+    public mutating func setNote(_ id: UUID, title: String? = nil, text: String? = nil) {
+        guard let index = blocks.firstIndex(where: { $0.id == id }),
+              case .note(let curTitle, let curText) = blocks[index].kind else { return }
+        blocks[index].kind = .note(title: title ?? curTitle, text: text ?? curText)
     }
 
     /// The block showing this terminal on the given computer (`nil` = primary computer), if any.

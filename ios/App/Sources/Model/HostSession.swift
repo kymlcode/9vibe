@@ -100,6 +100,8 @@ final class HostSession {
     @ObservationIgnored private(set) lazy var remoteDesktop = RemoteDesktopSession(connection: { [weak self] in self?.connection })
     /// Remote browser on this computer. Like `files` it finds the CURRENT connection on every call.
     @ObservationIgnored private(set) lazy var browser = RemoteBrowser(connection: { [weak self] in self?.connection })
+    /// Loopback-only HTTP port forwarding on this computer (Stage 3: Port pages).
+    @ObservationIgnored private(set) lazy var ports = RemotePort(connection: { [weak self] in self?.connection })
     /// One per terminal block on screen, in the order they were made.
     @ObservationIgnored private(set) var panes: [TerminalPane] = []
     @ObservationIgnored private var creatingTerminal = false

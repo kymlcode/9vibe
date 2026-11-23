@@ -154,6 +154,12 @@ Transfers: `upload:start|end|cancel`, `download:start|cancel`; host emits `uploa
 ### 11c. Browser streaming (`host/features/browser`)
 Reuses the tile format verbatim over channel `browser` / event `browser:tiles-bin`. Details **OPEN**.
 
+### 11c1. Loopback HTTP port forwarding (`host/features/portForward`)
+Admitted-only Socket.IO ack events for workspace Port pages (never an open network proxy):
+- `port:list` `{}` -> `{success, ports:[{port, listening}]}` (TCP loopback probe against `127.0.0.1` / `::1`).
+- `port:allow` `{port}` / `port:disallow` `{port}` -> `{success, port, ports}` (persisted in `settings.json` as `forwardedPorts`, max 32 entries; ports restricted to `1024...65535` and the host's own control port `PORT || 2308` is always refused).
+- `port:fetch` `{port, path, method?, headers?, bodyBase64?}` -> `{success, status, headers, contentType, bodyBase64, redirectPath?}`. Connects strictly to `127.0.0.1` (falling back to `::1` only on `ECONNREFUSED`), rejects paths starting with `//` or `/\` or containing CRLF/NUL, caps request at 1 MiB / response at 4 MiB / timeout at 10 s, strips hop-by-hop headers, and refuses any `3xx` `Location` pointing off-machine, to another port, or to a non-`http:` scheme (returning `code: "redirect-blocked"`). Verified by `host/test/portForward.test.mjs` (11/11).
+
 ## 11c2. Native client behaviour (verified with socket.io-client-swift 16.1.1)
 - Handshake `auth` is carried in the Socket.IO CONNECT packet and arrives in the host's `socket.handshake.auth` unchanged (nested objects such as `keyTailSealed` included). `connectionMode`, which the web client sends, is never read by the host and is omitted.
 - Order that works: connect → emit `caps {binOut:true}` → emit `device:clientReady`. Anything emitted before the connect callback is dropped by the library.

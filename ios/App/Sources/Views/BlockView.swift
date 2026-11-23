@@ -72,6 +72,8 @@ struct BlockView: View {
         case .files: "files"
         case .desktop: "desktop"
         case .browser: "browser"
+        case .port: "port"
+        case .note: "note"
         }
     }
 
@@ -79,7 +81,12 @@ struct BlockView: View {
 
     @ViewBuilder
     private var blockBody: some View {
-        if let session = blockSession {
+        if case .note(let noteTitle, let noteText) = block.kind {
+            NoteBlockView(title: noteTitle, text: noteText) { [model, id = block.id] nextTitle, nextText in
+                model.update { $0.setNote(id, title: nextTitle, text: nextText) }
+            }
+            .id("note:\(block.id.uuidString)")
+        } else if let session = blockSession {
             switch session.phase {
             case .connected:
                 content(for: session)
@@ -167,7 +174,7 @@ struct BlockView: View {
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(Text(verbatim: title))
 
-            if app.profiles.count > 1 {
+            if app.profiles.count > 1 && !block.kind.isNote {
                 blockComputerPicker
             }
 
@@ -240,7 +247,7 @@ struct BlockView: View {
         switch block.kind {
         case .terminal:
             AgentIconView(kind: terminalAgentKind, size: 14)
-        case .files, .desktop, .browser:
+        case .files, .desktop, .browser, .port, .note:
             Image(systemName: Self.symbol(for: block.kind))
                 .font(.caption)
                 .foregroundStyle(.secondary)
@@ -267,6 +274,12 @@ struct BlockView: View {
         case .browser(let url):
             if let url, let host = URL(string: url)?.host, !host.isEmpty { return host }
             return String(localized: "Remote browser")
+        case .port(let number, _):
+            if let number { return ":\(number)" }
+            return String(localized: "Port page")
+        case .note(let noteTitle, _):
+            let trimmed = noteTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+            return trimmed.isEmpty ? String(localized: "Note") : trimmed
         }
     }
 
@@ -276,6 +289,8 @@ struct BlockView: View {
         case .files: "folder"
         case .desktop: "display"
         case .browser: "globe"
+        case .port: "network"
+        case .note: "note.text"
         }
     }
 
@@ -334,6 +349,13 @@ struct BlockView: View {
                 model.update { $0.setBrowserURL(id, url: navigated) }
             }
             .id("browser:\(computerKey)")
+        case .port(let number, let path):
+            PortPageView(session: session, port: number, path: path) { [model, id = block.id] nextPort, nextPath in
+                model.update { $0.setPort(id, number: nextPort, path: nextPath) }
+            }
+            .id("port:\(computerKey):\(block.id.uuidString)")
+        case .note:
+            EmptyView()
         }
     }
 }

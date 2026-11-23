@@ -331,4 +331,20 @@ final class WorkspaceModelTests: XCTestCase {
         XCTAssertNotNil(app.sessions[mac.id])
         XCTAssertEqual(app.workspace?.isMultiComputer, false)
     }
+
+    func testNoteAndPortBlocksPersistWithWorkspaceLayout() throws {
+        let store = WorkspaceStore(directory: dir)
+        let model = WorkspaceModel(session: session(HostSessionTests.World()), store: store)
+        model.addNote(title: "Ops", text: "Check logs")
+        model.openPort(3000, path: "/health")
+        let noteID = model.workspace.blocks.first { $0.kind.isNote }!.id
+        let portID = model.workspace.blocks.first { if case .port = $0.kind { return true } else { return false } }!.id
+
+        model.update { $0.setNote(noteID, title: "Ops v2", text: "All green") }
+        model.update { $0.setPort(portID, number: 5173, path: "/ui") }
+
+        let loaded = store.load(for: profile.id)
+        XCTAssertEqual(loaded?.block(noteID)?.kind, .note(title: "Ops v2", text: "All green"))
+        XCTAssertEqual(loaded?.block(portID)?.kind, .port(number: 5173, path: "/ui"))
+    }
 }

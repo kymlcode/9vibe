@@ -266,6 +266,16 @@ final class WorkspaceModel {
         _ = add(.browser(url: url), on: computerID)
     }
 
+    /// Adds a loopback Port Preview block for `computerID`.
+    func openPort(_ number: Int? = nil, path: String? = nil, on computerID: UUID? = nil) {
+        _ = add(.port(number: number, path: path), on: computerID)
+    }
+
+    /// Adds a local workspace Note block stored right with the layout.
+    func addNote(title: String = "", text: String = "") {
+        _ = add(.note(title: title, text: text), on: nil)
+    }
+
     /// Any other change to the layout. `save: false` while a finger is still dragging; the drag's end saves.
     func update(save: Bool = true, _ change: (inout Workspace) -> Void) {
         change(&workspace)

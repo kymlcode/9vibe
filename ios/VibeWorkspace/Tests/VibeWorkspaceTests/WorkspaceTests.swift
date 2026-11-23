@@ -442,4 +442,28 @@ final class WorkspaceTests: XCTestCase {
         XCTAssertEqual(w.block(d2)?.computerID, macB)
         assertConsistent(w)
     }
+
+    // MARK: stage 3 — port pages and notes
+
+    func testPortAndNoteBlocksUpdatePersistAndResetPortOnComputerSwitch() throws {
+        let macB = UUID()
+        var w = Workspace(mode: .tabs)
+        let p = w.add(.port(number: 3000, path: "/dashboard"))!
+        let n = w.add(.note(title: "Deploy Checklist", text: "1. Run tests\n2. Ship"))!
+        XCTAssertTrue(w.block(n)?.kind.isNote == true)
+
+        w.setPort(p, number: 5173, path: "/app")
+        XCTAssertEqual(w.block(p)?.kind, .port(number: 5173, path: "/app"))
+
+        w.setNote(n, title: "Release Notes", text: "All green")
+        XCTAssertEqual(w.block(n)?.kind, .note(title: "Release Notes", text: "All green"))
+
+        let data = try JSONEncoder().encode(w)
+        let decoded = try JSONDecoder().decode(Workspace.self, from: data)
+        XCTAssertEqual(decoded, w)
+
+        XCTAssertTrue(w.setComputer(p, to: macB))
+        XCTAssertEqual(w.block(p)?.kind, .port(number: nil, path: nil), "port cleared when moving to another computer")
+        assertConsistent(w)
+    }
 }

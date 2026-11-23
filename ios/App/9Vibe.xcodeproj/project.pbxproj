@@ -35,10 +35,12 @@
 		8D69EA6B2A9EFAD82F2288FC /* DesktopRenderer.swift in Sources */ = {isa = PBXBuildFile; fileRef = B6BCC9956CB7DD7F69BBA3BA /* DesktopRenderer.swift */; };
 		8EFF8ACF17D075DFEA88B53E /* SessionView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 74A5FB023BBAEBDFA70A5D5E /* SessionView.swift */; };
 		8F0D007F84575D9572BF8DA7 /* KeychainTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 16A4E33347210F5F6134E758 /* KeychainTests.swift */; };
+		9440168440D1ECD8F477CDE5 /* PortPageView.swift in Sources */ = {isa = PBXBuildFile; fileRef = E71540F060D613D9CB8D9587 /* PortPageView.swift */; };
 		957E6D564926DEC574717B71 /* HostSession.swift in Sources */ = {isa = PBXBuildFile; fileRef = 33338F280319BD9C4954FB9D /* HostSession.swift */; };
 		9604CAB2C48A0D322930ECCD /* PatientLoadingView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F53274D9E267E5EF20522A3A /* PatientLoadingView.swift */; };
 		985979C654D508816091033C /* TerminalCommandBar.swift in Sources */ = {isa = PBXBuildFile; fileRef = E54E95DCEE66A296D58A7E90 /* TerminalCommandBar.swift */; };
 		989827B0877C000F028BA2D2 /* WorkspaceStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 57CB6C808103108CB44EB4AC /* WorkspaceStore.swift */; };
+		9AA543FD5C2BAD716DFA6CD9 /* NoteBlockView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B7B1DDBE417D0E8B29596C32 /* NoteBlockView.swift */; };
 		9D33FD403B583D888C7B9471 /* QRScannerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 28C2B32A8B756F489D8F09DA /* QRScannerView.swift */; };
 		9D5030D27E4A8E1DCA21A080 /* HostDraftTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = DEDA8C36A29D0E8AFA8C258F /* HostDraftTests.swift */; };
 		A3F527A44EE828E2FD8AFC3C /* ThemeGalleryView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 34658771B4024D64366C9BDA /* ThemeGalleryView.swift */; };
@@ -112,6 +114,7 @@
 		B3C35CF2CAD3385916C14CF1 /* VibeApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VibeApp.swift; sourceTree = "<group>"; };
 		B64DA6142259D8ADD5467193 /* DesktopScrollView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DesktopScrollView.swift; sourceTree = "<group>"; };
 		B6BCC9956CB7DD7F69BBA3BA /* DesktopRenderer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DesktopRenderer.swift; sourceTree = "<group>"; };
+		B7B1DDBE417D0E8B29596C32 /* NoteBlockView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NoteBlockView.swift; sourceTree = "<group>"; };
 		BE0DE5BBD3902B26C6368EF4 /* HostsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HostsView.swift; sourceTree = "<group>"; };
 		C1DA4D6534D94EA4603A188D /* VibeTransport */ = {isa = PBXFileReference; lastKnownFileType = folder; name = VibeTransport; path = ../VibeTransport; sourceTree = SOURCE_ROOT; };
 		D1CA8455D544CCD96DB9DAD3 /* RemoteBrowserView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RemoteBrowserView.swift; sourceTree = "<group>"; };
@@ -121,12 +124,13 @@
 		DDEB9797AF9AD189B5D7D303 /* WorkspaceModelTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkspaceModelTests.swift; sourceTree = "<group>"; };
 		DEDA8C36A29D0E8AFA8C258F /* HostDraftTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HostDraftTests.swift; sourceTree = "<group>"; };
 		E54E95DCEE66A296D58A7E90 /* TerminalCommandBar.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TerminalCommandBar.swift; sourceTree = "<group>"; };
+		E71540F060D613D9CB8D9587 /* PortPageView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PortPageView.swift; sourceTree = "<group>"; };
 		EEA28291ED4F246E8D06D874 /* VibeAppTests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = VibeAppTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		F03DE425AE8478B9A11C9248 /* Localizable.xcstrings */ = {isa = PBXFileReference; lastKnownFileType = text.json.xcstrings; path = Localizable.xcstrings; sourceTree = "<group>"; };
 		F231A68FF513B632B8D29B96 /* VibeWorkspace */ = {isa = PBXFileReference; lastKnownFileType = folder; name = VibeWorkspace; path = ../VibeWorkspace; sourceTree = SOURCE_ROOT; };
 		F53274D9E267E5EF20522A3A /* PatientLoadingView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PatientLoadingView.swift; sourceTree = "<group>"; };
 		FE0D887FBC5F7E5C5D382881 /* WorkspaceView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkspaceView.swift; sourceTree = "<group>"; };
-		"TEMP_659A255B-B614-421D-819B-C55BB99AAFBD" /* VibeTransport */ = {isa = PBXFileReference; lastKnownFileType = folder; name = VibeTransport; path = ../VibeTransport; sourceTree = SOURCE_ROOT; };
+		"TEMP_836C55EF-2D15-4842-BD43-692865DD1A7E" /* VibeTransport */ = {isa = PBXFileReference; lastKnownFileType = folder; name = VibeTransport; path = ../VibeTransport; sourceTree = SOURCE_ROOT; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -166,7 +170,9 @@
 				4CB19080B0412EC80290EC60 /* FilesView.swift */,
 				125CB004477A12AED1C58B81 /* HomeHubView.swift */,
 				BE0DE5BBD3902B26C6368EF4 /* HostsView.swift */,
+				B7B1DDBE417D0E8B29596C32 /* NoteBlockView.swift */,
 				F53274D9E267E5EF20522A3A /* PatientLoadingView.swift */,
+				E71540F060D613D9CB8D9587 /* PortPageView.swift */,
 				28C2B32A8B756F489D8F09DA /* QRScannerView.swift */,
 				D1CA8455D544CCD96DB9DAD3 /* RemoteBrowserView.swift */,
 				974489B23B558E584FFF5FC4 /* RemoteDesktopView.swift */,
@@ -431,7 +437,9 @@
 				4C1C7602E9F130285A357CE8 /* HostProfile.swift in Sources */,
 				957E6D564926DEC574717B71 /* HostSession.swift in Sources */,
 				2DEF8E0C8190CBC35DE85C30 /* HostsView.swift in Sources */,
+				9AA543FD5C2BAD716DFA6CD9 /* NoteBlockView.swift in Sources */,
 				9604CAB2C48A0D322930ECCD /* PatientLoadingView.swift in Sources */,
+				9440168440D1ECD8F477CDE5 /* PortPageView.swift in Sources */,
 				DE72D9C472279C9AB34553A7 /* ProfileStore.swift in Sources */,
 				9D33FD403B583D888C7B9471 /* QRScannerView.swift in Sources */,
 				494020D7AE7F41D0E908DF2B /* RemoteBrowserView.swift in Sources */,
@@ -596,7 +604,7 @@
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
-				MARKETING_VERSION = 0.1.13;
+				MARKETING_VERSION = 0.1.14;
 				MTL_ENABLE_DEBUG_INFO = NO;
 				MTL_FAST_MATH = YES;
 				PRODUCT_NAME = "$(TARGET_NAME)";
@@ -721,7 +729,7 @@
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
-				MARKETING_VERSION = 0.1.13;
+				MARKETING_VERSION = 0.1.14;
 				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
 				MTL_FAST_MATH = YES;
 				ONLY_ACTIVE_ARCH = YES;

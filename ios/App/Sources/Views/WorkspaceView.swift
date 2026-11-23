@@ -168,7 +168,7 @@ struct WorkspaceView: View {
                                             .foregroundStyle(selected ? theme.swiftUIForeground : theme.swiftUIMuted)
                                             .lineLimit(1)
                                             .truncationMode(.tail)
-                                        if model.isMultiComputer, let name = blockSession?.profile.name {
+                                        if model.isMultiComputer && !block.kind.isNote, let name = blockSession?.profile.name {
                                             HStack(spacing: 3) {
                                                 Circle()
                                                     .fill(phaseDotColor(blockSession?.phase))
@@ -204,7 +204,7 @@ struct WorkspaceView: View {
                                         Label("Rename session", systemImage: "pencil")
                                     }
                                 }
-                                if app.profiles.count > 1 {
+                                if app.profiles.count > 1 && !block.kind.isNote {
                                     Menu {
                                         let currentID = model.effectiveComputerID(for: block)
                                         ForEach(app.profiles) { profile in
@@ -272,7 +272,7 @@ struct WorkspaceView: View {
                 .fill(phaseDotColor(currentSession.phase))
                 .frame(width: 7, height: 7)
 
-            if app.profiles.count > 1, let block = activeBlock {
+            if app.profiles.count > 1, let block = activeBlock, !block.kind.isNote {
                 Menu {
                     Section("Switch computer") {
                         ForEach(app.profiles) { profile in
@@ -492,7 +492,7 @@ struct WorkspaceView: View {
             let summary = model.session(for: block)?.summary(for: pane?.terminalID)
             let raw = pane?.title ?? summary?.name
             AgentIconView(kind: AgentKind.from(agent: summary?.agent, title: raw), size: 14)
-        case .files, .desktop, .browser:
+        case .files, .desktop, .browser, .port, .note:
             Image(systemName: BlockView.symbol(for: block.kind))
                 .font(.system(size: 13))
         }
@@ -510,6 +510,12 @@ struct WorkspaceView: View {
         case .browser(let url):
             if let url, let host = URL(string: url)?.host, !host.isEmpty { return host }
             return String(localized: "Remote browser")
+        case .port(let number, _):
+            if let number { return ":\(number)" }
+            return String(localized: "Port page")
+        case .note(let noteTitle, _):
+            let trimmed = noteTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+            return trimmed.isEmpty ? String(localized: "Note") : trimmed
         }
     }
 
@@ -530,6 +536,12 @@ struct WorkspaceView: View {
             Button { model.openBrowser(on: targetID) } label: { Label("Remote browser", systemImage: "globe") }
                 .disabled(!workspace.canAdd(.browser(url: nil), on: storedTarget))
                 .accessibilityIdentifier("add-browser")
+            Button { model.openPort(on: targetID) } label: { Label("Port page", systemImage: "network") }
+                .disabled(!workspace.canAdd(.port(number: nil, path: nil), on: storedTarget))
+                .accessibilityIdentifier("add-port")
+            Button { model.addNote() } label: { Label("Note", systemImage: "note.text") }
+                .disabled(!workspace.canAdd(.note(title: "", text: "")))
+                .accessibilityIdentifier("add-note")
 
             if !others.isEmpty {
                 Section("Other computers") {
@@ -544,6 +556,8 @@ struct WorkspaceView: View {
                                 .disabled(!workspace.canAdd(.desktop, on: otherStored))
                             Button { model.openBrowser(on: other.id) } label: { Label("Remote browser", systemImage: "globe") }
                                 .disabled(!workspace.canAdd(.browser(url: nil), on: otherStored))
+                            Button { model.openPort(on: other.id) } label: { Label("Port page", systemImage: "network") }
+                                .disabled(!workspace.canAdd(.port(number: nil, path: nil), on: otherStored))
                         } label: {
                             Label(other.name, systemImage: "desktopcomputer")
                         }

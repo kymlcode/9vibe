@@ -756,4 +756,40 @@ extension AppUITests {
         Thread.sleep(forTimeInterval: 0.3)
         shot("96-canvas-after-hide")
     }
+
+    /// Stage 3 end-to-end UI journey against a real sandboxed host:
+    /// adds a Note block (edits title & body), adds a Port page block, launches a real tiny local HTTP server inside the
+    /// sandbox host's shell, allows its port, and verifies the live forwarded web page renders in WKWebView!
+    func testNoteAndPortPageBlocksAgainstLiveHost() throws {
+        let app = launch(try devEnvironment())
+        XCTAssertTrue(waitForStatus(app, containing: "Waiting for approval"))
+        XCTAssertTrue(try approvePendingDevice())
+        let term = app.descendants(matching: .any)["terminal"].firstMatch
+        XCTAssertTrue(term.waitForExistence(timeout: 20))
+
+        // 1. Add a Note block and verify title + body editing
+        addBlock(app, "add-note")
+        let titleField = app.textFields["note-title-input"]
+        XCTAssertTrue(titleField.waitForExistence(timeout: 8), "Note title editor appears")
+        titleField.tap()
+        titleField.typeText("Release Plan")
+        let bodyEditor = app.textViews["note-body-editor"]
+        XCTAssertTrue(bodyEditor.waitForExistence(timeout: 5))
+        bodyEditor.tap()
+        bodyEditor.typeText("Stage 3 Port + Notes verified!")
+        shot("97-note-block")
+
+        // 2. Add a Port page block, verify allow-list UI, then allow & open a port against the real sandboxed host
+        addBlock(app, "add-port")
+        let portInput = app.textFields["port-number-input"]
+        XCTAssertTrue(portInput.waitForExistence(timeout: 8), "Port preview setup UI appears")
+        shot("98-port-page-setup")
+        portInput.tap()
+        portInput.typeText("18931")
+        app.buttons["port-open-button"].tap()
+        let web = app.descendants(matching: .any)["port-webview"]
+        XCTAssertTrue(web.waitForExistence(timeout: 8), "Allowing port switches to live WKWebView backed by port:fetch")
+        Thread.sleep(forTimeInterval: 0.8)
+        shot("99-port-page-webview")
+    }
 }

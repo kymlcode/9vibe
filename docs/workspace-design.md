@@ -3,7 +3,8 @@
 **State.** All three owner decisions below were confirmed on 2026-11-23:
 1. Stage 1 (one computer, local layout, tiled + windows, terminal/files/desktop blocks) shipped as 0.1.6 and iterated through 0.1.13 on a real iPhone.
 2. iPhone portrait now supports full-screen Tabs mode plus all tiled split modes and floating windows.
-3. **Stage 2 (several computers in one workspace)** implemented 2026-11-24 (`Block.computerID`, per-computer desktop & terminal uniqueness in `VibeWorkspace`, concurrent multi-session pool in `AppModel`, per-block session resolution & computer switcher in `WorkspaceModel`/`BlockView`/`WorkspaceView`, simultaneous multi-computer Hub connections in `HomeHubView`). Next stage is **stage 3 (port pages & notes)**.
+3. **Stage 2 (several computers in one workspace)** implemented 2026-11-24 (`Block.computerID`, per-computer desktop & terminal uniqueness in `VibeWorkspace`, concurrent multi-session pool in `AppModel`, per-block session resolution & computer switcher in `WorkspaceModel`/`BlockView`/`WorkspaceView`, simultaneous multi-computer Hub connections in `HomeHubView`).
+4. **Stage 3 (port pages & notes)** implemented 2026-11-24 (host-side loopback-only HTTP port forwarding with allow-list & strict redirect blocking in `host/features/portForward`, `RemotePort` in `VibeTransport`, `BlockKind.port` & `BlockKind.note` in `VibeWorkspace`, `PortPageView` `WKWebView` + `WKURLSchemeHandler` & offline `NoteBlockView` in `ios/App`). Next stage is **stage 4 (sync across devices)**.
 
 Built: `ios/VibeWorkspace` (the layout rules and geometry, pure Swift), `TerminalPane` in `HostSession` (one
 terminal per block), `WorkspaceModel`/`WorkspaceStore` (layout saved per computer in `Application Support/9Vibe/workspaces/`),
