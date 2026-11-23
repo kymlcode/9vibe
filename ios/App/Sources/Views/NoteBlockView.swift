@@ -1,11 +1,12 @@
 import SwiftUI
 import UIKit
 
-/// Local workspace note block: editable title + scratchpad text stored right inside the workspace layout file
-/// (works immediately even offline, with Copy and Done/hide-keyboard controls).
+/// Workspace note block: editable title + scratchpad text stored with the workspace layout and
+/// live-synced across connected devices of this computer (works immediately even offline).
 struct NoteBlockView: View {
     let initialTitle: String
     let initialText: String
+    var syncFooterText: String = String(localized: "Saved locally with workspace")
     let onChange: (_ title: String, _ text: String) -> Void
 
     @State private var titleText: String
@@ -15,9 +16,11 @@ struct NoteBlockView: View {
 
     private var theme: AppTheme { TerminalSettings.shared.appTheme }
 
-    init(title: String, text: String, onChange: @escaping (_ title: String, _ text: String) -> Void) {
+    init(title: String, text: String, syncFooterText: String = String(localized: "Saved locally with workspace"),
+         onChange: @escaping (_ title: String, _ text: String) -> Void) {
         self.initialTitle = title
         self.initialText = text
+        self.syncFooterText = syncFooterText
         self.onChange = onChange
         _titleText = State(initialValue: title)
         _bodyText = State(initialValue: text)
@@ -90,9 +93,10 @@ struct NoteBlockView: View {
 
             // Subtle footer metadata
             HStack {
-                Text("Saved locally with workspace")
+                Text(verbatim: syncFooterText)
                     .font(.caption2)
                     .foregroundStyle(theme.swiftUIMuted)
+                    .accessibilityIdentifier("note-sync-footer")
                 Spacer()
                 Text(verbatim: "\(bodyText.count)")
                     .font(.caption2.monospacedDigit())
@@ -103,7 +107,18 @@ struct NoteBlockView: View {
             .background(theme.swiftUISurface)
             .overlay(alignment: .top) { theme.swiftUIBorder.frame(height: 0.5) }
         }
-        .onChange(of: titleText) { _, now in onChange(now, bodyText) }
-        .onChange(of: bodyText) { _, now in onChange(titleText, now) }
+        // Reflect live edits synced in from other connected devices without triggering an echo loop.
+        .onChange(of: initialTitle) { _, incoming in
+            if titleText != incoming { titleText = incoming }
+        }
+        .onChange(of: initialText) { _, incoming in
+            if bodyText != incoming { bodyText = incoming }
+        }
+        .onChange(of: titleText) { _, now in
+            if now != initialTitle { onChange(now, bodyText) }
+        }
+        .onChange(of: bodyText) { _, now in
+            if now != initialText { onChange(titleText, now) }
+        }
     }
 }

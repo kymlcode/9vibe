@@ -327,6 +327,8 @@ struct WorkspaceView: View {
                 .accessibilityIdentifier("block-close")
             }
 
+            syncStatusMenu
+
             layoutMenu
 
             Button { model.openFiles(path: nil, on: targetComputerID) } label: {
@@ -358,6 +360,54 @@ struct WorkspaceView: View {
         .frame(height: 32)
         .background(theme.swiftUIBackground)
         .overlay(alignment: .bottom) { theme.swiftUIBorder.frame(height: 0.5) }
+    }
+
+    private var syncStatusMenu: some View {
+        let icon: String
+        let tint: Color
+        switch model.syncStatus {
+        case .synced:
+            icon = "checkmark.icloud"
+            tint = .green
+        case .syncing:
+            icon = "arrow.triangle.2.circlepath"
+            tint = theme.swiftUIAccent
+        case .localOnly:
+            icon = "icloud.slash"
+            tint = theme.swiftUIMuted
+        case .error:
+            icon = "exclamationmark.icloud"
+            tint = .orange
+        }
+        return Menu {
+            switch model.syncStatus {
+            case .synced(let rev):
+                Text("Synced with \(session.profile.name) (rev #\(rev))")
+            case .syncing:
+                Text("Syncing workspace…")
+            case .localOnly:
+                Text("Saved locally (offline or host sync unavailable)")
+            case .error(let msg):
+                Text("Sync issue: \(msg)")
+            }
+            if model.isMultiComputer {
+                Text("Blocks on other computers remain local to this device.")
+            }
+            Divider()
+            Button {
+                Task { await model.syncNow() }
+            } label: {
+                Label("Sync now", systemImage: "arrow.triangle.2.circlepath")
+            }
+            .disabled(session.phase != .connected)
+        } label: {
+            Image(systemName: icon)
+                .font(.system(size: 13.5, weight: .medium))
+                .foregroundStyle(tint)
+                .frame(width: 28, height: 28)
+        }
+        .accessibilityLabel("Workspace sync")
+        .accessibilityIdentifier("workspace-sync-button")
     }
 
     private func blockView(_ block: Block, size: CGSize, tiled: TiledLayout, hidden: Bool) -> some View {

@@ -5,14 +5,29 @@ import VibeWorkspace
 
 /// A workspace on screen: the saved layout (`Workspace`, rules and geometry in `VibeWorkspace`) tied to one or more
 /// live computer sessions (`HostSession`). Each block resolves its own computer's `HostSession` and `TerminalPane`, so
-/// terminals, files, remote desktops and browsers from several computers live side by side in one workspace.
+/// terminals, files, remote desktops, port pages, browsers and notes live side by side in one workspace and stay synced
+/// with the primary computer across connected devices (`workspace:get` / `workspace:set` / `workspace:updated`).
 @MainActor @Observable
 final class WorkspaceModel {
+    enum SyncStatus: Equatable {
+        /// Stored locally on this device (offline or host does not support workspace sync).
+        case localOnly
+        /// Pulling or pushing layout and notes with the host.
+        case syncing
+        /// Synchronized with the host at `revision`.
+        case synced(revision: Int)
+        /// Last sync attempt failed (layout remains safely saved locally).
+        case error(String)
+    }
+
     private(set) var workspace: Workspace
     /// Primary computer's session (owns the saved layout file; blocks with `computerID == nil` belong to this computer).
     let session: HostSession
     /// Set when the layout could not be saved; shown once.
     var storageProblem: String?
+    /// Live Stage 4 workspace sync state with the primary computer's host.
+    private(set) var syncStatus: SyncStatus = .localOnly
+    private(set) var lastSyncedAt: Date?
 
     @ObservationIgnored private let store: WorkspaceStore?
     @ObservationIgnored let computer: UUID
@@ -20,6 +35,16 @@ final class WorkspaceModel {
     @ObservationIgnored private var observedComputers: Set<UUID> = []
     /// Terminals the user explicitly removed from the canvas (still running on the computer; tapping them in the Hub re-adds them).
     @ObservationIgnored private var dismissedTerminalIDs: Set<String> = []
+
+    // MARK: Stage 4 host sync state
+    @ObservationIgnored private(set) var syncState: WorkspaceSyncState
+    @ObservationIgnored private var lastRecordedWorkspace: Workspace
+    @ObservationIgnored private var pushTask: Task<Void, Never>?
+    @ObservationIgnored private var isApplyingRemoteSync = false
+    /// Debounce delay before pushing local edits to the host (smoothly batches note typing without per-keystroke chatter).
+    @ObservationIgnored var syncDebounceNanoseconds: UInt64 = 350_000_000
+    /// Clock hook for deterministic unit tests (epoch milliseconds).
+    @ObservationIgnored var nowMs: () -> Int64 = { Int64(Date().timeIntervalSince1970 * 1000) }
 
     /// What a computer opened for the first time shows: one terminal in full-screen tabs mode.
     static var firstLayout: Workspace {
@@ -35,9 +60,19 @@ final class WorkspaceModel {
         self.sessionResolver = sessionForComputer ?? { [weak session] id in
             id == session?.profile.id ? session : nil
         }
-        workspace = store?.load(for: session.profile.id) ?? Self.firstLayout
+        let loaded = store?.load(for: session.profile.id) ?? Self.firstLayout
+        workspace = loaded
+        lastRecordedWorkspace = loaded
+        syncState = store?.loadSyncState(for: session.profile.id) ?? WorkspaceSyncState()
         observeSession(session, isPrimary: true)
         for block in workspace.blocks { attach(block) }
+        if session.phase == .connected {
+            Task { [weak self] in await self?.syncNow() }
+        }
+    }
+
+    deinit {
+        pushTask?.cancel()
     }
 
     // MARK: multi-computer lookup
@@ -92,6 +127,162 @@ final class WorkspaceModel {
             if isPrimary { self.syncWithHost(list) }
             else { self.syncSecondaryHost(cid, terminals: list) }
         }
+        if isPrimary {
+            hostSession.onConnectedForSync = { [weak self] in
+                guard let self else { return }
+                Task { await self.syncNow() }
+            }
+            hostSession.onWorkspaceRemoteUpdated = { [weak self] update in
+                self?.applyRemoteUpdate(update)
+            }
+        }
+    }
+
+    /// Pulls the latest layout & notes from the primary host, merges per-block LWW, and pushes back if local changes won.
+    func syncNow() async {
+        guard session.phase == .connected else {
+            syncStatus = .localOnly
+            return
+        }
+        pushTask?.cancel()
+        pushTask = nil
+        syncStatus = .syncing
+        do {
+            let fetched = try await session.workspaceSync.fetch(timeout: 5)
+            guard session.phase == .connected else {
+                syncStatus = .localOnly
+                return
+            }
+            if fetched.exists, let data = fetched.docData,
+               let remoteDoc = try? JSONDecoder().decode(WorkspaceSyncDocument.self, from: data) {
+                applyRemoteDocument(remoteDoc, allowPushBack: true)
+            } else {
+                await pushNow()
+            }
+        } catch {
+            // Older hosts without workspace:get or transient drops gracefully keep local storage working.
+            syncStatus = .localOnly
+        }
+    }
+
+    /// Pushes this computer's primary blocks & notes to the host (`workspace:set`) and reconciles the canonical merged reply.
+    func pushNow() async {
+        guard session.phase == .connected else {
+            syncStatus = .localOnly
+            return
+        }
+        syncStatus = .syncing
+        let now = nowMs()
+        let doc = WorkspaceSync.extractPrimaryDocument(
+            workspace: workspace,
+            state: syncState,
+            deviceId: session.clientDeviceId,
+            now: now
+        )
+        do {
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = [.sortedKeys]
+            let docData = try encoder.encode(doc)
+            let result = try await session.workspaceSync.push(docData: docData, baseRevision: syncState.revision, timeout: 6)
+            if let canonical = try? JSONDecoder().decode(WorkspaceSyncDocument.self, from: result.docData) {
+                applyRemoteDocument(canonical, allowPushBack: false)
+            } else {
+                syncState.revision = max(syncState.revision, result.revision)
+                saveSyncStateQuietly()
+            }
+            syncStatus = .synced(revision: syncState.revision)
+            lastSyncedAt = Date()
+        } catch let err as RemoteWorkspaceSync.SyncError {
+            switch err {
+            case .notConnected:
+                syncStatus = .localOnly
+            case .invalidPayload:
+                syncStatus = .error(err.localizedDescription)
+            case .hostRefused(let msg):
+                syncStatus = .error(msg)
+            }
+        } catch {
+            syncStatus = .localOnly
+        }
+    }
+
+    /// Handles a live `workspace:updated` broadcast pushed by another admitted device connected to the same computer.
+    func applyRemoteUpdate(_ update: RemoteWorkspaceSync.LiveUpdate) {
+        if update.originDeviceId == session.clientDeviceId && update.revision <= syncState.revision {
+            return
+        }
+        guard let remoteDoc = try? JSONDecoder().decode(WorkspaceSyncDocument.self, from: update.docData) else { return }
+        applyRemoteDocument(remoteDoc, allowPushBack: true)
+    }
+
+    private func applyRemoteDocument(_ remoteDoc: WorkspaceSyncDocument, allowPushBack: Bool) {
+        let oldWorkspace = workspace
+        let merged = WorkspaceSync.merge(
+            localWorkspace: workspace,
+            localState: syncState,
+            remoteDoc: remoteDoc,
+            now: nowMs()
+        )
+
+        syncState = merged.state
+        saveSyncStateQuietly()
+
+        if merged.changedLocally {
+            reconcilePanes(from: oldWorkspace, to: merged.workspace)
+            isApplyingRemoteSync = true
+            defer { isApplyingRemoteSync = false }
+            workspace = merged.workspace
+            lastRecordedWorkspace = merged.workspace
+            saveWorkspaceFile()
+        }
+
+        syncStatus = .synced(revision: syncState.revision)
+        lastSyncedAt = Date()
+
+        if allowPushBack && merged.needsPush {
+            schedulePush(immediate: true)
+        }
+    }
+
+    private func reconcilePanes(from old: Workspace, to next: Workspace) {
+        let nextIDs = Set(next.blocks.map(\.id))
+        let oldByID = Dictionary(uniqueKeysWithValues: old.blocks.map { ($0.id, $0) })
+
+        // 1. Release panes for terminal blocks removed by remote sync.
+        for block in old.blocks where !nextIDs.contains(block.id) {
+            if case .terminal = block.kind {
+                session(for: block)?.releasePane(block.id)
+            }
+        }
+
+        // 2. Attach panes for newly added terminal blocks, or switch sessionID if an existing terminal block changed.
+        for block in next.blocks {
+            if let prev = oldByID[block.id] {
+                if case .terminal(let nextSID) = block.kind,
+                   case .terminal(let prevSID) = prev.kind,
+                   nextSID != prevSID,
+                   let nextSID,
+                   let pane = pane(for: block.id),
+                   let hostSession = session(for: block) {
+                    _ = hostSession.select(nextSID, in: pane)
+                }
+            } else {
+                attach(block)
+            }
+        }
+    }
+
+    private func schedulePush(immediate: Bool = false) {
+        guard session.phase == .connected else { return }
+        pushTask?.cancel()
+        let delay = immediate ? 0 : syncDebounceNanoseconds
+        pushTask = Task { [weak self] in
+            if delay > 0 {
+                try? await Task.sleep(nanoseconds: delay)
+            }
+            guard !Task.isCancelled, let self else { return }
+            await self.pushNow()
+        }
     }
 
     /// Keeps Canvas terminal blocks for the primary computer in sync with its live terminals: removes blocks whose
@@ -134,7 +325,7 @@ final class WorkspaceModel {
         if let savedMaximised, workspace.block(savedMaximised) != nil, workspace.maximised != savedMaximised {
             workspace.toggleMaximised(savedMaximised)
         }
-        if changed { persist() }
+        if changed { persist(userInitiated: false) }
     }
 
     /// For secondary computers mixed into the workspace, remove stale terminal blocks whose PTY ended on that computer
@@ -271,7 +462,7 @@ final class WorkspaceModel {
         _ = add(.port(number: number, path: path), on: computerID)
     }
 
-    /// Adds a local workspace Note block stored right with the layout.
+    /// Adds a workspace Note block stored locally and synced with the primary computer's host.
     func addNote(title: String = "", text: String = "") {
         _ = add(.note(title: title, text: text), on: nil)
     }
@@ -282,9 +473,30 @@ final class WorkspaceModel {
         if save { persist() }
     }
 
-    func persist() {
+    func persist(userInitiated: Bool = true) {
+        saveWorkspaceFile()
+        guard !isApplyingRemoteSync else { return }
+        if workspace != lastRecordedWorkspace {
+            if userInitiated {
+                syncState.hasLocalEdits = true
+            }
+            if userInitiated || syncState.revision > 0 || syncState.hasLocalEdits {
+                WorkspaceSync.recordChanges(from: lastRecordedWorkspace, to: workspace, state: &syncState, now: nowMs())
+                saveSyncStateQuietly()
+                schedulePush()
+            }
+            lastRecordedWorkspace = workspace
+        }
+    }
+
+    private func saveWorkspaceFile() {
         guard let store else { return }
         do { try store.save(workspace, for: computer) } catch { storageProblem = String(describing: error) }
+    }
+
+    private func saveSyncStateQuietly() {
+        guard let store else { return }
+        try? store.saveSyncState(syncState, for: computer)
     }
 
     private func attach(_ block: Block) {
@@ -295,7 +507,7 @@ final class WorkspaceModel {
         pane.onTerminalChanged = { [weak self] terminalID in
             guard let self else { return }
             self.workspace.setTerminal(id, sessionID: terminalID)
-            self.persist()
+            self.persist(userInitiated: false)
         }
         // Connected already: the pane may have been given another terminal than the one remembered.
         if pane.terminalID != preferred { workspace.setTerminal(id, sessionID: pane.terminalID) }

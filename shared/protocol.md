@@ -160,6 +160,12 @@ Admitted-only Socket.IO ack events for workspace Port pages (never an open netwo
 - `port:allow` `{port}` / `port:disallow` `{port}` -> `{success, port, ports}` (persisted in `settings.json` as `forwardedPorts`, max 32 entries; ports restricted to `1024...65535` and the host's own control port `PORT || 2308` is always refused).
 - `port:fetch` `{port, path, method?, headers?, bodyBase64?}` -> `{success, status, headers, contentType, bodyBase64, redirectPath?}`. Connects strictly to `127.0.0.1` (falling back to `::1` only on `ECONNREFUSED`), rejects paths starting with `//` or `/\` or containing CRLF/NUL, caps request at 1 MiB / response at 4 MiB / timeout at 10 s, strips hop-by-hop headers, and refuses any `3xx` `Location` pointing off-machine, to another port, or to a non-`http:` scheme (returning `code: "redirect-blocked"`). Verified by `host/test/portForward.test.mjs` (11/11).
 
+### 11c2a. Host-side workspace layout & notes sync (`host/features/workspaceSync`)
+Admitted-only Socket.IO events syncing one computer's workspace layout (terminals, files, desktop, browser, port pages, notes, modes, split ratios, window frames) across all admitted devices connected to that host (stored atomically at `~/.9vibe/state/workspace-layout.json`, `0600`, max 512 KiB):
+- `workspace:get` `{}` -> `{ok, exists, revision, doc}`
+- `workspace:set` `{baseRevision, doc}` -> `{ok, changed, merged, revision, doc}`. Runs deterministic per-block Last-Writer-Wins (LWW) merge with deletion tombstones (30-day TTL, max 200) when `baseRevision !== current.revision`, strips secondary-computer (`computerID != null`) blocks, and skips bumping revision/broadcasting when semantically identical.
+- `workspace:updated` `{revision, originDeviceId, doc}` (host -> other admitted peers only; never sent to pending/unapproved sockets and never echoed back to the sender). Verified by `host/test/workspaceSync.test.mjs` (7/7).
+
 ## 11c2. Native client behaviour (verified with socket.io-client-swift 16.1.1)
 - Handshake `auth` is carried in the Socket.IO CONNECT packet and arrives in the host's `socket.handshake.auth` unchanged (nested objects such as `keyTailSealed` included). `connectionMode`, which the web client sends, is never read by the host and is omitted.
 - Order that works: connect → emit `caps {binOut:true}` → emit `device:clientReady`. Anything emitted before the connect callback is dropped by the library.

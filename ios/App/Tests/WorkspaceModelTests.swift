@@ -347,4 +347,54 @@ final class WorkspaceModelTests: XCTestCase {
         XCTAssertEqual(loaded?.block(noteID)?.kind, .note(title: "Ops v2", text: "All green"))
         XCTAssertEqual(loaded?.block(portID)?.kind, .port(number: 5173, path: "/ui"))
     }
+
+    func testWorkspaceSyncPushesAndLiveUpdatesAcrossTwoConnectedDevices() async throws {
+        let world = HostSessionTests.World()
+        let dirA = dir.appendingPathComponent("device-a", isDirectory: true)
+        let dirB = dir.appendingPathComponent("device-b", isDirectory: true)
+        let storeA = WorkspaceStore(directory: dirA)
+        let storeB = WorkspaceStore(directory: dirB)
+
+        let secretsA = InMemorySecretStore()
+        try secretsA.set("mnpqrstu", for: profile.secretAccount)
+        let sessionA = HostSession(profile: profile, deviceId: "ios-phone-a", secrets: secretsA, makeWire: { _ in world.make() }, timing: fast)
+
+        let secretsB = InMemorySecretStore()
+        try secretsB.set("mnpqrstu", for: profile.secretAccount)
+        let sessionB = HostSession(profile: profile, deviceId: "ios-ipad-b", secrets: secretsB, makeWire: { _ in world.make() }, timing: fast)
+
+        var clock: Int64 = 10_000
+        let tick = { () -> Int64 in clock += 100; return clock }
+
+        let modelA = WorkspaceModel(session: sessionA, store: storeA)
+        modelA.syncDebounceNanoseconds = 0
+        modelA.nowMs = tick
+
+        await sessionA.connect()
+        await modelA.syncNow()
+        XCTAssertEqual(modelA.syncStatus, .synced(revision: 1))
+
+        // Device A adds a Note and a Port page -> pushes rev 2 to the host.
+        modelA.addNote(title: "Runbook", text: "Step 1: check pods")
+        modelA.openPort(5173, path: "/admin")
+        await modelA.pushNow()
+        let noteID = try XCTUnwrap(modelA.workspace.blocks.first { $0.kind.isNote }?.id)
+        XCTAssertGreaterThanOrEqual(world.workspaceRevision, 2)
+
+        // Device B connects fresh -> pulls Device A's Note and Port page automatically!
+        let modelB = WorkspaceModel(session: sessionB, store: storeB)
+        modelB.syncDebounceNanoseconds = 0
+        modelB.nowMs = tick
+        await sessionB.connect()
+        await modelB.syncNow()
+
+        XCTAssertEqual(modelB.workspace.block(noteID)?.kind, .note(title: "Runbook", text: "Step 1: check pods"))
+        XCTAssertTrue(modelB.workspace.blocks.contains { $0.kind == .port(number: 5173, path: "/admin") })
+
+        // Device A edits the Note live -> host broadcasts workspace:updated -> Device B receives it live!
+        modelA.update { $0.setNote(noteID, title: "Runbook v2", text: "Step 1 & 2 done") }
+        await modelA.pushNow()
+        XCTAssertEqual(modelB.workspace.block(noteID)?.kind, .note(title: "Runbook v2", text: "Step 1 & 2 done"))
+        XCTAssertEqual(storeB.load(for: profile.id)?.block(noteID)?.kind, .note(title: "Runbook v2", text: "Step 1 & 2 done"))
+    }
 }

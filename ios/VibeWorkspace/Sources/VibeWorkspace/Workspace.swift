@@ -431,6 +431,16 @@ public struct Workspace: Equatable, Sendable {
         if let m = maximised, !ids.contains(m) || window(m)?.minimised == true { maximised = nil }
         if let f = focused, !ids.contains(f) { focused = nil }
     }
+
+    /// Used internally by `WorkspaceSync.merge` to assemble a merged layout and restore all invariants via `repair()`.
+    mutating func replaceContents(blocks: [Block], tree: SplitNode?, windows: [Window], maximised: UUID?, focused: UUID?) {
+        self.blocks = blocks
+        self.tree = tree
+        self.windows = windows
+        self.maximised = maximised
+        self.focused = focused
+        repair()
+    }
 }
 
 // MARK: file format

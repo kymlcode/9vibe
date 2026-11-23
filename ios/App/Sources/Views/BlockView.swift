@@ -77,12 +77,23 @@ struct BlockView: View {
         }
     }
 
+    private var noteSyncFooterText: String {
+        switch model.syncStatus {
+        case .synced(let rev):
+            String(localized: "Synced with \(model.session.profile.name) · v\(rev)")
+        case .syncing:
+            String(localized: "Syncing with \(model.session.profile.name)…")
+        case .localOnly, .error:
+            String(localized: "Saved locally with workspace")
+        }
+    }
+
     // MARK: per-block connection state
 
     @ViewBuilder
     private var blockBody: some View {
         if case .note(let noteTitle, let noteText) = block.kind {
-            NoteBlockView(title: noteTitle, text: noteText) { [model, id = block.id] nextTitle, nextText in
+            NoteBlockView(title: noteTitle, text: noteText, syncFooterText: noteSyncFooterText) { [model, id = block.id] nextTitle, nextText in
                 model.update { $0.setNote(id, title: nextTitle, text: nextText) }
             }
             .id("note:\(block.id.uuidString)")

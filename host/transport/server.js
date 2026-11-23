@@ -21,6 +21,7 @@ import { setupJarvisHandlers } from "../features/jarvis/jarvisSocket.js";
 import { setupBrowserUseHandlers } from "../features/browserUse/browserUseSocket.js";
 import { setupBrowserHandlers } from "../features/browser/browserSocket.js";
 import { setupPortForwardHandlers } from "../features/portForward/portForwardSocket.js";
+import { setupWorkspaceSyncHandlers } from "../features/workspaceSync/workspaceSyncSocket.js";
 import { trackConnection, untrackConnection, pushUiLog, pushUiLogDebug, clearOneTimeKey, pushUiEvent, setRemoteAvailable, pushTransportState, getTunnelPayload } from "../api/ui.js";
 import {
   loadApprovedDevices,
@@ -229,6 +230,7 @@ async function setupSessionFeatures(socket) {
   setupBrowserUseHandlers(socket);
   setupBrowserHandlers(socket);
   setupPortForwardHandlers(socket);
+  setupWorkspaceSyncHandlers(socket);
   await setupTerminalHandlers(socket, ioInstance, loadApiKey());
   syncClientSession(socket);
   socket.emit("terminal:ready");

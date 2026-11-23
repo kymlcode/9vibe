@@ -2718,17 +2718,6 @@
         }
       }
     },
-    "Reload": {
-      "extractionState": "manual",
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "刷新"
-          }
-        }
-      }
-    },
     "Done": {
       "extractionState": "manual",
       "localizations": {
@@ -2747,6 +2736,105 @@
           "stringUnit": {
             "state": "translated",
             "value": "端口号（如 3000）"
+          }
+        }
+      }
+    },
+    "Workspace sync": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "工作区同步"
+          }
+        }
+      }
+    },
+    "Sync now": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "立即同步"
+          }
+        }
+      }
+    },
+    "Syncing workspace…": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在同步工作区…"
+          }
+        }
+      }
+    },
+    "Saved locally (offline or host sync unavailable)": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "仅本地保存（离线或宿主不支持同步）"
+          }
+        }
+      }
+    },
+    "Blocks on other computers remain local to this device.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "其他电脑的面板仅保存在本设备本地。"
+          }
+        }
+      }
+    },
+    "Synced with %@ (rev #%lld)": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已同步至 %@（版本 #%lld）"
+          }
+        }
+      }
+    },
+    "Synced with %@ · v%lld": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已与 %@ 同步 · v%lld"
+          }
+        }
+      }
+    },
+    "Syncing with %@…": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在与 %@ 同步…"
+          }
+        }
+      }
+    },
+    "Sync issue: %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "同步异常：%@"
           }
         }
       }

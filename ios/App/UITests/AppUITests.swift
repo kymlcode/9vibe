@@ -792,4 +792,46 @@ extension AppUITests {
         Thread.sleep(forTimeInterval: 0.8)
         shot("99-port-page-webview")
     }
+
+    /// Stage 4 end-to-end UI journey against a real sandboxed host:
+    /// Device 1 connects, creates & edits a Note (verifying host sync badge reaches synced state),
+    /// then a completely fresh ephemeral launch (simulating Device 2 with empty local storage) connects to the
+    /// SAME sandboxed host and pulls the Note directly from the host's persisted `~/.9vibe/state/workspace-layout.json`!
+    func testWorkspaceSyncRestoresNoteOnFreshDeviceFromLiveHost() throws {
+        // Device 1: connect, create a note, let debounced workspace:set sync to the real host.
+        let app1 = launch(try devEnvironment())
+        XCTAssertTrue(waitForStatus(app1, containing: "Waiting for approval"))
+        XCTAssertTrue(try approvePendingDevice())
+        XCTAssertTrue(app1.descendants(matching: .any)["terminal"].firstMatch.waitForExistence(timeout: 20))
+
+        addBlock(app1, "add-note")
+        let title1 = app1.textFields["note-title-input"]
+        XCTAssertTrue(title1.waitForExistence(timeout: 8))
+        title1.tap()
+        title1.typeText("Synced Ops")
+        let body1 = app1.textViews["note-body-editor"]
+        XCTAssertTrue(body1.waitForExistence(timeout: 5))
+        body1.tap()
+        body1.typeText("Host synced across devices")
+
+        // Wait for debounce + host ack (footer updates from "Saved locally" to "Synced with ...").
+        let syncedFooter = app1.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "Synced with")).firstMatch
+        XCTAssertTrue(syncedFooter.waitForExistence(timeout: 8), "Note footer confirms sync with real host")
+        shot("100-stage4-device1-synced")
+        app1.terminate()
+
+        // Device 2: brand new ephemeral install (empty local workspace file) connecting to the SAME sandbox host!
+        let app2 = launch(try devEnvironment())
+        XCTAssertTrue(waitForStatus(app2, containing: "Waiting for approval"))
+        XCTAssertTrue(try approvePendingDevice())
+        // Sync pulls the Note from the host and activates it (it was focused on Device 1)!
+        let restoredTitle = app2.textFields["note-title-input"]
+        XCTAssertTrue(restoredTitle.waitForExistence(timeout: 15), "Fresh device pulled synced Note block from real host")
+        XCTAssertEqual(restoredTitle.value as? String, "Synced Ops")
+        let restoredBody = app2.textViews["note-body-editor"]
+        XCTAssertTrue(restoredBody.waitForExistence(timeout: 5))
+        XCTAssertEqual(restoredBody.value as? String, "Host synced across devices")
+        XCTAssertTrue(app2.buttons["workspace-sync-button"].exists)
+        shot("101-stage4-device2-restored")
+    }
 }

@@ -30,6 +30,8 @@ final class HostSessionTests: XCTestCase {
         var peek = 5
         var admit = true
         var failConnect = false
+        var workspaceDoc: [String: Any]? = nil
+        var workspaceRevision = 0
         func make() -> FakeWire {
             let w = FakeWire()
             w.refuseConnect = failConnect
@@ -37,7 +39,7 @@ final class HostSessionTests: XCTestCase {
                 guard e == "device:clientReady" else { return }
                 if self.admit { w.deliver("terminal:ready"); w.deliver("device:approved") } else { w.deliver("device:pendingApproval") }
             }
-            w.ackReply = { [self] e, items in
+            w.ackReply = { [self, unowned w] e, items in
                 switch e {
                 case "getSessions": return [sessions]
                 case "getWorkspaces": return [[]]
@@ -50,6 +52,37 @@ final class HostSessionTests: XCTestCase {
                 case "deleteSession":
                     if let id = items.first as? String { sessions.removeAll { $0["id"] as? String == id } }
                     return []
+                case "workspace:get":
+                    return [[
+                        "ok": true,
+                        "exists": workspaceDoc != nil,
+                        "revision": workspaceRevision,
+                        "doc": workspaceDoc as Any,
+                    ]]
+                case "workspace:set":
+                    guard let body = items.first as? [String: Any], var doc = body["doc"] as? [String: Any] else {
+                        return [["ok": false, "error": "Invalid payload"]]
+                    }
+                    workspaceRevision += 1
+                    doc["revision"] = workspaceRevision
+                    let origin = (w.receivedAuth?["deviceId"] as? String) ?? (doc["updatedBy"] as? String)
+                    doc["updatedBy"] = origin
+                    workspaceDoc = doc
+                    let broadcastPayload: [String: Any] = [
+                        "revision": workspaceRevision,
+                        "originDeviceId": origin as Any,
+                        "doc": doc,
+                    ]
+                    for peer in wires where peer !== w {
+                        peer.deliver("workspace:updated", [broadcastPayload])
+                    }
+                    return [[
+                        "ok": true,
+                        "changed": true,
+                        "merged": false,
+                        "revision": workspaceRevision,
+                        "doc": doc,
+                    ]]
                 default: return nil
                 }
             }

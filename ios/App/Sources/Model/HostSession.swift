@@ -74,10 +74,16 @@ final class HostSession {
     var afterFirstJoin: ((TerminalPane) -> Void)?
     /// Runs whenever the computer's live terminal list is refreshed, so the canvas stays in sync with the hub.
     @ObservationIgnored var onTerminalsUpdated: (([TerminalSession.Summary]) -> Void)?
+    /// Runs whenever another admitted device updates this computer's synced workspace layout or notes (`workspace:updated`).
+    @ObservationIgnored var onWorkspaceRemoteUpdated: ((RemoteWorkspaceSync.LiveUpdate) -> Void)?
+    /// Runs once the session finishes connecting/reconnecting and binding terminals, so `WorkspaceModel` can pull/merge sync state.
+    @ObservationIgnored var onConnectedForSync: (() -> Void)?
     /// Commands queued to run right after a newly created agent CLI session finishes joining (e.g. `claude` / `codex`).
     @ObservationIgnored private var pendingLaunchCommands: [String: String] = [:]
 
     @ObservationIgnored private let deviceId: String
+    /// Device identifier presented to the host (used by workspace sync to tag writes and ignore self-echoes).
+    var clientDeviceId: String { deviceId }
     /// What the computer shows when it asks to allow this device (host/lib/constants.js DEVICE_ID_DISPLAY_CHARS), so the
     /// person can tell this phone from another device asking at the same time. Not a security check: the id is chosen by
     /// the client and sent in the clear; only someone who already holds the key's TAIL reaches the prompt at all.
@@ -102,6 +108,8 @@ final class HostSession {
     @ObservationIgnored private(set) lazy var browser = RemoteBrowser(connection: { [weak self] in self?.connection })
     /// Loopback-only HTTP port forwarding on this computer (Stage 3: Port pages).
     @ObservationIgnored private(set) lazy var ports = RemotePort(connection: { [weak self] in self?.connection })
+    /// Host-side workspace layout & notes sync on this computer (Stage 4: Sync).
+    @ObservationIgnored private(set) lazy var workspaceSync = RemoteWorkspaceSync(connection: { [weak self] in self?.connection })
     /// One per terminal block on screen, in the order they were made.
     @ObservationIgnored private(set) var panes: [TerminalPane] = []
     @ObservationIgnored private var creatingTerminal = false
@@ -185,6 +193,7 @@ final class HostSession {
             remoteDesktop.releaseOwed()                                // a mouse button the old connection left down on the computer
             await refreshTerminals()
             await bindAll()
+            onConnectedForSync?()
         } catch {
             guard connection === conn else { return }
             let wasWaitingForPerson = phase == .awaitingApproval
@@ -263,12 +272,19 @@ final class HostSession {
 
     private func subscribeToHostChanges(on conn: HostConnection) {
         for sub in hostSubscriptions { sub.cancel() }
-        hostSubscriptions = ["sessionsChanged", "workspacesChanged", "sessionClosed", "session-renamed"].map { event in
+        var subs = ["sessionsChanged", "workspacesChanged", "sessionClosed", "session-renamed"].map { event in
             conn.on(event) { [weak self, weak conn] _ in
                 guard let self, let conn, self.connection === conn, self.phase == .connected else { return }
                 Task { await self.refreshTerminals() }
             }
         }
+        subs.append(conn.on("workspace:updated") { [weak self, weak conn] items in
+            guard let self, let conn, self.connection === conn, self.phase == .connected else { return }
+            if let update = RemoteWorkspaceSync.parseUpdate(items) {
+                self.onWorkspaceRemoteUpdated?(update)
+            }
+        })
+        hostSubscriptions = subs
     }
 
     private func connectionStateChanged(_ state: HostConnection.State, from conn: HostConnection) {
