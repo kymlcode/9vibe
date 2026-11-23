@@ -2,6 +2,37 @@ import SwiftTerm
 import SwiftUI
 import UIKit
 
+/// Padded container around `HostTerminalView` so terminal text keeps comfortable breathing room from the screen edges
+/// while the terminal background fills edge-to-edge seamlessly.
+final class TerminalContainerView: UIView {
+    static let horizontalInset: CGFloat = 12
+    static let topInset: CGFloat = 6
+    static let bottomInset: CGFloat = 4
+
+    let terminalView: HostTerminalView
+
+    init(terminalView: HostTerminalView) {
+        self.terminalView = terminalView
+        super.init(frame: .zero)
+        terminalView.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(terminalView)
+        NSLayoutConstraint.activate([
+            terminalView.leadingAnchor.constraint(equalTo: leadingAnchor, constant: Self.horizontalInset),
+            terminalView.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -Self.horizontalInset),
+            terminalView.topAnchor.constraint(equalTo: topAnchor, constant: Self.topInset),
+            terminalView.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -Self.bottomInset),
+        ])
+    }
+
+    @available(*, unavailable) required init?(coder: NSCoder) { fatalError("not used") }
+
+    /// Forward taps in the outer horizontal/vertical padding directly to the terminal so touching near an edge still focuses it.
+    override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
+        let hit = super.hitTest(point, with: event)
+        return hit === self ? terminalView : hit
+    }
+}
+
 /// SwiftTerm's view, plus grid-size layout callbacks and a clean accessory bar whose hide-keyboard button actually
 /// dismisses the keyboard (SwiftTerm's built-in `TerminalAccessory` swaps in a second custom `KeyboardView` instead).
 final class HostTerminalView: TerminalView {
@@ -18,24 +49,35 @@ final class HostTerminalView: TerminalView {
     }
 }
 
-/// Compact dark keyboard accessory row for terminals: Esc, Ctrl (sticky via `TerminalView.controlModifier`), Tab, arrows,
-/// common shell symbols, and a real Hide Keyboard button that dismisses every first responder.
+/// Compact keyboard accessory row for terminals: Esc, Ctrl (sticky via `TerminalView.controlModifier`), Tab, arrows,
+/// common shell symbols, and a pinned Hide Keyboard button that appears immediately on frame 0 and dismisses every first responder.
 final class TerminalAccessoryBar: UIInputView, UIInputViewAudioFeedback {
+    static let barHeight: CGFloat = 44
+
     weak var terminalView: TerminalView?
     private let ctrlButton = UIButton(type: .system)
+    private let hideButton = UIButton(type: .system)
     private var keyButtons: [UIButton] = []
-    private var activeTheme: TerminalTheme = TerminalSettings.shared.activeTheme
+    private var activeAppTheme: AppTheme = TerminalSettings.shared.appTheme
     private var resetObserver: NSObjectProtocol?
 
     var enableInputClicksWhenVisible: Bool { true }
 
-    init(terminalView: TerminalView, theme: TerminalTheme = TerminalSettings.shared.activeTheme) {
+    override var intrinsicContentSize: CGSize {
+        CGSize(width: UIView.noIntrinsicMetric, height: Self.barHeight)
+    }
+
+    init(terminalView: TerminalView, appTheme: AppTheme = TerminalSettings.shared.appTheme) {
         self.terminalView = terminalView
-        self.activeTheme = theme
-        super.init(frame: CGRect(x: 0, y: 0, width: 320, height: 42), inputViewStyle: .keyboard)
-        allowsSelfSizing = true
+        self.activeAppTheme = appTheme
+        let initialWidth = max(UIScreen.main.bounds.width, 320)
+        super.init(frame: CGRect(x: 0, y: 0, width: initialWidth, height: Self.barHeight), inputViewStyle: .keyboard)
+        // Explicit fixed height + flexibleWidth ensures UIKit mounts the bar on frame 0 without self-sizing delay.
+        allowsSelfSizing = false
+        autoresizingMask = [.flexibleWidth]
         buildUI()
-        applyTheme(theme)
+        applyAppTheme(appTheme)
+        layoutIfNeeded()
         resetObserver = NotificationCenter.default.addObserver(
             forName: .terminalViewControlModifierReset, object: terminalView, queue: .main
         ) { [weak self] _ in
@@ -79,29 +121,29 @@ final class TerminalAccessoryBar: UIInputView, UIInputViewAudioFeedback {
         for item in items { stack.addArrangedSubview(item) }
         scroll.addSubview(stack)
 
-        let hide = makeSymbolKey("keyboard.chevron.compact.down", label: "Hide keyboard", action: #selector(hideKeyboard))
-        hide.accessibilityIdentifier = "terminal-hide-keyboard"
-        hide.translatesAutoresizingMaskIntoConstraints = false
+        configureKey(hideButton, symbol: "keyboard.chevron.compact.down")
+        hideButton.accessibilityLabel = "Hide keyboard"
+        hideButton.accessibilityIdentifier = "terminal-hide-keyboard"
+        hideButton.addTarget(self, action: #selector(hideKeyboard), for: .touchUpInside)
 
         addSubview(scroll)
-        addSubview(hide)
+        addSubview(hideButton)
 
         NSLayoutConstraint.activate([
-            heightAnchor.constraint(equalToConstant: 42),
-            scroll.leadingAnchor.constraint(equalTo: safeAreaLayoutGuide.leadingAnchor, constant: 6),
+            scroll.leadingAnchor.constraint(equalTo: safeAreaLayoutGuide.leadingAnchor, constant: 8),
             scroll.topAnchor.constraint(equalTo: topAnchor),
             scroll.bottomAnchor.constraint(equalTo: bottomAnchor),
-            scroll.trailingAnchor.constraint(equalTo: hide.leadingAnchor, constant: -6),
+            scroll.trailingAnchor.constraint(equalTo: hideButton.leadingAnchor, constant: -6),
 
             stack.leadingAnchor.constraint(equalTo: scroll.contentLayoutGuide.leadingAnchor),
             stack.trailingAnchor.constraint(equalTo: scroll.contentLayoutGuide.trailingAnchor),
             stack.topAnchor.constraint(equalTo: scroll.frameLayoutGuide.topAnchor),
             stack.bottomAnchor.constraint(equalTo: scroll.frameLayoutGuide.bottomAnchor),
 
-            hide.trailingAnchor.constraint(equalTo: safeAreaLayoutGuide.trailingAnchor, constant: -6),
-            hide.centerYAnchor.constraint(equalTo: centerYAnchor),
-            hide.widthAnchor.constraint(equalToConstant: 42),
-            hide.heightAnchor.constraint(equalToConstant: 32),
+            hideButton.trailingAnchor.constraint(equalTo: safeAreaLayoutGuide.trailingAnchor, constant: -8),
+            hideButton.centerYAnchor.constraint(equalTo: centerYAnchor),
+            hideButton.widthAnchor.constraint(equalToConstant: 44),
+            hideButton.heightAnchor.constraint(equalToConstant: 32),
         ])
     }
 
@@ -111,7 +153,7 @@ final class TerminalAccessoryBar: UIInputView, UIInputViewAudioFeedback {
         button.layer.cornerRadius = 6
         if let title { button.setTitle(title, for: .normal) }
         if let symbol {
-            let cfg = UIImage.SymbolConfiguration(pointSize: 13, weight: .medium)
+            let cfg = UIImage.SymbolConfiguration(pointSize: 14, weight: .medium)
             button.setImage(UIImage(systemName: symbol, withConfiguration: cfg), for: .normal)
         }
         button.contentEdgeInsets = UIEdgeInsets(top: 0, left: 10, bottom: 0, right: 10)
@@ -120,16 +162,17 @@ final class TerminalAccessoryBar: UIInputView, UIInputViewAudioFeedback {
         button.widthAnchor.constraint(greaterThanOrEqualToConstant: 36).isActive = true
     }
 
-    func applyTheme(_ theme: TerminalTheme) {
-        activeTheme = theme
-        backgroundColor = TerminalTheme.uiColor(theme.surface)
-        let keyBg = TerminalTheme.uiColor(theme.surfaceElevated)
-        let keyFg = theme.foregroundColor
+    func applyAppTheme(_ appTheme: AppTheme) {
+        activeAppTheme = appTheme
+        backgroundColor = appTheme.surfaceUIColor
+        let keyBg = appTheme.surfaceElevatedUIColor
+        let keyFg = appTheme.foregroundUIColor
         for button in keyButtons {
             button.backgroundColor = keyBg
             button.tintColor = keyFg
             button.setTitleColor(keyFg, for: .normal)
         }
+        hideButton.tintColor = appTheme.accentUIColor
         syncCtrlStyle()
     }
 
@@ -150,8 +193,8 @@ final class TerminalAccessoryBar: UIInputView, UIInputViewAudioFeedback {
 
     private func syncCtrlStyle() {
         let on = terminalView?.controlModifier ?? false
-        ctrlButton.backgroundColor = on ? activeTheme.accentColor : TerminalTheme.uiColor(activeTheme.surfaceElevated)
-        let fg: UIColor = on ? (activeTheme.isLight ? .white : .black) : activeTheme.foregroundColor
+        ctrlButton.backgroundColor = on ? activeAppTheme.accentUIColor : activeAppTheme.surfaceElevatedUIColor
+        let fg: UIColor = on ? .white : activeAppTheme.foregroundUIColor
         ctrlButton.setTitleColor(fg, for: .normal)
         ctrlButton.tintColor = fg
     }
@@ -188,23 +231,30 @@ final class TerminalAccessoryBar: UIInputView, UIInputViewAudioFeedback {
     }
 }
 
-/// The terminal on screen, with a clean custom accessory bar, live theme & font-size updates, and automatic resign when hidden.
+/// The terminal on screen, with comfortable horizontal margins, a clean custom accessory bar, live theme & font-size updates,
+/// and automatic resign when hidden.
 struct TerminalHost: UIViewRepresentable {
     let pane: TerminalPane
     var isHidden: Bool = false
     var theme: TerminalTheme = TerminalSettings.shared.theme
+    var appTheme: AppTheme = TerminalSettings.shared.appTheme
     var fontSize: Double = TerminalSettings.shared.fontSize
 
     func makeCoordinator() -> Coordinator { Coordinator(pane: pane) }
 
-    func makeUIView(context: Context) -> HostTerminalView {
+    func makeUIView(context: Context) -> TerminalContainerView {
         let view = HostTerminalView(frame: .zero, font: UIFont.monospacedSystemFont(ofSize: CGFloat(fontSize), weight: .regular))
+        let container = TerminalContainerView(terminalView: view)
         let coordinator = context.coordinator
         coordinator.view = view
         view.terminalDelegate = coordinator
         view.onLayout = { [weak coordinator] cols, rows in coordinator?.laidOut(cols: cols, rows: rows) }
-        view.inputAccessoryView = TerminalAccessoryBar(terminalView: view, theme: theme)
-        applyAppearance(to: view, context: context)
+        #if !os(visionOS)
+        view.inputAssistantItem.leadingBarButtonGroups = []
+        view.inputAssistantItem.trailingBarButtonGroups = []
+        #endif
+        view.inputAccessoryView = TerminalAccessoryBar(terminalView: view, appTheme: appTheme)
+        applyAppearance(to: container, context: context)
         view.accessibilityIdentifier = "terminal"
         #if DEBUG
         // Automated runs only (VIBE_DEV_EPHEMERAL, see DevLaunch): steady caret keeps XCUITest fast.
@@ -212,28 +262,33 @@ struct TerminalHost: UIViewRepresentable {
             view.getTerminal().setCursorStyle(.steadyBlock)
         }
         #endif
-        return view
+        return container
     }
 
-    func updateUIView(_ view: HostTerminalView, context: Context) {
-        applyAppearance(to: view, context: context)
-        if isHidden && view.isFirstResponder {
-            view.resignFirstResponder()
+    func updateUIView(_ container: TerminalContainerView, context: Context) {
+        applyAppearance(to: container, context: context)
+        if isHidden && container.terminalView.isFirstResponder {
+            container.terminalView.resignFirstResponder()
         }
     }
 
-    private func applyAppearance(to view: HostTerminalView, context: Context) {
+    private func applyAppearance(to container: TerminalContainerView, context: Context) {
+        let view = container.terminalView
         let coordinator = context.coordinator
         if coordinator.appliedTheme != theme {
             coordinator.appliedTheme = theme
+            container.backgroundColor = theme.backgroundColor
             view.installColors(theme.swiftTermPalette)
             view.nativeBackgroundColor = theme.backgroundColor
             view.nativeForegroundColor = theme.foregroundColor
             view.caretColor = theme.accentColor
             view.selectedTextBackgroundColor = theme.selectionColor
-            view.keyboardAppearance = theme.isLight ? .light : .dark
+        }
+        if coordinator.appliedAppTheme != appTheme {
+            coordinator.appliedAppTheme = appTheme
+            view.keyboardAppearance = appTheme.isLight ? .light : .dark
             if let bar = view.inputAccessoryView as? TerminalAccessoryBar {
-                bar.applyTheme(theme)
+                bar.applyAppTheme(appTheme)
             }
         }
         if coordinator.appliedFontSize != fontSize {
@@ -248,6 +303,7 @@ struct TerminalHost: UIViewRepresentable {
         let pane: TerminalPane
         weak var view: HostTerminalView?
         var appliedTheme: TerminalTheme?
+        var appliedAppTheme: AppTheme?
         var appliedFontSize: Double?
         private var bound = false
         /// True only while replayed output is being fed. SwiftTerm answers queries synchronously inside `feed`, on this

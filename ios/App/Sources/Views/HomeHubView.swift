@@ -44,7 +44,7 @@ struct HomeHubView: View {
     @State private var renameSessionText = ""
 
     private var terminalSettings: TerminalSettings { TerminalSettings.shared }
-    private var theme: TerminalTheme { terminalSettings.activeTheme }
+    private var theme: AppTheme { terminalSettings.appTheme }
     private var viewMode: ViewMode { ViewMode(rawValue: viewModeRaw) ?? .list }
 
     var body: some View {
@@ -879,23 +879,24 @@ struct HomeHubView: View {
             .listRowBackground(theme.swiftUISurfaceElevated)
 
             Section("Themes & Appearance") {
+                let termTheme = terminalSettings.activeTheme
                 NavigationLink {
                     ThemeGalleryView()
                 } label: {
                     HStack(spacing: 12) {
                         HStack(spacing: 3) {
-                            Circle().fill(theme.previewRed).frame(width: 8, height: 8)
-                            Circle().fill(theme.previewGreen).frame(width: 8, height: 8)
-                            Circle().fill(theme.swiftUIAccent).frame(width: 8, height: 8)
+                            Circle().fill(termTheme.previewRed).frame(width: 8, height: 8)
+                            Circle().fill(termTheme.previewGreen).frame(width: 8, height: 8)
+                            Circle().fill(termTheme.swiftUIAccent).frame(width: 8, height: 8)
                         }
                         .padding(6)
-                        .background(theme.swiftUIBackground, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
-                        .overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(theme.swiftUIBorder, lineWidth: 1))
+                        .background(termTheme.swiftUIBackground, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(termTheme.swiftUIBorder, lineWidth: 1))
                         VStack(alignment: .leading, spacing: 2) {
                             Text("Themes")
                                 .font(.body.weight(.medium))
                                 .foregroundStyle(theme.swiftUIForeground)
-                            Text(verbatim: "\(theme.name) · \(TerminalTheme.catalog.count)")
+                            Text(verbatim: "\(termTheme.name) · \(TerminalTheme.catalog.count)")
                                 .font(.caption)
                                 .foregroundStyle(theme.swiftUIMuted)
                         }
@@ -948,7 +949,7 @@ struct HomeHubView: View {
                 HStack {
                     Text("Version").foregroundStyle(theme.swiftUIForeground)
                     Spacer()
-                    Text(verbatim: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.1.11")
+                    Text(verbatim: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.1.12")
                         .foregroundStyle(theme.swiftUIMuted)
                 }
             }

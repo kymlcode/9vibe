@@ -748,11 +748,19 @@ extension AppUITests {
         Thread.sleep(forTimeInterval: 0.5)
         shot("94-theme-gallery-dracula")
 
-        // Also verify Canvas in Dracula dark theme!
+        // Also verify Canvas in Dracula dark theme + immediate Hide Keyboard button!
         app.navigationBars.buttons.firstMatch.tap()
         app.buttons["tab-canvas"].tap()
         XCTAssertTrue(app.descendants(matching: .any)["terminal"].waitForExistence(timeout: 8))
-        Thread.sleep(forTimeInterval: 0.6)
-        shot("95-canvas-dracula")
+        let hideBtn = app.buttons["command-bar-hide-keyboard"]
+        XCTAssertTrue(hideBtn.waitForExistence(timeout: 5), "Hide keyboard button is immediately pinned on the command bar")
+        XCTAssertTrue(hideBtn.isHittable)
+        app.textFields["terminal-command-input"].tap()
+        Thread.sleep(forTimeInterval: 0.4)
+        XCTAssertTrue(hideBtn.isHittable, "Hide keyboard button stays immediately visible and hittable with composer focused")
+        shot("95-canvas-dracula-keyboard")
+        hideBtn.tap()
+        Thread.sleep(forTimeInterval: 0.4)
+        shot("96-canvas-dracula-after-hide")
     }
 }

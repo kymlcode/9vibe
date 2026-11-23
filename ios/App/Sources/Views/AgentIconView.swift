@@ -155,7 +155,7 @@ struct ClaudePixelMascot: View {
 
 /// Crisp monochrome Codex geometric 6-loop knot inside a rounded white badge.
 struct CodexKnotBadge: View {
-    private var theme: TerminalTheme { TerminalSettings.shared.activeTheme }
+    private var theme: AppTheme { TerminalSettings.shared.appTheme }
 
     var body: some View {
         ZStack {
@@ -182,9 +182,9 @@ struct CodexKnotBadge: View {
     }
 }
 
-/// Compact rounded badge with `>_` for plain shell terminals, adapting to the active light/dark theme.
+/// Compact rounded badge with `>_` for plain shell terminals, adapting to the active app Day/Night theme.
 struct TerminalBadge: View {
-    private var theme: TerminalTheme { TerminalSettings.shared.activeTheme }
+    private var theme: AppTheme { TerminalSettings.shared.appTheme }
 
     var body: some View {
         ZStack {

@@ -29,7 +29,7 @@ struct WorkspaceView: View {
     /// A window is never made smaller than this, in points.
     static let minWindow = CGSize(width: 150, height: 120)
 
-    private var theme: TerminalTheme { TerminalSettings.shared.activeTheme }
+    private var theme: AppTheme { TerminalSettings.shared.appTheme }
     private var workspace: Workspace { model.workspace }
     private var session: HostSession { model.session }
 
@@ -385,7 +385,6 @@ struct WorkspaceView: View {
                     .padding(.horizontal, 12)
                 }
                 .padding(.bottom, 8)
-                .environment(\.colorScheme, .dark)
             }
         }
     }
@@ -487,7 +486,6 @@ struct WorkspaceView: View {
             Button { model.add(.files(path: nil)) } label: { Label("Files", systemImage: "folder") }
             Button { model.add(.desktop) } label: { Label("Remote desktop", systemImage: "display") }
         }
-        .environment(\.colorScheme, .dark)
     }
 
     @ViewBuilder

@@ -16,7 +16,7 @@ struct ThemeGalleryView: View {
     @State private var selectedSlot: TerminalSettings.Slot = .night
     @State private var filter: Filter = .all
 
-    private var theme: TerminalTheme { settings.activeTheme }
+    private var theme: AppTheme { settings.appTheme }
 
     private var filteredThemes: [TerminalTheme] {
         switch filter {
@@ -79,7 +79,7 @@ struct ThemeGalleryView: View {
         .toolbarBackground(.visible, for: .navigationBar)
         .toolbarColorScheme(theme.isLight ? .light : .dark, for: .navigationBar)
         .onAppear {
-            selectedSlot = settings.activeTheme.isLight ? .day : .night
+            selectedSlot = settings.isAppLight ? .day : .night
         }
     }
 
@@ -158,7 +158,7 @@ struct ThemeGalleryView: View {
                     .opacity(0.8)
             }
             .font(.caption.weight(selected ? .semibold : .medium))
-            .foregroundStyle(selected ? (theme.isLight ? Color.white : Color.black) : theme.swiftUIForeground)
+            .foregroundStyle(selected ? Color.white : theme.swiftUIForeground)
             .padding(.horizontal, 12)
             .padding(.vertical, 6)
             .background(selected ? theme.swiftUIAccent : theme.swiftUISurfaceElevated, in: Capsule())
@@ -248,7 +248,7 @@ struct ThemeGalleryView: View {
                     // Status badges: Active / Day / Night / Default
                     HStack(spacing: 4) {
                         if isActive {
-                            badge("Active", fill: theme.swiftUIAccent, fg: theme.isLight ? .white : .black)
+                            badge("Active", fill: theme.swiftUIAccent, fg: .white)
                         }
                         if isDay {
                             badge("Day", fill: Color.orange.opacity(0.22), fg: Color.orange)

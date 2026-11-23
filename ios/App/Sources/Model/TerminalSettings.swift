@@ -256,7 +256,55 @@ struct TerminalTheme: Identifiable, Equatable, Hashable, Sendable {
     }
 }
 
-/// Global + terminal appearance store: Day/Night dual theme slots, system Light/Dark auto-switching, and terminal font size.
+/// Neutral app-wide Day / Night chrome palette. The 18-theme terminal catalog only themes terminal panes;
+/// the rest of the app stays on these two clean Day / Night themes.
+struct AppTheme: Equatable, Sendable {
+    let isLight: Bool
+    let background: UInt32
+    let surface: UInt32
+    let surfaceElevated: UInt32
+    let border: UInt32
+    let foreground: UInt32
+    let muted: UInt32
+    let accent: UInt32
+
+    var swiftUIBackground: SwiftUI.Color { TerminalTheme.color(background) }
+    var swiftUISurface: SwiftUI.Color { TerminalTheme.color(surface) }
+    var swiftUISurfaceElevated: SwiftUI.Color { TerminalTheme.color(surfaceElevated) }
+    var swiftUIBorder: SwiftUI.Color { TerminalTheme.color(border) }
+    var swiftUIForeground: SwiftUI.Color { TerminalTheme.color(foreground) }
+    var swiftUIMuted: SwiftUI.Color { TerminalTheme.color(muted) }
+    var swiftUIAccent: SwiftUI.Color { TerminalTheme.color(accent) }
+
+    var surfaceUIColor: UIColor { TerminalTheme.uiColor(surface) }
+    var surfaceElevatedUIColor: UIColor { TerminalTheme.uiColor(surfaceElevated) }
+    var foregroundUIColor: UIColor { TerminalTheme.uiColor(foreground) }
+    var accentUIColor: UIColor { TerminalTheme.uiColor(accent) }
+
+    static let night = AppTheme(
+        isLight: false,
+        background: 0x0A0A0D,
+        surface: 0x111116,
+        surfaceElevated: 0x1A1A22,
+        border: 0x2C2C36,
+        foreground: 0xF2F2F7,
+        muted: 0x8E8E98,
+        accent: 0x3B82F6
+    )
+
+    static let day = AppTheme(
+        isLight: true,
+        background: 0xF4F4F7,
+        surface: 0xEAEAEF,
+        surfaceElevated: 0xFFFFFF,
+        border: 0xD5D5DC,
+        foreground: 0x1C1C1E,
+        muted: 0x6E6E73,
+        accent: 0x007AFF
+    )
+}
+
+/// App Day/Night appearance + Terminal Day/Night dual theme slots and terminal font size.
 @MainActor @Observable
 final class TerminalSettings {
     enum AppearanceMode: String, CaseIterable, Identifiable, Sendable {
@@ -311,7 +359,21 @@ final class TerminalSettings {
         TerminalTheme.byID(nightThemeID) ?? TerminalTheme.byID(TerminalTheme.defaultNightID)!
     }
 
-    /// The theme currently driving BOTH the global UI and every terminal pane.
+    /// Whether the app's own neutral chrome is currently in Day (light) mode.
+    var isAppLight: Bool {
+        switch appearanceMode {
+        case .system: return systemIsLight
+        case .day: return true
+        case .night: return false
+        }
+    }
+
+    /// The neutral Day / Night palette for the app's own UI chrome (never tinted by terminal schemes).
+    var appTheme: AppTheme {
+        isAppLight ? .day : .night
+    }
+
+    /// The terminal palette currently driving every terminal conversation window.
     var activeTheme: TerminalTheme {
         switch appearanceMode {
         case .system: return systemIsLight ? dayTheme : nightTheme

@@ -188,14 +188,18 @@ final class WorkspaceModelTests: XCTestCase {
         s.appearanceMode = .system
         s.systemIsLight = true
         XCTAssertEqual(s.activeTheme.id, "ayu-light")
+        XCTAssertEqual(s.appTheme, .day, "App chrome stays on neutral Day theme")
         s.systemIsLight = false
         XCTAssertEqual(s.activeTheme.id, "dracula")
+        XCTAssertEqual(s.appTheme, .night, "App chrome stays on neutral Night theme")
 
         s.appearanceMode = .day
         XCTAssertEqual(s.activeTheme.id, "ayu-light")
+        XCTAssertEqual(s.appTheme, .day)
         s.appearanceMode = .night
         s.systemIsLight = true
         XCTAssertEqual(s.activeTheme.id, "dracula")
+        XCTAssertEqual(s.appTheme, .night)
     }
 
     func testOpenTerminalFocusesExistingOrSwitchesCurrentBlock() async throws {

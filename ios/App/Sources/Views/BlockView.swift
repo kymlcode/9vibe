@@ -26,24 +26,30 @@ struct BlockView: View {
 
     var body: some View {
         let edgeToEdge = mode == .tabs
-        let theme = terminalSettings.activeTheme
+        let appTheme = terminalSettings.appTheme
+        let contentBg = isTerminal ? terminalSettings.activeTheme.swiftUIBackground : appTheme.swiftUIBackground
         VStack(spacing: 0) {
             if !edgeToEdge { header }
             content
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .clipped()
         }
-        .background(theme.swiftUIBackground)
+        .background(contentBg)
         .clipShape(RoundedRectangle(cornerRadius: edgeToEdge ? 0 : 8))
         .overlay {
             if !edgeToEdge {
                 RoundedRectangle(cornerRadius: 8)
-                    .strokeBorder(focused ? theme.swiftUIAccent : theme.swiftUIBorder, lineWidth: focused ? 1.5 : 1)
+                    .strokeBorder(focused ? appTheme.swiftUIAccent : appTheme.swiftUIBorder, lineWidth: focused ? 1.5 : 1)
             }
         }
         .overlay(alignment: .bottomTrailing) { if mode == .windows && !maximised { resizeHandle } }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("block-\(kindName)")
+    }
+
+    private var isTerminal: Bool {
+        if case .terminal = block.kind { return true }
+        return false
     }
 
     private var kindName: String {
@@ -79,8 +85,8 @@ struct BlockView: View {
         }
         .padding(.leading, 6).padding(.trailing, 2)
         .frame(height: Self.headerHeight)
-        .background(focused ? terminalSettings.activeTheme.swiftUIAccent.opacity(0.24) : terminalSettings.activeTheme.swiftUISurface)
-        .foregroundStyle(terminalSettings.activeTheme.swiftUIForeground)
+        .background(focused ? terminalSettings.appTheme.swiftUIAccent.opacity(0.24) : terminalSettings.appTheme.swiftUISurface)
+        .foregroundStyle(terminalSettings.appTheme.swiftUIForeground)
         .contentShape(Rectangle())
         .onTapGesture { focus() }
         .gesture(DragGesture(minimumDistance: 6, coordinateSpace: .named(WorkspaceView.space))
@@ -167,7 +173,7 @@ struct BlockView: View {
         switch block.kind {
         case .terminal:
             if let pane = model.pane(for: block.id) {
-                TerminalHost(pane: pane, isHidden: hidden, theme: terminalSettings.theme, fontSize: terminalSettings.fontSize)
+                TerminalHost(pane: pane, isHidden: hidden, theme: terminalSettings.activeTheme, appTheme: terminalSettings.appTheme, fontSize: terminalSettings.fontSize)
                     .id(pane.terminalID ?? "none")        // a different terminal is a fresh view, bound from scratch
                     .simultaneousGesture(TapGesture().onEnded { focus() })
             }
@@ -176,7 +182,6 @@ struct BlockView: View {
                 model.update { $0.setFilesPath(id, path: loaded) }
             }
             // No focusing tap gesture here: on top of a List it swallows the taps of its plain rows (Parent folder).
-            .environment(\.colorScheme, .dark)
         case .desktop:
             RemoteDesktopView(session: session, embedded: true, focused: focused, hidden: hidden) { focus() }
         case .browser(let url):

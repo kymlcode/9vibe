@@ -13,8 +13,11 @@ struct TerminalCommandBar: View {
     @State private var armedCtrl = false
     @State private var armedOpt = false
     @State private var armedShift = false
+    @State private var keyboardVisible = false
+    @FocusState private var composerFocused: Bool
 
-    private var theme: TerminalTheme { TerminalSettings.shared.activeTheme }
+    private var theme: AppTheme { TerminalSettings.shared.appTheme }
+    private var isKeyboardActive: Bool { keyboardVisible || composerFocused }
 
     var body: some View {
         VStack(spacing: 6) {
@@ -42,6 +45,7 @@ struct TerminalCommandBar: View {
                         .autocorrectionDisabled()
                         .textInputAutocapitalization(.never)
                         .submitLabel(.send)
+                        .focused($composerFocused)
                         .onSubmit { sendDraft() }
                         .accessibilityIdentifier("terminal-command-input")
 
@@ -74,7 +78,7 @@ struct TerminalCommandBar: View {
                 Button { sendDraft() } label: {
                     Image(systemName: "return")
                         .font(.system(size: 15, weight: .semibold))
-                        .foregroundStyle(theme.isLight ? .white : .black)
+                        .foregroundStyle(.white)
                         .frame(width: 44, height: 36)
                         .background(theme.swiftUIAccent, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
                 }
@@ -85,34 +89,69 @@ struct TerminalCommandBar: View {
             .padding(.horizontal, 10)
             .padding(.top, cwd?.isEmpty == false ? 0 : 6)
 
-            // Quick special keys row
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 4) {
-                    keyButton("Esc") { sendBytes([0x1b]) }
-                    symbolKey("arrow.up", label: "Up") { sendArrow(0x41) }
-                    symbolKey("arrow.down", label: "Down") { sendArrow(0x42) }
-                    keyButton("^C") { sendBytes([0x03]) }
-                    modifierButton("Ctrl", active: armedCtrl) { armedCtrl.toggle() }
-                    modifierButton("Opt", active: armedOpt) { armedOpt.toggle() }
-                    modifierButton("Shift", active: armedShift) { armedShift.toggle() }
-                    keyButton("Tab") {
-                        if armedShift {
-                            sendBytes([0x1b, 0x5b, 0x5a]) // Shift+Tab (CSI Z)
-                            clearModifiers()
-                        } else {
-                            sendBytes([0x09])
+            // Quick special keys row: scrollable keys on left, pinned Enter / More / Hide Keyboard on right
+            HStack(spacing: 4) {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 4) {
+                        keyButton("Esc") { sendBytes([0x1b]) }
+                        symbolKey("arrow.up", label: "Up") { sendArrow(0x41) }
+                        symbolKey("arrow.down", label: "Down") { sendArrow(0x42) }
+                        keyButton("^C") { sendBytes([0x03]) }
+                        modifierButton("Ctrl", active: armedCtrl) { armedCtrl.toggle() }
+                        modifierButton("Opt", active: armedOpt) { armedOpt.toggle() }
+                        modifierButton("Shift", active: armedShift) { armedShift.toggle() }
+                        keyButton("Tab") {
+                            if armedShift {
+                                sendBytes([0x1b, 0x5b, 0x5a]) // Shift+Tab (CSI Z)
+                                clearModifiers()
+                            } else {
+                                sendBytes([0x09])
+                            }
                         }
+                        keyButton("/") { sendText("/") }
+                        keyButton("-") { sendText("-") }
+                        keyButton("|") { sendText("|") }
+                        keyButton("~") { sendText("~") }
                     }
-                    keyButton("/") { sendText("/") }
+                    .padding(.leading, 8)
+                    .padding(.trailing, 4)
+                }
+
+                // Pinned right cluster — always immediately visible whenever the keyboard pops up
+                HStack(spacing: 4) {
                     symbolKey("return", label: "Enter", accent: true) { sendBytes([0x0d]) }
                     moreKeysMenu
+                    Button {
+                        dismissKeyboard()
+                    } label: {
+                        Image(systemName: "keyboard.chevron.compact.down")
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(isKeyboardActive ? .white : theme.swiftUIMuted)
+                            .frame(minWidth: 34, minHeight: 30)
+                            .background(isKeyboardActive ? theme.swiftUIAccent : theme.swiftUISurfaceElevated, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Hide keyboard")
+                    .accessibilityIdentifier("command-bar-hide-keyboard")
                 }
-                .padding(.horizontal, 8)
+                .padding(.trailing, 8)
             }
             .padding(.bottom, 6)
         }
         .background(theme.swiftUISurface)
         .overlay(alignment: .top) { theme.swiftUIBorder.frame(height: 0.5) }
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in
+            keyboardVisible = true
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in
+            keyboardVisible = false
+        }
+    }
+
+    private func dismissKeyboard() {
+        composerFocused = false
+        keyboardVisible = false
+        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
     }
 
     private var moreKeysMenu: some View {
@@ -174,7 +213,7 @@ struct TerminalCommandBar: View {
         Button(action: action) {
             Text(verbatim: title)
                 .font(.system(size: 12, weight: .medium))
-                .foregroundStyle(active ? (theme.isLight ? .white : .black) : theme.swiftUIForeground)
+                .foregroundStyle(active ? .white : theme.swiftUIForeground)
                 .padding(.horizontal, 7)
                 .frame(minWidth: 30, minHeight: 30)
                 .background(active ? theme.swiftUIAccent : theme.swiftUISurfaceElevated, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
