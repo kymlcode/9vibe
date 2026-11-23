@@ -1,8 +1,11 @@
-# Workspace: a canvas of live blocks (stage 1 built 2026-11-20, not yet on a phone)
+# Workspace: a canvas of live blocks (stage 1 built 2026-11-20, packaged as 0.1.6 on 2026-11-23)
 
-**State.** The owner approved stage 1 on 2026-11-20 ("第一步可以"). Decisions 2 and 3 below were not answered; stage 1 follows
-this document's proposal (an iPhone held upright stacks the tiled blocks, wider screens tile; the window mode is offered
-everywhere). Built: `ios/VibeWorkspace` (the layout rules and geometry, pure Swift), `TerminalPane` in `HostSession` (one
+**State.** All three owner decisions below were confirmed on 2026-11-23:
+1. Stage 1 (one computer, local layout, tiled + windows, terminal/files/desktop blocks) ships first as 0.1.6 for real-phone verification.
+2. iPhone portrait stacks tiled blocks, landscape tiles with dividers, iPad gets the full canvas, and floating windows are offered everywhere (current implementation kept).
+3. Next stage after 0.1.6 phone verification is **stage 2 (several computers in one workspace)**, before stage 3 (port pages & notes).
+
+Built: `ios/VibeWorkspace` (the layout rules and geometry, pure Swift), `TerminalPane` in `HostSession` (one
 terminal per block), `WorkspaceModel`/`WorkspaceStore` (layout saved per computer in `Application Support/9Vibe/workspaces/`),
 `WorkspaceView`/`BlockView`. What was verified and what was not: `docs/ios-app.md`, "Workspace". Differences from the design
 as written below:
