@@ -26,18 +26,19 @@ struct BlockView: View {
 
     var body: some View {
         let edgeToEdge = mode == .tabs
+        let theme = terminalSettings.activeTheme
         VStack(spacing: 0) {
             if !edgeToEdge { header }
             content
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .clipped()
         }
-        .background(Color.black)
+        .background(theme.swiftUIBackground)
         .clipShape(RoundedRectangle(cornerRadius: edgeToEdge ? 0 : 8))
         .overlay {
             if !edgeToEdge {
                 RoundedRectangle(cornerRadius: 8)
-                    .strokeBorder(focused ? Color.white.opacity(0.45) : Color.white.opacity(0.14), lineWidth: focused ? 1.5 : 1)
+                    .strokeBorder(focused ? theme.swiftUIAccent : theme.swiftUIBorder, lineWidth: focused ? 1.5 : 1)
             }
         }
         .overlay(alignment: .bottomTrailing) { if mode == .windows && !maximised { resizeHandle } }
@@ -78,13 +79,13 @@ struct BlockView: View {
         }
         .padding(.leading, 6).padding(.trailing, 2)
         .frame(height: Self.headerHeight)
-        .background(focused ? Color.accentColor.opacity(0.28) : Color.white.opacity(0.1))
+        .background(focused ? terminalSettings.activeTheme.swiftUIAccent.opacity(0.24) : terminalSettings.activeTheme.swiftUISurface)
+        .foregroundStyle(terminalSettings.activeTheme.swiftUIForeground)
         .contentShape(Rectangle())
         .onTapGesture { focus() }
         .gesture(DragGesture(minimumDistance: 6, coordinateSpace: .named(WorkspaceView.space))
             .onChanged { onDrag($0) }
             .onEnded { onDragEnd($0) })
-        .environment(\.colorScheme, .dark)
     }
 
     @ViewBuilder

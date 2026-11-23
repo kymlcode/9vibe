@@ -28,8 +28,8 @@ struct WorkspaceView: View {
     static let gap: CGFloat = 6
     /// A window is never made smaller than this, in points.
     static let minWindow = CGSize(width: 150, height: 120)
-    private static let chromeBg = Color(red: 14 / 255, green: 14 / 255, blue: 17 / 255)
 
+    private var theme: TerminalTheme { TerminalSettings.shared.activeTheme }
     private var workspace: Workspace { model.workspace }
     private var session: HostSession { model.session }
 
@@ -57,7 +57,7 @@ struct WorkspaceView: View {
                 let shownOrder = Dictionary(uniqueKeysWithValues: shown.enumerated().map { ($1.id, $0) })
                 let frames = Dictionary(uniqueKeysWithValues: (shown + hidden).map { ($0.id, $0.frame) })
                 ZStack(alignment: .topLeading) {
-                    Color.black.zIndex(0)
+                    theme.swiftUIBackground.zIndex(0)
                     // One ForEach over all blocks keeps each block's view identity across tab switches and maximise/minimise,
                     // so terminals stay attached at full size and files views keep their folder instead of being torn down.
                     ForEach(workspace.blocks) { block in
@@ -88,13 +88,12 @@ struct WorkspaceView: View {
                 TerminalCommandBar(pane: pane, cwd: cwd)
             }
         }
-        .background(Color.black)
+        .background(theme.swiftUIBackground)
         .overlay(alignment: .bottom) { if workspace.mode == .windows && workspace.maximised == nil { minimisedDock } }
         .overlay { if workspace.blocks.isEmpty { emptyState } }
         .overlay(alignment: .top) { reconnectBanner }
         .onChange(of: workspace.mode) { _, _ in dismissKeyboard() }
         .onChange(of: workspace.activeTabID) { _, _ in dismissKeyboard() }
-        .preferredColorScheme(.dark)
         .alert("Could not save the layout", isPresented: Binding(get: { model.storageProblem != nil }, set: { if !$0 { model.storageProblem = nil } })) {
             Button("OK", role: .cancel) {}
         } message: {
@@ -129,7 +128,7 @@ struct WorkspaceView: View {
             Button { dismiss() } label: {
                 Image(systemName: "chevron.left")
                     .font(.system(size: 17, weight: .semibold))
-                    .foregroundStyle(.white.opacity(0.9))
+                    .foregroundStyle(theme.swiftUIForeground)
                     .frame(width: 40, height: 40)
             }
             .buttonStyle(.plain)
@@ -152,17 +151,17 @@ struct WorkspaceView: View {
                                     dockIcon(block)
                                     Text(verbatim: dockTitle(block))
                                         .font(.system(size: 13, weight: selected ? .semibold : .regular))
-                                        .foregroundStyle(selected ? .white : .white.opacity(0.65))
+                                        .foregroundStyle(selected ? theme.swiftUIForeground : theme.swiftUIMuted)
                                         .lineLimit(1)
                                         .truncationMode(.tail)
                                     Spacer(minLength: 0)
                                 }
                                 .padding(.horizontal, 10)
                                 .frame(width: 112, height: 40)
-                                .background(selected ? Color.white.opacity(0.11) : Color.clear, in: Rectangle())
+                                .background(selected ? theme.swiftUISurfaceElevated : Color.clear, in: Rectangle())
                                 .overlay(alignment: .bottom) {
                                     if selected {
-                                        Color.white.frame(height: 2)
+                                        theme.swiftUIAccent.frame(height: 2)
                                     }
                                 }
                                 .clipped()
@@ -206,8 +205,8 @@ struct WorkspaceView: View {
             addMenu
                 .frame(width: 42, height: 40)
         }
-        .background(Self.chromeBg.ignoresSafeArea(edges: .top))
-        .overlay(alignment: .bottom) { Color.white.opacity(0.08).frame(height: 0.5) }
+        .background(theme.swiftUISurface.ignoresSafeArea(edges: .top))
+        .overlay(alignment: .bottom) { theme.swiftUIBorder.frame(height: 0.5) }
     }
 
     /// Row 2: slim status & quick action sub-bar (live dot + active block title + terminal menu + layout + files + desktop).
@@ -219,7 +218,7 @@ struct WorkspaceView: View {
 
             Text(verbatim: activeBlock.map(dockTitle) ?? session.profile.name)
                 .font(.system(size: 12.5, weight: .medium))
-                .foregroundStyle(.white.opacity(0.88))
+                .foregroundStyle(theme.swiftUIForeground)
                 .lineLimit(1)
 
             Spacer(minLength: 4)
@@ -232,7 +231,7 @@ struct WorkspaceView: View {
                 Button { model.remove(block.id) } label: {
                     Image(systemName: "xmark")
                         .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(theme.swiftUIMuted)
                         .frame(width: 28, height: 28)
                 }
                 .buttonStyle(.plain)
@@ -245,7 +244,7 @@ struct WorkspaceView: View {
             Button { model.openFiles(path: nil) } label: {
                 Image(systemName: "folder")
                     .font(.system(size: 14, weight: .medium))
-                    .foregroundStyle(.white.opacity(0.82))
+                    .foregroundStyle(theme.swiftUIForeground.opacity(0.85))
                     .frame(width: 30, height: 28)
             }
             .buttonStyle(.plain)
@@ -260,7 +259,7 @@ struct WorkspaceView: View {
             } label: {
                 Image(systemName: "display")
                     .font(.system(size: 14, weight: .medium))
-                    .foregroundStyle(.white.opacity(0.82))
+                    .foregroundStyle(theme.swiftUIForeground.opacity(0.85))
                     .frame(width: 30, height: 28)
             }
             .buttonStyle(.plain)
@@ -268,8 +267,8 @@ struct WorkspaceView: View {
         }
         .padding(.horizontal, 12)
         .frame(height: 32)
-        .background(Color(red: 10 / 255, green: 10 / 255, blue: 12 / 255))
-        .overlay(alignment: .bottom) { Color.white.opacity(0.08).frame(height: 0.5) }
+        .background(theme.swiftUIBackground)
+        .overlay(alignment: .bottom) { theme.swiftUIBorder.frame(height: 0.5) }
     }
 
     private func blockView(_ block: Block, size: CGSize, tiled: TiledLayout, hidden: Bool) -> some View {
@@ -437,7 +436,7 @@ struct WorkspaceView: View {
         } label: {
             Image(systemName: "plus")
                 .font(.system(size: 18, weight: .medium))
-                .foregroundStyle(.white.opacity(0.9))
+                .foregroundStyle(theme.swiftUIForeground)
                 .accessibilityLabel("Add block")
                 .accessibilityIdentifier("workspace-add")
         }
@@ -463,7 +462,7 @@ struct WorkspaceView: View {
         } label: {
             Image(systemName: layoutIcon)
                 .font(.system(size: 14, weight: .medium))
-                .foregroundStyle(.white.opacity(0.82))
+                .foregroundStyle(theme.swiftUIForeground.opacity(0.85))
                 .frame(width: 30, height: 28)
                 .accessibilityLabel("Layout")
                 .accessibilityIdentifier("workspace-layout")

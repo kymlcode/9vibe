@@ -156,6 +156,48 @@ final class WorkspaceModelTests: XCTestCase {
         XCTAssertEqual(RemoteBrowser.normalizeURL("swift ui"), "https://www.google.com/search?q=swift%20ui")
     }
 
+    func testThemeLibraryAndDayNightDualSlotSwitching() {
+        XCTAssertGreaterThanOrEqual(TerminalTheme.catalog.count, 15)
+        let families = Set(TerminalTheme.catalog.map(\.family))
+        for required in ["Ayu", "Catppuccin", "Dracula", "Everforest", "Cobalt2", "Seoul256", "Apprentice"] {
+            XCTAssertTrue(families.contains(required), "Missing required theme family \(required)")
+        }
+        XCTAssertTrue(TerminalTheme.catalog.contains { !$0.isLight })
+        XCTAssertTrue(TerminalTheme.catalog.contains { $0.isLight })
+        for theme in TerminalTheme.catalog {
+            XCTAssertEqual(theme.ansi.count, 16, "\(theme.id) should have full 16-color ANSI palette")
+            XCTAssertEqual(theme.corePalette8.count, 8)
+            XCTAssertEqual(theme.swiftTermPalette.count, 16)
+        }
+
+        let s = TerminalSettings()
+        let prevDay = s.dayThemeID
+        let prevNight = s.nightThemeID
+        let prevMode = s.appearanceMode
+        defer {
+            s.dayThemeID = prevDay
+            s.nightThemeID = prevNight
+            s.appearanceMode = prevMode
+        }
+
+        let ayuLight = TerminalTheme.byID("ayu-light")!
+        let dracula = TerminalTheme.byID("dracula")!
+        s.assign(ayuLight, to: .day)
+        s.assign(dracula, to: .night)
+
+        s.appearanceMode = .system
+        s.systemIsLight = true
+        XCTAssertEqual(s.activeTheme.id, "ayu-light")
+        s.systemIsLight = false
+        XCTAssertEqual(s.activeTheme.id, "dracula")
+
+        s.appearanceMode = .day
+        XCTAssertEqual(s.activeTheme.id, "ayu-light")
+        s.appearanceMode = .night
+        s.systemIsLight = true
+        XCTAssertEqual(s.activeTheme.id, "dracula")
+    }
+
     func testOpenTerminalFocusesExistingOrSwitchesCurrentBlock() async throws {
         let world = HostSessionTests.World()
         world.sessions = [

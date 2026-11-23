@@ -153,12 +153,15 @@ struct ClaudePixelMascot: View {
     }
 }
 
-/// Crisp monochrome Codex geometric 6-loop knot inside a rounded white badge for dark surfaces.
+/// Crisp monochrome Codex geometric 6-loop knot inside a rounded white badge.
 struct CodexKnotBadge: View {
+    private var theme: TerminalTheme { TerminalSettings.shared.activeTheme }
+
     var body: some View {
         ZStack {
             RoundedRectangle(cornerRadius: 4, style: .continuous)
                 .fill(Color.white)
+                .overlay(RoundedRectangle(cornerRadius: 4, style: .continuous).strokeBorder(theme.swiftUIBorder, lineWidth: theme.isLight ? 0.75 : 0))
             Canvas { ctx, size in
                 let c = CGPoint(x: size.width / 2, y: size.height / 2)
                 let radius = min(size.width, size.height) * 0.25
@@ -179,15 +182,17 @@ struct CodexKnotBadge: View {
     }
 }
 
-/// Compact dark rounded badge with `>_` for plain shell terminals.
+/// Compact rounded badge with `>_` for plain shell terminals, adapting to the active light/dark theme.
 struct TerminalBadge: View {
+    private var theme: TerminalTheme { TerminalSettings.shared.activeTheme }
+
     var body: some View {
         ZStack {
             RoundedRectangle(cornerRadius: 4, style: .continuous)
-                .fill(Color.white.opacity(0.14))
+                .fill(theme.swiftUIForeground.opacity(0.14))
             Image(systemName: "apple.terminal")
                 .font(.system(size: 9, weight: .bold))
-                .foregroundStyle(.white.opacity(0.9))
+                .foregroundStyle(theme.swiftUIForeground.opacity(0.9))
         }
     }
 }

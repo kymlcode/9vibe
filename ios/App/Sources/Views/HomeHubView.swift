@@ -44,15 +44,12 @@ struct HomeHubView: View {
     @State private var renameSessionText = ""
 
     private var terminalSettings: TerminalSettings { TerminalSettings.shared }
-
+    private var theme: TerminalTheme { terminalSettings.activeTheme }
     private var viewMode: ViewMode { ViewMode(rawValue: viewModeRaw) ?? .list }
-
-    private static let surface = Color(red: 14 / 255, green: 14 / 255, blue: 16 / 255)
-    private static let activeAmber = Color(red: 235 / 255, green: 164 / 255, blue: 68 / 255)
 
     var body: some View {
         ZStack(alignment: .bottom) {
-            Self.surface.ignoresSafeArea()
+            theme.swiftUIBackground.ignoresSafeArea()
 
             VStack(spacing: 0) {
                 if app.activeTab != .desktop {
@@ -68,7 +65,6 @@ struct HomeHubView: View {
                     .ignoresSafeArea(.keyboard, edges: .bottom)
             }
         }
-        .preferredColorScheme(.dark)
         .toolbar(.hidden, for: .navigationBar)
         .sheet(isPresented: $adding) { AddHostView() }
         .sheet(item: $newTerminalTarget) { target in
@@ -148,16 +144,17 @@ struct HomeHubView: View {
         HStack(spacing: 8) {
             HStack(spacing: 8) {
                 ZStack {
-                    Circle().fill(Color.white.opacity(0.1))
+                    Circle().fill(theme.swiftUISurfaceElevated)
                     Text(verbatim: "9V")
                         .font(.system(size: 11, weight: .bold, design: .rounded))
-                        .foregroundStyle(.white)
+                        .foregroundStyle(theme.swiftUIForeground)
                 }
                 .frame(width: 26, height: 26)
+                .overlay(Circle().strokeBorder(theme.swiftUIBorder, lineWidth: 0.8))
 
                 Text(verbatim: "9vibe.cc")
                     .font(.headline.weight(.semibold))
-                    .foregroundStyle(.white)
+                    .foregroundStyle(theme.swiftUIForeground)
 
                 Circle()
                     .fill(statusDotColor)
@@ -172,7 +169,7 @@ struct HomeHubView: View {
                 } label: {
                     Image(systemName: viewMode == .list ? "square.grid.2x2" : "list.bullet")
                         .font(.system(size: 16, weight: .medium))
-                        .foregroundStyle(.white.opacity(0.85))
+                        .foregroundStyle(theme.swiftUIForeground.opacity(0.85))
                         .frame(width: 34, height: 34)
                 }
                 .accessibilityLabel(viewMode == .list ? "Grid view" : "List view")
@@ -188,7 +185,7 @@ struct HomeHubView: View {
                 } label: {
                     Image(systemName: "arrow.clockwise")
                         .font(.system(size: 16, weight: .medium))
-                        .foregroundStyle(.white.opacity(0.85))
+                        .foregroundStyle(theme.swiftUIForeground.opacity(0.85))
                         .frame(width: 34, height: 34)
                 }
                 .accessibilityLabel("Refresh")
@@ -198,7 +195,7 @@ struct HomeHubView: View {
             Button { adding = true } label: {
                 Image(systemName: "key")
                     .font(.system(size: 16, weight: .medium))
-                    .foregroundStyle(.white.opacity(0.85))
+                    .foregroundStyle(theme.swiftUIForeground.opacity(0.85))
                     .frame(width: 34, height: 34)
             }
             .accessibilityLabel("Add computer")
@@ -207,6 +204,8 @@ struct HomeHubView: View {
         .padding(.horizontal, 16)
         .padding(.top, 6)
         .padding(.bottom, 10)
+        .background(theme.swiftUISurface)
+        .overlay(alignment: .bottom) { theme.swiftUIBorder.frame(height: 0.5) }
     }
 
     private var statusDotColor: Color {
@@ -285,7 +284,7 @@ struct HomeHubView: View {
                     ZStack(alignment: .bottomTrailing) {
                         Image(systemName: "desktopcomputer")
                             .font(.system(size: 16, weight: .medium))
-                            .foregroundStyle(.white.opacity(0.9))
+                            .foregroundStyle(theme.swiftUIForeground.opacity(0.9))
                         if isActive {
                             Circle()
                                 .fill(statusDotColor)
@@ -297,12 +296,12 @@ struct HomeHubView: View {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(profile.name)
                             .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(.white)
+                            .foregroundStyle(theme.swiftUIForeground)
                             .lineLimit(1)
                         if !isActive || activeSession?.phase != .connected {
                             Text(profile.serverURL.absoluteString)
                                 .font(.caption2)
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(theme.swiftUIMuted)
                                 .lineLimit(1)
                         }
                         if !profile.isPinned {
@@ -398,7 +397,7 @@ struct HomeHubView: View {
             Button { Task { await session.connect() } } label: {
                 Label("Connect", systemImage: "bolt.fill")
                     .font(.footnote.weight(.medium))
-                    .foregroundStyle(Self.activeAmber)
+                    .foregroundStyle(theme.swiftUIAccent)
                     .padding(.leading, 32)
             }
             .buttonStyle(.plain)
@@ -410,7 +409,7 @@ struct HomeHubView: View {
                 ProgressView().controlSize(.small)
                 Text("Connecting to \(profile.name)…")
                     .font(.footnote)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(theme.swiftUIMuted)
             }
             .padding(.leading, 32)
             .listRowBackground(Color.clear)
@@ -420,23 +419,24 @@ struct HomeHubView: View {
             VStack(alignment: .leading, spacing: 6) {
                 Label("Waiting for approval", systemImage: "lock.shield")
                     .font(.footnote.weight(.semibold))
-                    .foregroundStyle(Self.activeAmber)
+                    .foregroundStyle(theme.swiftUIAccent)
                 Text("On your computer, allow this device to connect.")
                     .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(theme.swiftUIMuted)
                 HStack(spacing: 6) {
                     Text("Your computer shows this device as")
                         .font(.caption2)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(theme.swiftUIMuted)
                     Text(verbatim: session.deviceCode)
                         .font(.caption.monospaced().weight(.semibold))
-                        .foregroundStyle(.white)
+                        .foregroundStyle(theme.swiftUIForeground)
                         .textSelection(.enabled)
                 }
             }
             .padding(12)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 10))
+            .background(theme.swiftUISurfaceElevated, in: RoundedRectangle(cornerRadius: 10))
+            .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(theme.swiftUIBorder, lineWidth: 1))
             .padding(.leading, 28)
             .padding(.trailing, 8)
             .listRowBackground(Color.clear)
@@ -509,7 +509,7 @@ struct HomeHubView: View {
                         .foregroundStyle(.secondary)
                     Text(verbatim: group.title.uppercased())
                         .font(.caption.weight(.semibold))
-                        .foregroundStyle(.white.opacity(0.9))
+                        .foregroundStyle(theme.swiftUIForeground.opacity(0.9))
                         .lineLimit(1)
                     Text(verbatim: "\(group.sessions.count)")
                         .font(.caption2.monospacedDigit())
@@ -635,7 +635,7 @@ struct HomeHubView: View {
                 AgentIconView(kind: kind, size: 12)
                 Text(verbatim: label)
                     .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(.white.opacity(0.92))
+                    .foregroundStyle(theme.swiftUIForeground)
                     .lineLimit(1)
                 Spacer(minLength: 2)
                 Menu {
@@ -652,14 +652,14 @@ struct HomeHubView: View {
                 } label: {
                     Image(systemName: "ellipsis")
                         .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(theme.swiftUIMuted)
                         .frame(width: 22, height: 22)
                 }
                 .buttonStyle(.plain)
             }
             .padding(.horizontal, 8)
             .frame(height: 28)
-            .background(Color(white: 0.13))
+            .background(theme.swiftUISurfaceElevated)
 
             // Card interior: live terminal lines or status + timestamp
             Button { app.openTerminal(item.id, on: profile) } label: {
@@ -668,17 +668,17 @@ struct HomeHubView: View {
                         ForEach(Array(preview.enumerated()), id: \.offset) { _, line in
                             Text(verbatim: line)
                                 .font(.system(size: 10, design: .monospaced))
-                                .foregroundStyle(.white.opacity(0.75))
+                                .foregroundStyle(theme.swiftUIForeground.opacity(0.82))
                                 .lineLimit(1)
                         }
                     } else {
                         Text(verbatim: Self.shortPath(item.cwd ?? item.workspacePath) ?? "~")
                             .font(.system(size: 10, design: .monospaced))
-                            .foregroundStyle(.white.opacity(0.55))
+                            .foregroundStyle(theme.swiftUIMuted)
                             .lineLimit(1)
                         Text(verbatim: Self.statusLine(for: kind, shell: item.shellLabel))
                             .font(.system(size: 10.5, weight: .medium, design: .monospaced))
-                            .foregroundStyle(kind == .claude ? ClaudePixelMascot.terracotta : .white.opacity(0.8))
+                            .foregroundStyle(kind == .claude ? ClaudePixelMascot.terracotta : theme.swiftUIAccent)
                             .lineLimit(1)
                     }
                     Spacer(minLength: 4)
@@ -686,19 +686,19 @@ struct HomeHubView: View {
                         Circle().fill(Color.green).frame(width: 6, height: 6)
                         Text("Active")
                             .font(.system(size: 10, weight: .medium))
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(theme.swiftUIMuted)
                         Spacer()
                         if let timeText {
                             Text(verbatim: timeText)
                                 .font(.system(size: 10, design: .monospaced))
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(theme.swiftUIMuted)
                         }
                     }
                 }
                 .padding(8)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .frame(height: 98)
-                .background(Color(red: 11 / 255, green: 12 / 255, blue: 15 / 255))
+                .background(theme.swiftUIBackground)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -707,7 +707,7 @@ struct HomeHubView: View {
         .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .strokeBorder(Color.white.opacity(0.14), lineWidth: 1)
+                .strokeBorder(theme.swiftUIBorder, lineWidth: 1)
         )
     }
 
@@ -757,12 +757,12 @@ struct HomeHubView: View {
                     AgentIconView(kind: kind, size: 17)
                     Text(verbatim: label)
                         .font(.body)
-                        .foregroundStyle(.white.opacity(0.94))
+                        .foregroundStyle(theme.swiftUIForeground)
                         .lineLimit(1)
                     if inCanvas {
                         Image(systemName: "rectangle.inset.filled")
                             .font(.system(size: 10))
-                            .foregroundStyle(Self.activeAmber.opacity(0.85))
+                            .foregroundStyle(theme.swiftUIAccent)
                     }
                     Spacer(minLength: 4)
                 }
@@ -813,7 +813,7 @@ struct HomeHubView: View {
                         ProgressView().controlSize(.large)
                         Text("Connecting to \(session.profile.name)…").foregroundStyle(.secondary)
                     } else if session.phase == .awaitingApproval {
-                        Image(systemName: "lock.shield").font(.system(size: 40)).foregroundStyle(Self.activeAmber)
+                        Image(systemName: "lock.shield").font(.system(size: 40)).foregroundStyle(theme.swiftUIAccent)
                         Text("Waiting for approval").font(.headline)
                         Text(verbatim: session.deviceCode).font(.title3.monospaced())
                     } else {
@@ -848,10 +848,10 @@ struct HomeHubView: View {
             Section("Computers") {
                 ForEach(app.profiles) { profile in
                     HStack(spacing: 12) {
-                        Image(systemName: "desktopcomputer").foregroundStyle(.tint)
+                        Image(systemName: "desktopcomputer").foregroundStyle(theme.swiftUIAccent)
                         VStack(alignment: .leading, spacing: 2) {
-                            Text(profile.name).font(.headline)
-                            Text(profile.serverURL.absoluteString).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                            Text(profile.name).font(.headline).foregroundStyle(theme.swiftUIForeground)
+                            Text(profile.serverURL.absoluteString).font(.caption).foregroundStyle(theme.swiftUIMuted).lineLimit(1)
                         }
                         Spacer()
                         if app.session?.profile.id == profile.id && app.session?.phase == .connected {
@@ -861,7 +861,7 @@ struct HomeHubView: View {
                             renameComputerText = profile.name
                             renamingComputer = profile
                         } label: {
-                            Image(systemName: "pencil").font(.footnote).foregroundStyle(.secondary)
+                            Image(systemName: "pencil").font(.footnote).foregroundStyle(theme.swiftUIMuted)
                         }
                         .buttonStyle(.plain)
                     }
@@ -876,76 +876,50 @@ struct HomeHubView: View {
                     Label("Add computer", systemImage: "plus")
                 }
             }
-            Section("Terminal appearance") {
-                // Live theme & font-size preview
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(verbatim: "$ claude --version")
-                        .foregroundStyle(terminalSettings.theme.swiftUIAccent)
-                    Text(verbatim: "9Vibe Terminal · \(Int(terminalSettings.fontSize)) pt")
-                        .foregroundStyle(terminalSettings.theme.swiftUIForeground)
-                }
-                .font(.system(size: terminalSettings.fontSize, design: .monospaced))
-                .padding(12)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(terminalSettings.theme.swiftUIBackground, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Color.white.opacity(0.14), lineWidth: 1))
-                .listRowInsets(EdgeInsets(top: 8, leading: 16, bottom: 8, trailing: 16))
+            .listRowBackground(theme.swiftUISurfaceElevated)
 
-                // Theme color selector
-                VStack(alignment: .leading, spacing: 8) {
-                    Text("Theme")
-                        .font(.subheadline.weight(.medium))
-                    let cols = [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)]
-                    LazyVGrid(columns: cols, spacing: 8) {
-                        ForEach(TerminalTheme.allCases) { theme in
-                            let selected = terminalSettings.theme == theme
-                            Button { terminalSettings.theme = theme } label: {
-                                HStack(spacing: 8) {
-                                    ZStack {
-                                        Circle().fill(theme.swiftUIBackground).frame(width: 22, height: 22)
-                                        Circle().fill(theme.swiftUIAccent).frame(width: 8, height: 8)
-                                    }
-                                    .overlay(Circle().strokeBorder(Color.white.opacity(0.25), lineWidth: 1))
-                                    Text(theme.localizedName)
-                                        .font(.caption.weight(selected ? .semibold : .regular))
-                                        .foregroundStyle(.white)
-                                        .lineLimit(1)
-                                    Spacer(minLength: 2)
-                                    if selected {
-                                        Image(systemName: "checkmark")
-                                            .font(.system(size: 11, weight: .bold))
-                                            .foregroundStyle(Self.activeAmber)
-                                    }
-                                }
-                                .padding(.horizontal, 10)
-                                .frame(height: 36)
-                                .background(selected ? Self.activeAmber.opacity(0.16) : Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-                                .overlay(
-                                    RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                        .strokeBorder(selected ? Self.activeAmber : Color.white.opacity(0.1), lineWidth: 1)
-                                )
-                            }
-                            .buttonStyle(.plain)
+            Section("Themes & Appearance") {
+                NavigationLink {
+                    ThemeGalleryView()
+                } label: {
+                    HStack(spacing: 12) {
+                        HStack(spacing: 3) {
+                            Circle().fill(theme.previewRed).frame(width: 8, height: 8)
+                            Circle().fill(theme.previewGreen).frame(width: 8, height: 8)
+                            Circle().fill(theme.swiftUIAccent).frame(width: 8, height: 8)
                         }
+                        .padding(6)
+                        .background(theme.swiftUIBackground, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(theme.swiftUIBorder, lineWidth: 1))
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Themes")
+                                .font(.body.weight(.medium))
+                                .foregroundStyle(theme.swiftUIForeground)
+                            Text(verbatim: "\(theme.name) · \(TerminalTheme.catalog.count)")
+                                .font(.caption)
+                                .foregroundStyle(theme.swiftUIMuted)
+                        }
+                        Spacer()
                     }
                 }
-                .padding(.vertical, 4)
+                .accessibilityIdentifier("open-theme-gallery")
 
                 // Font size slider & stepper
                 VStack(alignment: .leading, spacing: 8) {
                     HStack {
                         Text("Font size")
                             .font(.subheadline.weight(.medium))
+                            .foregroundStyle(theme.swiftUIForeground)
                         Spacer()
                         Text(verbatim: "\(Int(terminalSettings.fontSize)) pt")
                             .font(.subheadline.monospacedDigit())
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(theme.swiftUIMuted)
                     }
                     HStack(spacing: 12) {
                         Button { terminalSettings.fontSize -= 1 } label: {
                             Image(systemName: "minus.circle.fill")
                                 .font(.title3)
-                                .foregroundStyle(terminalSettings.fontSize > TerminalSettings.minFontSize ? .white : .secondary)
+                                .foregroundStyle(terminalSettings.fontSize > TerminalSettings.minFontSize ? theme.swiftUIForeground : theme.swiftUIMuted)
                         }
                         .buttonStyle(.plain)
                         .disabled(terminalSettings.fontSize <= TerminalSettings.minFontSize)
@@ -955,12 +929,12 @@ struct HomeHubView: View {
                             in: TerminalSettings.minFontSize...TerminalSettings.maxFontSize,
                             step: 1
                         )
-                        .tint(Self.activeAmber)
+                        .tint(theme.swiftUIAccent)
 
                         Button { terminalSettings.fontSize += 1 } label: {
                             Image(systemName: "plus.circle.fill")
                                 .font(.title3)
-                                .foregroundStyle(terminalSettings.fontSize < TerminalSettings.maxFontSize ? .white : .secondary)
+                                .foregroundStyle(terminalSettings.fontSize < TerminalSettings.maxFontSize ? theme.swiftUIForeground : theme.swiftUIMuted)
                         }
                         .buttonStyle(.plain)
                         .disabled(terminalSettings.fontSize >= TerminalSettings.maxFontSize)
@@ -968,14 +942,18 @@ struct HomeHubView: View {
                 }
                 .padding(.vertical, 4)
             }
+            .listRowBackground(theme.swiftUISurfaceElevated)
+
             Section("About") {
                 HStack {
-                    Text("Version")
+                    Text("Version").foregroundStyle(theme.swiftUIForeground)
                     Spacer()
-                    Text(verbatim: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.1.10")
-                        .foregroundStyle(.secondary)
+                    Text(verbatim: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.1.11")
+                        .foregroundStyle(theme.swiftUIMuted)
                 }
             }
+            .listRowBackground(theme.swiftUISurfaceElevated)
+
             Color.clear
                 .frame(height: 84)
                 .listRowBackground(Color.clear)
@@ -995,9 +973,9 @@ struct HomeHubView: View {
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 8)
-        .background(.ultraThinMaterial, in: Capsule())
-        .overlay(Capsule().strokeBorder(Color.white.opacity(0.16), lineWidth: 1))
-        .shadow(color: .black.opacity(0.45), radius: 16, y: 6)
+        .background(theme.swiftUISurfaceElevated.opacity(0.95), in: Capsule())
+        .overlay(Capsule().strokeBorder(theme.swiftUIBorder, lineWidth: 1))
+        .shadow(color: .black.opacity(theme.isLight ? 0.14 : 0.45), radius: 14, y: 5)
         .padding(.horizontal, 16)
     }
 
@@ -1016,7 +994,7 @@ struct HomeHubView: View {
                     .font(.system(size: 10, weight: .medium))
                     .lineLimit(1)
             }
-            .foregroundStyle(selected ? Self.activeAmber : Color.white.opacity(0.72))
+            .foregroundStyle(selected ? theme.swiftUIAccent : theme.swiftUIMuted)
             .frame(minWidth: 64)
             .padding(.horizontal, 6)
             .padding(.vertical, 4)
@@ -1039,7 +1017,7 @@ struct HomeHubView: View {
                     .font(.system(size: 10, weight: .medium))
                     .lineLimit(1)
             }
-            .foregroundStyle(Color.white.opacity(0.72))
+            .foregroundStyle(theme.swiftUIMuted)
             .frame(minWidth: 64)
             .padding(.horizontal, 6)
             .padding(.vertical, 4)

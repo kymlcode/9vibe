@@ -693,4 +693,66 @@ extension AppUITests {
         app.buttons["scan-cancel"].tap()
         XCTAssertTrue(app.textFields["pair-code"].waitForExistence(timeout: 5))
     }
+
+    func testThemeGallerySwitchesGlobalAndTerminalTheme() throws {
+        let app = launch(try devEnvironment())
+        XCTAssertTrue(waitForStatus(app, containing: "Waiting for approval"))
+        XCTAssertTrue(try approvePendingDevice())
+        XCTAssertTrue(app.descendants(matching: .any)["terminal"].waitForExistence(timeout: 20))
+        shot("90-canvas-default-theme")
+
+        // Back to Hub -> Settings tab -> Open Theme Gallery
+        app.buttons["canvas-back"].tap()
+        let settingsTab = app.buttons["tab-settings"]
+        XCTAssertTrue(settingsTab.waitForExistence(timeout: 8))
+        settingsTab.tap()
+        let openThemes = app.buttons["open-theme-gallery"]
+        XCTAssertTrue(openThemes.waitForExistence(timeout: 8))
+        openThemes.tap()
+
+        XCTAssertTrue(app.buttons["theme-slot-day"].waitForExistence(timeout: 8))
+        XCTAssertTrue(app.buttons["theme-slot-night"].exists)
+        XCTAssertTrue(app.buttons["theme-filter-all"].exists)
+        XCTAssertTrue(app.buttons["theme-filter-dark"].exists)
+        XCTAssertTrue(app.buttons["theme-filter-light"].exists)
+        shot("91-theme-gallery-initial")
+
+        // Switch Day slot to Everforest Light & filter Light
+        app.buttons["theme-slot-day"].tap()
+        app.buttons["theme-filter-light"].tap()
+        let everforestLight = app.buttons["theme-card-everforest-light"]
+        XCTAssertTrue(everforestLight.waitForExistence(timeout: 5))
+        everforestLight.tap()
+        Thread.sleep(forTimeInterval: 0.5)
+        shot("92-theme-gallery-everforest-light")
+
+        // Return to Settings -> Canvas to verify Light global + terminal linkage
+        app.navigationBars.buttons.firstMatch.tap()
+        let canvasTab = app.buttons["tab-canvas"]
+        XCTAssertTrue(canvasTab.waitForExistence(timeout: 8))
+        canvasTab.tap()
+        XCTAssertTrue(app.descendants(matching: .any)["terminal"].waitForExistence(timeout: 8))
+        Thread.sleep(forTimeInterval: 0.6)
+        shot("93-canvas-everforest-light")
+
+        // Switch Night slot -> Dracula and verify full dark global + terminal linkage
+        app.buttons["canvas-back"].tap()
+        app.buttons["tab-settings"].tap()
+        app.buttons["open-theme-gallery"].tap()
+        XCTAssertTrue(app.buttons["theme-slot-night"].waitForExistence(timeout: 8))
+        app.buttons["theme-slot-night"].tap()
+        app.buttons["theme-filter-dark"].tap()
+        let dracula = app.buttons["theme-card-dracula"]
+        XCTAssertTrue(dracula.waitForExistence(timeout: 5))
+        dracula.tap()
+        Thread.sleep(forTimeInterval: 0.5)
+        shot("94-theme-gallery-dracula")
+
+        // Also verify Canvas in Dracula dark theme!
+        app.navigationBars.buttons.firstMatch.tap()
+        app.buttons["tab-canvas"].tap()
+        XCTAssertTrue(app.descendants(matching: .any)["terminal"].waitForExistence(timeout: 8))
+        Thread.sleep(forTimeInterval: 0.6)
+        shot("95-canvas-dracula")
+    }
 }

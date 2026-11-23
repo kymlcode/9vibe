@@ -23,15 +23,19 @@ final class HostTerminalView: TerminalView {
 final class TerminalAccessoryBar: UIInputView, UIInputViewAudioFeedback {
     weak var terminalView: TerminalView?
     private let ctrlButton = UIButton(type: .system)
+    private var keyButtons: [UIButton] = []
+    private var activeTheme: TerminalTheme = TerminalSettings.shared.activeTheme
     private var resetObserver: NSObjectProtocol?
 
     var enableInputClicksWhenVisible: Bool { true }
 
-    init(terminalView: TerminalView) {
+    init(terminalView: TerminalView, theme: TerminalTheme = TerminalSettings.shared.activeTheme) {
         self.terminalView = terminalView
+        self.activeTheme = theme
         super.init(frame: CGRect(x: 0, y: 0, width: 320, height: 42), inputViewStyle: .keyboard)
         allowsSelfSizing = true
         buildUI()
+        applyTheme(theme)
         resetObserver = NotificationCenter.default.addObserver(
             forName: .terminalViewControlModifierReset, object: terminalView, queue: .main
         ) { [weak self] _ in
@@ -102,9 +106,7 @@ final class TerminalAccessoryBar: UIInputView, UIInputViewAudioFeedback {
     }
 
     private func configureKey(_ button: UIButton, title: String? = nil, symbol: String? = nil) {
-        button.backgroundColor = UIColor(white: 1, alpha: 0.16)
-        button.tintColor = .white
-        button.setTitleColor(.white, for: .normal)
+        keyButtons.append(button)
         button.titleLabel?.font = .systemFont(ofSize: 13, weight: .medium)
         button.layer.cornerRadius = 6
         if let title { button.setTitle(title, for: .normal) }
@@ -116,6 +118,19 @@ final class TerminalAccessoryBar: UIInputView, UIInputViewAudioFeedback {
         button.translatesAutoresizingMaskIntoConstraints = false
         button.heightAnchor.constraint(equalToConstant: 32).isActive = true
         button.widthAnchor.constraint(greaterThanOrEqualToConstant: 36).isActive = true
+    }
+
+    func applyTheme(_ theme: TerminalTheme) {
+        activeTheme = theme
+        backgroundColor = TerminalTheme.uiColor(theme.surface)
+        let keyBg = TerminalTheme.uiColor(theme.surfaceElevated)
+        let keyFg = theme.foregroundColor
+        for button in keyButtons {
+            button.backgroundColor = keyBg
+            button.tintColor = keyFg
+            button.setTitleColor(keyFg, for: .normal)
+        }
+        syncCtrlStyle()
     }
 
     private func makeTextKey(_ title: String, action: Selector) -> UIButton {
@@ -135,7 +150,10 @@ final class TerminalAccessoryBar: UIInputView, UIInputViewAudioFeedback {
 
     private func syncCtrlStyle() {
         let on = terminalView?.controlModifier ?? false
-        ctrlButton.backgroundColor = on ? tintColor : UIColor(white: 1, alpha: 0.16)
+        ctrlButton.backgroundColor = on ? activeTheme.accentColor : TerminalTheme.uiColor(activeTheme.surfaceElevated)
+        let fg: UIColor = on ? (activeTheme.isLight ? .white : .black) : activeTheme.foregroundColor
+        ctrlButton.setTitleColor(fg, for: .normal)
+        ctrlButton.tintColor = fg
     }
 
     private func click() { UIDevice.current.playInputClick() }
@@ -185,8 +203,8 @@ struct TerminalHost: UIViewRepresentable {
         coordinator.view = view
         view.terminalDelegate = coordinator
         view.onLayout = { [weak coordinator] cols, rows in coordinator?.laidOut(cols: cols, rows: rows) }
+        view.inputAccessoryView = TerminalAccessoryBar(terminalView: view, theme: theme)
         applyAppearance(to: view, context: context)
-        view.inputAccessoryView = TerminalAccessoryBar(terminalView: view)
         view.accessibilityIdentifier = "terminal"
         #if DEBUG
         // Automated runs only (VIBE_DEV_EPHEMERAL, see DevLaunch): steady caret keeps XCUITest fast.
@@ -208,10 +226,15 @@ struct TerminalHost: UIViewRepresentable {
         let coordinator = context.coordinator
         if coordinator.appliedTheme != theme {
             coordinator.appliedTheme = theme
+            view.installColors(theme.swiftTermPalette)
             view.nativeBackgroundColor = theme.backgroundColor
             view.nativeForegroundColor = theme.foregroundColor
             view.caretColor = theme.accentColor
+            view.selectedTextBackgroundColor = theme.selectionColor
             view.keyboardAppearance = theme.isLight ? .light : .dark
+            if let bar = view.inputAccessoryView as? TerminalAccessoryBar {
+                bar.applyTheme(theme)
+            }
         }
         if coordinator.appliedFontSize != fontSize {
             coordinator.appliedFontSize = fontSize

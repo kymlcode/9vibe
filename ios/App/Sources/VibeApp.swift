@@ -19,8 +19,11 @@ struct VibeApp: App {
 
 struct RootView: View {
     @Environment(AppModel.self) private var app
+    @Environment(\.colorScheme) private var systemColorScheme
+    private var settings: TerminalSettings { TerminalSettings.shared }
 
     var body: some View {
+        let active = settings.activeTheme
         NavigationStack {
             HomeHubView()
                 .navigationDestination(isPresented: Binding(
@@ -30,6 +33,11 @@ struct RootView: View {
                     if let session = app.session, let workspace = app.workspace { SessionView(session: session, workspace: workspace) }
                 }
         }
+        .tint(active.swiftUIAccent)
+        .environment(\.colorScheme, active.isLight ? .light : .dark)
+        .preferredColorScheme(settings.appearanceMode == .system ? nil : (active.isLight ? .light : .dark))
+        .onAppear { settings.systemIsLight = (systemColorScheme == .light) }
+        .onChange(of: systemColorScheme) { _, now in settings.systemIsLight = (now == .light) }
         .alert("Could not save", isPresented: Binding(get: { app.storageProblem != nil }, set: { if !$0 { app.storageProblem = nil } })) {
             Button("OK", role: .cancel) {}
         } message: {

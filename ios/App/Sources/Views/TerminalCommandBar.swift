@@ -14,9 +14,7 @@ struct TerminalCommandBar: View {
     @State private var armedOpt = false
     @State private var armedShift = false
 
-    private static let sendAccent = Color(red: 217 / 255, green: 119 / 255, blue: 87 / 255)
-    private static let keyFill = Color(white: 0.14)
-    private static let barBg = Color(red: 14 / 255, green: 14 / 255, blue: 17 / 255)
+    private var theme: TerminalTheme { TerminalSettings.shared.activeTheme }
 
     var body: some View {
         VStack(spacing: 6) {
@@ -30,7 +28,7 @@ struct TerminalCommandBar: View {
                         .truncationMode(.head)
                     Spacer()
                 }
-                .foregroundStyle(.secondary)
+                .foregroundStyle(theme.swiftUIMuted)
                 .padding(.horizontal, 12)
                 .padding(.top, 5)
             }
@@ -40,7 +38,7 @@ struct TerminalCommandBar: View {
                 HStack(spacing: 6) {
                     TextField("Type a command…", text: $draft)
                         .font(.system(size: 14))
-                        .foregroundStyle(.white)
+                        .foregroundStyle(theme.swiftUIForeground)
                         .autocorrectionDisabled()
                         .textInputAutocapitalization(.never)
                         .submitLabel(.send)
@@ -59,7 +57,7 @@ struct TerminalCommandBar: View {
                         } label: {
                             Image(systemName: "clock.arrow.circlepath")
                                 .font(.system(size: 15))
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(theme.swiftUIMuted)
                                 .frame(width: 28, height: 28)
                         }
                         .accessibilityLabel("Command history")
@@ -67,18 +65,18 @@ struct TerminalCommandBar: View {
                 }
                 .padding(.horizontal, 12)
                 .frame(height: 36)
-                .background(Color(white: 0.11), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .background(theme.swiftUISurfaceElevated, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
                 .overlay(
                     RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .strokeBorder(Color.white.opacity(0.14), lineWidth: 0.8)
+                        .strokeBorder(theme.swiftUIBorder, lineWidth: 0.8)
                 )
 
                 Button { sendDraft() } label: {
                     Image(systemName: "return")
                         .font(.system(size: 15, weight: .semibold))
-                        .foregroundStyle(.white)
+                        .foregroundStyle(theme.isLight ? .white : .black)
                         .frame(width: 44, height: 36)
-                        .background(Self.sendAccent, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        .background(theme.swiftUIAccent, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("Send")
@@ -113,9 +111,8 @@ struct TerminalCommandBar: View {
             }
             .padding(.bottom, 6)
         }
-        .background(Self.barBg)
-        .overlay(alignment: .top) { Color.white.opacity(0.1).frame(height: 0.5) }
-        .environment(\.colorScheme, .dark)
+        .background(theme.swiftUISurface)
+        .overlay(alignment: .top) { theme.swiftUIBorder.frame(height: 0.5) }
     }
 
     private var moreKeysMenu: some View {
@@ -142,9 +139,9 @@ struct TerminalCommandBar: View {
         } label: {
             Image(systemName: "ellipsis")
                 .font(.system(size: 13, weight: .semibold))
-                .foregroundStyle(Self.sendAccent)
+                .foregroundStyle(theme.swiftUIAccent)
                 .frame(minWidth: 34, minHeight: 30)
-                .background(Self.keyFill, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                .background(theme.swiftUISurfaceElevated, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
         }
         .accessibilityLabel("More keys")
     }
@@ -153,10 +150,10 @@ struct TerminalCommandBar: View {
         Button(action: action) {
             Text(verbatim: title)
                 .font(.system(size: 12, weight: .medium))
-                .foregroundStyle(.white.opacity(0.92))
+                .foregroundStyle(theme.swiftUIForeground)
                 .padding(.horizontal, 7)
                 .frame(minWidth: 28, minHeight: 30)
-                .background(Self.keyFill, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                .background(theme.swiftUISurfaceElevated, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
         }
         .buttonStyle(.plain)
     }
@@ -165,9 +162,9 @@ struct TerminalCommandBar: View {
         Button(action: action) {
             Image(systemName: symbol)
                 .font(.system(size: 12, weight: .semibold))
-                .foregroundStyle(accent ? Self.sendAccent : .white.opacity(0.92))
+                .foregroundStyle(accent ? theme.swiftUIAccent : theme.swiftUIForeground)
                 .frame(minWidth: 28, minHeight: 30)
-                .background(accent ? Self.sendAccent.opacity(0.18) : Self.keyFill, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                .background(accent ? theme.swiftUIAccent.opacity(0.18) : theme.swiftUISurfaceElevated, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
         }
         .buttonStyle(.plain)
         .accessibilityLabel(label)
@@ -177,10 +174,10 @@ struct TerminalCommandBar: View {
         Button(action: action) {
             Text(verbatim: title)
                 .font(.system(size: 12, weight: .medium))
-                .foregroundStyle(.white)
+                .foregroundStyle(active ? (theme.isLight ? .white : .black) : theme.swiftUIForeground)
                 .padding(.horizontal, 7)
                 .frame(minWidth: 30, minHeight: 30)
-                .background(active ? Self.sendAccent : Self.keyFill, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                .background(active ? theme.swiftUIAccent : theme.swiftUISurfaceElevated, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
         }
         .buttonStyle(.plain)
     }
