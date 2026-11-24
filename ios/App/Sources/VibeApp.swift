@@ -30,7 +30,10 @@ struct RootView: View {
                     get: { app.showCanvas && app.session != nil },
                     set: { if !$0 { app.closeCanvas() } }
                 )) {
-                    if let session = app.session, let workspace = app.workspace { SessionView(session: session, workspace: workspace) }
+                    if let session = app.session, let workspace = app.workspace {
+                        SessionView(session: session, workspace: workspace)
+                            .id(session.profile.id)
+                    }
                 }
         }
         .tint(appTheme.swiftUIAccent)

@@ -22,6 +22,8 @@ final class AppModel {
     private(set) var workspace: WorkspaceModel?
     /// Active tab on the Home Hub (defaults to the Sessions/Workspaces overview).
     var activeTab: HomeTab = .sessions
+    /// Computer currently selected in the Remote Desktop tab (`nil` follows `session` or the first saved computer).
+    var desktopComputerID: UUID?
     /// True while the user is viewing the multi-block terminal/files/desktop canvas.
     var showCanvas = false
     /// Set when saving or reading local data failed; shown once.
@@ -97,7 +99,11 @@ final class AppModel {
     func delete(_ profile: HostProfile) {
         // Remove from `profiles` first so no session resolver can resurrect a deleted computer during teardown.
         profiles.removeAll { $0.id == profile.id }
+        if desktopComputerID == profile.id {
+            desktopComputerID = profiles.first?.id
+        }
         if session?.profile.id == profile.id {
+            workspace?.tearDownPanes()
             session = nil
             workspace = nil
             showCanvas = false
@@ -150,14 +156,42 @@ final class AppModel {
     /// Makes a computer the active primary session while keeping other connected computers alive for multi-computer workspaces.
     func activate(_ profile: HostProfile, connect: Bool = false) {
         guard let opened = session(for: profile.id, connect: connect) else { return }
+        if desktopComputerID == nil { desktopComputerID = profile.id }
         if session?.profile.id == profile.id, workspace != nil {
             return
         }
+        // Release panes owned by the previous workspace across ALL computers before replacing it, so dead panes
+        // never stay claimed in `HostSession.panes` and trigger unwanted new terminal creations later.
+        workspace?.tearDownPanes()
         // Before the first connect, so the connect already gives each terminal block its terminal.
-        workspace = WorkspaceModel(session: opened, store: workspaces) { [weak self] cid in
-            self?.session(for: cid, connect: true)
-        }
+        workspace = WorkspaceModel(
+            session: opened,
+            store: workspaces,
+            existingSessionForComputer: { [weak self] cid in self?.sessions[cid] },
+            sessionForComputer: { [weak self] cid in self?.session(for: cid, connect: true) }
+        )
         session = opened
+    }
+
+    /// Selects which computer is shown in the Remote Desktop tab and ensures its session is connected.
+    func selectDesktopComputer(_ profile: HostProfile, connect: Bool = true) {
+        desktopComputerID = profile.id
+        _ = session(for: profile.id, connect: connect)
+    }
+
+    /// The live `HostSession` currently targeted by the Remote Desktop tab.
+    var desktopSession: HostSession? {
+        if let id = desktopComputerID, let s = sessions[id] { return s }
+        if let session { return session }
+        if let first = profiles.first { return sessions[first.id] }
+        return nil
+    }
+
+    /// The `HostProfile` currently targeted by the Remote Desktop tab.
+    var desktopProfile: HostProfile? {
+        if let id = desktopComputerID, let p = profiles.first(where: { $0.id == id }) { return p }
+        if let id = session?.profile.id, let p = profiles.first(where: { $0.id == id }) { return p }
+        return profiles.first
     }
 
     func openTerminal(_ terminalID: String, on profile: HostProfile) {
@@ -217,15 +251,17 @@ final class AppModel {
 
     /// Disconnects a specific computer without tearing down other connected computers.
     func disconnect(_ profile: HostProfile) {
-        if let removed = sessions.removeValue(forKey: profile.id) { removed.disconnect() }
         if session?.profile.id == profile.id {
+            workspace?.tearDownPanes()
             session = nil
             workspace = nil
             showCanvas = false
         }
+        if let removed = sessions.removeValue(forKey: profile.id) { removed.disconnect() }
     }
 
     func closeSession() {
+        workspace?.tearDownPanes()
         if let current = session {
             sessions.removeValue(forKey: current.profile.id)?.disconnect()
         }

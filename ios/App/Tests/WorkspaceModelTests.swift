@@ -397,4 +397,74 @@ final class WorkspaceModelTests: XCTestCase {
         XCTAssertEqual(modelB.workspace.block(noteID)?.kind, .note(title: "Runbook v2", text: "Step 1 & 2 done"))
         XCTAssertEqual(storeB.load(for: profile.id)?.block(noteID)?.kind, .note(title: "Runbook v2", text: "Step 1 & 2 done"))
     }
+
+    /// Regression test for real-device bug report:
+    /// 1) Mac 1 has existing terminals (Claude, Antigravity).
+    /// 2) User opens a new terminal on Mac 2 (switching active workspace to Mac 2).
+    /// 3) Old panes on Mac 1 MUST be released so moving a block to Mac 1 or tapping Claude/Antigravity from the Hub
+    ///    opens the EXISTING terminals instead of spawning unwanted new terminals on Mac 1!
+    /// 4) Switching back to Mac 1 via `app.open(mac1)` restores Mac 1's workspace cleanly with zero new terminals.
+    /// 5) `app.selectDesktopComputer(mac2)` switches the Remote Desktop target independently.
+    func testSwitchingBetweenComputersReleasesOldPanesAndReopensExistingTerminalsWithoutCreatingNewOnes() async throws {
+        let world1 = HostSessionTests.World()
+        world1.sessions = [
+            ["id": "claude-1", "name": "Claude", "agent": "claude"],
+            ["id": "agy-1", "name": "Antigravity", "agent": "antigravity"],
+        ]
+        let world2 = HostSessionTests.World()
+        world2.sessions = [["id": "mac2-term-1", "name": "Mac 2 Term"]]
+
+        let profiles = ProfileStore(url: dir.appendingPathComponent("hosts.json"))
+        let secrets = InMemorySecretStore()
+        let app = AppModel(store: profiles, secrets: secrets, timing: fast, makeWire: { endpoint in
+            endpoint.url.port == 2309 ? world2.make() : world1.make()
+        })
+
+        let mac1 = try app.add(HostDraft(name: "Mac 1", address: "http://10.0.0.2:2308", key: "sk-aaaa1234-qrstuvwx-mnpqrstu", hostKey: ""))
+        let mac2 = try app.add(HostDraft(name: "Mac 2", address: "http://10.0.0.2:2309", key: "sk-bbbb1234-qrstuvwx-mnpqrstu", hostKey: ""))
+
+        // Step 1: Connect Mac 1 and populate its canvas with its 2 existing terminals (Claude & Antigravity).
+        app.activate(mac1, connect: false)
+        let s1 = try XCTUnwrap(app.sessions[mac1.id])
+        await s1.connect()
+        XCTAssertEqual(s1.panes.count, 2)
+        XCTAssertEqual(world1.sessions.count, 2)
+
+        // Step 2: Connect Mac 2 and open a terminal on Mac 2 -> switches active workspace to Mac 2.
+        let s2 = try XCTUnwrap(app.session(for: mac2.id, connect: false))
+        await s2.connect()
+        app.openTerminal("mac2-term-1", on: mac2)
+        XCTAssertEqual(app.session?.profile.id, mac2.id)
+        XCTAssertTrue(s1.panes.isEmpty, "replacing Mac 1's workspace must release its dead panes from s1")
+
+        // Step 3: Move Mac 2's block to Mac 1 -> MUST pick an existing terminal on Mac 1, NOT create a 3rd terminal!
+        let ws2 = try XCTUnwrap(app.workspace)
+        let blockOnMac2 = try XCTUnwrap(ws2.workspace.blocks.first)
+        XCTAssertTrue(ws2.switchComputer(of: blockOnMac2.id, to: mac1.id))
+        try await Task.sleep(nanoseconds: 50_000_000)
+        XCTAssertEqual(world1.sessions.count, 2, "must NOT create a new terminal on Mac 1 when existing terminals are free")
+        let picked = try XCTUnwrap(ws2.pane(for: blockOnMac2.id)?.terminalID)
+        XCTAssertTrue(["claude-1", "agy-1"].contains(picked))
+
+        // Step 4: Tap the OTHER existing terminal on Mac 1 from the Hub -> opens that exact terminal, still 0 created!
+        let otherExisting = picked == "claude-1" ? "agy-1" : "claude-1"
+        app.openTerminal(otherExisting, on: mac1)
+        try await Task.sleep(nanoseconds: 50_000_000)
+        XCTAssertEqual(world1.sessions.count, 2, "opening existing Claude/Antigravity terminal must NOT create a new terminal")
+        XCTAssertNotNil(app.workspace?.workspace.holder(of: otherExisting, on: app.workspace?.storedComputerID(for: mac1.id)))
+
+        // Step 5: Switch whole canvas back to Mac 1 via `app.open(mac1)` -> restores Mac 1's own workspace cleanly.
+        app.open(mac1)
+        try await Task.sleep(nanoseconds: 50_000_000)
+        XCTAssertEqual(app.session?.profile.id, mac1.id)
+        XCTAssertEqual(world1.sessions.count, 2, "switching back to Mac 1 creates zero new terminals")
+        XCTAssertNotNil(app.workspace?.workspace.holder(of: "claude-1", on: nil))
+        XCTAssertNotNil(app.workspace?.workspace.holder(of: "agy-1", on: nil))
+
+        // Step 6: Remote Desktop tab computer selector switches independently without disturbing Canvas.
+        app.selectDesktopComputer(mac2, connect: false)
+        XCTAssertEqual(app.desktopProfile?.id, mac2.id)
+        XCTAssertEqual(app.desktopSession?.profile.id, mac2.id)
+        XCTAssertEqual(app.session?.profile.id, mac1.id, "switching Remote Desktop computer keeps Canvas primary intact")
+    }
 }

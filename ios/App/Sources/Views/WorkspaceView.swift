@@ -272,19 +272,33 @@ struct WorkspaceView: View {
                 .fill(phaseDotColor(currentSession.phase))
                 .frame(width: 7, height: 7)
 
-            if app.profiles.count > 1, let block = activeBlock, !block.kind.isNote {
+            if app.profiles.count > 1 {
                 Menu {
                     Section("Switch computer") {
                         ForEach(app.profiles) { profile in
-                            let stored = model.storedComputerID(for: profile.id)
-                            let blocked = block.kind.isDesktop && profile.id != targetComputerID && workspace.hasDesktop(on: stored)
                             Button {
-                                _ = model.switchComputer(of: block.id, to: profile.id)
+                                app.open(profile)
                             } label: {
-                                if profile.id == targetComputerID { Label(profile.name, systemImage: "checkmark") }
+                                if profile.id == model.computer { Label(profile.name, systemImage: "checkmark") }
                                 else { Label(profile.name, systemImage: "desktopcomputer") }
                             }
-                            .disabled(blocked)
+                        }
+                    }
+                    if let block = activeBlock, !block.kind.isNote {
+                        Menu {
+                            ForEach(app.profiles) { profile in
+                                let stored = model.storedComputerID(for: profile.id)
+                                let blocked = block.kind.isDesktop && profile.id != targetComputerID && workspace.hasDesktop(on: stored)
+                                Button {
+                                    _ = model.switchComputer(of: block.id, to: profile.id)
+                                } label: {
+                                    if profile.id == targetComputerID { Label(profile.name, systemImage: "checkmark") }
+                                    else { Label(profile.name, systemImage: "rectangle.portrait.and.arrow.right") }
+                                }
+                                .disabled(blocked)
+                            }
+                        } label: {
+                            Label("Move block to", systemImage: "arrow.left.arrow.right")
                         }
                     }
                 } label: {

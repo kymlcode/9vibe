@@ -364,7 +364,7 @@ struct HomeHubView: View {
             Menu {
                 Button { app.open(profile) } label: { Label("Open canvas", systemImage: "rectangle.split.2x2") }
                 Button {
-                    app.activate(profile, connect: true)
+                    app.selectDesktopComputer(profile, connect: true)
                     app.activeTab = .desktop
                 } label: { Label("Remote desktop", systemImage: "display") }
                 if let session = activeSession, session.phase == .connected {
@@ -839,13 +839,24 @@ struct HomeHubView: View {
 
     @ViewBuilder
     private var desktopTab: some View {
-        if let session = app.session {
+        if let session = app.desktopSession {
             if session.phase == .connected {
-                RemoteDesktopView(session: session, embedded: true, focused: true)
-                    .padding(.bottom, 72)
+                RemoteDesktopView(
+                    session: session,
+                    embedded: true,
+                    focused: true,
+                    computers: app.profiles,
+                    phaseForComputer: { app.sessions[$0]?.phase },
+                    onSelectComputer: { app.selectDesktopComputer($0, connect: true) }
+                )
+                .id(session.profile.id)
+                .padding(.bottom, 72)
             } else {
                 VStack(spacing: 16) {
                     topBar
+                    if app.profiles.count > 1 {
+                        desktopComputerSwitchStrip(selected: session.profile)
+                    }
                     Spacer()
                     if session.phase == .connecting {
                         PatientLoadingView(kind: .computer(name: session.profile.name))
@@ -856,26 +867,61 @@ struct HomeHubView: View {
                         Text(verbatim: session.deviceCode).font(.title3.monospaced())
                     } else {
                         Image(systemName: "display").font(.system(size: 40)).foregroundStyle(.secondary)
-                        Text("Not connected").font(.headline)
+                        Text(verbatim: session.profile.name).font(.headline)
+                        Text("Not connected").font(.subheadline).foregroundStyle(.secondary)
                         Button("Connect") { Task { await session.retry() } }.buttonStyle(.borderedProminent)
                     }
                     Spacer()
                 }
             }
-        } else if let first = app.profiles.first {
+        } else if let target = app.desktopProfile {
             VStack(spacing: 14) {
                 topBar
+                if app.profiles.count > 1 {
+                    desktopComputerSwitchStrip(selected: target)
+                }
                 Spacer()
                 Image(systemName: "display").font(.system(size: 42)).foregroundStyle(.secondary)
-                Text("Connect to \(first.name) to view its screen.")
+                Text("Connect to \(target.name) to view its screen.")
                     .font(.subheadline).foregroundStyle(.secondary)
-                Button("Connect") { app.activate(first, connect: true) }
+                Button("Connect") { app.selectDesktopComputer(target, connect: true) }
                     .buttonStyle(.borderedProminent)
                 Spacer()
             }
-            .onAppear { app.activate(first, connect: true) }
+            .onAppear { app.selectDesktopComputer(target, connect: true) }
         } else {
             emptyComputersView
+        }
+    }
+
+    private func desktopComputerSwitchStrip(selected: HostProfile) -> some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                ForEach(app.profiles) { profile in
+                    let active = profile.id == selected.id
+                    Button {
+                        app.selectDesktopComputer(profile, connect: true)
+                    } label: {
+                        HStack(spacing: 6) {
+                            Circle()
+                                .fill(phaseDotColor(app.sessions[profile.id]?.phase))
+                                .frame(width: 7, height: 7)
+                            Text(verbatim: profile.name)
+                                .font(.caption.weight(active ? .semibold : .medium))
+                                .lineLimit(1)
+                        }
+                        .foregroundStyle(active ? .white : theme.swiftUIForeground)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 6)
+                        .background(active ? theme.swiftUIAccent : theme.swiftUISurfaceElevated, in: Capsule())
+                        .overlay(Capsule().strokeBorder(active ? Color.clear : theme.swiftUIBorder, lineWidth: 1))
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("desktop-computer-pill")
+                }
+            }
+            .padding(.horizontal, 16)
+            .padding(.top, 8)
         }
     }
 
@@ -1099,7 +1145,7 @@ struct HomeHubView: View {
                 HStack {
                     Text("Version").foregroundStyle(theme.swiftUIForeground)
                     Spacer()
-                    Text(verbatim: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.1.14")
+                    Text(verbatim: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.1.15")
                         .foregroundStyle(theme.swiftUIMuted)
                 }
                 HStack {
@@ -1146,8 +1192,8 @@ struct HomeHubView: View {
         let selected = app.activeTab == tab
         return Button {
             app.activeTab = tab
-            if tab == .desktop, app.session == nil, let first = app.profiles.first {
-                app.activate(first, connect: true)
+            if tab == .desktop, app.desktopSession == nil, let target = app.desktopProfile {
+                app.selectDesktopComputer(target, connect: true)
             }
         } label: {
             VStack(spacing: 3) {

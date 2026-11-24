@@ -13,7 +13,10 @@ struct SessionView: View {
             .navigationTitle(session.profile.name)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar(showingWorkspace ? .hidden : .visible, for: .navigationBar)
-            .task { await session.connect() }
+            .task(id: session.profile.id) {
+                hadWorkspace = (session.phase == .connected)
+                await session.connect()
+            }
             .onChange(of: session.phase) { _, phase in if phase == .connected { hadWorkspace = true } }
     }
 

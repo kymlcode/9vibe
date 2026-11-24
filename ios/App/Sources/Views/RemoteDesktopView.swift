@@ -12,16 +12,27 @@ struct RemoteDesktopView: View {
     var focused = true
     /// Hidden behind a maximised block or minimised in window mode: pauses streaming until visible again.
     var hidden = false
+    /// Optional multi-computer switcher shown in the standalone Remote Desktop tab when more than one computer is saved.
+    var computers: [HostProfile] = []
+    var phaseForComputer: ((UUID) -> HostSession.Phase?)? = nil
+    var onSelectComputer: ((HostProfile) -> Void)? = nil
     var onFocus: () -> Void = {}
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var scenePhase
     @State private var model: RemoteDesktopModel
 
-    init(session: HostSession, embedded: Bool = false, focused: Bool = true, hidden: Bool = false, onFocus: @escaping () -> Void = {}) {
+    init(session: HostSession, embedded: Bool = false, focused: Bool = true, hidden: Bool = false,
+         computers: [HostProfile] = [],
+         phaseForComputer: ((UUID) -> HostSession.Phase?)? = nil,
+         onSelectComputer: ((HostProfile) -> Void)? = nil,
+         onFocus: @escaping () -> Void = {}) {
         self.session = session
         self.embedded = embedded
         self.focused = focused
         self.hidden = hidden
+        self.computers = computers
+        self.phaseForComputer = phaseForComputer
+        self.onSelectComputer = onSelectComputer
         self.onFocus = onFocus
         _model = State(initialValue: RemoteDesktopModel(host: session))
     }
@@ -82,10 +93,59 @@ struct RemoteDesktopView: View {
 
     // MARK: toolbar
 
+    private var hasComputerSwitcher: Bool {
+        computers.count > 1 && onSelectComputer != nil
+    }
+
+    private func dotColor(for phase: HostSession.Phase?) -> Color {
+        switch phase {
+        case .connected: .green
+        case .connecting, .awaitingApproval: .orange
+        case .failed: .red
+        default: .gray
+        }
+    }
+
     private var topBar: some View {
-        HStack(spacing: 6) {
+        HStack(spacing: 5) {
             if !embedded {
                 barButton("xmark", label: "Close", id: "desktop-close") { dismiss() }
+            }
+            if hasComputerSwitcher, let onSelectComputer {
+                Menu {
+                    Section("Switch computer") {
+                        ForEach(computers) { profile in
+                            Button {
+                                onSelectComputer(profile)
+                            } label: {
+                                if profile.id == session.profile.id {
+                                    Label(profile.name, systemImage: "checkmark")
+                                } else {
+                                    Label(profile.name, systemImage: "desktopcomputer")
+                                }
+                            }
+                        }
+                    }
+                } label: {
+                    HStack(spacing: 4) {
+                        Circle()
+                            .fill(dotColor(for: phaseForComputer?(session.profile.id) ?? session.phase))
+                            .frame(width: 6, height: 6)
+                        Text(verbatim: session.profile.name)
+                            .font(.system(size: 12, weight: .semibold))
+                            .lineLimit(1)
+                        Image(systemName: "chevron.down")
+                            .font(.system(size: 9, weight: .semibold))
+                    }
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 5)
+                    .background(Color.white.opacity(0.14), in: Capsule())
+                    .frame(maxWidth: 108, alignment: .leading)
+                }
+                .accessibilityLabel("Switch computer")
+                .accessibilityIdentifier("desktop-computer-picker")
+            } else if !embedded {
                 Spacer(minLength: 4)
             }
             Picker("Pointer mode", selection: $model.mode) {
@@ -93,10 +153,10 @@ struct RemoteDesktopView: View {
                 Text("Direct").tag(RemoteDesktopModel.Mode.direct)
             }
             .pickerStyle(.segmented)
-            .frame(maxWidth: 220)
+            .frame(maxWidth: hasComputerSwitcher ? 156 : 220)
             .accessibilityIdentifier("desktop-mode")
             if !model.armed.isEmpty { armedBadge }
-            Spacer(minLength: 4)
+            Spacer(minLength: 2)
             moreMenu
             barButton("arrow.up.left.and.arrow.down.right", label: "Fit to window", id: "desktop-fit") { model.fit() }
             barButton(model.keyboardVisible ? "keyboard.chevron.compact.down" : "keyboard", label: "Keyboard", id: "desktop-keyboard") {
@@ -104,7 +164,7 @@ struct RemoteDesktopView: View {
                 model.keyboardVisible.toggle()
             }
         }
-        .padding(.horizontal, 10).padding(.vertical, 6)
+        .padding(.horizontal, 8).padding(.vertical, 6)
         .background(.black.opacity(0.72))
     }
 
@@ -148,7 +208,7 @@ struct RemoteDesktopView: View {
 
     private func barButton(_ symbol: String, label: LocalizedStringKey, id: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            Image(systemName: symbol).font(.system(size: 17, weight: .medium)).frame(width: 38, height: 34)
+            Image(systemName: symbol).font(.system(size: 16, weight: .medium)).frame(width: 32, height: 34)
         }
         .accessibilityLabel(label)
         .accessibilityIdentifier(id)
@@ -169,8 +229,8 @@ struct RemoteDesktopView: View {
             }
             Toggle("Use Ctrl for Copy and Paste", isOn: $model.controlShortcuts)
         } label: {
-            Image(systemName: model.monitors.count > 1 ? "display.2" : "ellipsis.circle").font(.system(size: 17, weight: .medium))
-                .frame(width: 38, height: 34)
+            Image(systemName: model.monitors.count > 1 ? "display.2" : "ellipsis.circle").font(.system(size: 16, weight: .medium))
+                .frame(width: 32, height: 34)
                 .accessibilityLabel("More").accessibilityIdentifier("desktop-more")
         }
     }

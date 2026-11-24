@@ -32,6 +32,7 @@ final class WorkspaceModel {
     @ObservationIgnored private let store: WorkspaceStore?
     @ObservationIgnored let computer: UUID
     @ObservationIgnored private let sessionResolver: (UUID) -> HostSession?
+    @ObservationIgnored private let existingSessionResolver: (UUID) -> HostSession?
     @ObservationIgnored private var observedComputers: Set<UUID> = []
     /// Terminals the user explicitly removed from the canvas (still running on the computer; tapping them in the Hub re-adds them).
     @ObservationIgnored private var dismissedTerminalIDs: Set<String> = []
@@ -53,13 +54,17 @@ final class WorkspaceModel {
         return w
     }
 
-    init(session: HostSession, store: WorkspaceStore?, sessionForComputer: ((UUID) -> HostSession?)? = nil) {
+    init(session: HostSession, store: WorkspaceStore?,
+         existingSessionForComputer: ((UUID) -> HostSession?)? = nil,
+         sessionForComputer: ((UUID) -> HostSession?)? = nil) {
         self.session = session
         self.store = store
         computer = session.profile.id
-        self.sessionResolver = sessionForComputer ?? { [weak session] id in
+        let fallbackResolver: (UUID) -> HostSession? = { [weak session] id in
             id == session?.profile.id ? session : nil
         }
+        self.sessionResolver = sessionForComputer ?? fallbackResolver
+        self.existingSessionResolver = existingSessionForComputer ?? sessionForComputer ?? fallbackResolver
         let loaded = store?.load(for: session.profile.id) ?? Self.firstLayout
         workspace = loaded
         lastRecordedWorkspace = loaded
@@ -73,6 +78,31 @@ final class WorkspaceModel {
 
     deinit {
         pushTask?.cancel()
+    }
+
+    /// Releases every `TerminalPane` owned by this workspace across all live computer sessions (without killing remote PTYs)
+    /// and clears session callbacks. Called before `AppModel` swaps in another workspace so dead panes never stay claimed
+    /// in `HostSession.panes` and trigger unwanted new terminal creations.
+    func tearDownPanes() {
+        pushTask?.cancel()
+        pushTask = nil
+        for block in workspace.blocks {
+            if case .terminal = block.kind {
+                let cid = effectiveComputerID(for: block)
+                if cid == computer {
+                    session.releasePane(block.id)
+                } else {
+                    existingSessionResolver(cid)?.releasePane(block.id)
+                }
+            }
+        }
+        session.onTerminalsUpdated = nil
+        session.onConnectedForSync = nil
+        session.onWorkspaceRemoteUpdated = nil
+        for cid in observedComputers where cid != computer {
+            existingSessionResolver(cid)?.onTerminalsUpdated = nil
+        }
+        observedComputers.removeAll()
     }
 
     // MARK: multi-computer lookup

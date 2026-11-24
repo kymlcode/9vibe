@@ -2838,6 +2838,17 @@
           }
         }
       }
+    },
+    "Move block to": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "移动此面板至"
+          }
+        }
+      }
     }
   },
   "version": "1.0"
