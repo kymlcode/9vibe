@@ -128,12 +128,26 @@ export const REMOTE_CONFIG = {
         { scale: 0.7, quality: 50 },
         { scale: 0.55, quality: 40 }
       ],
+      // Explicit quality-aware Auto tiers (starts at Ultra HD on good links, steps down smoothly on congestion).
+      autoLevels: [
+        { tier: "ultra", scale: 1.0, quality: 92 },
+        { tier: "high", scale: 0.82, quality: 78 },
+        { tier: "standard", scale: 0.62, quality: 60 },
+        { tier: "smooth", scale: 0.45, quality: 45 }
+      ],
       slowAckMs: 700,
       fastAckMs: 250,
       emaAlpha: 0.35,
       cooldownMs: 4000,
       // Frames acknowledged this quickly after a change before it counts as proof that the link coped (needs this many in a row).
       fastFramesToStepUp: 12
+    },
+    // Named manual clarity presets requested by clients via set-focus { quality }.
+    qualityPresets: {
+      ultra:    { outputScale: 1.0,  jpegQuality: 92 },
+      high:     { outputScale: 0.80, jpegQuality: 78 },
+      standard: { outputScale: 0.60, jpegQuality: 60 },
+      smooth:   { outputScale: 0.42, jpegQuality: 45 }
     },
     tierHysteresis: 0.05,
     adaptiveTiers: [

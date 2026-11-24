@@ -204,5 +204,45 @@ await test("an acknowledgement with a timestamp from the future or a non-number 
   });
 });
 
+await test("explicit Auto quality starts at Ultra HD on a good link, steps down on slow links, and emits stream-quality", async () => {
+  await withCooldown(0, () => {
+    const emitted = [];
+    const profiles = [];
+    const tileManager = {
+      lastTileChecksums: new Map(), commitHashes() {}, getScreenDimensions: async () => ({}),
+      pickProfile: () => ({ outputScale: 0.4, jpegQuality: 85 }),
+      setProfile: (p) => profiles.push(p), setFocusRect() {},
+      detectChangedTilesWithHashes: async () => ({ tiles: [], currentHashes: [] }),
+    };
+    const client = { tileManager };
+    const resources = { getClient: () => client, updateClientActivity() {}, getStreamingConfig: () => ({ activeInterval: 5, idleInterval: 5, idleThreshold: 5 }) };
+    const handler = new ScreenHandler(resources, {});
+    const socket = mkSocket();
+    handler.setupScreenHandlers(socket, (fn) => fn, { emit: (ev, data) => emitted.push({ ev, data }), sendTiles: () => [] });
+
+    socket.fire("set-focus", { rect: null, zoom: 1, viewerWidth: 400, dpr: 3, quality: "auto" });
+    assert(profiles.at(-1).outputScale === 1.0 && profiles.at(-1).jpegQuality === 92, `auto good link should start Ultra HD: ${JSON.stringify(profiles.at(-1))}`);
+    assert(emitted.at(-1)?.ev === "stream-quality" && emitted.at(-1).data.tier === "ultra", JSON.stringify(emitted.at(-1)));
+
+    // Simulate slow link -> steps down smoothly to smooth tier.
+    for (let i = 0; i < 30; i++) socket.fire("tile-ack", { ts: Date.now() - 2000 });
+    assert(emitted.at(-1)?.data.tier === "smooth", `expected smooth under congestion, got ${JSON.stringify(emitted.at(-1))}`);
+    assert(profiles.at(-1).outputScale === 0.45 && profiles.at(-1).jpegQuality === 45, JSON.stringify(profiles.at(-1)));
+
+    // Manual override locks clarity and ignores slow acks.
+    socket.fire("set-focus", { rect: null, zoom: 1, viewerWidth: 400, dpr: 3, quality: "high" });
+    const manualCount = profiles.length;
+    assert(profiles.at(-1).outputScale === 0.80 && profiles.at(-1).jpegQuality === 78, JSON.stringify(profiles.at(-1)));
+    assert(emitted.at(-1)?.data.mode === "high" && emitted.at(-1)?.data.tier === "high", JSON.stringify(emitted.at(-1)));
+    for (let i = 0; i < 20; i++) socket.fire("tile-ack", { ts: Date.now() - 2500 });
+    assert(profiles.length === manualCount, "manual quality must never be downgraded by slow acks");
+
+    // Switching back to auto resets to Ultra HD immediately.
+    socket.fire("set-focus", { rect: null, zoom: 1, viewerWidth: 400, dpr: 3, quality: "auto" });
+    assert(profiles.at(-1).outputScale === 1.0 && profiles.at(-1).jpegQuality === 92, JSON.stringify(profiles.at(-1)));
+    assert(emitted.at(-1)?.data.mode === "auto" && emitted.at(-1)?.data.tier === "ultra", JSON.stringify(emitted.at(-1)));
+  });
+});
+
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

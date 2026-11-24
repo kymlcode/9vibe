@@ -82,6 +82,10 @@ public struct RemoteFiles {
         case badTransfer(String)
         /// The bytes are not a picture this system can decode.
         case badImage
+        /// A file or folder with that name already exists.
+        case alreadyExists
+        /// The supplied file or folder name is empty or contains path separators.
+        case invalidName
         /// Any other host message, verbatim.
         case host(String)
     }
@@ -91,6 +95,8 @@ public struct RemoteFiles {
     /// The largest text file the host sends in one reply (`CONTROL_RTC_MAX_BYTES`); above it the host answers with an empty
     /// body and `streamInstead`, which is not an empty file.
     public nonisolated static let previewLimit = 65_536
+    /// Maximum UTF-8 byte count written through `writeFile`.
+    public nonisolated static let writeLimit = 524_288
 
     let connection: @MainActor () -> HostConnection?
 
@@ -118,6 +124,47 @@ public struct RemoteFiles {
         return TextFile(path: path, content: content)
     }
 
+    /// Writes UTF-8 text back to an existing or newly created regular file (guarded by the host's `isSensitivePath`).
+    public func writeText(_ path: String, content: String, timeout: TimeInterval = 15) async throws {
+        let bytes = content.utf8.count
+        guard bytes <= Self.writeLimit else { throw FileError.tooLarge(bytes: bytes) }
+        _ = try await ask("writeFile", ["filePath": path, "content": content], timeout: timeout)
+    }
+
+    /// Creates a new empty file or folder at `path`.
+    public func createItem(at path: String, isFolder: Bool, timeout: TimeInterval = 15) async throws {
+        _ = try await ask("createItem", ["itemPath": path, "type": isFolder ? "folder" : "file"], timeout: timeout)
+    }
+
+    /// Renames or moves a file/folder on the host.
+    public func renameItem(from oldPath: String, to newPath: String, timeout: TimeInterval = 15) async throws {
+        _ = try await ask("renameItem", ["oldPath": oldPath, "newPath": newPath], timeout: timeout)
+    }
+
+    /// Deletes a file or folder (recursively for folders) on the host.
+    public func deleteItem(at path: String, timeout: TimeInterval = 15) async throws {
+        _ = try await ask("deleteItem", ["itemPath": path], timeout: timeout)
+    }
+
+    /// Safely joins a single child name onto `parentDir`, refusing path separators, `.`/`..`, and NUL bytes.
+    public nonisolated static func childPath(in parentDir: String, named rawName: String) -> String? {
+        let name = rawName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty, name != ".", name != "..",
+              !name.contains("/"), !name.contains("\\"), !name.contains("\u{0}") else { return nil }
+        let sep = parentDir.contains("\\") && !parentDir.hasPrefix("/") ? "\\" : "/"
+        if parentDir.hasSuffix(sep) { return parentDir + name }
+        return parentDir + sep + name
+    }
+
+    /// Parent directory of an entry path (for sibling rename targets).
+    public nonisolated static func parentPath(of path: String) -> String? {
+        let sep: Character = path.contains("\\") && !path.hasPrefix("/") ? "\\" : "/"
+        let trimmed = path.count > 1 && path.last == sep ? String(path.dropLast()) : path
+        guard let idx = trimmed.lastIndex(of: sep) else { return nil }
+        if idx == trimmed.startIndex { return String(sep) }
+        return String(trimmed[..<idx])
+    }
+
     // MARK: wire
 
     private func ask(_ event: String, _ payload: [String: Any], timeout: TimeInterval) async throws -> [String: Any] {
@@ -135,7 +182,8 @@ public struct RemoteFiles {
         switch message {
         case "Access denied": return .accessDenied
         // `download:start` words its refusals differently from `readFile`: "Not found", "Not a file".
-        case "Directory not found", "File not found", "Not found": return .notFound
+        case "Directory not found", "File not found", "Not found", "Item not found": return .notFound
+        case "Item already exists", "Target already exists": return .alreadyExists
         case "Cannot open binary file": return .binary
         case "Not a regular file", "Not a file": return .notAFile
         default:

@@ -303,8 +303,37 @@ export class ScreenHandler {
       const zoom = typeof data?.zoom === "number" ? data.zoom : 1;
       const viewerWidth = typeof data?.viewerWidth === "number" ? data.viewerWidth : 0;
       const dpr = typeof data?.dpr === "number" ? data.dpr : 1;
-      const profile = clientData.tileManager.pickProfile({ zoom, viewerWidth, dpr });
-      clientData.baseProfile = profile;
+      const requestedQuality = typeof data?.quality === "string" ? data.quality : null;
+      const presets = REMOTE_CONFIG.pipeline.qualityPresets || {};
+      const minScale = REMOTE_CONFIG.pipeline.minOutputScale ?? 0.25;
+      const maxScale = REMOTE_CONFIG.pipeline.maxOutputScale ?? 1.0;
+
+      if (requestedQuality && Object.hasOwn(presets, requestedQuality)) {
+        const preset = presets[requestedQuality];
+        const s = typeof data?.targetScale === "number" && Number.isFinite(data.targetScale)
+          ? Math.max(minScale, Math.min(maxScale, data.targetScale))
+          : preset.outputScale;
+        const q = typeof data?.targetQuality === "number" && Number.isFinite(data.targetQuality)
+          ? Math.max(30, Math.min(95, Math.round(data.targetQuality)))
+          : preset.jpegQuality;
+        clientData.qualityMode = requestedQuality;
+        clientData.manualQuality = { outputScale: s, jpegQuality: q };
+        clientData.baseProfile = clientData.manualQuality;
+      } else if (requestedQuality === "auto") {
+        const wasManual = Boolean(clientData.manualQuality);
+        clientData.qualityMode = "auto";
+        clientData.manualQuality = null;
+        if (wasManual) { clientData.linkLevel = 0; clientData.fastRun = 0; }
+        // In explicit Auto mode, start at Ultra HD (100% scale, q=92) on good links; _observeAck steps down if slow.
+        const ultra = presets.ultra || { outputScale: 1.0, jpegQuality: 92 };
+        clientData.baseProfile = { outputScale: ultra.outputScale, jpegQuality: ultra.jpegQuality };
+      } else {
+        // Legacy client without `quality` field: keep original pickProfile + adaptive levels behaviour.
+        clientData.qualityMode = null;
+        clientData.manualQuality = null;
+        clientData.baseProfile = clientData.tileManager.pickProfile({ zoom, viewerWidth, dpr });
+      }
+      clientData._protocol = protocol;
       this._applyLinkLevel(clientData);
       clientData.tileManager.setFocusRect(rect);
       if (rect) {
@@ -319,29 +348,54 @@ export class ScreenHandler {
   }
   // The picture the viewer asked for, stepped down by the link level. Nothing changes while the level is 0 (a fast link).
   _applyLinkLevel(clientData) {
+    if (clientData.manualQuality) {
+      clientData.tileManager.setProfile(clientData.manualQuality);
+      this._emitStreamQuality(clientData, clientData.qualityMode || "ultra", clientData.manualQuality);
+      return;
+    }
     const base = clientData.baseProfile;
     const cfg = REMOTE_CONFIG.pipeline.adaptive;
     if (!base || !cfg?.enabled) { clientData.tileManager.setProfile(base); return; }
-    const level = cfg.levels[Math.min(clientData.linkLevel || 0, cfg.levels.length - 1)];
+    const levels = clientData.qualityMode === "auto" && cfg.autoLevels?.length ? cfg.autoLevels : cfg.levels;
+    const level = levels[Math.min(clientData.linkLevel || 0, levels.length - 1)];
     const minScale = REMOTE_CONFIG.pipeline.minOutputScale ?? 0.25;
-    clientData.tileManager.setProfile({
+    const nextProfile = {
       ...base,
       outputScale: Math.max(minScale, (base.outputScale ?? 1) * level.scale),
       jpegQuality: Math.min(base.jpegQuality ?? level.quality, level.quality)
+    };
+    clientData.tileManager.setProfile(nextProfile);
+    if (clientData.qualityMode === "auto") {
+      this._emitStreamQuality(clientData, level.tier || "ultra", nextProfile);
+    }
+  }
+
+  _emitStreamQuality(clientData, tier, profile) {
+    const mode = clientData.qualityMode || "auto";
+    const key = `${mode}:${tier}:${profile.outputScale.toFixed(2)}:${profile.jpegQuality}`;
+    if (clientData._lastQualityKey === key) return;
+    clientData._lastQualityKey = key;
+    clientData._protocol?.emit?.("stream-quality", {
+      mode,
+      tier,
+      outputScale: profile.outputScale,
+      jpegQuality: profile.jpegQuality,
+      rttMs: clientData.ackEma != null ? Math.round(clientData.ackEma) : null
     });
   }
 
   // `ts` is when the frame was cut; now is when the viewer says it drew it. Slow means the link cannot carry this picture.
   _observeAck(clientData, ts) {
     const cfg = REMOTE_CONFIG.pipeline.adaptive;
-    if (!cfg?.enabled || !clientData.baseProfile) return;
+    if (!cfg?.enabled || !clientData.baseProfile || clientData.manualQuality) return;
     const now = Date.now();
     const latency = now - ts;
     if (!Number.isFinite(latency) || latency < 0) return;
     clientData.ackEma = clientData.ackEma == null ? latency : clientData.ackEma + cfg.emaAlpha * (latency - clientData.ackEma);
+    const levels = clientData.qualityMode === "auto" && cfg.autoLevels?.length ? cfg.autoLevels : cfg.levels;
     const level = clientData.linkLevel || 0;
     if (now - (clientData.linkLevelAt || 0) < cfg.cooldownMs) return;
-    if (clientData.ackEma > cfg.slowAckMs && level < cfg.levels.length - 1) {
+    if (clientData.ackEma > cfg.slowAckMs && level < levels.length - 1) {
       clientData.linkLevel = level + 1;
       clientData.fastRun = 0;
     } else if (clientData.ackEma < cfg.fastAckMs && level > 0) {

@@ -18,6 +18,10 @@ final class FilesModel {
         case transferFailed
         /// The bytes arrived but are not a picture this iPhone can decode.
         case badImage
+        /// A file or folder with that name already exists.
+        case alreadyExists
+        /// The supplied name is empty or contains path separators.
+        case invalidName
         /// The computer's own message, verbatim.
         case host(String)
         case other
@@ -94,6 +98,66 @@ final class FilesModel {
     func up() async {
         guard case .loaded(let listing) = folder, !listing.isTop else { return }
         await open(listing.parent)
+    }
+
+    // MARK: Stage 5 file management & editing
+
+    @discardableResult
+    func createItem(named name: String, isFolder: Bool) async -> Bool {
+        guard let listing = loadedListing else { notice = .notConnected; return false }
+        guard let target = RemoteFiles.childPath(in: listing.path, named: name) else {
+            notice = .invalidName
+            return false
+        }
+        do {
+            try await files.createItem(at: target, isFolder: isFolder)
+            await reload()
+            return true
+        } catch {
+            notice = Self.failure(for: error)
+            return false
+        }
+    }
+
+    @discardableResult
+    func rename(_ entry: RemoteFiles.Entry, to newName: String) async -> Bool {
+        guard let parent = RemoteFiles.parentPath(of: entry.path),
+              let target = RemoteFiles.childPath(in: parent, named: newName) else {
+            notice = .invalidName
+            return false
+        }
+        if target == entry.path { return true }
+        do {
+            try await files.renameItem(from: entry.path, to: target)
+            await reload()
+            return true
+        } catch {
+            notice = Self.failure(for: error)
+            return false
+        }
+    }
+
+    @discardableResult
+    func delete(_ entry: RemoteFiles.Entry) async -> Bool {
+        do {
+            try await files.deleteItem(at: entry.path)
+            await reload()
+            return true
+        } catch {
+            notice = Self.failure(for: error)
+            return false
+        }
+    }
+
+    /// Writes UTF-8 text back to `path` on the computer; returns `nil` on success or the failure reason.
+    func saveText(path: String, content: String) async -> Failure? {
+        do {
+            try await files.writeText(path, content: content)
+            await reload()
+            return nil
+        } catch {
+            return Self.failure(for: error)
+        }
     }
 
     /// True unless this load failed. A load that was overtaken by a newer one counts as fine: the newer one decides.
@@ -174,6 +238,8 @@ final class FilesModel {
         case RemoteFiles.FileError.notFound: return .notFound
         case RemoteFiles.FileError.badImage: return .badImage
         case RemoteFiles.FileError.notAFile: return .notAFile
+        case RemoteFiles.FileError.alreadyExists: return .alreadyExists
+        case RemoteFiles.FileError.invalidName: return .invalidName
         case RemoteFiles.FileError.host(let text): return .host(text)
         case RemoteFiles.FileError.tooLarge: return .other
         case HostError.timeout: return .timedOut

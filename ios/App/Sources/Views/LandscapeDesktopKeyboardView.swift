@@ -3,11 +3,13 @@ import UIKit
 import VibeTransport
 
 /// Compact right-docked virtual keyboard for Landscape Remote Desktop mode.
+/// - Fully adapts to the app's Light (Day) and Dark (Night) themes.
 /// - Top: native `UITextView` with `inputView = UIView(frame: .zero)` so tapping/editing/pasting/double-tap selecting/
-///   Select All all work natively with a live tracking iOS caret while NEVER popping up the bottom iOS system keyboard.
-/// - Middle: clean quick-key strip (`Esc`, `Tab`, `Ctrl`, `⌘`, `⌥`, `⇧`, `⌘C`, `⌘V`, `Del`).
-/// - Bottom: natural-proportion 4-row QWERTY / `123` / `#+=` keyboard on the left + dedicated `↑ ↓ ← →` arrow pad
-///   column on the right.
+///   Select All work natively with a live tracking iOS caret while NEVER popping up the bottom iOS system keyboard.
+/// - Middle: scrollable quick-key strip (`Esc`, `Tab`, `Ctrl`, `⌘`, `⌥`, `⇧`, `⌘C`, `⌘V`, `Del`) on the left +
+///   always-visible compact horizontal `← ↑ ↓ →` arrow cluster pinned on the right (zero width stolen from letters!).
+/// - Bottom: full-width 4-row QWERTY / `123` / `#+=` keyboard with dedicated 🌐 IME switch key next to `123`, plus a
+///   header `中/英` (`Ctrl+Space`) button to switch the remote computer's own input source directly.
 struct LandscapeDesktopKeyboardView: View {
     enum Page { case letters, numbers, symbols }
 
@@ -21,6 +23,7 @@ struct LandscapeDesktopKeyboardView: View {
     @State private var draftController = LandscapeDraftController()
 
     private let haptic = UIImpactFeedbackGenerator(style: .light)
+    private var theme: AppTheme { TerminalSettings.shared.appTheme }
 
     private var uppercased: Bool {
         shiftOnce || capsLock || model.armed.contains(.shift)
@@ -29,6 +32,19 @@ struct LandscapeDesktopKeyboardView: View {
     /// True when tapping right-side QWERTY keys edits the top input box (focused or non-empty, and no modifier armed).
     private var editingInputBox: Bool {
         (draftController.isFocused || !draftController.text.isEmpty) && model.armed.isEmpty
+    }
+
+    /// Apple-style secondary functional key fill matching Day (light gray) and Night (translucent slate) keyboards.
+    private var specialKeyBackground: Color {
+        theme.isLight ? Color(red: 0.82, green: 0.84, blue: 0.88) : Color.white.opacity(0.18)
+    }
+
+    private var letterKeyBackground: Color {
+        theme.isLight ? theme.swiftUISurfaceElevated : Color.white.opacity(0.14)
+    }
+
+    private var keyShadowColor: Color {
+        theme.isLight ? Color.black.opacity(0.14) : Color.clear
     }
 
     private static let letterRows: [[String]] = [
@@ -52,31 +68,24 @@ struct LandscapeDesktopKeyboardView: View {
     var body: some View {
         VStack(spacing: 0) {
             headerBar
-            Divider().overlay(Color.white.opacity(0.10))
+            Divider().overlay(theme.swiftUIBorder)
             inputAreaCard
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .padding(.horizontal, 8)
                 .padding(.vertical, 6)
-            Divider().overlay(Color.white.opacity(0.08))
+            Divider().overlay(theme.swiftUIBorder)
             quickActionStrip
-            Divider().overlay(Color.white.opacity(0.08))
-            HStack(alignment: .center, spacing: 6) {
-                keyGrid
-                    .frame(minWidth: 0, maxWidth: .infinity)
-                Color.white.opacity(0.10)
-                    .frame(width: 0.8)
-                    .padding(.vertical, 4)
-                arrowPadColumn
-                    .frame(width: 82)
-            }
-            .padding(.horizontal, 6)
-            .padding(.top, 6)
-            .padding(.bottom, 8)
+            Divider().overlay(theme.swiftUIBorder)
+            keyGrid
+                .frame(minWidth: 0, maxWidth: .infinity)
+                .padding(.horizontal, 6)
+                .padding(.top, 6)
+                .padding(.bottom, 8)
         }
-        .background(Color(red: 0.08, green: 0.09, blue: 0.11).opacity(0.96))
+        .background(theme.swiftUISurface)
         .clipped()
         .overlay(alignment: .leading) {
-            Color.white.opacity(0.14).frame(width: 0.8)
+            theme.swiftUIBorder.frame(width: 0.8)
         }
         .onDisappear { draftController.resignFocus() }
         .accessibilityElement(children: .contain)
@@ -86,29 +95,51 @@ struct LandscapeDesktopKeyboardView: View {
     // MARK: header
 
     private var headerBar: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: 6) {
             Image(systemName: "keyboard")
                 .font(.system(size: 12, weight: .semibold))
-                .foregroundStyle(.white.opacity(0.75))
+                .foregroundStyle(theme.swiftUIMuted)
             Text("Keyboard")
                 .font(.caption.weight(.semibold))
-                .foregroundStyle(.white.opacity(0.9))
+                .foregroundStyle(theme.swiftUIForeground)
 
             Spacer(minLength: 4)
 
+            // Toggle remote computer input source (Ctrl+Space on macOS) without leaving the side keyboard
+            Button {
+                haptic.impactOccurred()
+                model.shortcut("space", [.control])
+            } label: {
+                Text("中/EN")
+                    .font(.system(size: 10.5, weight: .semibold))
+                    .foregroundStyle(theme.swiftUIForeground)
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 4)
+                    .background(specialKeyBackground, in: Capsule())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Switch computer input method")
+            .accessibilityIdentifier("landscape-kb-mac-ime")
+
+            // Switch to iPhone's System IME (Pinyin / Handwriting / Emoji / Voice)
             Button {
                 haptic.impactOccurred()
                 draftController.resignFocus()
                 onSwitchToSystemKeyboard()
             } label: {
-                Text("System IME")
-                    .font(.system(size: 11, weight: .medium))
-                    .foregroundStyle(.white.opacity(0.9))
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 4)
-                    .background(Color.white.opacity(0.12), in: Capsule())
+                HStack(spacing: 3) {
+                    Image(systemName: "globe")
+                        .font(.system(size: 11, weight: .medium))
+                    Text("Switch IME")
+                        .font(.system(size: 10.5, weight: .semibold))
+                }
+                .foregroundStyle(theme.swiftUIForeground)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 4)
+                .background(specialKeyBackground, in: Capsule())
             }
             .buttonStyle(.plain)
+            .accessibilityLabel("Switch input method")
             .accessibilityIdentifier("landscape-kb-system-ime")
 
             Button {
@@ -117,10 +148,10 @@ struct LandscapeDesktopKeyboardView: View {
                 onClose()
             } label: {
                 Image(systemName: "xmark")
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(.white.opacity(0.85))
-                    .frame(width: 26, height: 26)
-                    .background(Color.white.opacity(0.12), in: Circle())
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .foregroundStyle(theme.swiftUIForeground.opacity(0.85))
+                    .frame(width: 24, height: 24)
+                    .background(specialKeyBackground, in: Circle())
             }
             .buttonStyle(.plain)
             .accessibilityLabel("Hide keyboard")
@@ -136,14 +167,18 @@ struct LandscapeDesktopKeyboardView: View {
         let isEmpty = draftController.text.isEmpty
         return VStack(spacing: 0) {
             ZStack(alignment: .topLeading) {
-                NoKeyboardTextView(controller: draftController)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .accessibilityIdentifier("landscape-kb-input")
+                NoKeyboardTextView(
+                    controller: draftController,
+                    textColor: theme.foregroundUIColor,
+                    tintColor: theme.accentUIColor
+                )
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .accessibilityIdentifier("landscape-kb-input")
 
                 if isEmpty {
                     Text("Tap here to type or paste before sending; tap keys directly when unfocused…")
                         .font(.system(size: 12.5))
-                        .foregroundStyle(.white.opacity(0.42))
+                        .foregroundStyle(theme.swiftUIMuted.opacity(0.75))
                         .padding(.horizontal, 11)
                         .padding(.vertical, 9)
                         .allowsHitTesting(false)
@@ -151,7 +186,7 @@ struct LandscapeDesktopKeyboardView: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
 
-            Divider().overlay(Color.white.opacity(0.08))
+            Divider().overlay(theme.swiftUIBorder.opacity(0.75))
 
             // Clean text-labeled action bar: Paste | Clear (text!) | Spacer | Send | Send+Return
             HStack(spacing: 6) {
@@ -161,10 +196,10 @@ struct LandscapeDesktopKeyboardView: View {
                 } label: {
                     Text("Paste")
                         .font(.system(size: 11.5, weight: .medium))
-                        .foregroundStyle(.white.opacity(0.92))
+                        .foregroundStyle(theme.swiftUIForeground)
                         .padding(.horizontal, 9)
                         .frame(height: 26)
-                        .background(Color.white.opacity(0.12), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                        .background(specialKeyBackground, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
                 }
                 .buttonStyle(.plain)
                 .accessibilityIdentifier("landscape-kb-paste")
@@ -175,11 +210,11 @@ struct LandscapeDesktopKeyboardView: View {
                 } label: {
                     Text("Clear")
                         .font(.system(size: 11.5, weight: .medium))
-                        .foregroundStyle(isEmpty ? .white.opacity(0.35) : .white.opacity(0.92))
+                        .foregroundStyle(isEmpty ? theme.swiftUIMuted.opacity(0.5) : theme.swiftUIForeground)
                         .padding(.horizontal, 9)
                         .frame(height: 26)
                         .background(
-                            isEmpty ? Color.white.opacity(0.06) : Color.white.opacity(0.12),
+                            isEmpty ? theme.swiftUISurface : specialKeyBackground,
                             in: RoundedRectangle(cornerRadius: 6, style: .continuous)
                         )
                 }
@@ -195,11 +230,11 @@ struct LandscapeDesktopKeyboardView: View {
                 } label: {
                     Text("Send")
                         .font(.system(size: 11.5, weight: .semibold))
-                        .foregroundStyle(.white.opacity(isEmpty ? 0.42 : 1))
+                        .foregroundStyle(isEmpty ? theme.swiftUIMuted.opacity(0.6) : .white)
                         .padding(.horizontal, 11)
                         .frame(height: 26)
                         .background(
-                            isEmpty ? Color.white.opacity(0.10) : Color.accentColor,
+                            isEmpty ? theme.swiftUISurface : theme.swiftUIAccent,
                             in: RoundedRectangle(cornerRadius: 6, style: .continuous)
                         )
                 }
@@ -213,10 +248,10 @@ struct LandscapeDesktopKeyboardView: View {
                 } label: {
                     Image(systemName: "return")
                         .font(.system(size: 11.5, weight: .semibold))
-                        .foregroundStyle(.white.opacity(isEmpty ? 0.42 : 1))
+                        .foregroundStyle(isEmpty ? theme.swiftUIMuted.opacity(0.6) : .white)
                         .frame(width: 28, height: 26)
                         .background(
-                            isEmpty ? Color.white.opacity(0.10) : Color.accentColor.opacity(0.85),
+                            isEmpty ? theme.swiftUISurface : theme.swiftUIAccent.opacity(0.88),
                             in: RoundedRectangle(cornerRadius: 6, style: .continuous)
                         )
                 }
@@ -227,14 +262,14 @@ struct LandscapeDesktopKeyboardView: View {
             }
             .padding(.horizontal, 8)
             .padding(.vertical, 5)
-            .background(Color.white.opacity(0.04))
+            .background(theme.swiftUISurface.opacity(theme.isLight ? 0.55 : 0.45))
         }
-        .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .background(theme.swiftUISurfaceElevated, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: 10, style: .continuous)
                 .strokeBorder(
-                    draftController.isFocused ? Color.accentColor.opacity(0.88) : Color.white.opacity(0.14),
-                    lineWidth: draftController.isFocused ? 1.25 : 0.9
+                    draftController.isFocused ? theme.swiftUIAccent.opacity(0.9) : theme.swiftUIBorder,
+                    lineWidth: draftController.isFocused ? 1.3 : 0.9
                 )
         )
     }
@@ -249,69 +284,73 @@ struct LandscapeDesktopKeyboardView: View {
         }
     }
 
-    // MARK: modifiers & quick keys (arrows moved to their own dedicated pad on the right of the letter keyboard)
+    // MARK: modifiers & pinned horizontal arrows (keeps 100% full width for comfortable QWERTY typing below!)
 
     private var quickActionStrip: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 5) {
-                specialKey("Esc", name: "escape")
-                specialKey("Tab", name: "tab")
-                modKey("Ctrl", .control)
-                modKey("⌘", .command)
-                modKey("⌥", .alt)
-                modKey("⇧", .shift)
-                Button {
-                    haptic.impactOccurred()
-                    model.shortcut("c", [model.controlShortcuts ? .control : .command])
-                } label: {
-                    miniCap(Text(verbatim: model.controlShortcuts ? "⌃C" : "⌘C"), active: false)
+        HStack(spacing: 0) {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 5) {
+                    specialKey("Esc", name: "escape")
+                    specialKey("Tab", name: "tab")
+                    modKey("Ctrl", .control)
+                    modKey("⌘", .command)
+                    modKey("⌥", .alt)
+                    modKey("⇧", .shift)
+                    Button {
+                        haptic.impactOccurred()
+                        model.shortcut("c", [model.controlShortcuts ? .control : .command])
+                    } label: {
+                        miniCap(Text(verbatim: model.controlShortcuts ? "⌃C" : "⌘C"), active: false)
+                    }
+                    .buttonStyle(.plain)
+                    Button {
+                        haptic.impactOccurred()
+                        model.shortcut("v", [model.controlShortcuts ? .control : .command])
+                    } label: {
+                        miniCap(Text(verbatim: model.controlShortcuts ? "⌃V" : "⌘V"), active: false)
+                    }
+                    .buttonStyle(.plain)
+                    specialKey("Del", name: "delete")
                 }
-                .buttonStyle(.plain)
-                Button {
-                    haptic.impactOccurred()
-                    model.shortcut("v", [model.controlShortcuts ? .control : .command])
-                } label: {
-                    miniCap(Text(verbatim: model.controlShortcuts ? "⌃V" : "⌘V"), active: false)
-                }
-                .buttonStyle(.plain)
-                specialKey("Del", name: "delete")
+                .padding(.leading, 8)
+                .padding(.trailing, 6)
+                .padding(.vertical, 5)
             }
-            .padding(.horizontal, 8)
+
+            theme.swiftUIBorder
+                .frame(width: 0.8, height: 22)
+
+            // Pinned compact horizontal arrows: always reachable with zero scrolling and zero squeeze on QWERTY keys!
+            HStack(spacing: 3) {
+                compactArrowKey("arrow.left", name: "left", id: "landscape-kb-arrow-left")
+                compactArrowKey("arrow.up", name: "up", id: "landscape-kb-arrow-up")
+                compactArrowKey("arrow.down", name: "down", id: "landscape-kb-arrow-down")
+                compactArrowKey("arrow.right", name: "right", id: "landscape-kb-arrow-right")
+            }
+            .padding(.horizontal, 6)
             .padding(.vertical, 5)
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier("landscape-kb-arrow-pad")
         }
     }
 
-    // MARK: dedicated arrow pad on the right of the letter keyboard
-
-    private var arrowPadColumn: some View {
-        VStack(spacing: 5) {
-            arrowPadKey("arrow.up", name: "up", id: "landscape-kb-arrow-up", width: 42)
-            HStack(spacing: 4) {
-                arrowPadKey("arrow.left", name: "left", id: "landscape-kb-arrow-left", width: 39)
-                arrowPadKey("arrow.right", name: "right", id: "landscape-kb-arrow-right", width: 39)
-            }
-            arrowPadKey("arrow.down", name: "down", id: "landscape-kb-arrow-down", width: 42)
-        }
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("landscape-kb-arrow-pad")
-    }
-
-    private func arrowPadKey(_ symbol: String, name: String, id: String, width: CGFloat) -> some View {
+    private func compactArrowKey(_ symbol: String, name: String, id: String) -> some View {
         Button {
             haptic.impactOccurred()
             model.pressKey(name)
         } label: {
             Image(systemName: symbol)
-                .font(.system(size: 13.5, weight: .semibold))
-                .foregroundStyle(.white)
-                .frame(width: width, height: Self.keyHeight)
-                .background(Color.white.opacity(0.16), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                .font(.system(size: 11.5, weight: .semibold))
+                .foregroundStyle(theme.swiftUIForeground)
+                .frame(width: 28, height: 26)
+                .background(specialKeyBackground, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
         }
         .buttonStyle(.plain)
+        .accessibilityLabel(name)
         .accessibilityIdentifier(id)
     }
 
-    // MARK: natural-proportion QWERTY / 123 / #+= key grid (fixed 36pt row height so keys never stretch)
+    // MARK: full-width QWERTY / 123 / #+= key grid (matches native iPhone portrait key width!)
 
     private static let keyHeight: CGFloat = 36
 
@@ -323,7 +362,7 @@ struct LandscapeDesktopKeyboardView: View {
         }
 
         return VStack(spacing: 5) {
-            // Row 1 (10 keys)
+            // Row 1 (10 keys — full width!)
             HStack(spacing: 3) {
                 ForEach(rows[0], id: \.self) { ch in
                     charButton(ch)
@@ -337,7 +376,7 @@ struct LandscapeDesktopKeyboardView: View {
                     charButton(ch)
                 }
             }
-            .padding(.horizontal, rows[1].count < 10 ? 8 : 0)
+            .padding(.horizontal, rows[1].count < 10 ? 14 : 0)
             .frame(height: Self.keyHeight)
 
             // Row 3: Shift/Page toggle + 7 keys + Backspace
@@ -355,11 +394,12 @@ struct LandscapeDesktopKeyboardView: View {
                         }
                     } label: {
                         Image(systemName: capsLock ? "capslock.fill" : (uppercased ? "shift.fill" : "shift"))
-                            .font(.system(size: 12.5, weight: .semibold))
-                            .foregroundStyle(uppercased ? .black : .white)
-                            .frame(width: 32, height: Self.keyHeight)
-                            .background(uppercased ? Color.white : Color.white.opacity(0.18),
+                            .font(.system(size: 13.5, weight: .semibold))
+                            .foregroundStyle(uppercased ? .white : theme.swiftUIForeground)
+                            .frame(width: 40, height: Self.keyHeight)
+                            .background(uppercased ? theme.swiftUIAccent : specialKeyBackground,
                                         in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                            .shadow(color: keyShadowColor, radius: 0.5, y: 1)
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel("Shift")
@@ -369,11 +409,12 @@ struct LandscapeDesktopKeyboardView: View {
                         page = (page == .numbers) ? .symbols : .numbers
                     } label: {
                         Text(verbatim: page == .numbers ? "#+=" : "123")
-                            .font(.system(size: 10.5, weight: .semibold))
-                            .foregroundStyle(.white)
-                            .frame(width: 34, height: Self.keyHeight)
-                            .background(Color.white.opacity(0.18),
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(theme.swiftUIForeground)
+                            .frame(width: 40, height: Self.keyHeight)
+                            .background(specialKeyBackground,
                                         in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                            .shadow(color: keyShadowColor, radius: 0.5, y: 1)
                     }
                     .buttonStyle(.plain)
                 }
@@ -391,11 +432,12 @@ struct LandscapeDesktopKeyboardView: View {
                     }
                 } label: {
                     Image(systemName: "delete.left")
-                        .font(.system(size: 12.5, weight: .semibold))
-                        .foregroundStyle(.white)
-                        .frame(width: 32, height: Self.keyHeight)
-                        .background(Color.white.opacity(0.18),
+                        .font(.system(size: 13.5, weight: .semibold))
+                        .foregroundStyle(theme.swiftUIForeground)
+                        .frame(width: 40, height: Self.keyHeight)
+                        .background(specialKeyBackground,
                                     in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                        .shadow(color: keyShadowColor, radius: 0.5, y: 1)
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("Delete")
@@ -403,21 +445,39 @@ struct LandscapeDesktopKeyboardView: View {
             }
             .frame(height: Self.keyHeight)
 
-            // Row 4: 123/ABC + Space + Return
+            // Row 4: 123/ABC + 🌐 Switch IME + Space + Return
             HStack(spacing: 4) {
                 Button {
                     haptic.impactOccurred()
                     page = (page == .letters) ? .numbers : .letters
                 } label: {
                     Text(verbatim: page == .letters ? "123" : "ABC")
-                        .font(.system(size: 11.5, weight: .semibold))
-                        .foregroundStyle(.white)
-                        .frame(width: 44, height: Self.keyHeight)
-                        .background(Color.white.opacity(0.18),
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(theme.swiftUIForeground)
+                        .frame(width: 46, height: Self.keyHeight)
+                        .background(specialKeyBackground,
                                     in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                        .shadow(color: keyShadowColor, radius: 0.5, y: 1)
                 }
                 .buttonStyle(.plain)
                 .accessibilityIdentifier("landscape-kb-page-toggle")
+
+                Button {
+                    haptic.impactOccurred()
+                    draftController.resignFocus()
+                    onSwitchToSystemKeyboard()
+                } label: {
+                    Image(systemName: "globe")
+                        .font(.system(size: 15, weight: .medium))
+                        .foregroundStyle(theme.swiftUIForeground)
+                        .frame(width: 40, height: Self.keyHeight)
+                        .background(specialKeyBackground,
+                                    in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                        .shadow(color: keyShadowColor, radius: 0.5, y: 1)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Switch input method")
+                .accessibilityIdentifier("landscape-kb-ime-switch")
 
                 Button {
                     haptic.impactOccurred()
@@ -428,12 +488,13 @@ struct LandscapeDesktopKeyboardView: View {
                     }
                 } label: {
                     Text("Space")
-                        .font(.system(size: 11.5, weight: .medium))
-                        .foregroundStyle(.white.opacity(0.9))
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(theme.swiftUIForeground.opacity(0.9))
                         .frame(maxWidth: .infinity)
                         .frame(height: Self.keyHeight)
-                        .background(Color.white.opacity(0.14),
+                        .background(letterKeyBackground,
                                     in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                        .shadow(color: keyShadowColor, radius: 0.5, y: 1)
                 }
                 .buttonStyle(.plain)
                 .accessibilityIdentifier("landscape-kb-space")
@@ -447,10 +508,10 @@ struct LandscapeDesktopKeyboardView: View {
                     }
                 } label: {
                     Text("Return")
-                        .font(.system(size: 11.5, weight: .semibold))
+                        .font(.system(size: 12, weight: .semibold))
                         .foregroundStyle(.white)
-                        .frame(width: 54, height: Self.keyHeight)
-                        .background(Color.accentColor.opacity(0.9),
+                        .frame(width: 64, height: Self.keyHeight)
+                        .background(theme.swiftUIAccent,
                                     in: RoundedRectangle(cornerRadius: 7, style: .continuous))
                 }
                 .buttonStyle(.plain)
@@ -472,12 +533,13 @@ struct LandscapeDesktopKeyboardView: View {
             if shiftOnce && !capsLock { shiftOnce = false }
         } label: {
             Text(verbatim: display)
-                .font(.system(size: 13.5, weight: .medium))
-                .foregroundStyle(.white)
+                .font(.system(size: 15, weight: .medium))
+                .foregroundStyle(theme.swiftUIForeground)
                 .frame(minWidth: 0, maxWidth: .infinity)
                 .frame(height: Self.keyHeight)
-                .background(Color.white.opacity(0.14),
+                .background(letterKeyBackground,
                             in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                .shadow(color: keyShadowColor, radius: 0.5, y: 1)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -487,10 +549,10 @@ struct LandscapeDesktopKeyboardView: View {
     private func miniCap(_ content: some View, active: Bool) -> some View {
         content
             .font(.system(size: 11.5, weight: .semibold))
-            .foregroundStyle(.white)
+            .foregroundStyle(active ? .white : theme.swiftUIForeground)
             .padding(.horizontal, 8)
             .frame(minWidth: 30, minHeight: 26)
-            .background(active ? Color.accentColor : Color.white.opacity(0.15),
+            .background(active ? theme.swiftUIAccent : specialKeyBackground,
                         in: RoundedRectangle(cornerRadius: 6, style: .continuous))
     }
 
@@ -591,14 +653,16 @@ final class LandscapeDraftController {
 /// bottom iOS system keyboard and QuickType bar.
 private struct NoKeyboardTextView: UIViewRepresentable {
     let controller: LandscapeDraftController
+    let textColor: UIColor
+    let tintColor: UIColor
 
     func makeCoordinator() -> Coordinator { Coordinator(controller: controller) }
 
     func makeUIView(context: Context) -> UITextView {
         let tv = UITextView(frame: .zero)
         tv.backgroundColor = .clear
-        tv.textColor = UIColor.white.withAlphaComponent(0.95)
-        tv.tintColor = UIColor.systemBlue
+        tv.textColor = textColor
+        tv.tintColor = tintColor
         tv.font = UIFont.monospacedSystemFont(ofSize: 13.5, weight: .regular)
         tv.textContainerInset = UIEdgeInsets(top: 9, left: 7, bottom: 9, right: 7)
         tv.autocorrectionType = .no
@@ -622,6 +686,8 @@ private struct NoKeyboardTextView: UIViewRepresentable {
 
     func updateUIView(_ uiView: UITextView, context: Context) {
         controller.textView = uiView
+        if uiView.textColor != textColor { uiView.textColor = textColor }
+        if uiView.tintColor != tintColor { uiView.tintColor = tintColor }
         if uiView.text != controller.text {
             uiView.text = controller.text
         }

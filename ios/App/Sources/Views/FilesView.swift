@@ -16,6 +16,11 @@ struct FilesView: View {
     @State private var model: FilesModel
     @State private var viewing: RemoteFiles.Entry?
     @State private var query = ""
+    @State private var creatingFolder: Bool? = nil
+    @State private var newItemName = ""
+    @State private var renamingEntry: RemoteFiles.Entry? = nil
+    @State private var renameText = ""
+    @State private var deletingEntry: RemoteFiles.Entry? = nil
 
     private var theme: AppTheme { TerminalSettings.shared.appTheme }
 
@@ -87,6 +92,7 @@ struct FilesView: View {
                         .toolbar { ToolbarItem(placement: .topBarLeading) { Button("Done") { viewing = nil }.accessibilityIdentifier("file-done") } }
                 }
             }
+            .modifier(fileActionDialogs)
             .alert("Couldn't load this folder", isPresented: noticeShown, presenting: model.notice) { _ in
                 Button("OK", role: .cancel) {}
             } message: { failure in
@@ -108,12 +114,32 @@ struct FilesView: View {
                     ToolbarItem(placement: .topBarTrailing) { menu }
                 }
                 .navigationDestination(item: $viewing) { entry in FileTextView(entry: entry, model: model) }
+                .modifier(fileActionDialogs)
                 .alert("Couldn't load this folder", isPresented: noticeShown, presenting: model.notice) { _ in
                     Button("OK", role: .cancel) {}
                 } message: { failure in
                     FailureText(failure)
                 }
         }
+    }
+
+    private var fileActionDialogs: FileActionDialogsModifier {
+        FileActionDialogsModifier(
+            creatingFolder: $creatingFolder,
+            newItemName: $newItemName,
+            renamingEntry: $renamingEntry,
+            renameText: $renameText,
+            deletingEntry: $deletingEntry,
+            onCreate: { name, isFolder in
+                Task { await model.createItem(named: name, isFolder: isFolder) }
+            },
+            onRename: { entry, newName in
+                Task { await model.rename(entry, to: newName) }
+            },
+            onDelete: { entry in
+                Task { await model.delete(entry) }
+            }
+        )
     }
 
     private var title: String {
@@ -411,6 +437,39 @@ struct FilesView: View {
         }
         .buttonStyle(.plain)
         .accessibilityIdentifier("file-\(entry.name)")
+        .contextMenu {
+            Button {
+                renameText = entry.name
+                renamingEntry = entry
+            } label: {
+                Label("Rename", systemImage: "pencil")
+            }
+            Button {
+                UIPasteboard.general.string = entry.path
+            } label: {
+                Label("Copy path", systemImage: "doc.on.doc")
+            }
+            Divider()
+            Button(role: .destructive) {
+                deletingEntry = entry
+            } label: {
+                Label("Delete", systemImage: "trash")
+            }
+        }
+        .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+            Button(role: .destructive) {
+                deletingEntry = entry
+            } label: {
+                Label("Delete", systemImage: "trash")
+            }
+            Button {
+                renameText = entry.name
+                renamingEntry = entry
+            } label: {
+                Label("Rename", systemImage: "pencil")
+            }
+            .tint(theme.swiftUIAccent)
+        }
     }
 
     static func symbol(for kind: RemoteFiles.Kind) -> String {
@@ -430,6 +489,24 @@ struct FilesView: View {
 
     private var menu: some View {
         Menu {
+            Button {
+                newItemName = ""
+                creatingFolder = false
+            } label: {
+                Label("New file", systemImage: "doc.badge.plus")
+            }
+            .accessibilityIdentifier("files-new-file")
+
+            Button {
+                newItemName = ""
+                creatingFolder = true
+            } label: {
+                Label("New folder", systemImage: "folder.badge.plus")
+            }
+            .accessibilityIdentifier("files-new-folder")
+
+            Divider()
+
             Toggle(isOn: Binding(get: { model.showHidden }, set: { _ in Task { await model.toggleHidden() } })) {
                 Label("Show hidden files", systemImage: "eye")
             }
@@ -444,6 +521,74 @@ struct FilesView: View {
     }
 }
 
+private struct FileActionDialogsModifier: ViewModifier {
+    @Binding var creatingFolder: Bool?
+    @Binding var newItemName: String
+    @Binding var renamingEntry: RemoteFiles.Entry?
+    @Binding var renameText: String
+    @Binding var deletingEntry: RemoteFiles.Entry?
+    let onCreate: (String, Bool) -> Void
+    let onRename: (RemoteFiles.Entry, String) -> Void
+    let onDelete: (RemoteFiles.Entry) -> Void
+
+    func body(content: Content) -> some View {
+        content
+            .alert(creatingFolder == true ? "New folder" : "New file", isPresented: Binding(
+                get: { creatingFolder != nil },
+                set: { if !$0 { creatingFolder = nil } }
+            )) {
+                TextField(creatingFolder == true ? "Folder name" : "File name", text: $newItemName)
+                    .autocorrectionDisabled()
+                    .textInputAutocapitalization(.never)
+                Button("Create") {
+                    let isFolder = creatingFolder == true
+                    let name = newItemName
+                    creatingFolder = nil
+                    onCreate(name, isFolder)
+                }
+                Button("Cancel", role: .cancel) { creatingFolder = nil }
+            }
+            .alert("Rename", isPresented: Binding(
+                get: { renamingEntry != nil },
+                set: { if !$0 { renamingEntry = nil } }
+            )) {
+                TextField("New name", text: $renameText)
+                    .autocorrectionDisabled()
+                    .textInputAutocapitalization(.never)
+                Button("Save") {
+                    if let target = renamingEntry {
+                        let next = renameText
+                        renamingEntry = nil
+                        onRename(target, next)
+                    }
+                }
+                Button("Cancel", role: .cancel) { renamingEntry = nil }
+            }
+            .confirmationDialog(
+                deletingEntry.map { String(localized: "Delete \"\($0.name)\"?") } ?? "",
+                isPresented: Binding(
+                    get: { deletingEntry != nil },
+                    set: { if !$0 { deletingEntry = nil } }
+                ),
+                titleVisibility: .visible
+            ) {
+                if let target = deletingEntry {
+                    Button("Delete", role: .destructive) {
+                        deletingEntry = nil
+                        onDelete(target)
+                    }
+                }
+                Button("Cancel", role: .cancel) { deletingEntry = nil }
+            } message: {
+                if deletingEntry?.kind == .folder {
+                    Text("This permanently deletes the folder and everything inside it on the computer.")
+                } else {
+                    Text("This permanently deletes the file on the computer.")
+                }
+            }
+    }
+}
+
 /// One file: a text (small ones with one request, big ones downloaded with a progress bar) or a picture. Starts when it
 /// appears and stops when it goes away (the download is cancelled and the computer told to stop sending); a file that
 /// cannot be shown says why instead of showing nothing. Nothing is written to the phone's storage.
@@ -453,13 +598,91 @@ struct FileTextView: View {
     @State private var state: FilesModel.ViewState = .loading
     @State private var job: Task<Void, Never>?
     @State private var control = RemoteFiles.OpenControl()
+    @State private var isEditing = false
+    @State private var draftText = ""
+    @State private var saving = false
+    @State private var saveError: FilesModel.Failure?
+
+    private var theme: AppTheme { TerminalSettings.shared.appTheme }
+
+    private var editablePreview: RemoteFiles.TextPreview? {
+        if case .loaded(.text(let preview)) = state, !preview.isTruncated { return preview }
+        return nil
+    }
 
     var body: some View {
         content
             .navigationTitle(entry.name)
             .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItemGroup(placement: .topBarTrailing) {
+                    if isEditing {
+                        Button("Cancel") {
+                            isEditing = false
+                        }
+                        .disabled(saving)
+                        .accessibilityIdentifier("file-edit-cancel")
+
+                        Button {
+                            Task { await saveEdits() }
+                        } label: {
+                            if saving {
+                                ProgressView().controlSize(.small)
+                            } else {
+                                Text("Save").fontWeight(.semibold)
+                            }
+                        }
+                        .disabled(saving)
+                        .accessibilityIdentifier("file-save")
+                    } else {
+                        if case .loaded(.text(let preview)) = state {
+                            ShareLink(item: preview.text, subject: Text(verbatim: entry.name)) {
+                                Image(systemName: "square.and.arrow.up")
+                            }
+                            .accessibilityLabel("Share")
+                            .accessibilityIdentifier("file-share")
+
+                            if !preview.isTruncated {
+                                Button("Edit") {
+                                    draftText = preview.text
+                                    isEditing = true
+                                }
+                                .accessibilityIdentifier("file-edit")
+                            }
+                        } else if case .loaded(.image(let decoded)) = state {
+                            let img = Image(uiImage: UIImage(cgImage: decoded.cgImage))
+                            ShareLink(item: img, preview: SharePreview(entry.name, image: img)) {
+                                Image(systemName: "square.and.arrow.up")
+                            }
+                            .accessibilityLabel("Share")
+                            .accessibilityIdentifier("file-share")
+                        }
+                    }
+                }
+            }
+            .alert("Couldn't save file", isPresented: Binding(
+                get: { saveError != nil },
+                set: { if !$0 { saveError = nil } }
+            ), presenting: saveError) { _ in
+                Button("OK", role: .cancel) {}
+            } message: { failure in
+                FailureText(failure)
+            }
             .task { start() }
             .onDisappear { control.leave(); job?.cancel() }
+    }
+
+    private func saveEdits() async {
+        saving = true
+        let err = await model.saveText(path: entry.path, content: draftText)
+        saving = false
+        if let err {
+            saveError = err
+        } else {
+            let bytes = draftText.utf8.count
+            state = .loaded(.text(RemoteFiles.TextPreview(text: draftText, shownBytes: bytes, totalBytes: bytes)))
+            isEditing = false
+        }
     }
 
     private func start() {
@@ -496,7 +719,19 @@ struct FileTextView: View {
         case .downloading(let received, let total):
             progress(received, total)
         case .loaded(.text(let preview)):
-            TextBody(preview: preview)
+            if isEditing {
+                TextEditor(text: $draftText)
+                    .font(.system(.footnote, design: .monospaced))
+                    .autocorrectionDisabled()
+                    .textInputAutocapitalization(.never)
+                    .padding(10)
+                    .scrollContentBackground(.hidden)
+                    .background(theme.swiftUIBackground)
+                    .foregroundStyle(theme.swiftUIForeground)
+                    .accessibilityIdentifier("file-editor")
+            } else {
+                TextBody(preview: preview)
+            }
         case .loaded(.image(let image)):
             ImageBody(image: image, name: entry.name)
         case .cancelled:
@@ -670,6 +905,8 @@ private struct FailureText: View {
         case .timedOut: Text("The computer did not answer in time.")
         case .transferFailed: Text("The computer stopped sending this file. Check the connection and try again.")
         case .badImage: Text("This image can't be shown. It may be damaged, or in a format this iPhone does not support.")
+        case .alreadyExists: Text("An item with this name already exists.")
+        case .invalidName: Text("Enter a valid name without slashes.")
         case .host(let text): Text(verbatim: text)
         case .other: Text("Something went wrong.")
         }

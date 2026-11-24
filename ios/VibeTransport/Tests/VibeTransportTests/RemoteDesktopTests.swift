@@ -1356,6 +1356,33 @@ final class RemoteDesktopTests: XCTestCase {
         XCTAssertLessThan(t.noFrameRetry, t.slowHint)
         XCTAssertLessThan(t.slowHint, t.noFrameTimeout)
     }
+
+    func testQualityModesEmitFocusFieldsAndReceiveStreamQualityUpdates() async throws {
+        let r = try await admitted()
+        var reported: [RemoteDesktopSession.StreamQuality] = []
+        r.session.onQualityChange = { reported.append($0) }
+
+        // Auto mode starts at Ultra HD target (1.0, q=92) with adaptive=true.
+        try r.session.start(viewerWidth: 402, dpr: 3, quality: .auto)
+        let p0 = payload(r.wire, "set-focus", 0)
+        XCTAssertEqual(p0["quality"] as? String, "auto")
+        XCTAssertEqual(p0["adaptive"] as? Bool, true)
+        XCTAssertEqual(p0["targetScale"] as? Double ?? 0, 1.0, accuracy: 0.001)
+        XCTAssertEqual(p0["targetQuality"] as? Int, 92)
+
+        // Manual switch to Standard locks adaptive=false and targetScale=0.60, targetQuality=60.
+        try r.session.setQuality(.standard)
+        let p1 = payload(r.wire, "set-focus", 1)
+        XCTAssertEqual(p1["quality"] as? String, "standard")
+        XCTAssertEqual(p1["adaptive"] as? Bool, false)
+        XCTAssertEqual(p1["targetScale"] as? Double ?? 0, 0.60, accuracy: 0.001)
+        XCTAssertEqual(p1["targetQuality"] as? Int, 60)
+
+        // Incoming host stream-quality event notifies observer with live tier & RTT.
+        r.wire.deliver("stream-quality", [["mode": "auto", "tier": "high", "outputScale": 0.82, "jpegQuality": 78, "rttMs": 320]])
+        XCTAssertEqual(reported.count, 1)
+        XCTAssertEqual(reported.first, RemoteDesktopSession.StreamQuality(mode: .auto, tier: .high, outputScale: 0.82, jpegQuality: 78, rttMs: 320))
+    }
 }
 
 /// Time that moves only when a test says so. `sleep` suspends until `advance` reaches its deadline; deadlines are reached in

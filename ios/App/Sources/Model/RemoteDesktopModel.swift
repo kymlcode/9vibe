@@ -1,4 +1,5 @@
 import Foundation
+import Network
 import Observation
 import UIKit
 import VibeTransport
@@ -28,6 +29,7 @@ final class RemoteDesktopModel {
 
     private static let modeKey = "remoteDesktopMode"
     private static let controlKey = "remoteDesktopControlShortcuts"
+    private static let qualityKey = "remoteDesktopQualityMode"
 
     @ObservationIgnored let host: HostSession
     @ObservationIgnored private let desktop: RemoteDesktopSession
@@ -36,6 +38,12 @@ final class RemoteDesktopModel {
     var mode: Mode { didSet { UserDefaults.standard.set(mode.rawValue, forKey: Self.modeKey) } }
     /// Copy and Paste send Ctrl instead of Cmd (a Windows or Linux computer).
     var controlShortcuts: Bool { didSet { UserDefaults.standard.set(controlShortcuts, forKey: Self.controlKey) } }
+    /// User-selected clarity mode (Auto defaults to Ultra HD on good networks and steps down only on congestion).
+    private(set) var qualityMode: RemoteDesktopSession.QualityMode
+    /// Concrete clarity tier currently active (reflects host's live `stream-quality` in Auto mode, or the chosen preset).
+    private(set) var activeQualityTier: RemoteDesktopSession.QualityTier = .ultra
+    /// Last smoothed frame-ack RTT reported by the host (ms), if available.
+    private(set) var streamRttMs: Int?
     private(set) var screen: RemoteDesktopSession.ScreenInfo?
     private(set) var monitors: [RemoteDesktopSession.Monitor] = []
     private(set) var activeMonitor: Int?
@@ -67,6 +75,9 @@ final class RemoteDesktopModel {
     @ObservationIgnored private var latchTimer: Task<Void, Never>?
     @ObservationIgnored private var refusalTimer: Task<Void, Never>?
     @ObservationIgnored private var lastResync = Date.distantPast
+    @ObservationIgnored private var pathMonitor: NWPathMonitor?
+    @ObservationIgnored private var isNetworkConstrained = false
+    @ObservationIgnored private var hostReportedQuality = false
 
     /// Observed by the view (controls is not): the same fact as `controls.allowsInput`, which the key rules use.
     var isStreaming: Bool { desktopState == .streaming }
@@ -96,6 +107,10 @@ final class RemoteDesktopModel {
         desktop = host.remoteDesktop
         mode = UserDefaults.standard.string(forKey: Self.modeKey).flatMap(Mode.init(rawValue:)) ?? .touchpad
         controlShortcuts = UserDefaults.standard.bool(forKey: Self.controlKey)
+        let savedQuality = UserDefaults.standard.string(forKey: Self.qualityKey)
+            .flatMap(RemoteDesktopSession.QualityMode.init(rawValue:)) ?? .auto
+        qualityMode = savedQuality
+        activeQualityTier = savedQuality.fixedTier ?? .ultra
     }
 
     // MARK: lifecycle
@@ -122,6 +137,13 @@ final class RemoteDesktopModel {
             self.monitors = self.desktop.monitors
             self.activeMonitor = self.desktop.activeMonitorIndex
         }
+        desktop.onQualityChange = { [weak self] info in
+            guard let self else { return }
+            self.hostReportedQuality = true
+            self.activeQualityTier = info.tier
+            self.streamRttMs = info.rttMs
+        }
+        startNetworkMonitor()
         obscured = hidden
         visible = true
         UIApplication.shared.isIdleTimerDisabled = !obscured
@@ -146,11 +168,55 @@ final class RemoteDesktopModel {
     /// Only the current owner stops the session: a screen that closes after a newer one opened leaves the newer one alone.
     func disappeared() {
         visible = false
+        stopNetworkMonitor()
         disarm(.screenClosed)
         // An older screen that closes after a newer one opened leaves the idle timer and the stream to the newer one.
         guard desktop.isOwner(self) else { return }
         UIApplication.shared.isIdleTimerDisabled = false
         desktop.end(owner: self)
+    }
+
+    /// Switches stream clarity mode (Auto / Ultra HD / HD / Standard / Smooth) immediately and persists the choice.
+    func selectQuality(_ next: RemoteDesktopSession.QualityMode) {
+        qualityMode = next
+        UserDefaults.standard.set(next.rawValue, forKey: Self.qualityKey)
+        hostReportedQuality = false
+        activeQualityTier = next.fixedTier ?? (isNetworkConstrained ? .standard : .ultra)
+        guard desktop.isOwner(self) else { return }
+        try? desktop.setQuality(effectiveWireQuality)
+    }
+
+    /// Effective quality sent on the wire: when on Auto + iOS Low Data Mode (constrained), hint `.standard` even to
+    /// older hosts; on any normal/good network, `.auto` starts at Ultra HD (100%, q=92) and lets host RTT adapt smoothly.
+    private var effectiveWireQuality: RemoteDesktopSession.QualityMode {
+        if qualityMode == .auto && isNetworkConstrained { return .standard }
+        return qualityMode
+    }
+
+    private func startNetworkMonitor() {
+        stopNetworkMonitor()
+        let monitor = NWPathMonitor()
+        monitor.pathUpdateHandler = { [weak self] path in
+            let constrained = path.isConstrained
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                let changed = self.isNetworkConstrained != constrained
+                self.isNetworkConstrained = constrained
+                if self.qualityMode == .auto && !self.hostReportedQuality {
+                    self.activeQualityTier = constrained ? .standard : .ultra
+                }
+                if changed && self.qualityMode == .auto && self.desktop.isOwner(self) && self.desktopState != .idle {
+                    try? self.desktop.setQuality(self.effectiveWireQuality)
+                }
+            }
+        }
+        monitor.start(queue: DispatchQueue(label: "cc.9vibe.desktop.netpath", qos: .utility))
+        pathMonitor = monitor
+    }
+
+    private func stopNetworkMonitor() {
+        pathMonitor?.cancel()
+        pathMonitor = nil
     }
 
     /// The view knows its width (points) and the screen scale; the host picks how sharp to encode from them.
@@ -161,14 +227,14 @@ final class RemoteDesktopModel {
         viewer = (width, dpr)
         if first { startIfPossible() } else if widthChanged, desktop.isOwner(self) {
             // Rotation: the host picks its sharpness from the width, so it has to hear about the new one.
-            try? desktop.setViewport(zoom: relativeZoom, viewerWidth: width, dpr: dpr)
+            try? desktop.setViewport(zoom: relativeZoom, viewerWidth: width, dpr: dpr, quality: effectiveWireQuality)
         }
     }
 
     func zoomChanged(relativeZoom zoom: Double) {
         relativeZoom = zoom
         guard let viewer, desktop.isOwner(self), desktopState != .idle else { return }
-        try? desktop.setViewport(zoom: zoom, viewerWidth: viewer.width, dpr: viewer.dpr)
+        try? desktop.setViewport(zoom: zoom, viewerWidth: viewer.width, dpr: viewer.dpr, quality: effectiveWireQuality)
     }
 
     /// Background: stop streaming (the host sends nothing and frees its buffers). Foreground: start again.
@@ -194,8 +260,10 @@ final class RemoteDesktopModel {
 
     private func startIfPossible() {
         guard visible, !obscured, foreground, host.phase == .connected, let viewer, desktop.isOwner(self) else { return }
+        hostReportedQuality = false
+        activeQualityTier = qualityMode.fixedTier ?? (isNetworkConstrained ? .standard : .ultra)
         // A connection that is not admitted yet throws; the next phase change tries again.
-        try? desktop.start(viewerWidth: viewer.width, dpr: viewer.dpr)
+        try? desktop.start(viewerWidth: viewer.width, dpr: viewer.dpr, quality: effectiveWireQuality)
     }
 
     private func screenChanged(_ info: RemoteDesktopSession.ScreenInfo) {

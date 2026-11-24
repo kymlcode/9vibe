@@ -120,6 +120,11 @@ final class DesktopScrollView: UIScrollView {
 
     deinit { link?.invalidate() }
 
+    func setCanvasBackground(_ color: UIColor) {
+        if backgroundColor != color { backgroundColor = color }
+        if contentView.backgroundColor != color { contentView.backgroundColor = color }
+    }
+
     // MARK: picture
 
     override func didMoveToWindow() {

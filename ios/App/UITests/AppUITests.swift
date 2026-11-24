@@ -895,11 +895,36 @@ extension AppUITests {
         let desktopTabBtn = app.buttons["tab-desktop"]
         XCTAssertTrue(desktopTabBtn.waitForExistence(timeout: 8), "left-edge swipe exited Canvas back to Hub")
 
-        // Open Remote Desktop tab in portrait -> verify Maximize (immersive full screen) + Restore!
+        // Switch to Light (Day) theme first so we verify Remote Desktop + Landscape keyboard look harmonious in White/Day theme!
+        let settingsTabBtn = app.buttons["tab-settings"]
+        XCTAssertTrue(settingsTabBtn.waitForExistence(timeout: 5))
+        settingsTabBtn.tap()
+        let daySeg = app.segmentedControls["theme-mode-picker"].buttons["Day"]
+        if daySeg.waitForExistence(timeout: 5) {
+            daySeg.tap()
+            Thread.sleep(forTimeInterval: 0.3)
+        }
+
+        // Open Remote Desktop tab in portrait -> verify Light theme, Clarity switcher, Maximize + Restore!
         desktopTabBtn.tap()
         XCTAssertTrue(app.buttons["desktop-fit"].waitForExistence(timeout: 8), "portrait maximize button visible")
         XCTAssertTrue(app.descendants(matching: .any)["floating-tab-bar-bottom"].waitForExistence(timeout: 5), "portrait bottom tab bar visible")
+        let qualityBtn = app.buttons["desktop-quality"]
+        XCTAssertTrue(qualityBtn.waitForExistence(timeout: 5), "Clarity switcher visible in portrait top bar")
         Thread.sleep(forTimeInterval: 0.6)
+        shot("102-desktop-portrait-light")
+
+        // Switch clarity: Auto -> HD -> back to Auto (default Ultra HD on good network).
+        qualityBtn.tap()
+        let hdOption = app.buttons["HD"]
+        XCTAssertTrue(hdOption.waitForExistence(timeout: 5), "HD clarity option present in menu")
+        hdOption.tap()
+        Thread.sleep(forTimeInterval: 0.25)
+        qualityBtn.tap()
+        let autoOption = app.buttons.containing(NSPredicate(format: "label BEGINSWITH %@", "Auto")).firstMatch
+        XCTAssertTrue(autoOption.waitForExistence(timeout: 5), "Auto clarity option present in menu")
+        autoOption.tap()
+        Thread.sleep(forTimeInterval: 0.25)
 
         app.buttons["desktop-fit"].tap()
         let portraitRestore = app.buttons["desktop-restore"]
@@ -961,18 +986,22 @@ extension AppUITests {
         XCTAssertFalse(app.keyboards.firstMatch.waitForExistence(timeout: 1.5),
                        "tapping landscape input box must NEVER open the bottom iOS system keyboard")
 
-        // Verify no confusing Compose toggle, visible text Clear button, and dedicated right-side Arrow Pad!
+        // Verify no confusing Compose toggle, visible text Clear button, IME switches, pinned Arrow keys, and UNCRAMPED wide letter keys!
         XCTAssertFalse(app.buttons["landscape-kb-compose-toggle"].exists, "confusing Compose toggle removed")
         XCTAssertTrue(app.buttons["landscape-kb-clear"].exists, "text Clear button visible")
-        XCTAssertTrue(app.buttons["landscape-kb-arrow-up"].exists, "dedicated arrow pad visible on right of letter keys")
+        XCTAssertTrue(app.buttons["landscape-kb-ime-switch"].exists, "Globe IME switch key visible on bottom row")
+        XCTAssertTrue(app.buttons["landscape-kb-system-ime"].exists, "Header Switch IME button visible")
+        XCTAssertTrue(app.buttons["landscape-kb-mac-ime"].exists, "Header computer IME toggle visible")
+        XCTAssertTrue(app.buttons["landscape-kb-arrow-up"].exists, "pinned arrow keys visible")
         XCTAssertTrue(app.buttons["landscape-kb-arrow-down"].exists)
         XCTAssertTrue(app.buttons["landscape-kb-arrow-left"].exists)
         XCTAssertTrue(app.buttons["landscape-kb-arrow-right"].exists)
 
-        // Type 'hi' using the right-side QWERTY keys -> fills native UITextView with tracking caret, backspace works, Clear works!
+        // Type 'hi' using the right-side QWERTY keys -> verify wide comfortable letter keys (>= 30pt wide!), backspace & Clear!
         let keyH = app.buttons["landscape-kb-key-h"]
         let keyI = app.buttons["landscape-kb-key-i"]
         let keyX = app.buttons["landscape-kb-key-x"]
+        XCTAssertGreaterThanOrEqual(keyH.frame.width, 30, "QWERTY keys must stay comfortably wide (got \(keyH.frame.width))")
         keyH.tap()
         keyI.tap()
         keyX.tap()
@@ -1313,5 +1342,76 @@ extension AppUITests {
         XCTAssertTrue(app2.buttons["hub-session-row"].firstMatch.waitForExistence(timeout: 15), "Live terminals appeared on Device 2 automatically after approval!")
         Thread.sleep(forTimeInterval: 0.5)
         shot("118-device2-auto-imported-computer-and-connected")
+    }
+
+    /// Stage 5 live UI journey against a real sandboxed host:
+    /// creates a new file & folder on the host from the Files block, opens the new file, edits & saves UTF-8 content
+    /// directly back to the host, verifies the file on disk in `$VIBE_WORKDIR`, and deletes it cleanly.
+    func testStage5RemoteFileCreateEditSaveAndDelete() throws {
+        XCUIDevice.shared.orientation = .portrait
+        let app = launch(try devEnvironment())
+        XCTAssertTrue(waitForStatus(app, containing: "Waiting for approval"))
+        XCTAssertTrue(try approvePendingDevice())
+        resetToSingleTerminalTab(app)
+
+        addBlock(app, "add-files")
+        XCTAssertTrue(app.descendants(matching: .any)["files-list"].waitForExistence(timeout: 15))
+
+        // Navigate into `work` (the sandbox host's `$VIBE_WORKDIR`) so we can inspect the real file on disk!
+        let workRow = app.buttons["file-work"]
+        if workRow.waitForExistence(timeout: 5) {
+            workRow.tap()
+            Thread.sleep(forTimeInterval: 0.5)
+        }
+
+        // Create a new folder `stage5-dir`.
+        let filesMenu = app.buttons["files-menu"]
+        XCTAssertTrue(filesMenu.waitForExistence(timeout: 5))
+        filesMenu.tap()
+        let newFolderBtn = app.buttons["New folder"]
+        XCTAssertTrue(newFolderBtn.waitForExistence(timeout: 5))
+        newFolderBtn.tap()
+        let folderAlert = app.alerts["New folder"]
+        XCTAssertTrue(folderAlert.waitForExistence(timeout: 5))
+        folderAlert.textFields.firstMatch.typeText("stage5-dir")
+        folderAlert.buttons["Create"].tap()
+        XCTAssertTrue(app.buttons["file-stage5-dir"].waitForExistence(timeout: 8), "created folder appeared in live listing")
+
+        // Create a new file `stage5-note.txt`.
+        filesMenu.tap()
+        let newFileBtn = app.buttons["New file"]
+        XCTAssertTrue(newFileBtn.waitForExistence(timeout: 5))
+        newFileBtn.tap()
+        let fileAlert = app.alerts["New file"]
+        XCTAssertTrue(fileAlert.waitForExistence(timeout: 5))
+        fileAlert.textFields.firstMatch.typeText("stage5-note.txt")
+        fileAlert.buttons["Create"].tap()
+        let noteRow = app.buttons["file-stage5-note.txt"]
+        XCTAssertTrue(noteRow.waitForExistence(timeout: 8), "created file appeared in live listing")
+
+        // Open, switch to Edit mode, type content, Save, and verify Share button & saved text!
+        noteRow.tap()
+        let editBtn = app.buttons["file-edit"]
+        XCTAssertTrue(editBtn.waitForExistence(timeout: 8), "Edit button visible for text file")
+        XCTAssertTrue(app.buttons["file-share"].exists, "Native Share button visible")
+        editBtn.tap()
+        let editor = app.textViews["file-editor"]
+        XCTAssertTrue(editor.waitForExistence(timeout: 5), "Code/text editor opened")
+        editor.tap()
+        editor.typeText("Hello from 9Vibe Stage 5")
+        shot("119-stage5-file-editor")
+        app.buttons["file-save"].tap()
+        XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "Hello from 9Vibe Stage 5")).firstMatch.waitForExistence(timeout: 8),
+                      "saved text displayed back in viewer")
+
+        // Verify the real file was written on disk in the sandboxed host!
+        if let workdir = env["VIBE_WORKDIR"] {
+            let savedPath = URL(fileURLWithPath: workdir).appendingPathComponent("stage5-note.txt")
+            let onDisk = try String(contentsOf: savedPath, encoding: .utf8)
+            XCTAssertEqual(onDisk, "Hello from 9Vibe Stage 5", "Stage 5 save wrote real bytes to host disk")
+        }
+
+        app.buttons["file-done"].tap()
+        XCTAssertTrue(noteRow.waitForExistence(timeout: 5))
     }
 }

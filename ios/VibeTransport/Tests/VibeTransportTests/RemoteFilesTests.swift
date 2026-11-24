@@ -308,4 +308,63 @@ final class RemoteFilesTests: XCTestCase {
         XCTAssertEqual(wireA.emitted.filter { $0.event == "getFiles" }.count, 1)
         XCTAssertEqual(wireB.emitted.filter { $0.event == "getFiles" }.count, 1, "the second call went to the new connection, not the stale one")
     }
+
+    // MARK: Stage 5 file write, create, rename, delete
+
+    func testChildPathAndParentPathRejectTraversalAndJoinCleanly() {
+        XCTAssertEqual(RemoteFiles.childPath(in: "/Users/me/work", named: "app.swift"), "/Users/me/work/app.swift")
+        XCTAssertEqual(RemoteFiles.childPath(in: "/", named: "tmp"), "/tmp")
+        XCTAssertEqual(RemoteFiles.childPath(in: "C:\\Users\\me", named: "notes.txt"), "C:\\Users\\me\\notes.txt")
+        XCTAssertNil(RemoteFiles.childPath(in: "/Users/me", named: ""))
+        XCTAssertNil(RemoteFiles.childPath(in: "/Users/me", named: "   "))
+        XCTAssertNil(RemoteFiles.childPath(in: "/Users/me", named: "."))
+        XCTAssertNil(RemoteFiles.childPath(in: "/Users/me", named: ".."))
+        XCTAssertNil(RemoteFiles.childPath(in: "/Users/me", named: "../secret"))
+        XCTAssertNil(RemoteFiles.childPath(in: "/Users/me", named: "a/b"))
+        XCTAssertNil(RemoteFiles.childPath(in: "/Users/me", named: "a\\b"))
+        XCTAssertNil(RemoteFiles.childPath(in: "/Users/me", named: "a\u{0}b"))
+        XCTAssertEqual(RemoteFiles.parentPath(of: "/Users/me/work/a.txt"), "/Users/me/work")
+        XCTAssertEqual(RemoteFiles.parentPath(of: "/file"), "/")
+    }
+
+    func testWriteCreateRenameDeleteSendExpectedEventsAndMapErrors() async throws {
+        var calls: [(String, [String: Any])] = []
+        let (conn, _) = try await admitted { event, payload in
+            let dict = (payload.first as? [String: Any]) ?? [:]
+            calls.append((event, dict))
+            if event == "createItem", (dict["itemPath"] as? String)?.hasSuffix("dup.txt") == true {
+                return [["success": false, "error": "Item already exists"] as [String: Any]]
+            }
+            return [["success": true] as [String: Any]]
+        }
+        let rf = files(conn)
+        try await rf.createItem(at: "/work/new.txt", isFolder: false)
+        try await rf.createItem(at: "/work/sub", isFolder: true)
+        try await rf.writeText("/work/new.txt", content: "hello stage 5")
+        try await rf.renameItem(from: "/work/new.txt", to: "/work/renamed.txt")
+        try await rf.deleteItem(at: "/work/renamed.txt")
+
+        XCTAssertEqual(calls.map(\.0), ["createItem", "createItem", "writeFile", "renameItem", "deleteItem"])
+        XCTAssertEqual(calls[0].1["type"] as? String, "file")
+        XCTAssertEqual(calls[1].1["type"] as? String, "folder")
+        XCTAssertEqual(calls[2].1["content"] as? String, "hello stage 5")
+        XCTAssertEqual(calls[3].1["oldPath"] as? String, "/work/new.txt")
+        XCTAssertEqual(calls[3].1["newPath"] as? String, "/work/renamed.txt")
+        XCTAssertEqual(calls[4].1["itemPath"] as? String, "/work/renamed.txt")
+
+        do {
+            try await rf.createItem(at: "/work/dup.txt", isFolder: false)
+            XCTFail("expected alreadyExists")
+        } catch {
+            XCTAssertEqual(error as? RemoteFiles.FileError, .alreadyExists)
+        }
+
+        let oversized = String(repeating: "a", count: RemoteFiles.writeLimit + 1)
+        do {
+            try await rf.writeText("/work/big.txt", content: oversized)
+            XCTFail("expected tooLarge")
+        } catch let RemoteFiles.FileError.tooLarge(bytes) {
+            XCTAssertEqual(bytes, RemoteFiles.writeLimit + 1)
+        }
+    }
 }

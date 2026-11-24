@@ -88,16 +88,19 @@ final class DesktopTapRecognizer: UIGestureRecognizer {
 /// wiring to UIKit below was only compiled, never run on a device.
 struct DesktopSurface: UIViewRepresentable {
     let model: RemoteDesktopModel
+    var canvasBackground: UIColor = .black
 
     func makeCoordinator() -> Coordinator { Coordinator(model: model) }
 
     func makeUIView(context: Context) -> DesktopScrollView {
         let view = DesktopScrollView()
+        view.setCanvasBackground(canvasBackground)
         context.coordinator.attach(to: view)
         return view
     }
 
     func updateUIView(_ view: DesktopScrollView, context: Context) {
+        view.setCanvasBackground(canvasBackground)
         context.coordinator.update(mode: model.mode, screen: model.screen, fitRequest: model.fitRequest,
                                    fillRequest: model.fillRequest,
                                    keyboardVisible: model.keyboardVisible, streaming: model.isStreaming)

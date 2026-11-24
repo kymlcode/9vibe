@@ -73,6 +73,76 @@ public final class RemoteDesktopSession {
     /// Names the host's robotjs takes.
     public enum Modifier: String, Sendable { case control, command, alt, shift }
 
+    /// User-selected clarity mode for remote desktop streaming.
+    public enum QualityMode: String, CaseIterable, Identifiable, Sendable {
+        /// Automatic network adaptation (starts at Ultra HD on good links, steps down smoothly on congestion).
+        case auto
+        /// Fixed Ultra HD (100% scale, quality 92).
+        case ultra
+        /// Fixed HD (80% scale, quality 78).
+        case high
+        /// Fixed Standard (60% scale, quality 60).
+        case standard
+        /// Fixed Smooth (42% scale, quality 45 — lowest bandwidth).
+        case smooth
+
+        public var id: String { rawValue }
+
+        /// Concrete tier when fixed (`nil` for `.auto`).
+        public var fixedTier: QualityTier? {
+            switch self {
+            case .auto: nil
+            case .ultra: .ultra
+            case .high: .high
+            case .standard: .standard
+            case .smooth: .smooth
+            }
+        }
+    }
+
+    /// Concrete clarity tier currently active on the stream.
+    public enum QualityTier: String, CaseIterable, Equatable, Sendable {
+        case ultra
+        case high
+        case standard
+        case smooth
+
+        public var targetScale: Double {
+            switch self {
+            case .ultra: 1.0
+            case .high: 0.80
+            case .standard: 0.60
+            case .smooth: 0.42
+            }
+        }
+
+        public var targetQuality: Int {
+            switch self {
+            case .ultra: 92
+            case .high: 78
+            case .standard: 60
+            case .smooth: 45
+            }
+        }
+    }
+
+    /// Live stream quality reported by the host (`stream-quality`).
+    public struct StreamQuality: Equatable, Sendable {
+        public var mode: QualityMode
+        public var tier: QualityTier
+        public var outputScale: Double
+        public var jpegQuality: Int
+        public var rttMs: Int?
+
+        public init(mode: QualityMode, tier: QualityTier, outputScale: Double, jpegQuality: Int, rttMs: Int? = nil) {
+            self.mode = mode
+            self.tier = tier
+            self.outputScale = outputScale
+            self.jpegQuality = jpegQuality
+            self.rttMs = rttMs
+        }
+    }
+
     public struct Timing: Sendable {
         /// Minimum gap between two `mouse-move` events (the host drops moves within 8 ms of each other).
         public var moveInterval: TimeInterval = 1.0 / 60
@@ -122,6 +192,8 @@ public final class RemoteDesktopSession {
     /// The host refused input because too much was waiting (`input:rejected`): it refuses everything from this device until
     /// its queue has drained, and what the phone still had queued has been dropped. Tell the person; nothing was lost silently.
     public var onInputRejected: (() -> Void)?
+    /// The host announced the active encoding clarity tier (`stream-quality`).
+    public var onQualityChange: ((StreamQuality) -> Void)?
 
     private let connection: @MainActor () -> HostConnection?
     private let timing: Timing
@@ -134,7 +206,7 @@ public final class RemoteDesktopSession {
     /// Tiles that arrive before the host has announced the screen they belong to are from a previous stream or monitor.
     private var awaitingScreen = false
     private var noFrameTask: Task<Void, Never>?
-    private var focus: (zoom: Double, viewerWidth: Double, dpr: Double) = (1, 0, 1)
+    private var focus: (zoom: Double, viewerWidth: Double, dpr: Double, quality: QualityMode?) = (1, 0, 1, nil)
     private weak var owner: AnyObject?
 
     private var pendingAck: Double?
@@ -187,7 +259,7 @@ public final class RemoteDesktopSession {
         guard owner === candidate else { return }
         stop()
         owner = nil
-        onBatch = nil; onStateChange = nil; onScreen = nil; onReset = nil; onMonitors = nil; onInputRejected = nil
+        onBatch = nil; onStateChange = nil; onScreen = nil; onReset = nil; onMonitors = nil; onInputRejected = nil; onQualityChange = nil
     }
 
     // MARK: lifecycle
@@ -195,27 +267,35 @@ public final class RemoteDesktopSession {
     /// Ask the host to stream. `viewerWidth` is the view's width in points and `dpr` the screen scale: the host picks
     /// how sharp to encode from them (`set-focus`). Safe to call again (after a reconnect, or coming back to the
     /// foreground): the host restarts with a full frame. A mouse button still owed a release goes first.
-    public func start(viewerWidth: Double, dpr: Double) throws {
+    public func start(viewerWidth: Double, dpr: Double, quality: QualityMode? = nil) throws {
         let conn = try current()
         bind(to: conn)
         started = true
         sawFrame = false
         awaitingScreen = true
-        focus = (1, viewerWidth, dpr)
+        focus = (1, viewerWidth, dpr, quality)
         state = .waitingForHost
         releaseOwed()
         // Order matters: the size first (the host also re-sends the monitor list with it), then the quality profile, then frames.
         try conn.send("get-screen-dimensions")
-        try conn.send("set-focus", Self.focusPayload(zoom: 1, viewerWidth: viewerWidth, dpr: dpr))
+        try conn.send("set-focus", Self.focusPayload(zoom: 1, viewerWidth: viewerWidth, dpr: dpr, quality: quality))
         try conn.send("start-streaming")
         armNoFrameTimer()
     }
 
     /// The view is zoomed or resized: the host re-picks the encoding sharpness (it only changes when the tier does).
-    public func setViewport(zoom: Double, viewerWidth: Double, dpr: Double) throws {
+    public func setViewport(zoom: Double, viewerWidth: Double, dpr: Double, quality: QualityMode? = nil) throws {
         guard started else { return }
-        focus = (zoom, viewerWidth, dpr)
-        try current().send("set-focus", Self.focusPayload(zoom: zoom, viewerWidth: viewerWidth, dpr: dpr))
+        let q = quality ?? focus.quality
+        focus = (zoom, viewerWidth, dpr, q)
+        try current().send("set-focus", Self.focusPayload(zoom: zoom, viewerWidth: viewerWidth, dpr: dpr, quality: q))
+    }
+
+    /// Explicitly updates the clarity mode (Auto / Ultra HD / HD / Standard / Smooth) on the active stream.
+    public func setQuality(_ quality: QualityMode) throws {
+        focus.quality = quality
+        guard started else { return }
+        try current().send("set-focus", Self.focusPayload(zoom: focus.zoom, viewerWidth: focus.viewerWidth, dpr: focus.dpr, quality: quality))
     }
 
     /// Ask for a whole frame again (an empty hash list means "I have nothing").
@@ -550,6 +630,7 @@ public final class RemoteDesktopSession {
             conn.on("remote:unavailable") { [weak self] _ in self?.handleUnavailable(.hostUnavailable) },
             conn.on("screen-error") { [weak self] items in self?.handleScreenError(items) },
             conn.on("input:rejected") { [weak self] items in self?.handleInputRejected(items) },
+            conn.on("stream-quality") { [weak self] items in self?.handleStreamQuality(items) },
         ]
     }
 
@@ -637,8 +718,19 @@ public final class RemoteDesktopSession {
         guard started, !sawFrame, let conn = bound, conn === connection() else { return }
         awaitingScreen = true
         try? conn.send("get-screen-dimensions")
-        try? conn.send("set-focus", Self.focusPayload(zoom: focus.zoom, viewerWidth: focus.viewerWidth, dpr: focus.dpr))
+        try? conn.send("set-focus", Self.focusPayload(zoom: focus.zoom, viewerWidth: focus.viewerWidth, dpr: focus.dpr, quality: focus.quality))
         try? conn.send("start-streaming")
+    }
+
+    private func handleStreamQuality(_ items: [Any]) {
+        guard started, let d = items.first as? [String: Any],
+              let tierRaw = d["tier"] as? String,
+              let tier = QualityTier(rawValue: tierRaw) else { return }
+        let mode = (d["mode"] as? String).flatMap(QualityMode.init(rawValue:)) ?? (focus.quality ?? .auto)
+        let scale = WireNumber.double(d["outputScale"], in: 0.1...4.0) ?? tier.targetScale
+        let quality = WireNumber.int(d["jpegQuality"], in: 10...100) ?? tier.targetQuality
+        let rtt = WireNumber.int(d["rttMs"], in: 0...60_000)
+        onQualityChange?(StreamQuality(mode: mode, tier: tier, outputScale: scale, jpegQuality: quality, rttMs: rtt))
     }
 
     private static func isRelease(_ action: KeyAction) -> Bool {
@@ -731,7 +823,33 @@ public final class RemoteDesktopSession {
         return payload
     }
 
-    nonisolated static func focusPayload(zoom: Double, viewerWidth: Double, dpr: Double) -> [String: Any] {
-        ["rect": NSNull(), "zoom": zoom, "viewerWidth": viewerWidth, "dpr": dpr]
+    nonisolated static func focusPayload(zoom: Double, viewerWidth: Double, dpr: Double, quality: QualityMode? = nil) -> [String: Any] {
+        guard let quality else {
+            return ["rect": NSNull(), "zoom": zoom, "viewerWidth": viewerWidth, "dpr": dpr]
+        }
+        let tier = quality.fixedTier ?? .ultra
+        // Backward-compatible effective width hint so even an older host without `quality` support adjusts sharpness.
+        let compatWidth: Double = switch quality {
+        case .auto, .ultra: max(viewerWidth, 1600)
+        case .high: max(viewerWidth, 960)
+        case .standard: min(max(viewerWidth, 420), 680)
+        case .smooth: min(max(viewerWidth, 260), 420)
+        }
+        let compatZoom: Double = switch quality {
+        case .auto, .ultra: max(zoom, 1.0)
+        case .high: min(max(zoom, 0.85), 1.0)
+        case .standard: 0.72
+        case .smooth: 0.50
+        }
+        return [
+            "rect": NSNull(),
+            "zoom": compatZoom,
+            "viewerWidth": compatWidth,
+            "dpr": dpr,
+            "quality": quality.rawValue,
+            "targetScale": tier.targetScale,
+            "targetQuality": tier.targetQuality,
+            "adaptive": quality == .auto,
+        ]
     }
 }

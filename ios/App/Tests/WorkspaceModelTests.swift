@@ -784,6 +784,20 @@ final class WorkspaceModelTests: XCTestCase {
         XCTAssertEqual(scroll.autoZoomMode, .fit)
         XCTAssertEqual(scroll.zoomScale, scroll.fitScale, accuracy: 0.001)
         XCTAssertEqual(reportedZooms.last ?? 0, 1.0, accuracy: 0.01)
+
+        // Theme-aware background updates both scroll view and content canvas cleanly (fixes Light/White theme mismatch).
+        let dayBG = TerminalTheme.uiColor(AppTheme.day.background)
+        scroll.setCanvasBackground(dayBG)
+        XCTAssertEqual(scroll.backgroundColor, dayBG)
+        XCTAssertEqual(scroll.contentView.backgroundColor, dayBG)
+    }
+
+    func testFilesModelStage5RejectsTraversalNamesLocally() async {
+        let model = FilesModel(files: RemoteFiles(connection: { nil }))
+        let fakeEntry = RemoteFiles.Entry(name: "a.txt", path: "/work/a.txt", kind: .file, size: 1, modified: nil)
+        let renamed = await model.rename(fakeEntry, to: "../evil.txt")
+        XCTAssertFalse(renamed)
+        XCTAssertEqual(model.notice, .invalidName)
     }
 }
 

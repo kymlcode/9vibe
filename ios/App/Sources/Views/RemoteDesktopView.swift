@@ -54,6 +54,8 @@ struct RemoteDesktopView: View {
 
     private var anyKeyboardVisible: Bool { model.keyboardVisible || sideKeyboardVisible }
 
+    private var theme: AppTheme { TerminalSettings.shared.appTheme }
+
     private var isImmersive: Bool { externalImmersive?.wrappedValue ?? localImmersive }
 
     private func setImmersive(_ enabled: Bool) {
@@ -102,8 +104,8 @@ struct RemoteDesktopView: View {
 
             HStack(spacing: 0) {
                 ZStack {
-                    Color.black.ignoresSafeArea()
-                    DesktopSurface(model: model)
+                    theme.swiftUIBackground.ignoresSafeArea()
+                    DesktopSurface(model: model, canvasBackground: TerminalTheme.uiColor(theme.background))
                         .ignoresSafeArea(isImmersive ? .all : .container,
                                          edges: (landscape || isImmersive) ? .all : [.horizontal, .bottom])
                         // No touch reaches the picture until it is showing: a tap on a card or on a black screen must click nothing.
@@ -161,7 +163,7 @@ struct RemoteDesktopView: View {
                     }
                 }
             }
-            .background(Color.black.ignoresSafeArea())
+            .background(theme.swiftUIBackground.ignoresSafeArea())
             .overlay(alignment: .topTrailing) {
                 if isImmersive {
                     immersiveRestoreButton(in: geo.size, landscape: landscape)
@@ -197,8 +199,7 @@ struct RemoteDesktopView: View {
         }
         .statusBarHidden(isImmersive)
         .persistentSystemOverlays(isImmersive ? .hidden : .automatic)
-        .environment(\.colorScheme, .dark)
-        .modifier(DarkPresentation(enabled: !embedded))
+        .environment(\.colorScheme, theme.isLight ? .light : .dark)
         // Focus moved to another block: the keyboard and any armed modifier go with it.
         .onChange(of: focused) { _, now in
             if !now {
@@ -251,10 +252,10 @@ struct RemoteDesktopView: View {
         }
     }
 
-    /// Symmetric right-side vertical control rail shown in landscape (replaces the top bar so the remote desktop
-    /// fills 100% of vertical screen height dead-centered between the left nav rail and right control rail).
+    /// Symmetric right-side vertical control rail shown in landscape — matches the left navigation rail's
+    /// Day/Night theme styling so portrait and landscape stay visually cohesive in both Light and Dark themes.
     private var landscapeRightControlRail: some View {
-        VStack(spacing: 8) {
+        VStack(spacing: 6) {
             if !embedded {
                 railButton("xmark", label: "Close", id: "desktop-close") { dismiss() }
             }
@@ -278,12 +279,12 @@ struct RemoteDesktopView: View {
                     ZStack(alignment: .bottomTrailing) {
                         Image(systemName: "desktopcomputer")
                             .font(.system(size: 16, weight: .medium))
-                            .foregroundStyle(.white)
-                            .frame(width: 38, height: 38)
+                            .foregroundStyle(theme.swiftUIForeground)
+                            .frame(width: 36, height: 36)
                         Circle()
                             .fill(dotColor(for: phaseForComputer?(session.profile.id) ?? session.phase))
                             .frame(width: 7, height: 7)
-                            .offset(x: -5, y: -5)
+                            .offset(x: -4, y: -4)
                     }
                 }
                 .accessibilityLabel("Switch computer")
@@ -294,16 +295,17 @@ struct RemoteDesktopView: View {
             Button {
                 model.mode = (model.mode == .touchpad) ? .direct : .touchpad
             } label: {
-                VStack(spacing: 2) {
+                VStack(spacing: 1) {
                     Image(systemName: model.mode == .touchpad ? "cursorarrow.motionlines" : "hand.tap")
-                        .font(.system(size: 15, weight: .semibold))
+                        .font(.system(size: 14, weight: .semibold))
                     Text(model.mode == .touchpad ? "Pad" : "Tap")
-                        .font(.system(size: 9, weight: .semibold))
+                        .font(.system(size: 8.5, weight: .semibold))
                         .lineLimit(1)
                 }
-                .foregroundStyle(.white)
-                .frame(width: 38, height: 38)
-                .background(Color.white.opacity(0.14), in: Circle())
+                .foregroundStyle(theme.swiftUIForeground)
+                .frame(width: 36, height: 36)
+                .background(theme.swiftUISurface, in: Circle())
+                .overlay(Circle().strokeBorder(theme.swiftUIBorder, lineWidth: 0.8))
             }
             .buttonStyle(.plain)
             .accessibilityLabel("Pointer mode")
@@ -313,13 +315,15 @@ struct RemoteDesktopView: View {
                 Text(verbatim: model.armed.map { RemoteDesktopModel.symbol(for: $0) }.joined())
                     .font(.system(size: 11, weight: .bold))
                     .foregroundStyle(.white)
-                    .frame(width: 34, height: 24)
-                    .background(Color.accentColor, in: Capsule())
+                    .frame(width: 34, height: 22)
+                    .background(theme.swiftUIAccent, in: Capsule())
                     .accessibilityIdentifier("desktop-armed")
             }
 
+            qualityMenu(compact: true)
+
             moreMenu
-                .frame(width: 38, height: 38)
+                .frame(width: 36, height: 34)
 
             railButton("arrow.up.left.and.arrow.down.right", label: "Maximise", id: "desktop-fit") {
                 setImmersive(true)
@@ -338,10 +342,10 @@ struct RemoteDesktopView: View {
             }
         }
         .padding(.horizontal, 6)
-        .padding(.vertical, 10)
-        .background(Color(white: 0.12).opacity(0.92), in: Capsule())
-        .overlay(Capsule().strokeBorder(Color.white.opacity(0.14), lineWidth: 1))
-        .shadow(color: .black.opacity(0.45), radius: 12, y: 4)
+        .padding(.vertical, 9)
+        .background(theme.swiftUISurfaceElevated.opacity(0.95), in: Capsule())
+        .overlay(Capsule().strokeBorder(theme.swiftUIBorder, lineWidth: 1))
+        .shadow(color: .black.opacity(theme.isLight ? 0.14 : 0.45), radius: 14, y: 5)
         .padding(.trailing, 6)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("desktop-landscape-right-rail")
@@ -351,10 +355,10 @@ struct RemoteDesktopView: View {
                             active: Bool = false, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Image(systemName: symbol)
-                .font(.system(size: 16, weight: .medium))
-                .foregroundStyle(active ? .white : .white.opacity(0.9))
-                .frame(width: 38, height: 38)
-                .background(active ? Color.accentColor : Color.clear, in: Circle())
+                .font(.system(size: 15.5, weight: .medium))
+                .foregroundStyle(active ? .white : theme.swiftUIForeground.opacity(0.9))
+                .frame(width: 36, height: 36)
+                .background(active ? theme.swiftUIAccent : Color.clear, in: Circle())
         }
         .buttonStyle(.plain)
         .accessibilityLabel(label)
@@ -392,11 +396,12 @@ struct RemoteDesktopView: View {
                         Image(systemName: "chevron.down")
                             .font(.system(size: 9, weight: .semibold))
                     }
-                    .foregroundStyle(.white)
+                    .foregroundStyle(theme.swiftUIForeground)
                     .padding(.horizontal, 8)
                     .padding(.vertical, 5)
-                    .background(Color.white.opacity(0.14), in: Capsule())
-                    .frame(maxWidth: 108, alignment: .leading)
+                    .background(theme.swiftUISurfaceElevated, in: Capsule())
+                    .overlay(Capsule().strokeBorder(theme.swiftUIBorder, lineWidth: 0.8))
+                    .frame(maxWidth: 102, alignment: .leading)
                 }
                 .accessibilityLabel("Switch computer")
                 .accessibilityIdentifier("desktop-computer-picker")
@@ -408,13 +413,15 @@ struct RemoteDesktopView: View {
                 Text("Direct").tag(RemoteDesktopModel.Mode.direct)
             }
             .pickerStyle(.segmented)
-            .frame(maxWidth: hasComputerSwitcher ? 156 : 220)
+            .frame(maxWidth: hasComputerSwitcher ? 132 : 170)
             .accessibilityIdentifier("desktop-mode")
             if !model.armed.isEmpty { armedBadge }
             Spacer(minLength: 2)
+            qualityMenu(compact: false)
             moreMenu
             barButton("arrow.up.left.and.arrow.down.right", label: "Maximise", id: "desktop-fit") { setImmersive(true) }
-            barButton(anyKeyboardVisible ? "keyboard.chevron.compact.down" : "keyboard", label: "Keyboard", id: "desktop-keyboard") {
+            barButton(anyKeyboardVisible ? "keyboard.chevron.compact.down" : "keyboard",
+                      label: "Keyboard", id: "desktop-keyboard", active: anyKeyboardVisible) {
                 if embedded { onFocus() }                  // typing goes to the computer: this block takes the touches too
                 if landscape {
                     if model.keyboardVisible {
@@ -431,7 +438,8 @@ struct RemoteDesktopView: View {
             }
         }
         .padding(.horizontal, 8).padding(.vertical, 6)
-        .background(.black.opacity(0.72))
+        .background(theme.swiftUISurface)
+        .overlay(alignment: .bottom) { theme.swiftUIBorder.frame(height: 0.5) }
     }
 
     /// Always visible while a modifier waits for the next key, whether or not the key row is showing.
@@ -472,12 +480,100 @@ struct RemoteDesktopView: View {
         .accessibilityIdentifier("desktop-refused")
     }
 
-    private func barButton(_ symbol: String, label: LocalizedStringKey, id: String, action: @escaping () -> Void) -> some View {
+    private func barButton(_ symbol: String, label: LocalizedStringKey, id: String,
+                           active: Bool = false, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            Image(systemName: symbol).font(.system(size: 16, weight: .medium)).frame(width: 32, height: 34)
+            Image(systemName: symbol)
+                .font(.system(size: 15.5, weight: .medium))
+                .foregroundStyle(active ? theme.swiftUIAccent : theme.swiftUIForeground.opacity(0.9))
+                .frame(width: 30, height: 34)
         }
+        .buttonStyle(.plain)
         .accessibilityLabel(label)
         .accessibilityIdentifier(id)
+    }
+
+    private func tierShortTitle(_ tier: RemoteDesktopSession.QualityTier) -> String {
+        switch tier {
+        case .ultra: String(localized: "Ultra HD")
+        case .high: String(localized: "HD")
+        case .standard: String(localized: "Standard")
+        case .smooth: String(localized: "Smooth")
+        }
+    }
+
+    private func tierCompactBadge(_ tier: RemoteDesktopSession.QualityTier) -> String {
+        switch tier {
+        case .ultra: String(localized: "UHD")
+        case .high: String(localized: "HD")
+        case .standard: String(localized: "SD")
+        case .smooth: String(localized: "Low")
+        }
+    }
+
+    private func qualityMenu(compact: Bool) -> some View {
+        let activeName = tierShortTitle(model.activeQualityTier)
+        let compactBadge = tierCompactBadge(model.activeQualityTier)
+        let autoLabel = String(localized: "Auto (\(activeName))")
+        return Menu {
+            Section("Clarity") {
+                qualityOption(.auto, title: autoLabel)
+                qualityOption(.ultra, title: String(localized: "Ultra HD"))
+                qualityOption(.high, title: String(localized: "HD"))
+                qualityOption(.standard, title: String(localized: "Standard"))
+                qualityOption(.smooth, title: String(localized: "Smooth"))
+            }
+        } label: {
+            if compact {
+                VStack(spacing: 1) {
+                    Text(verbatim: compactBadge)
+                        .font(.system(size: 10, weight: .bold))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.8)
+                    if model.qualityMode == .auto {
+                        Text("Auto")
+                            .font(.system(size: 7.5, weight: .semibold))
+                            .foregroundStyle(theme.swiftUIAccent)
+                            .lineLimit(1)
+                    }
+                }
+                .padding(.horizontal, 2)
+                .foregroundStyle(theme.swiftUIForeground)
+                .frame(width: 36, height: 36)
+                .background(theme.swiftUISurface, in: Circle())
+                .overlay(Circle().strokeBorder(theme.swiftUIBorder, lineWidth: 0.8))
+            } else {
+                HStack(spacing: 3) {
+                    Text(verbatim: model.qualityMode == .auto ? "\(String(localized: "Auto"))·\(activeName)" : activeName)
+                        .font(.system(size: 11, weight: .semibold))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.8)
+                    Image(systemName: "chevron.down")
+                        .font(.system(size: 8, weight: .bold))
+                        .foregroundStyle(theme.swiftUIMuted)
+                }
+                .foregroundStyle(theme.swiftUIForeground)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 5)
+                .background(theme.swiftUISurfaceElevated, in: Capsule())
+                .overlay(Capsule().strokeBorder(theme.swiftUIBorder, lineWidth: 0.8))
+            }
+        }
+        .accessibilityLabel("Clarity")
+        .accessibilityIdentifier("desktop-quality")
+    }
+
+    private func qualityOption(_ mode: RemoteDesktopSession.QualityMode, title: String) -> some View {
+        Button {
+            model.selectQuality(mode)
+        } label: {
+            if model.qualityMode == mode {
+                Label(title, systemImage: "checkmark")
+            } else {
+                Text(verbatim: title)
+            }
+        }
+        .accessibilityIdentifier("desktop-quality-\(mode.rawValue)")
     }
 
     private var moreMenu: some View {
@@ -498,8 +594,10 @@ struct RemoteDesktopView: View {
             }
             Toggle("Use Ctrl for Copy and Paste", isOn: $model.controlShortcuts)
         } label: {
-            Image(systemName: model.monitors.count > 1 ? "display.2" : "ellipsis.circle").font(.system(size: 16, weight: .medium))
-                .frame(width: 32, height: 34)
+            Image(systemName: model.monitors.count > 1 ? "display.2" : "ellipsis.circle")
+                .font(.system(size: 16, weight: .medium))
+                .foregroundStyle(theme.swiftUIForeground.opacity(0.9))
+                .frame(width: 30, height: 34)
                 .accessibilityLabel("More").accessibilityIdentifier("desktop-more")
         }
     }
@@ -515,11 +613,11 @@ struct RemoteDesktopView: View {
         } label: {
             Image(systemName: "arrow.down.right.and.arrow.up.left")
                 .font(.system(size: 15, weight: .semibold))
-                .foregroundStyle(.white)
+                .foregroundStyle(theme.swiftUIForeground)
                 .frame(width: 38, height: 38)
-                .background(Color.black.opacity(0.55), in: Circle())
-                .overlay(Circle().strokeBorder(Color.white.opacity(0.28), lineWidth: 1))
-                .shadow(color: .black.opacity(0.45), radius: 8, y: 2)
+                .background(theme.swiftUISurfaceElevated.opacity(theme.isLight ? 0.88 : 0.72), in: Circle())
+                .overlay(Circle().strokeBorder(theme.swiftUIBorder, lineWidth: 1))
+                .shadow(color: .black.opacity(theme.isLight ? 0.16 : 0.45), radius: 8, y: 2)
                 .contentShape(Circle())
         }
         .buttonStyle(.plain)
@@ -579,7 +677,8 @@ struct RemoteDesktopView: View {
             }
             .padding(.horizontal, 10).padding(.vertical, 6)
         }
-        .background(.black.opacity(0.85))
+        .background(theme.swiftUISurface)
+        .overlay(alignment: .top) { theme.swiftUIBorder.frame(height: 0.5) }
         .accessibilityIdentifier("desktop-keys")
     }
 
@@ -587,8 +686,9 @@ struct RemoteDesktopView: View {
         content
             .font(.system(size: 14, weight: .medium))
             .padding(.horizontal, 11).frame(minWidth: 40, minHeight: 34)
-            .background(active ? Color.accentColor : Color.white.opacity(0.16), in: RoundedRectangle(cornerRadius: 7))
-            .foregroundStyle(.white)
+            .background(active ? theme.swiftUIAccent : theme.swiftUISurfaceElevated, in: RoundedRectangle(cornerRadius: 7))
+            .overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(active ? Color.clear : theme.swiftUIBorder, lineWidth: 0.8))
+            .foregroundStyle(active ? .white : theme.swiftUIForeground)
     }
 
     private func key(_ title: String, _ name: String) -> some View {
@@ -665,14 +765,5 @@ struct RemoteDesktopView: View {
         .frame(maxWidth: 380)
         .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16))
         .padding(24)
-    }
-}
-
-/// Full screen, the whole presentation (status bar included) is dark. In a block only the block is: forcing the
-/// preferred scheme there would turn the whole app dark.
-private struct DarkPresentation: ViewModifier {
-    let enabled: Bool
-    func body(content: Content) -> some View {
-        if enabled { content.preferredColorScheme(.dark) } else { content }
     }
 }
