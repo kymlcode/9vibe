@@ -99,6 +99,7 @@ struct DesktopSurface: UIViewRepresentable {
 
     func updateUIView(_ view: DesktopScrollView, context: Context) {
         context.coordinator.update(mode: model.mode, screen: model.screen, fitRequest: model.fitRequest,
+                                   fillRequest: model.fillRequest,
                                    keyboardVisible: model.keyboardVisible, streaming: model.isStreaming)
     }
 
@@ -126,6 +127,7 @@ struct DesktopSurface: UIViewRepresentable {
         private var scrollStarted = false
         private var appliedMode: RemoteDesktopModel.Mode?
         private var appliedFit = 0
+        private var appliedFill = 0
         private var appliedSize: (Int, Int)?
 
         init(model: RemoteDesktopModel) { self.model = model }
@@ -144,6 +146,9 @@ struct DesktopSurface: UIViewRepresentable {
             view.onLayout = { [weak self, weak view] size in
                 guard let self, let view else { return }
                 self.model.viewportChanged(width: size.width, dpr: Double(view.traitCollection.displayScale))
+            }
+            view.onZoomChange = { [weak self] relative in
+                self?.model.zoomChanged(relativeZoom: relative)
             }
 
             padPan.minimumNumberOfTouches = 1; padPan.maximumNumberOfTouches = 1
@@ -179,12 +184,16 @@ struct DesktopSurface: UIViewRepresentable {
         }
 
         func update(mode: RemoteDesktopModel.Mode, screen: RemoteDesktopSession.ScreenInfo?, fitRequest: Int,
-                    keyboardVisible: Bool, streaming: Bool) {
+                    fillRequest: Int, keyboardVisible: Bool, streaming: Bool) {
             guard let view else { return }
             if let screen, appliedSize?.0 != screen.width || appliedSize?.1 != screen.height {
                 appliedSize = (screen.width, screen.height)
                 view.setCanvas(pixelWidth: screen.width, pixelHeight: screen.height)
                 view.placeCursor(percent: model.cursor, follow: false)
+            }
+            if appliedFill != fillRequest {
+                appliedFill = fillRequest
+                view.fillToWindow(aroundPercent: model.cursor)
             }
             if appliedFit != fitRequest {
                 appliedFit = fitRequest

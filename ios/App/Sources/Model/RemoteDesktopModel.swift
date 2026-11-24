@@ -54,6 +54,8 @@ final class RemoteDesktopModel {
     private(set) var refusedKey: String?
     /// Bumped to make the view re-fit the picture to the window.
     private(set) var fitRequest = 0
+    /// Bumped to scale the picture to fill 100% of the screen (immersive maximized mode).
+    private(set) var fillRequest = 0
 
     @ObservationIgnored private var viewer: (width: Double, dpr: Double)?
     @ObservationIgnored private var relativeZoom = 1.0
@@ -210,6 +212,7 @@ final class RemoteDesktopModel {
     }
 
     func fit() { fitRequest += 1 }
+    func fill() { fillRequest += 1 }
 
     /// A frame is on screen: let the host send the next one.
     func painted(_ timestamp: Double) { desktop.acknowledge(timestamp: timestamp) }

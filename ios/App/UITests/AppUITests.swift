@@ -895,13 +895,58 @@ extension AppUITests {
         let desktopTabBtn = app.buttons["tab-desktop"]
         XCTAssertTrue(desktopTabBtn.waitForExistence(timeout: 8), "left-edge swipe exited Canvas back to Hub")
 
-        // Open Remote Desktop tab and rotate to landscape -> left vertical rail + right-side keyboard!
+        // Open Remote Desktop tab in portrait -> verify Maximize (immersive full screen) + Restore!
         desktopTabBtn.tap()
+        XCTAssertTrue(app.buttons["desktop-fit"].waitForExistence(timeout: 8), "portrait maximize button visible")
+        XCTAssertTrue(app.descendants(matching: .any)["floating-tab-bar-bottom"].waitForExistence(timeout: 5), "portrait bottom tab bar visible")
         Thread.sleep(forTimeInterval: 0.6)
+
+        app.buttons["desktop-fit"].tap()
+        let portraitRestore = app.buttons["desktop-restore"]
+        XCTAssertTrue(portraitRestore.waitForExistence(timeout: 5), "floating Restore button visible in portrait immersive mode")
+        XCTAssertFalse(app.buttons["desktop-fit"].exists, "top bar maximize button hidden in immersive mode")
+        XCTAssertFalse(app.buttons["desktop-keyboard"].exists, "top bar keyboard button hidden in immersive mode")
+        XCTAssertFalse(app.descendants(matching: .any)["floating-tab-bar-bottom"].exists, "bottom tab bar hidden in portrait immersive mode")
+        Thread.sleep(forTimeInterval: 0.4)
+        let portraitSurface = app.descendants(matching: .any)["desktop-surface"]
+        XCTAssertTrue(portraitSurface.exists)
+        XCTAssertGreaterThanOrEqual(portraitSurface.frame.height, app.frame.height - 2,
+                                    "portrait immersive surface fills full height (surface=\(portraitSurface.frame), app=\(app.frame))")
+        XCTAssertGreaterThanOrEqual(portraitSurface.frame.width, app.frame.width - 2,
+                                    "portrait immersive surface fills full width")
+        shot("102a-desktop-portrait-immersive")
+
+        portraitRestore.tap()
+        XCTAssertTrue(app.buttons["desktop-fit"].waitForExistence(timeout: 5), "portrait top bar restored")
+        XCTAssertTrue(app.descendants(matching: .any)["floating-tab-bar-bottom"].waitForExistence(timeout: 5), "portrait bottom tab bar restored")
+        XCTAssertFalse(app.buttons["desktop-restore"].exists, "floating Restore button dismissed after restore")
+
+        // Rotate to landscape -> verify left vertical rail + right control rail, then Maximize + Restore in landscape!
         XCUIDevice.shared.orientation = .landscapeLeft
         Thread.sleep(forTimeInterval: 1.0)
         XCTAssertTrue(app.descendants(matching: .any)["floating-tab-rail-left"].waitForExistence(timeout: 8), "tab bar moved to left vertical rail in landscape")
+        XCTAssertTrue(app.descendants(matching: .any)["desktop-landscape-right-rail"].waitForExistence(timeout: 5), "right control rail visible in landscape")
         shot("102-desktop-landscape-left-rail")
+
+        app.buttons["desktop-fit"].tap()
+        let landscapeRestore = app.buttons["desktop-restore"]
+        XCTAssertTrue(landscapeRestore.waitForExistence(timeout: 5), "floating Restore button visible in landscape immersive mode")
+        XCTAssertFalse(app.descendants(matching: .any)["floating-tab-rail-left"].exists, "left nav rail hidden in landscape immersive mode")
+        XCTAssertFalse(app.descendants(matching: .any)["desktop-landscape-right-rail"].exists, "right control rail hidden in landscape immersive mode")
+        XCTAssertFalse(app.buttons["desktop-keyboard"].exists, "keyboard button hidden in landscape immersive mode")
+        Thread.sleep(forTimeInterval: 0.4)
+        let landscapeSurface = app.descendants(matching: .any)["desktop-surface"]
+        XCTAssertTrue(landscapeSurface.exists)
+        XCTAssertGreaterThanOrEqual(landscapeSurface.frame.width, app.frame.width - 2,
+                                    "landscape immersive surface fills full width (surface=\(landscapeSurface.frame), app=\(app.frame))")
+        XCTAssertGreaterThanOrEqual(landscapeSurface.frame.height, app.frame.height - 2,
+                                    "landscape immersive surface fills full height")
+        shot("102b-desktop-landscape-immersive")
+
+        landscapeRestore.tap()
+        XCTAssertTrue(app.descendants(matching: .any)["floating-tab-rail-left"].waitForExistence(timeout: 5), "left nav rail restored")
+        XCTAssertTrue(app.descendants(matching: .any)["desktop-landscape-right-rail"].waitForExistence(timeout: 5), "right control rail restored")
+        XCTAssertFalse(app.buttons["desktop-restore"].exists)
 
         let kbBtn = app.buttons["desktop-keyboard"]
         XCTAssertTrue(kbBtn.waitForExistence(timeout: 5))

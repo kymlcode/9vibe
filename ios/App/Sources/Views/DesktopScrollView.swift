@@ -74,16 +74,30 @@ final class DesktopScrollView: UIScrollView {
             renderer?.onDirty = { [weak self] in DispatchQueue.main.async { MainActor.assumeIsolated { self?.link?.isPaused = false } } }
         }
     }
+    /// How automatic layout resizing keeps the remote desktop framed.
+    enum AutoZoomMode: Equatable {
+        /// Entire remote desktop fits inside the viewport (letterboxed if aspect ratios differ).
+        case fit
+        /// Remote desktop scales up to fill 100% of the viewport edge-to-edge (immersive full-screen).
+        case fill
+    }
+
     /// A snapshot was shown: its frame timestamp (0 when none) to acknowledge, and whether frames were dropped.
     var onSnapshot: ((_ timestamp: Double, _ needsResync: Bool) -> Void)?
     /// The view's size changed (points): the host picks its encoding sharpness from the width.
     var onLayout: ((CGSize) -> Void)?
+    /// Programmatic auto-zoom changed the relative zoom (`zoomScale / fitScale`): inform the host so capture sharpness matches.
+    var onZoomChange: ((Double) -> Void)?
 
     private var link: CADisplayLink?
     private var snapshotPending = false
     private var lastBounds = CGSize.zero
     private var contentPoints = CGSize.zero
-    private var wasFitted = true
+    private(set) var autoZoomMode: AutoZoomMode = .fit
+    private var isAutoZoomed = true
+    private var fillFocusPercent = CGPoint(x: 50, y: 50)
+    private var isUpdatingZoom = false
+    private var lastReportedRelativeZoom: Double = 1.0
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -151,12 +165,22 @@ final class DesktopScrollView: UIScrollView {
         zoomScale = 1                                         // set the frame at scale 1, or it would be scaled twice
         contentView.frame = CGRect(origin: .zero, size: size)
         contentSize = size
-        wasFitted = true
+        isAutoZoomed = true
         updateZoomLimits()
     }
 
     func fitToWindow() {
-        wasFitted = true
+        autoZoomMode = .fit
+        isAutoZoomed = true
+        updateZoomLimits()
+    }
+
+    /// Scales the remote screen to fill 100% of the viewport edge-to-edge (zero wasted black margins), centered around
+    /// `cursor` (percent coordinates). `minimumZoomScale` stays at `fitScale` so the user can always pinch out freely.
+    func fillToWindow(aroundPercent cursor: CGPoint = CGPoint(x: 50, y: 50)) {
+        autoZoomMode = .fill
+        fillFocusPercent = cursor
+        isAutoZoomed = true
         updateZoomLimits()
     }
 
@@ -174,30 +198,74 @@ final class DesktopScrollView: UIScrollView {
         return min(bounds.width / contentPoints.width, bounds.height / contentPoints.height)
     }
 
+    /// Where the picture fills 100% of the viewport edge-to-edge without letterboxing.
+    var fillScale: CGFloat {
+        guard contentPoints.width > 0, contentPoints.height > 0, bounds.width > 0, bounds.height > 0 else { return 1 }
+        return max(bounds.width / contentPoints.width, bounds.height / contentPoints.height)
+    }
+
+    private var targetAutoScale: CGFloat {
+        autoZoomMode == .fill ? fillScale : fitScale
+    }
+
     private func updateZoomLimits() {
-        guard contentPoints.width > 0, bounds.width > 0 else { return }
+        guard contentPoints.width > 0, bounds.width > 0, bounds.height > 0 else { return }
+        isUpdatingZoom = true
+        defer { isUpdatingZoom = false }
         let fit = fitScale
-        wasFitted = wasFitted || abs(zoomScale - minimumZoomScale) < 0.001
+        let fill = fillScale
+        let target = autoZoomMode == .fill ? fill : fit
+        if autoZoomMode == .fit {
+            isAutoZoomed = isAutoZoomed || abs(zoomScale - minimumZoomScale) < 0.001
+        }
         minimumZoomScale = fit
-        maximumZoomScale = max(fit * 8, 2)
-        if wasFitted {
-            zoomScale = fit
-            wasFitted = true
+        maximumZoomScale = max(max(fit, fill) * 8, 2)
+        if isAutoZoomed {
+            zoomScale = target
+            isAutoZoomed = true
         }
         centerContent()
-        if wasFitted { contentOffset = CGPoint(x: -contentInset.left, y: -contentInset.top) }
+        if isAutoZoomed {
+            if autoZoomMode == .fill {
+                scrollToCenter(aroundPercent: fillFocusPercent)
+            } else {
+                contentOffset = CGPoint(x: -contentInset.left, y: -contentInset.top)
+            }
+        }
         updateCursorScale()
+        if fit > 0 {
+            let relative = Double(zoomScale / fit)
+            if abs(relative - lastReportedRelativeZoom) > 0.02 {
+                lastReportedRelativeZoom = relative
+                onZoomChange?(relative)
+            }
+        }
+    }
+
+    private func scrollToCenter(aroundPercent percent: CGPoint) {
+        let w = contentView.frame.width
+        let h = contentView.frame.height
+        let px = CGFloat(min(max(percent.x, 0), 100)) / 100
+        let py = CGFloat(min(max(percent.y, 0), 100)) / 100
+        let maxX = max(w - bounds.width, 0)
+        let maxY = max(h - bounds.height, 0)
+        let targetX = w > bounds.width ? min(max(px * w - bounds.width / 2, 0), maxX) : -contentInset.left
+        let targetY = h > bounds.height ? min(max(py * h - bounds.height / 2, 0), maxY) : -contentInset.top
+        contentOffset = CGPoint(x: targetX, y: targetY)
     }
 
     /// A picture smaller than the window sits in the middle of it.
     func centerContent() {
         let w = contentView.frame.width, h = contentView.frame.height
-        contentInset = UIEdgeInsets(top: max((bounds.height - h) / 2, 0), left: max((bounds.width - w) / 2, 0), bottom: 0, right: 0)
+        let top = (bounds.height - h) / 2
+        let left = (bounds.width - w) / 2
+        contentInset = UIEdgeInsets(top: top > 0.001 ? top : 0, left: left > 0.001 ? left : 0, bottom: 0, right: 0)
     }
 
     /// Called when a pinch changes the zoom.
     func zoomDidChange() {
-        wasFitted = abs(zoomScale - minimumZoomScale) < 0.001
+        guard !isUpdatingZoom else { return }
+        isAutoZoomed = abs(zoomScale - targetAutoScale) < 0.005
         centerContent()
         updateCursorScale()
     }

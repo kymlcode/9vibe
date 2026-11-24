@@ -57,14 +57,16 @@ struct HomeHubView: View {
     @State private var confirmWipeCloud = false
     @State private var deletingSyncedComputer: HostProfile?
     @State private var syncFeedbackText: String?
+    @State private var desktopImmersive = false
 
     private var terminalSettings: TerminalSettings { TerminalSettings.shared }
     private var theme: AppTheme { terminalSettings.appTheme }
     private var viewMode: ViewMode { ViewMode(rawValue: viewModeRaw) ?? .list }
 
-    var body: some View {
+    private var rootLayout: some View {
         GeometryReader { geo in
             let isDesktopLandscape = app.activeTab == .desktop && geo.size.width > geo.size.height
+            let isDesktopImmersive = app.activeTab == .desktop && desktopImmersive && app.desktopSession?.phase == .connected
             ZStack(alignment: isDesktopLandscape ? .leading : .bottom) {
                 theme.swiftUIBackground.ignoresSafeArea()
 
@@ -76,12 +78,28 @@ struct HomeHubView: View {
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
 
-                floatingTabBar(vertical: isDesktopLandscape)
-                    .padding(.leading, isDesktopLandscape ? 6 : 0)
-                    .padding(.bottom, isDesktopLandscape ? 0 : 10)
-                    .ignoresSafeArea(.keyboard, edges: .bottom)
+                if !isDesktopImmersive {
+                    floatingTabBar(vertical: isDesktopLandscape)
+                        .padding(.leading, isDesktopLandscape ? 6 : 0)
+                        .padding(.bottom, isDesktopLandscape ? 0 : 10)
+                        .ignoresSafeArea(.keyboard, edges: .bottom)
+                        .transition(.opacity)
+                }
             }
             .animation(.spring(response: 0.36, dampingFraction: 0.84), value: isDesktopLandscape)
+            .animation(.spring(response: 0.30, dampingFraction: 0.86), value: isDesktopImmersive)
+            .statusBarHidden(isDesktopImmersive)
+            .persistentSystemOverlays(isDesktopImmersive ? .hidden : .automatic)
+        }
+    }
+
+    private var rootWithSheets: some View {
+        rootLayout
+        .onChange(of: app.activeTab) { _, tab in
+            if tab != .desktop && desktopImmersive { desktopImmersive = false }
+        }
+        .onChange(of: app.desktopSession?.phase) { _, phase in
+            if phase != .connected && desktopImmersive { desktopImmersive = false }
         }
         .toolbar(.hidden, for: .navigationBar)
         .sheet(isPresented: $adding) { AddHostView() }
@@ -105,6 +123,16 @@ struct HomeHubView: View {
                 _ = try await target.session.createWorkspace(name: name, path: path)
             }
         }
+        .sheet(isPresented: $scanningSyncKey) {
+            QRScannerView(prompt: "Point the camera at the Sync Key QR code on your other device.") { scanned in
+                joinKeyText = scanned
+                handleJoinCloudSync()
+            }
+        }
+    }
+
+    private var rootWithDialogs: some View {
+        rootWithSheets
         .alert("Rename computer", isPresented: Binding(
             get: { renamingComputer != nil },
             set: { if !$0 { renamingComputer = nil } }
@@ -144,12 +172,6 @@ struct HomeHubView: View {
             }
             Button("Cancel", role: .cancel) { renamingSession = nil }
         }
-        .sheet(isPresented: $scanningSyncKey) {
-            QRScannerView(prompt: "Point the camera at the Sync Key QR code on your other device.") { scanned in
-                joinKeyText = scanned
-                handleJoinCloudSync()
-            }
-        }
         .confirmationDialog("Delete encrypted cloud data?", isPresented: $confirmWipeCloud, titleVisibility: .visible) {
             Button("Delete cloud data", role: .destructive) {
                 revealSyncKey = false
@@ -178,6 +200,10 @@ struct HomeHubView: View {
         } message: {
             Text("Cloud Sync is active. Deleting from all synced devices also removes this computer from your other synced phones and iPads.")
         }
+    }
+
+    var body: some View {
+        rootWithDialogs
         .task {
             guard !didAutoActivate else { return }
             didAutoActivate = true
@@ -913,11 +939,12 @@ struct HomeHubView: View {
                     focused: true,
                     computers: app.profiles,
                     phaseForComputer: { app.sessions[$0]?.phase },
-                    onSelectComputer: { app.selectDesktopComputer($0, connect: true) }
+                    onSelectComputer: { app.selectDesktopComputer($0, connect: true) },
+                    externalImmersive: $desktopImmersive
                 )
                 .id(session.profile.id)
-                .padding(.leading, isLandscape ? 58 : 0)
-                .padding(.bottom, isLandscape ? 0 : 72)
+                .padding(.leading, (isLandscape && !desktopImmersive) ? 58 : 0)
+                .padding(.bottom, (isLandscape || desktopImmersive) ? 0 : 72)
             } else {
                 VStack(spacing: 16) {
                     topBar
@@ -1822,7 +1849,7 @@ struct HomeHubView: View {
                 HStack {
                     Text("Version").foregroundStyle(theme.swiftUIForeground)
                     Spacer()
-                    Text(verbatim: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.1.21")
+                    Text(verbatim: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.1.22")
                         .foregroundStyle(theme.swiftUIMuted)
                 }
                 HStack {

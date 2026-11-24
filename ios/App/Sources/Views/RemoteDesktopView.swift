@@ -16,6 +16,7 @@ struct RemoteDesktopView: View {
     var computers: [HostProfile] = []
     var phaseForComputer: ((UUID) -> HostSession.Phase?)? = nil
     var onSelectComputer: ((HostProfile) -> Void)? = nil
+    var externalImmersive: Binding<Bool>? = nil
     var onFocus: () -> Void = {}
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var scenePhase
@@ -24,11 +25,17 @@ struct RemoteDesktopView: View {
     /// letting the full-width iOS system keyboard cover the bottom 65% of the remote desktop screen.
     @State private var sideKeyboardVisible = false
     @State private var isLandscapeViewport = false
+    @State private var localImmersive = false
+    @State private var restoreDimmed = false
+    @State private var restoreOffset: CGSize = .zero
+    @GestureState private var restoreDrag: CGSize = .zero
+    @State private var restoreDimTask: Task<Void, Never>?
 
     init(session: HostSession, embedded: Bool = false, focused: Bool = true, hidden: Bool = false,
          computers: [HostProfile] = [],
          phaseForComputer: ((UUID) -> HostSession.Phase?)? = nil,
          onSelectComputer: ((HostProfile) -> Void)? = nil,
+         externalImmersive: Binding<Bool>? = nil,
          onFocus: @escaping () -> Void = {}) {
         self.session = session
         self.embedded = embedded
@@ -37,6 +44,7 @@ struct RemoteDesktopView: View {
         self.computers = computers
         self.phaseForComputer = phaseForComputer
         self.onSelectComputer = onSelectComputer
+        self.externalImmersive = externalImmersive
         self.onFocus = onFocus
         _model = State(initialValue: RemoteDesktopModel(host: session))
     }
@@ -45,6 +53,47 @@ struct RemoteDesktopView: View {
     private var controlling: Bool { model.isStreaming && !hidden && (!embedded || focused) }
 
     private var anyKeyboardVisible: Bool { model.keyboardVisible || sideKeyboardVisible }
+
+    private var isImmersive: Bool { externalImmersive?.wrappedValue ?? localImmersive }
+
+    private func setImmersive(_ enabled: Bool) {
+        guard isImmersive != enabled else { return }
+        if enabled {
+            model.keyboardVisible = false
+            sideKeyboardVisible = false
+            restoreOffset = .zero
+            restoreDimmed = false
+            scheduleRestoreDim()
+        } else {
+            restoreDimTask?.cancel()
+            restoreDimTask = nil
+            restoreDimmed = false
+            restoreOffset = .zero
+        }
+        withAnimation(.spring(response: 0.30, dampingFraction: 0.86)) {
+            if let externalImmersive {
+                externalImmersive.wrappedValue = enabled
+            } else {
+                localImmersive = enabled
+            }
+        }
+        if enabled {
+            model.fill()
+        } else {
+            model.fit()
+        }
+    }
+
+    private func scheduleRestoreDim() {
+        restoreDimTask?.cancel()
+        restoreDimTask = Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 2_200_000_000)
+            guard !Task.isCancelled, isImmersive else { return }
+            withAnimation(.easeOut(duration: 0.45)) {
+                restoreDimmed = true
+            }
+        }
+    }
 
     var body: some View {
         GeometryReader { geo in
@@ -55,7 +104,8 @@ struct RemoteDesktopView: View {
                 ZStack {
                     Color.black.ignoresSafeArea()
                     DesktopSurface(model: model)
-                        .ignoresSafeArea(.container, edges: landscape ? .all : [.horizontal, .bottom])
+                        .ignoresSafeArea(isImmersive ? .all : .container,
+                                         edges: (landscape || isImmersive) ? .all : [.horizontal, .bottom])
                         // No touch reaches the picture until it is showing: a tap on a card or on a black screen must click nothing.
                         .allowsHitTesting(controlling)
                         .accessibilityIdentifier("desktop-surface")
@@ -84,7 +134,7 @@ struct RemoteDesktopView: View {
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
 
-                if landscape {
+                if landscape && !isImmersive {
                     if sideKeyboardVisible {
                         LandscapeDesktopKeyboardView(
                             model: model,
@@ -112,27 +162,41 @@ struct RemoteDesktopView: View {
                 }
             }
             .background(Color.black.ignoresSafeArea())
+            .overlay(alignment: .topTrailing) {
+                if isImmersive {
+                    immersiveRestoreButton(in: geo.size, landscape: landscape)
+                        .transition(.scale(scale: 0.85).combined(with: .opacity))
+                }
+            }
             .animation(.spring(response: 0.32, dampingFraction: 0.86), value: sideKeyboardVisible)
+            .animation(.spring(response: 0.30, dampingFraction: 0.86), value: isImmersive)
             // Portrait uses topBar; Landscape moves ALL controls to the symmetric right rail so the desktop fills
             // 100% of vertical screen height dead-centered between the left nav rail and right control rail!
             .safeAreaInset(edge: .top, spacing: 0) {
-                if !landscape {
+                if !landscape && !isImmersive {
                     topBar(landscape: false)
                 }
             }
-            .safeAreaInset(edge: .bottom, spacing: 0) { if model.keyboardVisible { keyRow } }
+            .safeAreaInset(edge: .bottom, spacing: 0) { if model.keyboardVisible && !isImmersive { keyRow } }
             .onAppear { isLandscapeViewport = landscape }
             .onChange(of: landscape) { _, now in
                 isLandscapeViewport = now
+                restoreOffset = .zero
                 if !now && sideKeyboardVisible {
                     sideKeyboardVisible = false
                 }
                 Task { @MainActor in
                     try? await Task.sleep(nanoseconds: 240_000_000)
-                    model.fit()
+                    if isImmersive {
+                        model.fill()
+                    } else {
+                        model.fit()
+                    }
                 }
             }
         }
+        .statusBarHidden(isImmersive)
+        .persistentSystemOverlays(isImmersive ? .hidden : .automatic)
         .environment(\.colorScheme, .dark)
         .modifier(DarkPresentation(enabled: !embedded))
         // Focus moved to another block: the keyboard and any armed modifier go with it.
@@ -140,12 +204,14 @@ struct RemoteDesktopView: View {
             if !now {
                 model.keyboardVisible = false
                 sideKeyboardVisible = false
+                setImmersive(false)
             }
         }
         .onChange(of: hidden) { _, now in
             if now {
                 model.keyboardVisible = false
                 sideKeyboardVisible = false
+                setImmersive(false)
             }
             model.hiddenChanged(now)
         }
@@ -154,11 +220,14 @@ struct RemoteDesktopView: View {
             // Re-fit remote desktop cleanly to the updated left viewport width after the slide animation settles.
             Task { @MainActor in
                 try? await Task.sleep(nanoseconds: 220_000_000)
-                model.fit()
+                if isImmersive { model.fill() } else { model.fit() }
             }
         }
         .onAppear { model.appeared(hidden: hidden) }
-        .onDisappear { model.disappeared() }
+        .onDisappear {
+            setImmersive(false)
+            model.disappeared()
+        }
         .onChange(of: session.phase) { _, _ in model.connectionPhaseChanged() }
         .onChange(of: scenePhase) { _, phase in
             model.sceneChanged(active: phase == .active)
@@ -252,8 +321,8 @@ struct RemoteDesktopView: View {
             moreMenu
                 .frame(width: 38, height: 38)
 
-            railButton("arrow.up.left.and.arrow.down.right", label: "Fit to window", id: "desktop-fit") {
-                model.fit()
+            railButton("arrow.up.left.and.arrow.down.right", label: "Maximise", id: "desktop-fit") {
+                setImmersive(true)
             }
 
             railButton(anyKeyboardVisible ? "keyboard.chevron.compact.down" : "keyboard",
@@ -344,7 +413,7 @@ struct RemoteDesktopView: View {
             if !model.armed.isEmpty { armedBadge }
             Spacer(minLength: 2)
             moreMenu
-            barButton("arrow.up.left.and.arrow.down.right", label: "Fit to window", id: "desktop-fit") { model.fit() }
+            barButton("arrow.up.left.and.arrow.down.right", label: "Maximise", id: "desktop-fit") { setImmersive(true) }
             barButton(anyKeyboardVisible ? "keyboard.chevron.compact.down" : "keyboard", label: "Keyboard", id: "desktop-keyboard") {
                 if embedded { onFocus() }                  // typing goes to the computer: this block takes the touches too
                 if landscape {
@@ -424,12 +493,64 @@ struct RemoteDesktopView: View {
                 }
                 Divider()
             }
+            Button { model.fit() } label: {
+                Label("Fit to window", systemImage: "viewfinder")
+            }
             Toggle("Use Ctrl for Copy and Paste", isOn: $model.controlShortcuts)
         } label: {
             Image(systemName: model.monitors.count > 1 ? "display.2" : "ellipsis.circle").font(.system(size: 16, weight: .medium))
                 .frame(width: 32, height: 34)
                 .accessibilityLabel("More").accessibilityIdentifier("desktop-more")
         }
+    }
+
+    /// Minimal translucent floating restore button shown in immersive maximized mode (tappable to restore, draggable if needed).
+    private func immersiveRestoreButton(in container: CGSize, landscape: Bool) -> some View {
+        let minX = -(max(container.width - 68, 0))
+        let maxY = max(container.height - 68, 0)
+        let xOffset = clampedOffset(restoreOffset.width + restoreDrag.width, min: minX, max: 0)
+        let yOffset = clampedOffset(restoreOffset.height + restoreDrag.height, min: 0, max: maxY)
+        return Button {
+            setImmersive(false)
+        } label: {
+            Image(systemName: "arrow.down.right.and.arrow.up.left")
+                .font(.system(size: 15, weight: .semibold))
+                .foregroundStyle(.white)
+                .frame(width: 38, height: 38)
+                .background(Color.black.opacity(0.55), in: Circle())
+                .overlay(Circle().strokeBorder(Color.white.opacity(0.28), lineWidth: 1))
+                .shadow(color: .black.opacity(0.45), radius: 8, y: 2)
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .opacity(restoreDimmed && restoreDrag == .zero ? 0.44 : 0.92)
+        .offset(x: xOffset, y: yOffset)
+        .highPriorityGesture(
+            DragGesture(minimumDistance: 14)
+                .updating($restoreDrag) { value, state, _ in
+                    state = value.translation
+                }
+                .onChanged { _ in
+                    if restoreDimmed {
+                        withAnimation(.easeOut(duration: 0.15)) { restoreDimmed = false }
+                    }
+                }
+                .onEnded { value in
+                    restoreOffset = CGSize(
+                        width: clampedOffset(restoreOffset.width + value.translation.width, min: minX, max: 0),
+                        height: clampedOffset(restoreOffset.height + value.translation.height, min: 0, max: maxY)
+                    )
+                    scheduleRestoreDim()
+                }
+        )
+        .padding(.top, landscape ? 10 : 6)
+        .padding(.trailing, 12)
+        .accessibilityLabel("Restore")
+        .accessibilityIdentifier("desktop-restore")
+    }
+
+    private func clampedOffset(_ value: CGFloat, min lower: CGFloat, max upper: CGFloat) -> CGFloat {
+        Swift.min(Swift.max(value, lower), upper)
     }
 
     // MARK: keys

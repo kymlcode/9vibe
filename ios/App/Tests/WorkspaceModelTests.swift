@@ -733,6 +733,58 @@ final class WorkspaceModelTests: XCTestCase {
         XCTAssertEqual(controller.text, "")
         XCTAssertEqual(tv.selectedRange, NSRange(location: 0, length: 0))
     }
+
+    func testDesktopScrollViewFillToWindowInPortraitAndLandscapeAndRestoresToFit() {
+        final class ZoomDelegate: NSObject, UIScrollViewDelegate {
+            weak var target: UIView?
+            func viewForZooming(in scrollView: UIScrollView) -> UIView? { target }
+        }
+
+        let scroll = DesktopScrollView(frame: CGRect(x: 0, y: 0, width: 402, height: 874))
+        let delegate = ZoomDelegate()
+        delegate.target = scroll.contentView
+        scroll.delegate = delegate
+
+        var reportedZooms: [Double] = []
+        scroll.onZoomChange = { reportedZooms.append($0) }
+
+        // 16:9 remote Mac screen in portrait phone bounds: default fit shows full width with vertical letterboxing.
+        scroll.setCanvas(pixelWidth: 1920, pixelHeight: 1080)
+        scroll.layoutIfNeeded()
+        XCTAssertEqual(scroll.autoZoomMode, .fit)
+        XCTAssertEqual(scroll.zoomScale, scroll.fitScale, accuracy: 0.001)
+        XCTAssertEqual(scroll.contentView.frame.width, 402, accuracy: 1.0)
+        XCTAssertLessThan(scroll.contentView.frame.height, 400)
+
+        // Maximize -> fillToWindow scales edge-to-edge across the ENTIRE portrait screen (zero black bars),
+        // keeps minimumZoomScale at fitScale so pinch-out still works, and reports relative zoom for sharp host capture!
+        scroll.fillToWindow(aroundPercent: CGPoint(x: 50, y: 50))
+        XCTAssertEqual(scroll.autoZoomMode, .fill)
+        XCTAssertEqual(scroll.zoomScale, scroll.fillScale, accuracy: 0.001)
+        XCTAssertEqual(scroll.minimumZoomScale, scroll.fitScale, accuracy: 0.001)
+        XCTAssertGreaterThanOrEqual(scroll.contentView.frame.height, 873.5)
+        XCTAssertGreaterThanOrEqual(scroll.contentView.frame.width, 402)
+        XCTAssertEqual(scroll.contentInset.top, 0, accuracy: 0.001)
+        XCTAssertEqual(scroll.contentInset.left, 0, accuracy: 0.001)
+        XCTAssertGreaterThan(scroll.contentOffset.x, 100, "horizontally centered on cursor")
+        XCTAssertGreaterThan(reportedZooms.last ?? 0, 3.0, "host informed of fill zoom factor for crisp encoding")
+
+        // Rotating to landscape while maximized automatically re-fills 100% of the landscape bounds!
+        scroll.frame = CGRect(x: 0, y: 0, width: 874, height: 402)
+        scroll.setNeedsLayout()
+        scroll.layoutIfNeeded()
+        XCTAssertEqual(scroll.autoZoomMode, .fill)
+        XCTAssertEqual(scroll.zoomScale, scroll.fillScale, accuracy: 0.001)
+        XCTAssertGreaterThanOrEqual(scroll.contentView.frame.width, 873.5)
+        XCTAssertGreaterThanOrEqual(scroll.contentView.frame.height, 402)
+        XCTAssertGreaterThan(scroll.contentOffset.y, 10, "vertically centered on cursor in landscape fill")
+
+        // Restore -> fitToWindow resets back to fitScale and relative zoom 1.0!
+        scroll.fitToWindow()
+        XCTAssertEqual(scroll.autoZoomMode, .fit)
+        XCTAssertEqual(scroll.zoomScale, scroll.fitScale, accuracy: 0.001)
+        XCTAssertEqual(reportedZooms.last ?? 0, 1.0, accuracy: 0.01)
+    }
 }
 
 private final class FakeVaultStore: @unchecked Sendable {
