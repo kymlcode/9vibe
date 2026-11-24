@@ -907,7 +907,19 @@ extension AppUITests {
         kbBtn.tap()
         let sideKb = app.descendants(matching: .any)["desktop-landscape-keyboard"]
         XCTAssertTrue(sideKb.waitForExistence(timeout: 5), "right-docked landscape keyboard opened")
-        Thread.sleep(forTimeInterval: 0.5)
+
+        // Tap the expanded compose box above the right keyboard -> MUST NOT pop up the bottom iOS system keyboard!
+        let composeBox = app.buttons["landscape-kb-input"]
+        XCTAssertTrue(composeBox.waitForExistence(timeout: 5))
+        composeBox.tap()
+        XCTAssertFalse(app.keyboards.firstMatch.waitForExistence(timeout: 1.5),
+                       "tapping landscape compose box must NEVER open the bottom iOS system keyboard")
+
+        // Type 'hi' using the right-side QWERTY keys -> fills the expanded compose buffer cleanly.
+        app.buttons["landscape-kb-key-h"].tap()
+        app.buttons["landscape-kb-key-i"].tap()
+        Thread.sleep(forTimeInterval: 0.3)
+        XCTAssertEqual(composeBox.value as? String, "hi", "right-side keyboard typed into compose buffer without system keyboard")
         shot("103-desktop-landscape-right-keyboard")
         XCUIDevice.shared.orientation = .portrait
     }
@@ -1174,8 +1186,12 @@ extension AppUITests {
         Thread.sleep(forTimeInterval: 0.4)
         shot("115-cloud-sync-enabled")
 
-        app.buttons["cloud-sync-copy-key"].tap()
-        Thread.sleep(forTimeInterval: 0.2)
+        // Reveal the full 9VSYNC key on screen and read it cleanly (avoids iOS 26 pasteboard permission prompt in UI tests).
+        app.buttons["cloud-sync-reveal-key"].tap()
+        let keyLabel = app.staticTexts["cloud-sync-key-text"]
+        XCTAssertTrue(keyLabel.waitForExistence(timeout: 5))
+        let copiedSyncKey = keyLabel.label
+        XCTAssertTrue(copiedSyncKey.hasPrefix("9VSYNC-"), "Device 1 revealed a valid 9VSYNC key: \(copiedSyncKey)")
 
         // Return to Canvas and inspect the updated dual Host + Cloud sync menu!
         app.buttons["tab-canvas"].tap()
@@ -1187,8 +1203,6 @@ extension AppUITests {
 
         // Device 2: brand-new empty iPhone (0 computers!) -> Settings & Cloud Sync are reachable immediately, AND
         // scanning/entering Device 1's 9VSYNC key inside "Add computer" auto-routes to Cloud Sync without pairing error!
-        let copiedSyncKey = UIPasteboard.general.string ?? ""
-        XCTAssertTrue(copiedSyncKey.hasPrefix("9VSYNC-"), "Device 1 copied a valid 9VSYNC key: \(copiedSyncKey)")
         app.terminate()
 
         let app2 = launch(["VIBE_DEV_BACKEND": try backendURL()])
@@ -1197,8 +1211,21 @@ extension AppUITests {
         XCTAssertTrue(app2.buttons["tab-settings"].exists, "Settings tab visible on empty iPhone")
         shot("117-empty-hub-cloud-sync-reachable")
 
-        // Open "Add computer" -> first enter a typo'd 9VSYNC key -> specific sync key error, NOT pairing code error!
+        // Item 2 check: on an empty device (0 computers), creating a NEW Cloud Sync vault is gated/blocked!
+        app2.buttons["empty-join-cloud-sync"].tap()
+        XCTAssertTrue(app2.textFields["cloud-sync-join-input"].waitForExistence(timeout: 5), "Join Sync Vault is primary on empty device")
+        XCTAssertFalse(app2.buttons["cloud-sync-enable"].exists, "Empty device cannot mint a new empty Cloud Sync vault")
+        XCTAssertTrue(app2.buttons["cloud-sync-empty-add-computer"].exists)
+        Thread.sleep(forTimeInterval: 0.3)
+        shot("117b-empty-cloud-sync-gated")
+
+        // Return to Sessions tab & open redesigned "Add computer" sheet.
+        app2.buttons["tab-sessions"].tap()
         openForm(app2, manual: false)
+        Thread.sleep(forTimeInterval: 0.3)
+        shot("117c-add-computer-redesigned")
+
+        // First enter a typo'd 9VSYNC key -> specific sync key error, NOT pairing code error!
         let pairField = app2.textFields["pair-code"]
         pairField.tap()
         pairField.typeText("9VSYNC-INVALID-KEY")
@@ -1214,14 +1241,14 @@ extension AppUITests {
         pairField2.typeText(copiedSyncKey)
         app2.buttons["pair-confirm"].tap()
 
-        // Should dismiss AddHostView, switch straight to Settings -> Cloud Sync, pull Device 1's synced rev #1,
-        // and show the ready-to-pair tip banner!
-        let fp2 = app2.staticTexts["cloud-sync-fingerprint"]
-        XCTAssertTrue(fp2.waitForExistence(timeout: 12), "Auto-routed from Add computer to Settings -> Cloud Sync")
-        let synced2 = app2.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "Synced")).firstMatch
-        XCTAssertTrue(synced2.waitForExistence(timeout: 12), "Device 2 pulled Device 1's encrypted vault from live backend")
-        XCTAssertTrue(app2.buttons["cloud-sync-add-computer"].waitForExistence(timeout: 5), "Shows Add computer prompt when synced workspaces await pairing")
-        Thread.sleep(forTimeInterval: 0.4)
-        shot("118-auto-joined-cloud-sync-from-add-computer")
+        // Item 3: Device 2 auto-imports Device 1's computer + Keychain tail + workspace, jumps to Sessions Hub,
+        // connects to the real sandboxed host, awaits Mac approval, and after approval displays live terminals!
+        let hostRow = app2.buttons["host-row"].firstMatch
+        XCTAssertTrue(hostRow.waitForExistence(timeout: 12), "Device 2 automatically imported Device 1's computer from Cloud Sync!")
+        XCTAssertTrue(hostRow.label.contains("Dev host"))
+        XCTAssertTrue(try approvePendingDevice(timeout: 20), "Device 2 auto-connected using synced credentials and asked Mac to approve its deviceId")
+        XCTAssertTrue(app2.buttons["hub-session-row"].firstMatch.waitForExistence(timeout: 15), "Live terminals appeared on Device 2 automatically after approval!")
+        Thread.sleep(forTimeInterval: 0.5)
+        shot("118-device2-auto-imported-computer-and-connected")
     }
 }

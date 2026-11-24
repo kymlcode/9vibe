@@ -33,6 +33,7 @@ struct HomeHubView: View {
     }
 
     @Environment(AppModel.self) private var app
+    @Environment(\.scenePhase) private var scenePhase
     @AppStorage("hubViewMode") private var viewModeRaw: String = ViewMode.list.rawValue
     @State private var adding = false
     @State private var collapsedComputers: Set<UUID> = []
@@ -167,6 +168,21 @@ struct HomeHubView: View {
                 await app.syncCloudNow()
             }
         }
+        .task(id: app.isCloudSyncEnabled) {
+            guard app.isCloudSyncEnabled else { return }
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 10_000_000_000)
+                guard !Task.isCancelled else { break }
+                if scenePhase == .active && app.isCloudSyncEnabled {
+                    await app.syncCloudNow()
+                }
+            }
+        }
+        .onChange(of: app.profiles.count) { oldCount, newCount in
+            if oldCount == 0 && newCount > 0 && app.session == nil, let first = app.profiles.first, first.isPinned {
+                app.activate(first, connect: true)
+            }
+        }
     }
 
     // MARK: top bar
@@ -212,6 +228,7 @@ struct HomeHubView: View {
                     Task {
                         if session.phase == .connected { await session.refreshTerminals() }
                         else { await session.retry() }
+                        if app.isCloudSyncEnabled { await app.syncCloudNow() }
                     }
                 } label: {
                     Image(systemName: "arrow.clockwise")
@@ -299,6 +316,9 @@ struct HomeHubView: View {
                         }
                     } else if let first = app.profiles.first {
                         app.activate(first, connect: true)
+                    }
+                    if app.isCloudSyncEnabled {
+                        await app.syncCloudNow()
                     }
                 }
             }
@@ -1161,15 +1181,28 @@ struct HomeHubView: View {
 
     @ViewBuilder
     private var cloudSyncSetupCards: some View {
-        // Overview + Enable card
+        let hasComputers = !app.profiles.isEmpty
+
+        if hasComputers {
+            cloudSyncCreateVaultCard(hasComputers: true)
+            cloudSyncJoinVaultCard(prominent: false)
+        } else {
+            // On an empty new device (0 computers), joining an existing device's vault is the primary action;
+            // creating a brand-new empty vault is blocked until at least one computer is added.
+            cloudSyncJoinVaultCard(prominent: true)
+            cloudSyncCreateVaultCard(hasComputers: false)
+        }
+    }
+
+    private func cloudSyncCreateVaultCard(hasComputers: Bool) -> some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack(spacing: 12) {
                 ZStack {
                     RoundedRectangle(cornerRadius: 12, style: .continuous)
-                        .fill(theme.swiftUIAccent.opacity(0.16))
+                        .fill(theme.swiftUIAccent.opacity(hasComputers ? 0.16 : 0.10))
                     Image(systemName: "lock.icloud.fill")
                         .font(.system(size: 22, weight: .semibold))
-                        .foregroundStyle(theme.swiftUIAccent)
+                        .foregroundStyle(hasComputers ? theme.swiftUIAccent : theme.swiftUIMuted)
                 }
                 .frame(width: 44, height: 44)
 
@@ -1185,46 +1218,82 @@ struct HomeHubView: View {
             }
 
             VStack(alignment: .leading, spacing: 9) {
-                cloudFeatureRow(symbol: "rectangle.3.group", text: "Syncs multi-computer layouts & offline notes")
+                cloudFeatureRow(symbol: "desktopcomputer", text: "Syncs saved computers, custom names, layouts & notes")
                 cloudFeatureRow(symbol: "key.fill", text: "No account or email — only your device key")
                 cloudFeatureRow(symbol: "lock.shield", text: "Server only sees AES-256-GCM ciphertext")
             }
             .padding(.top, 2)
 
-            Button {
-                cloudSyncError = nil
-                do {
-                    _ = try app.enableNewCloudSync()
-                    UIImpactFeedbackGenerator(style: .medium).impactOccurred()
-                } catch {
-                    cloudSyncError = String(localized: "Could not save the sync key to this device's Keychain.")
+            if hasComputers {
+                Button {
+                    cloudSyncError = nil
+                    do {
+                        _ = try app.enableNewCloudSync()
+                        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                    } catch AppModel.CloudSyncKeyError.noComputers {
+                        cloudSyncError = String(localized: "Add at least one computer first before creating a new Cloud Sync vault.")
+                    } catch {
+                        cloudSyncError = String(localized: "Could not save the sync key to this device's Keychain.")
+                    }
+                } label: {
+                    HStack(spacing: 8) {
+                        Image(systemName: "icloud.and.arrow.up")
+                            .font(.system(size: 14, weight: .semibold))
+                        Text("Enable Cloud Sync")
+                            .font(.subheadline.weight(.semibold))
+                    }
+                    .foregroundStyle(.white)
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 44)
+                    .background(theme.swiftUIAccent, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
                 }
-            } label: {
-                HStack(spacing: 8) {
-                    Image(systemName: "icloud.and.arrow.up")
-                        .font(.system(size: 14, weight: .semibold))
-                    Text("Enable Cloud Sync")
-                        .font(.subheadline.weight(.semibold))
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("cloud-sync-enable")
+            } else {
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack(alignment: .top, spacing: 8) {
+                        Image(systemName: "info.circle")
+                            .font(.caption)
+                            .foregroundStyle(theme.swiftUIMuted)
+                            .padding(.top, 1)
+                        Text("Add at least one computer first before creating a new Cloud Sync vault.")
+                            .font(.caption)
+                            .foregroundStyle(theme.swiftUIMuted)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    Button { adding = true } label: {
+                        HStack(spacing: 6) {
+                            Image(systemName: "plus.circle.fill")
+                                .font(.system(size: 13.5, weight: .semibold))
+                            Text("Add computer")
+                                .font(.subheadline.weight(.semibold))
+                        }
+                        .foregroundStyle(theme.swiftUIAccent)
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 40)
+                        .background(theme.swiftUIAccent.opacity(0.12), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(theme.swiftUIAccent.opacity(0.35), lineWidth: 1))
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("cloud-sync-empty-add-computer")
                 }
-                .foregroundStyle(.white)
-                .frame(maxWidth: .infinity)
-                .frame(height: 44)
-                .background(theme.swiftUIAccent, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .padding(12)
+                .background(theme.swiftUIBackground, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(theme.swiftUIBorder, lineWidth: 0.8))
             }
-            .buttonStyle(.plain)
-            .accessibilityIdentifier("cloud-sync-enable")
         }
         .padding(16)
         .background(theme.swiftUISurfaceElevated, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(theme.swiftUIBorder, lineWidth: 1))
+    }
 
-        // Join existing vault card
+    private func cloudSyncJoinVaultCard(prominent: Bool) -> some View {
         VStack(alignment: .leading, spacing: 12) {
             VStack(alignment: .leading, spacing: 3) {
                 Text("Already using Cloud Sync on another device?")
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(theme.swiftUIForeground)
-                Text("Paste or scan your 9VSYNC key to merge workspaces.")
+                Text("Paste or scan your 9VSYNC key to import computers, layouts, and notes.")
                     .font(.caption)
                     .foregroundStyle(theme.swiftUIMuted)
             }
@@ -1244,10 +1313,16 @@ struct HomeHubView: View {
                 Button { scanningSyncKey = true } label: {
                     Image(systemName: "qrcode.viewfinder")
                         .font(.system(size: 18, weight: .medium))
-                        .foregroundStyle(theme.swiftUIForeground)
+                        .foregroundStyle(prominent ? .white : theme.swiftUIForeground)
                         .frame(width: 40, height: 40)
-                        .background(theme.swiftUIBackground, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(theme.swiftUIBorder, lineWidth: 1))
+                        .background(
+                            prominent ? theme.swiftUIAccent : theme.swiftUIBackground,
+                            in: RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                .strokeBorder(prominent ? Color.clear : theme.swiftUIBorder, lineWidth: 1)
+                        )
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("Scan QR")
@@ -1265,16 +1340,27 @@ struct HomeHubView: View {
             Button { handleJoinCloudSync() } label: {
                 Text("Join Sync Vault")
                     .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(trimmed.isEmpty ? theme.swiftUIMuted : theme.swiftUIAccent)
+                    .foregroundStyle(
+                        trimmed.isEmpty
+                            ? theme.swiftUIMuted
+                            : (prominent ? .white : theme.swiftUIAccent)
+                    )
                     .frame(maxWidth: .infinity)
                     .frame(height: 42)
                     .background(
-                        trimmed.isEmpty ? theme.swiftUIBackground : theme.swiftUIAccent.opacity(0.14),
+                        trimmed.isEmpty
+                            ? theme.swiftUIBackground
+                            : (prominent ? theme.swiftUIAccent : theme.swiftUIAccent.opacity(0.14)),
                         in: RoundedRectangle(cornerRadius: 10, style: .continuous)
                     )
                     .overlay(
                         RoundedRectangle(cornerRadius: 10, style: .continuous)
-                            .strokeBorder(trimmed.isEmpty ? theme.swiftUIBorder : theme.swiftUIAccent.opacity(0.45), lineWidth: 1)
+                            .strokeBorder(
+                                trimmed.isEmpty
+                                    ? theme.swiftUIBorder
+                                    : (prominent ? Color.clear : theme.swiftUIAccent.opacity(0.45)),
+                                lineWidth: 1
+                            )
                     )
             }
             .buttonStyle(.plain)
@@ -1360,6 +1446,8 @@ struct HomeHubView: View {
             VStack(spacing: 8) {
                 cloudMetaRow(label: "Vault ID", value: "#\(key.shortFingerprint)", id: "cloud-sync-fingerprint")
                 theme.swiftUIBorder.frame(height: 0.5)
+                cloudMetaRow(label: "Synced computers", value: "\(app.cloudSyncedComputerCount)")
+                theme.swiftUIBorder.frame(height: 0.5)
                 cloudMetaRow(label: "Synced workspaces", value: "\(app.cloudSyncedWorkspaceCount)")
                 theme.swiftUIBorder.frame(height: 0.5)
                 cloudMetaRow(label: "Encryption", value: "AES-256-GCM · Ed25519")
@@ -1409,6 +1497,7 @@ struct HomeHubView: View {
                     .lineLimit(revealSyncKey ? 3 : 1)
                     .textSelection(.enabled)
                     .frame(maxWidth: .infinity, alignment: .leading)
+                    .accessibilityIdentifier("cloud-sync-key-text")
 
                 Button { revealSyncKey.toggle() } label: {
                     Image(systemName: revealSyncKey ? "eye.slash" : "eye")
@@ -1661,7 +1750,7 @@ struct HomeHubView: View {
                 HStack {
                     Text("Version").foregroundStyle(theme.swiftUIForeground)
                     Spacer()
-                    Text(verbatim: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.1.19")
+                    Text(verbatim: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.1.20")
                         .foregroundStyle(theme.swiftUIMuted)
                 }
                 HStack {
@@ -1777,23 +1866,102 @@ struct HomeHubView: View {
     }
 
     private var emptyComputersView: some View {
-        ContentUnavailableView {
-            Label("No computers yet", systemImage: "desktopcomputer")
-        } description: {
-            Text("Add the computer you want to control.")
-        } actions: {
-            VStack(spacing: 10) {
-                Button("Add computer") { adding = true }.buttonStyle(.borderedProminent)
-                Button {
-                    app.openCloudSyncSettings()
-                } label: {
-                    Label(app.isCloudSyncEnabled ? "Cloud Sync" : "Join Cloud Sync", systemImage: "icloud.and.arrow.up")
+        ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                // Hero onboarding card (consistent with Cloud Sync & Theme Gallery cards)
+                VStack(alignment: .leading, spacing: 16) {
+                    HStack(spacing: 14) {
+                        ZStack {
+                            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                .fill(theme.swiftUIAccent.opacity(0.16))
+                            Image(systemName: "desktopcomputer")
+                                .font(.system(size: 24, weight: .semibold))
+                                .foregroundStyle(theme.swiftUIAccent)
+                        }
+                        .frame(width: 52, height: 52)
+
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text("No computers yet")
+                                .font(.title3.weight(.semibold))
+                                .foregroundStyle(theme.swiftUIForeground)
+                            Text("Add the computer you want to control.")
+                                .font(.caption)
+                                .foregroundStyle(theme.swiftUIMuted)
+                        }
+                        Spacer(minLength: 0)
+                    }
+
+                    VStack(alignment: .leading, spacing: 10) {
+                        cloudFeatureRow(symbol: "apple.terminal", text: "Run terminals, Claude Code, Codex & Antigravity remotely")
+                        cloudFeatureRow(symbol: "folder", text: "Browse project files and preview local dev ports")
+                        cloudFeatureRow(symbol: "display", text: "View & control your Mac desktop over an encrypted link")
+                    }
+                    .padding(12)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(theme.swiftUIBackground, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(theme.swiftUIBorder, lineWidth: 0.8))
+
+                    Button { adding = true } label: {
+                        HStack(spacing: 8) {
+                            Image(systemName: "qrcode.viewfinder")
+                                .font(.system(size: 15, weight: .semibold))
+                            Text("Add computer")
+                                .font(.subheadline.weight(.semibold))
+                        }
+                        .foregroundStyle(.white)
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 46)
+                        .background(theme.swiftUIAccent, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    }
+                    .buttonStyle(.plain)
                 }
-                .buttonStyle(.bordered)
-                .accessibilityIdentifier("empty-join-cloud-sync")
+                .padding(18)
+                .background(theme.swiftUISurfaceElevated, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(theme.swiftUIBorder, lineWidth: 1))
+
+                // Secondary Cloud Sync import card for linking a second iPhone/iPad
+                VStack(alignment: .leading, spacing: 12) {
+                    HStack(spacing: 10) {
+                        Image(systemName: "icloud.and.arrow.down")
+                            .font(.system(size: 16, weight: .semibold))
+                            .foregroundStyle(theme.swiftUIAccent)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Have 9Vibe on another iPhone or iPad?")
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(theme.swiftUIForeground)
+                            Text("Scan or enter your 9VSYNC key to import computers, layouts, and notes.")
+                                .font(.caption)
+                                .foregroundStyle(theme.swiftUIMuted)
+                        }
+                        Spacer(minLength: 0)
+                    }
+
+                    Button {
+                        app.openCloudSyncSettings()
+                    } label: {
+                        HStack(spacing: 6) {
+                            Image(systemName: "icloud.and.arrow.up")
+                                .font(.system(size: 13.5, weight: .semibold))
+                            Text(app.isCloudSyncEnabled ? "Cloud Sync" : "Join Cloud Sync")
+                                .font(.subheadline.weight(.semibold))
+                        }
+                        .foregroundStyle(theme.swiftUIAccent)
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 42)
+                        .background(theme.swiftUIAccent.opacity(0.14), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(theme.swiftUIAccent.opacity(0.45), lineWidth: 1))
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("empty-join-cloud-sync")
+                }
+                .padding(16)
+                .background(theme.swiftUISurfaceElevated, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(theme.swiftUIBorder, lineWidth: 1))
             }
+            .padding(16)
+            .padding(.top, 12)
+            .padding(.bottom, 96)
         }
-        .padding(.bottom, 76)
     }
 
     private func toggleComputer(_ id: UUID) {

@@ -29,23 +29,96 @@ public struct CloudWorkspaceEntry: Codable, Equatable, Sendable {
     }
 }
 
+/// Portable record for one saved computer inside the AES-256-GCM end-to-end encrypted Stage 4b Cloud Sync Vault.
+/// Enables a second phone/iPad scanning one `9VSYNC` QR code to import all saved computers (with their custom names,
+/// pinned host keys, and encrypted tails — while the host still enforces per-device approval for the new phone's
+/// `deviceId`) and keep computer renames / deletions synchronized across devices.
+public struct CloudComputerRecord: Codable, Equatable, Sendable {
+    public var apiKeyHead: String
+    public var name: String
+    public var nameUpdatedAt: Int64
+    public var serverURL: String
+    public var hostX25519: String?
+    public var hostEd25519: String?
+    public var backendURL: String?
+    /// Long-term key tail, present ONLY inside the AES-256-GCM encrypted vault payload in memory/transit;
+    /// always redacted (`nil`) before writing any local cache file to disk.
+    public var apiKeyTail: String?
+    public var updatedAt: Int64
+
+    public init(apiKeyHead: String,
+                name: String,
+                nameUpdatedAt: Int64,
+                serverURL: String,
+                hostX25519: String? = nil,
+                hostEd25519: String? = nil,
+                backendURL: String? = nil,
+                apiKeyTail: String? = nil,
+                updatedAt: Int64) {
+        self.apiKeyHead = apiKeyHead
+        self.name = name
+        self.nameUpdatedAt = nameUpdatedAt
+        self.serverURL = serverURL
+        self.hostX25519 = hostX25519
+        self.hostEd25519 = hostEd25519
+        self.backendURL = backendURL
+        self.apiKeyTail = apiKeyTail
+        self.updatedAt = updatedAt
+    }
+
+    public func redactingSecrets() -> CloudComputerRecord {
+        var copy = self
+        copy.apiKeyTail = nil
+        return copy
+    }
+}
+
 public struct CloudWorkspaceBundle: Codable, Equatable, Sendable {
-    public static let currentSchemaVersion = 1
+    public static let currentSchemaVersion = 2
 
     public var schemaVersion: Int
     public var updatedAt: Int64
     public var updatedBy: String?
     /// Keyed by each primary computer's immutable `apiKeyHead` (e.g. `sk-abcd1234-qrstuvwx`).
     public var entries: [String: CloudWorkspaceEntry]
+    /// Synced computers keyed by `apiKeyHead`, enabling one-scan phone-to-phone onboarding & cross-device rename sync.
+    public var computers: [String: CloudComputerRecord]
+    /// Deletion tombstones keyed by `apiKeyHead` -> epoch ms when deleted.
+    public var computerTombstones: [String: Int64]
 
     public init(schemaVersion: Int = Self.currentSchemaVersion,
                 updatedAt: Int64 = 0,
                 updatedBy: String? = nil,
-                entries: [String: CloudWorkspaceEntry] = [:]) {
+                entries: [String: CloudWorkspaceEntry] = [:],
+                computers: [String: CloudComputerRecord] = [:],
+                computerTombstones: [String: Int64] = [:]) {
         self.schemaVersion = schemaVersion
         self.updatedAt = updatedAt
         self.updatedBy = updatedBy
         self.entries = entries
+        self.computers = computers
+        self.computerTombstones = computerTombstones
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case schemaVersion, updatedAt, updatedBy, entries, computers, computerTombstones
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        schemaVersion = try c.decodeIfPresent(Int.self, forKey: .schemaVersion) ?? 1
+        updatedAt = try c.decodeIfPresent(Int64.self, forKey: .updatedAt) ?? 0
+        updatedBy = try c.decodeIfPresent(String.self, forKey: .updatedBy)
+        entries = try c.decodeIfPresent([String: CloudWorkspaceEntry].self, forKey: .entries) ?? [:]
+        computers = try c.decodeIfPresent([String: CloudComputerRecord].self, forKey: .computers) ?? [:]
+        computerTombstones = try c.decodeIfPresent([String: Int64].self, forKey: .computerTombstones) ?? [:]
+    }
+
+    /// Returns a copy with all sensitive `apiKeyTail` fields stripped, safe to persist as local cache metadata on disk.
+    public func redactingSecrets() -> CloudWorkspaceBundle {
+        var copy = self
+        copy.computers = computers.mapValues { $0.redactingSecrets() }
+        return copy
     }
 }
 
@@ -177,7 +250,7 @@ public enum CloudWorkspaceSync {
         return (localWorkspace, state)
     }
 
-    /// Merges two full multi-computer `CloudWorkspaceBundle`s deterministically using per-block LWW + tombstones.
+    /// Merges two full multi-computer `CloudWorkspaceBundle`s deterministically using per-block & per-computer LWW + tombstones.
     public static func merge(local: CloudWorkspaceBundle, remote: CloudWorkspaceBundle, now: Int64) -> MergeResult {
         var allKeys = Set(local.entries.keys)
         allKeys.formUnion(remote.entries.keys)
@@ -196,17 +269,97 @@ public enum CloudWorkspaceSync {
             }
         }
 
+        // Merge saved computer records + deletion tombstones with independent per-field LWW for computer names.
+        var localCompTombs = local.computerTombstones
+        var remoteCompTombs = remote.computerTombstones
+        pruneStringTombstones(&localCompTombs, now: now)
+        pruneStringTombstones(&remoteCompTombs, now: now)
+
+        var allCompKeys = Set(local.computers.keys)
+        allCompKeys.formUnion(remote.computers.keys)
+        allCompKeys.formUnion(localCompTombs.keys)
+        allCompKeys.formUnion(remoteCompTombs.keys)
+
+        var mergedComputers: [String: CloudComputerRecord] = [:]
+        var mergedCompTombs: [String: Int64] = [:]
+
+        for key in allCompKeys.sorted() {
+            let l = local.computers[key]
+            let r = remote.computers[key]
+            let maxDel = max(localCompTombs[key] ?? 0, remoteCompTombs[key] ?? 0)
+            let lTouch = l.map { max($0.updatedAt, $0.nameUpdatedAt) } ?? 0
+            let rTouch = r.map { max($0.updatedAt, $0.nameUpdatedAt) } ?? 0
+            let maxTouch = max(lTouch, rTouch)
+
+            if maxDel > 0 && maxDel >= maxTouch {
+                mergedCompTombs[key] = maxDel
+                continue
+            }
+
+            switch (l, r) {
+            case (let lc?, let rc?):
+                mergedComputers[key] = mergeComputer(local: lc, remote: rc)
+            case (let lc?, nil):
+                mergedComputers[key] = lc
+            case (nil, let rc?):
+                mergedComputers[key] = rc
+            case (nil, nil):
+                break
+            }
+        }
+        pruneStringTombstones(&mergedCompTombs, now: now)
+
         let merged = CloudWorkspaceBundle(
             schemaVersion: CloudWorkspaceBundle.currentSchemaVersion,
             updatedAt: max(local.updatedAt, remote.updatedAt),
             updatedBy: local.updatedAt > remote.updatedAt ? local.updatedBy : remote.updatedBy,
-            entries: mergedEntries
+            entries: mergedEntries,
+            computers: mergedComputers,
+            computerTombstones: mergedCompTombs
         )
+        let changedLocally = merged.entries != local.entries
+            || merged.computers != local.computers
+            || merged.computerTombstones != local.computerTombstones
+        let needsPush = merged.entries != remote.entries
+            || merged.computers != remote.computers
+            || merged.computerTombstones != remote.computerTombstones
         return MergeResult(
             bundle: merged,
-            changedLocally: merged.entries != local.entries,
-            needsPush: merged.entries != remote.entries
+            changedLocally: changedLocally,
+            needsPush: needsPush
         )
+    }
+
+    private static func mergeComputer(local: CloudComputerRecord, remote: CloudComputerRecord) -> CloudComputerRecord {
+        let base = local.updatedAt >= remote.updatedAt ? local : remote
+        let other = local.updatedAt >= remote.updatedAt ? remote : local
+        var out = base
+        if remote.nameUpdatedAt > local.nameUpdatedAt {
+            out.name = remote.name
+            out.nameUpdatedAt = remote.nameUpdatedAt
+        } else if local.nameUpdatedAt > remote.nameUpdatedAt {
+            out.name = local.name
+            out.nameUpdatedAt = local.nameUpdatedAt
+        }
+        // Preserve non-nil pinned keys / backend URL / encrypted tail if the newer base omitted them.
+        if out.hostX25519 == nil { out.hostX25519 = other.hostX25519 }
+        if out.hostEd25519 == nil { out.hostEd25519 = other.hostEd25519 }
+        if out.backendURL == nil { out.backendURL = other.backendURL }
+        if out.apiKeyTail == nil || out.apiKeyTail?.isEmpty == true { out.apiKeyTail = other.apiKeyTail }
+        out.updatedAt = max(local.updatedAt, remote.updatedAt)
+        return out
+    }
+
+    private static func pruneStringTombstones(_ map: inout [String: Int64], now: Int64) {
+        let cutoff = now > WorkspaceSync.tombstoneTTLMs ? now - WorkspaceSync.tombstoneTTLMs : 0
+        map = map.filter { $0.value > 0 && $0.value >= cutoff }
+        if map.count > WorkspaceSync.maxTombstones {
+            let kept = map.sorted { lhs, rhs in
+                if lhs.value != rhs.value { return lhs.value > rhs.value }
+                return lhs.key < rhs.key
+            }.prefix(WorkspaceSync.maxTombstones)
+            map = Dictionary(uniqueKeysWithValues: kept.map { ($0.key, $0.value) })
+        }
     }
 
     /// Merges two entries for the same primary computer (including BOTH primary and secondary-computer blocks).

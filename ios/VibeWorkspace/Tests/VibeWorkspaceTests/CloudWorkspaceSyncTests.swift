@@ -109,4 +109,53 @@ final class CloudWorkspaceSyncTests: XCTestCase {
         XCTAssertEqual(macMerged.secondaryComputerKeys[lnxBlock.uuidString.lowercased()], linuxKey)
         XCTAssertEqual(merged.bundle.entries[studioKey]?.workspace.block(studioNote)?.kind, .note(title: "Studio", text: "Offline note"))
     }
+
+    func testCloudBundleMergesComputersRenamesTombstonesAndRedactsSecrets() throws {
+        let macKey = "sk-mac11111-aaaaaaaa"
+        let oldBoxKey = "sk-old99999-zzzzzzzz"
+
+        let localMac = CloudComputerRecord(
+            apiKeyHead: macKey, name: "Mac Old", nameUpdatedAt: 1000,
+            serverURL: "https://relay.example", hostX25519: "xpub", hostEd25519: "edpub",
+            backendURL: "https://9vibe.cc", apiKeyTail: "tail1234", updatedAt: 1000
+        )
+        let remoteMac = CloudComputerRecord(
+            apiKeyHead: macKey, name: "Mac Studio Pro", nameUpdatedAt: 2500,
+            serverURL: "https://relay.example", hostX25519: "xpub", hostEd25519: "edpub",
+            backendURL: "https://9vibe.cc", apiKeyTail: nil, updatedAt: 1500
+        )
+        let deletedBox = CloudComputerRecord(
+            apiKeyHead: oldBoxKey, name: "Old Box", nameUpdatedAt: 900,
+            serverURL: "http://10.0.0.9:2308", apiKeyTail: "oldtail1", updatedAt: 900
+        )
+
+        let local = CloudWorkspaceBundle(
+            updatedAt: 1000,
+            computers: [macKey: localMac, oldBoxKey: deletedBox]
+        )
+        let remote = CloudWorkspaceBundle(
+            updatedAt: 2500,
+            computers: [macKey: remoteMac],
+            computerTombstones: [oldBoxKey: 2000]
+        )
+
+        let merged = CloudWorkspaceSync.merge(local: local, remote: remote, now: 3000)
+        XCTAssertTrue(merged.changedLocally)
+        XCTAssertEqual(merged.bundle.computers[macKey]?.name, "Mac Studio Pro", "newer remote rename wins")
+        XCTAssertEqual(merged.bundle.computers[macKey]?.nameUpdatedAt, 2500)
+        XCTAssertEqual(merged.bundle.computers[macKey]?.apiKeyTail, "tail1234", "non-nil tail preserved across merge")
+        XCTAssertNil(merged.bundle.computers[oldBoxKey], "tombstone removes older deleted computer")
+        XCTAssertEqual(merged.bundle.computerTombstones[oldBoxKey], 2000)
+
+        // Redacting secrets strips every apiKeyTail before local disk caching.
+        let redacted = merged.bundle.redactingSecrets()
+        XCTAssertNil(redacted.computers[macKey]?.apiKeyTail)
+        XCTAssertEqual(redacted.computers[macKey]?.name, "Mac Studio Pro")
+
+        // Backward compatibility: v1 JSON without `computers` / `computerTombstones` decodes cleanly.
+        let v1JSON = Data(#"{"schemaVersion":1,"updatedAt":500,"entries":{}}"#.utf8)
+        let decodedV1 = try JSONDecoder().decode(CloudWorkspaceBundle.self, from: v1JSON)
+        XCTAssertTrue(decodedV1.computers.isEmpty)
+        XCTAssertTrue(decodedV1.computerTombstones.isEmpty)
+    }
 }

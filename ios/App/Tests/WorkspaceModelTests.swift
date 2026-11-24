@@ -593,7 +593,7 @@ final class WorkspaceModelTests: XCTestCase {
         XCTAssertNil(vaultStore.currentCiphertext())
     }
 
-    func testJoiningCloudSyncBeforeAddingComputerRestoresWorkspaceImmediatelyOnAdd() async throws {
+    func testCloudSyncBlocksEmptyVaultCreationImportsComputersAndSyncsRenamesAcrossDevices() async throws {
         let vaultStore = FakeVaultStore()
         FakeVaultURLProtocol.store = vaultStore
         defer { FakeVaultURLProtocol.store = nil }
@@ -608,6 +608,9 @@ final class WorkspaceModelTests: XCTestCase {
         try FileManager.default.createDirectory(at: dirA, withIntermediateDirectories: true)
         try FileManager.default.createDirectory(at: dirB, withIntermediateDirectories: true)
 
+        var clock: Int64 = 1_700_000_000_000
+        let tick: () -> Int64 = { clock += 2000; return clock }
+
         let appA = AppModel(
             store: ProfileStore(url: dirA.appendingPathComponent("hosts.json")),
             secrets: InMemorySecretStore(),
@@ -615,31 +618,64 @@ final class WorkspaceModelTests: XCTestCase {
             makeVaultClient: { VaultSyncClient(baseURL: $0, session: mockSession) }
         )
         appA.cloudSyncDebounceNanoseconds = 0
+        appA.cloudNowMs = tick
 
+        // Item 2: Enabling a brand-new Cloud Sync vault with 0 computers is refused.
+        XCTAssertThrowsError(try appA.enableNewCloudSync()) { err in
+            XCTAssertEqual(err as? AppModel.CloudSyncKeyError, .noComputers)
+        }
+        XCTAssertFalse(appA.isCloudSyncEnabled)
+
+        // Device A adds two computers and creates a Note, then enables Cloud Sync.
         let macA = try appA.add(HostDraft(name: "Mac Studio", address: "http://10.0.0.2:2308", key: "sk-cccc1234-qrstuvwx-mnpqrstu", hostKey: ""))
+        let extraA = try appA.add(HostDraft(name: "Temp Box", address: "http://10.0.0.9:2308", key: "sk-dddd1234-qrstuvwx-abcd1234", hostKey: ""))
         appA.activate(macA, connect: false)
-        appA.workspace?.addNote(title: "Restored After Pair", text: "Joined Cloud Sync first!")
+        appA.workspace?.addNote(title: "One-Scan Restore", text: "Computers + Notes synced together!")
         let key = try appA.enableNewCloudSync()
         await appA.syncCloudNow()
+        XCTAssertEqual(appA.cloudSyncedComputerCount, 2)
 
-        // Brand-new Device B has ZERO computers yet -> joins Cloud Sync FIRST, then pairs Mac Studio SECOND.
+        // Security check: local disk cache (`cloud-vault.json`) NEVER stores plaintext apiKeyTail!
+        let diskCacheA = try String(contentsOf: WorkspaceStore(beside: ProfileStore(url: dirA.appendingPathComponent("hosts.json"))).cloudVaultURL, encoding: .utf8)
+        XCTAssertFalse(diskCacheA.contains("mnpqrstu"), "local disk cache must redact apiKeyTail")
+        XCTAssertFalse(diskCacheA.contains("abcd1234"), "local disk cache must redact apiKeyTail")
+
+        // Item 3: Brand-new Device B (0 computers!) joins Cloud Sync -> AUTOMATICALLY imports BOTH computers,
+        // their Keychain tails, AND the Note workspace without manual computer pairing!
+        let secretsB = InMemorySecretStore()
         let appB = AppModel(
             store: ProfileStore(url: dirB.appendingPathComponent("hosts.json")),
-            secrets: InMemorySecretStore(),
+            secrets: secretsB,
             backendURL: backend,
             makeVaultClient: { VaultSyncClient(baseURL: $0, session: mockSession) }
         )
-        appB.cloudSyncDebounceNanoseconds = 10_000_000_000 // long debounce so restoration comes directly from add()!
+        appB.cloudSyncDebounceNanoseconds = 0
+        appB.cloudNowMs = tick
         XCTAssertTrue(appB.profiles.isEmpty)
 
         _ = try appB.joinCloudSync(keyText: key.formatted)
         await appB.syncCloudNow()
-        XCTAssertEqual(appB.cloudSyncedWorkspaceCount, 1)
 
-        // Adding Mac Studio immediately applies the cached cloud workspace before opening Canvas!
-        let macB = try appB.add(HostDraft(name: "Mac Studio", address: "http://10.0.0.2:2308", key: "sk-cccc1234-qrstuvwx-mnpqrstu", hostKey: ""))
+        XCTAssertEqual(appB.profiles.count, 2, "Device B automatically imported all computers from the encrypted vault")
+        let macB = try XCTUnwrap(appB.profiles.first { $0.apiKeyHead == macA.apiKeyHead })
+        XCTAssertEqual(macB.name, "Mac Studio")
+        XCTAssertEqual(try secretsB.get(macB.secretAccount), "mnpqrstu", "Device B stored synced tail into its own Keychain")
         appB.activate(macB, connect: false)
-        XCTAssertTrue(appB.workspace?.workspace.blocks.contains { $0.kind == .note(title: "Restored After Pair", text: "Joined Cloud Sync first!") } == true)
+        XCTAssertTrue(appB.workspace?.workspace.blocks.contains { $0.kind == .note(title: "One-Scan Restore", text: "Computers + Notes synced together!") } == true)
+
+        // Item 4: Device A renames Mac Studio -> Device B syncs and updates BOTH profile list & live session name!
+        appA.rename(macA, to: "主力工作站 Mac")
+        await appA.syncCloudNow()
+        await appB.syncCloudNow()
+        XCTAssertEqual(appB.profiles.first { $0.id == macB.id }?.name, "主力工作站 Mac")
+        XCTAssertEqual(appB.sessions[macB.id]?.profile.name, "主力工作站 Mac")
+
+        // Deleting a computer on Device A propagates deletion tombstone cleanly to Device B.
+        appA.delete(extraA)
+        await appA.syncCloudNow()
+        await appB.syncCloudNow()
+        XCTAssertEqual(appB.profiles.count, 1)
+        XCTAssertNil(appB.profiles.first { $0.apiKeyHead == extraA.apiKeyHead })
     }
 }
 

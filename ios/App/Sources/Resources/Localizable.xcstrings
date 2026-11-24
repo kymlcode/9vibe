@@ -3663,6 +3663,171 @@
           }
         }
       }
+    },
+    "Paste": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "粘贴"
+          }
+        }
+      }
+    },
+    "Open 9Vibe on your computer and show its pairing code or QR code. You can also scan a 9VSYNC Cloud Sync QR code from another phone.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在电脑上打开 9Vibe 显示 10 位配对码或二维码；也可直接扫描另一台手机上的 9VSYNC 云同步二维码。"
+          }
+        }
+      }
+    },
+    "Syncs saved computers, custom names, layouts & notes": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "自动同步已添加电脑、自定义名称、多机画布与离线便签"
+          }
+        }
+      }
+    },
+    "Add at least one computer first before creating a new Cloud Sync vault.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "请先添加至少一台电脑，再开启新的云同步保险库。"
+          }
+        }
+      }
+    },
+    "Paste or scan your 9VSYNC key to import computers, layouts, and notes.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "粘贴或扫描 9VSYNC 同步密钥，即可一键导入电脑列表、画布布局与便签。"
+          }
+        }
+      }
+    },
+    "Synced computers": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已同步电脑"
+          }
+        }
+      }
+    },
+    "Run terminals, Claude Code, Codex & Antigravity remotely": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "远程控制终端、Claude Code、Codex 与 Antigravity"
+          }
+        }
+      }
+    },
+    "Browse project files and preview local dev ports": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "随时浏览项目文件并转发预览本地开发端口"
+          }
+        }
+      }
+    },
+    "View & control your Mac desktop over an encrypted link": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "通过端到端加密通道实时查看与操控电脑桌面"
+          }
+        }
+      }
+    },
+    "Have 9Vibe on another iPhone or iPad?": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已在另一台 iPhone 或 iPad 上使用 9Vibe？"
+          }
+        }
+      }
+    },
+    "Scan or enter your 9VSYNC key to import computers, layouts, and notes.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "扫描或输入 9VSYNC 同步密钥，一键同步所有电脑、画布布局与便签。"
+          }
+        }
+      }
+    },
+    "Tap to compose with right keyboard, or tap keys to type live…": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "点此用右侧键盘编辑草稿后再发送，或直接按键实时输入…"
+          }
+        }
+      }
+    },
+    "Compose": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "草稿"
+          }
+        }
+      }
+    },
+    "Direct": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "直输"
+          }
+        }
+      }
+    },
+    "Clear": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "清空"
+          }
+        }
+      }
     }
   },
   "version": "1.0"

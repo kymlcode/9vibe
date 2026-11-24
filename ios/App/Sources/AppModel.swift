@@ -29,6 +29,7 @@ final class AppModel {
     enum CloudSyncKeyError: Error, Equatable {
         case invalidKey
         case keychainFailed
+        case noComputers
     }
 
     static let cloudVaultSecretAccount = "cloud-sync.vault-key"
@@ -56,6 +57,7 @@ final class AppModel {
     private(set) var cloudSyncKey: SyncVaultKey?
     private(set) var cloudSyncStatus: CloudSyncStatus = .disabled
     private(set) var cloudSyncedWorkspaceCount: Int = 0
+    private(set) var cloudSyncedComputerCount: Int = 0
 
     var isCloudSyncEnabled: Bool { cloudSyncKey != nil }
     var cloudVaultFingerprint: String? { cloudSyncKey?.shortFingerprint }
@@ -100,6 +102,7 @@ final class AppModel {
             cloudSyncKey = key
             let meta = workspaces.loadCloudMetadata()
             cloudSyncedWorkspaceCount = meta.bundle.entries.count
+            cloudSyncedComputerCount = meta.bundle.computers.count
             cloudSyncStatus = meta.revision > 0 ? .synced(revision: meta.revision, at: meta.lastSyncedAt) : .idle
         }
     }
@@ -151,6 +154,18 @@ final class AppModel {
     }
 
     func delete(_ profile: HostProfile) {
+        let localTouch = Int64((profile.nameUpdatedAt ?? profile.addedAt).timeIntervalSince1970.rounded(.down)) * 1000
+        deleteLocally(profile)
+        if isCloudSyncEnabled {
+            var meta = workspaces.loadCloudMetadata()
+            meta.bundle.computers.removeValue(forKey: profile.apiKeyHead)
+            meta.bundle.computerTombstones[profile.apiKeyHead] = max(cloudNowMs(), localTouch + 1000)
+            try? workspaces.saveCloudMetadata(meta)
+            scheduleCloudPush()
+        }
+    }
+
+    private func deleteLocally(_ profile: HostProfile) {
         // Remove from `profiles` first so no session resolver can resurrect a deleted computer during teardown.
         profiles.removeAll { $0.id == profile.id }
         if desktopComputerID == profile.id {
@@ -173,9 +188,14 @@ final class AppModel {
     func rename(_ profile: HostProfile, to newName: String) {
         let trimmed = newName.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty, let index = profiles.firstIndex(where: { $0.id == profile.id }) else { return }
+        let prevSec = Int64((profiles[index].nameUpdatedAt ?? profiles[index].addedAt).timeIntervalSince1970.rounded(.down))
+        let nowSec = Int64(Double(cloudNowMs()) / 1000.0)
+        let nextSec = max(nowSec, prevSec + 1)
         profiles[index].name = trimmed
+        profiles[index].nameUpdatedAt = Date(timeIntervalSince1970: TimeInterval(nextSec))
         sessions[profile.id]?.renameProfile(to: trimmed)
         persist()
+        scheduleCloudPush()
     }
 
     // MARK: session
@@ -341,8 +361,10 @@ final class AppModel {
     }
 
     /// Generates a new 256-bit Sync Vault key, saves it in the device Keychain, and triggers an initial sync.
+    /// Refuses when no computers exist yet (creating an empty vault for other devices to scan has no data to sync).
     @discardableResult
     func enableNewCloudSync() throws -> SyncVaultKey {
+        guard !profiles.isEmpty else { throw CloudSyncKeyError.noComputers }
         let key = SyncVaultKey.generate()
         do {
             try secrets.set(key.formatted, for: Self.cloudVaultSecretAccount)
@@ -388,6 +410,7 @@ final class AppModel {
         workspaces.removeCloudMetadata()
         cloudSyncKey = nil
         cloudSyncedWorkspaceCount = 0
+        cloudSyncedComputerCount = 0
         cloudSyncStatus = .disabled
     }
 
@@ -444,7 +467,7 @@ final class AppModel {
             let fetched = try await client.fetch(using: key)
             var remoteRev = fetched.revision
             var mergedBundle = localBundle
-            var shouldPush = !fetched.exists && !localBundle.entries.isEmpty
+            var shouldPush = !fetched.exists && (!localBundle.entries.isEmpty || !localBundle.computers.isEmpty)
 
             if fetched.exists, let plain = fetched.plaintext,
                let remoteBundle = try? JSONDecoder().decode(CloudWorkspaceBundle.self, from: plain) {
@@ -488,9 +511,15 @@ final class AppModel {
             }
 
             let syncedAt = Date()
-            let nextMeta = WorkspaceStore.CloudVaultMetadata(revision: remoteRev, lastSyncedAt: syncedAt, bundle: mergedBundle)
+            // NEVER write raw apiKeyTail secrets to plaintext local disk cache (`cloud-vault.json`).
+            let nextMeta = WorkspaceStore.CloudVaultMetadata(
+                revision: remoteRev,
+                lastSyncedAt: syncedAt,
+                bundle: mergedBundle.redactingSecrets()
+            )
             try? workspaces.saveCloudMetadata(nextMeta)
             cloudSyncedWorkspaceCount = mergedBundle.entries.count
+            cloudSyncedComputerCount = mergedBundle.computers.count
             cloudSyncStatus = .synced(revision: remoteRev, at: syncedAt)
         } catch let err as VaultSyncClient.VaultError {
             cloudSyncStatus = .error(Self.cloudErrorMessage(err))
@@ -502,7 +531,35 @@ final class AppModel {
     private func buildLocalCloudBundle(base: CloudWorkspaceBundle, now: Int64) -> CloudWorkspaceBundle {
         let localIDToKey = Dictionary(uniqueKeysWithValues: profiles.map { ($0.id, $0.apiKeyHead) })
         var entries = base.entries
+        var computers = base.computers
+        var computerTombstones = base.computerTombstones
+
         for profile in profiles {
+            // Export computer profile (only once paired/redeemed so temporary 2-char one-time tails are never uploaded).
+            if profile.pendingTempKey == nil {
+                let tail = (try? secrets.get(profile.secretAccount)).flatMap { $0.isEmpty ? nil : $0 }
+                let addedSec = Int64(profile.addedAt.timeIntervalSince1970.rounded(.down))
+                let nameSec = Int64((profile.nameUpdatedAt ?? profile.addedAt).timeIntervalSince1970.rounded(.down))
+                let addedMs = addedSec * 1000
+                let nameMs = nameSec * 1000
+                let baseUpdated = computers[profile.apiKeyHead]?.updatedAt ?? 0
+                let updatedMs = max(baseUpdated, max(addedMs, nameMs))
+                if let delTs = computerTombstones[profile.apiKeyHead], updatedMs > delTs {
+                    computerTombstones.removeValue(forKey: profile.apiKeyHead)
+                }
+                computers[profile.apiKeyHead] = CloudComputerRecord(
+                    apiKeyHead: profile.apiKeyHead,
+                    name: profile.name,
+                    nameUpdatedAt: nameMs,
+                    serverURL: profile.serverURL.absoluteString,
+                    hostX25519: profile.hostX25519,
+                    hostEd25519: profile.hostEd25519,
+                    backendURL: profile.backendURL?.absoluteString,
+                    apiKeyTail: tail,
+                    updatedAt: updatedMs
+                )
+            }
+
             let liveModel = (workspace?.computer == profile.id) ? workspace : nil
             let ws: Workspace
             let state: WorkspaceSyncState
@@ -552,11 +609,65 @@ final class AppModel {
             schemaVersion: CloudWorkspaceBundle.currentSchemaVersion,
             updatedAt: now,
             updatedBy: deviceId,
-            entries: entries
+            entries: entries,
+            computers: computers,
+            computerTombstones: computerTombstones
         )
     }
 
     private func applyCloudBundleLocally(_ bundle: CloudWorkspaceBundle) {
+        // 1. Reconcile synced computers (imports new computers with Keychain tail, applies newer renames, honors deletions).
+        var profilesChanged = false
+        for existing in Array(profiles) {
+            if let delTs = bundle.computerTombstones[existing.apiKeyHead] {
+                let localTouch = Int64((existing.nameUpdatedAt ?? existing.addedAt).timeIntervalSince1970 * 1000)
+                if delTs >= localTouch {
+                    deleteLocally(existing)
+                    profilesChanged = true
+                }
+            }
+        }
+
+        let sortedRemote = bundle.computers.values.sorted { lhs, rhs in
+            if lhs.updatedAt != rhs.updatedAt { return lhs.updatedAt < rhs.updatedAt }
+            return lhs.apiKeyHead < rhs.apiKeyHead
+        }
+        for rec in sortedRemote {
+            if let idx = profiles.firstIndex(where: { $0.apiKeyHead == rec.apiKeyHead }) {
+                let localNameMs = Int64((profiles[idx].nameUpdatedAt ?? profiles[idx].addedAt).timeIntervalSince1970.rounded(.down)) * 1000
+                if rec.nameUpdatedAt > localNameMs && !rec.name.isEmpty && profiles[idx].name != rec.name {
+                    profiles[idx].name = rec.name
+                    profiles[idx].nameUpdatedAt = Date(timeIntervalSince1970: TimeInterval(rec.nameUpdatedAt / 1000))
+                    sessions[profiles[idx].id]?.renameProfile(to: rec.name)
+                    profilesChanged = true
+                }
+            } else if let serverURL = URL(string: rec.serverURL),
+                      let tail = rec.apiKeyTail, !tail.isEmpty {
+                let added = Date(timeIntervalSince1970: TimeInterval(rec.updatedAt / 1000))
+                let namedAt = Date(timeIntervalSince1970: TimeInterval(rec.nameUpdatedAt / 1000))
+                let imported = HostProfile(
+                    id: UUID(),
+                    name: rec.name.isEmpty ? (serverURL.host ?? rec.apiKeyHead) : rec.name,
+                    serverURL: serverURL,
+                    apiKeyHead: rec.apiKeyHead,
+                    hostX25519: rec.hostX25519,
+                    addedAt: added,
+                    backendURL: rec.backendURL.flatMap(URL.init(string:)),
+                    hostEd25519: rec.hostEd25519,
+                    pendingTempKey: nil,
+                    nameUpdatedAt: namedAt
+                )
+                if (try? secrets.set(tail, for: imported.secretAccount)) != nil {
+                    profiles.append(imported)
+                    profilesChanged = true
+                }
+            }
+        }
+        if profilesChanged {
+            persist()
+        }
+
+        // 2. Project workspace entries onto all local profiles (including freshly imported computers).
         let keyToLocalID = Dictionary(uniqueKeysWithValues: profiles.map { ($0.apiKeyHead, $0.id) })
         for profile in profiles {
             guard let entry = bundle.entries[profile.apiKeyHead] else { continue }
@@ -589,6 +700,7 @@ final class AppModel {
         guard let index = profiles.firstIndex(where: { $0.id == profile.id }) else { return }
         profiles[index] = profile
         persist()
+        scheduleCloudPush()
     }
 
     private func persist() {

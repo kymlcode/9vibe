@@ -24,6 +24,8 @@ struct HostProfile: Codable, Identifiable, Equatable, Hashable {
     /// Keychain is the code's 2-character tail, and the first connection redeems the code. It is cleared when the
     /// computer hands over the real key.
     var pendingTempKey: String?
+    /// When the user last renamed this computer (used for cross-device LWW rename sync in Stage 4b).
+    var nameUpdatedAt: Date? = nil
 
     var secretAccount: String { "tail.\(id.uuidString.lowercased())" }
     var isPinned: Bool { hostX25519 != nil }
