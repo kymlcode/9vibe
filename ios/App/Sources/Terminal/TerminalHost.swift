@@ -62,6 +62,15 @@ final class HostTerminalView: TerminalView, UIGestureRecognizerDelegate {
     static let scrollbackLines = 10_000
 
     var onLayout: ((_ cols: Int, _ rows: Int) -> Void)?
+    /// When true (tiled scrollable canvases), vertical pans at the top/bottom scroll boundary — or when there is no
+    /// scrollback overflow yet — yield cleanly to the enclosing canvas `ScrollView` so inner terminal scroll and outer
+    /// page scroll work harmoniously without locking.
+    var allowOuterScrollHandoff: Bool = false {
+        didSet {
+            guard oldValue != allowOuterScrollHandoff else { return }
+            alwaysBounceVertical = !allowOuterScrollHandoff
+        }
+    }
     private var reported: (cols: Int, rows: Int)?
     private var altScrollPan: UIPanGestureRecognizer?
     private var tabSwipeLeft: UISwipeGestureRecognizer?
@@ -158,12 +167,25 @@ final class HostTerminalView: TerminalView, UIGestureRecognizerDelegate {
         NotificationCenter.default.post(name: .vibeWorkspaceSwipeTab, object: NSNumber(value: delta))
     }
 
-    /// Activate alternate-screen swipe-to-scroll ONLY when the remote app is in the alternate screen buffer (no scrollback).
+    /// Activate alternate-screen swipe-to-scroll ONLY when the remote app is in the alternate screen buffer (no scrollback),
+    /// and in scrollable tiled canvases yield `panGestureRecognizer` to the enclosing canvas `ScrollView` when there is
+    /// no scrollback room in the drag direction.
     override func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
         if gestureRecognizer === altScrollPan {
             guard getTerminal().isCurrentBufferAlternate else { return false }
             let v = altScrollPan?.velocity(in: self) ?? .zero
             return abs(v.y) > abs(v.x)
+        }
+        if allowOuterScrollHandoff && gestureRecognizer === panGestureRecognizer {
+            let v = panGestureRecognizer.velocity(in: self)
+            guard abs(v.y) > abs(v.x) else { return false }
+            let minOffsetY = -adjustedContentInset.top
+            let maxOffsetY = max(minOffsetY, contentSize.height - bounds.height + adjustedContentInset.bottom)
+            if maxOffsetY - minOffsetY <= 2 { return false }
+            // Finger dragging up (v.y < 0) moves down toward newer lines; if already at bottom, scroll outer canvas.
+            if v.y < 0 && contentOffset.y >= maxOffsetY - 2 { return false }
+            // Finger dragging down (v.y > 0) reveals older scrollback; if already at top, scroll outer canvas.
+            if v.y > 0 && contentOffset.y <= minOffsetY + 2 { return false }
         }
         if gestureRecognizer === tabSwipeRight {
             return gestureRecognizer.location(in: self).x > 20
@@ -408,6 +430,8 @@ struct TerminalHost: UIViewRepresentable {
     var isHidden: Bool = false
     /// Set to `false` when `TerminalCommandBar` is already docked below the terminal so only ONE hide-keyboard bar appears.
     var showAccessoryBar: Bool = true
+    /// Set to `true` inside scrollable tiled canvases (Stacked, Grid, Main & Stack) so boundary vertical drags hand off to the outer ScrollView.
+    var allowOuterScrollHandoff: Bool = false
     var theme: TerminalTheme = TerminalSettings.shared.theme
     var appTheme: AppTheme = TerminalSettings.shared.appTheme
     var fontSize: Double = TerminalSettings.shared.fontSize
@@ -416,6 +440,7 @@ struct TerminalHost: UIViewRepresentable {
 
     func makeUIView(context: Context) -> TerminalContainerView {
         let view = HostTerminalView(frame: .zero, font: UIFont.monospacedSystemFont(ofSize: CGFloat(fontSize), weight: .regular))
+        view.allowOuterScrollHandoff = allowOuterScrollHandoff
         let container = TerminalContainerView(terminalView: view)
         let coordinator = context.coordinator
         coordinator.view = view
@@ -440,6 +465,7 @@ struct TerminalHost: UIViewRepresentable {
 
     func updateUIView(_ container: TerminalContainerView, context: Context) {
         let coordinator = context.coordinator
+        container.terminalView.allowOuterScrollHandoff = allowOuterScrollHandoff
         if coordinator.appliedShowAccessoryBar != showAccessoryBar {
             coordinator.appliedShowAccessoryBar = showAccessoryBar
             container.terminalView.inputAccessoryView = showAccessoryBar

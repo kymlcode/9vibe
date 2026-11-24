@@ -1,9 +1,10 @@
 import SwiftUI
 import VibeTransport
 
-/// Browse the computer's files, read-only: folders, then a text file or a picture. Shown in a workspace block (`embedded`;
-/// a file opens in a sheet over the workspace) or on its own in a sheet. Names and contents come from the computer and are
-/// shown with `Text(verbatim:)`: no markup, no links, nothing tappable inside them.
+/// Browse the computer's files, read-only: styled identically to Hub's `DirectoryPickerSheet` with clickable
+/// breadcrumbs, Up/Home buttons, search & path-jump bar, `RECENT` workspace folder chips, and a clean plain list
+/// (opening text files and pictures in a viewer sheet). Names and contents come from the computer and are shown
+/// with `Text(verbatim:)`: no markup, no links, nothing tappable inside them.
 struct FilesView: View {
     let session: HostSession
     var embedded = false
@@ -14,6 +15,9 @@ struct FilesView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var model: FilesModel
     @State private var viewing: RemoteFiles.Entry?
+    @State private var query = ""
+
+    private var theme: AppTheme { TerminalSettings.shared.appTheme }
 
     init(session: HostSession, embedded: Bool = false, startPath: String? = nil, onPathChange: ((String) -> Void)? = nil) {
         self.session = session
@@ -27,6 +31,7 @@ struct FilesView: View {
         Group {
             if embedded { inBlock } else { inSheet }
         }
+        .background(theme.swiftUIBackground)
         .task {
             await model.open(startPath)
             if startPath != nil, case .failed = model.folder { await model.open(nil) }
@@ -38,28 +43,55 @@ struct FilesView: View {
 
     private var loadedPath: String? { if case .loaded(let listing) = model.folder { listing.path } else { nil } }
 
-    /// In a block: a slim bar instead of a navigation bar (the workspace already has one); a file opens in a sheet.
+    private var recentPaths: [TerminalSession.HostWorkspace] {
+        session.workspaces.filter { $0.path?.isEmpty == false }
+    }
+
+    /// Breadcrumb segments for Unix (`/`), Windows (`C:\`), or fallback paths.
+    private func breadcrumbs(for path: String) -> [(label: String, path: String)] {
+        guard !path.isEmpty else { return [] }
+        if path.hasPrefix("/") {
+            let parts = path.split(separator: "/").map(String.init)
+            var acc = ""
+            var out: [(String, String)] = [("/", "/")]
+            for part in parts {
+                acc += "/" + part
+                out.append((part, acc))
+            }
+            return out
+        }
+        let parts = path.split(whereSeparator: { $0 == "/" || $0 == "\\" }).map(String.init)
+        guard !parts.isEmpty else { return [(path, path)] }
+        var out: [(String, String)] = []
+        let sep = path.contains("\\") ? "\\" : "/"
+        var acc = ""
+        for (idx, part) in parts.enumerated() {
+            acc = idx == 0 ? part : acc + sep + part
+            out.append((part, acc))
+        }
+        return out
+    }
+
+    private func filteredEntries(from listing: RemoteFiles.Listing) -> [RemoteFiles.Entry] {
+        let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !q.isEmpty, !q.hasPrefix("/"), !q.hasPrefix("~") else { return listing.entries }
+        return listing.entries.filter { $0.name.localizedCaseInsensitiveContains(q) }
+    }
+
+    /// In a canvas block: matches `DirectoryPickerSheet`'s clean breadcrumb + search + recent + plain list layout.
     private var inBlock: some View {
-        VStack(spacing: 0) {
-            HStack {
-                Text(verbatim: title).font(.subheadline.weight(.semibold)).lineLimit(1).truncationMode(.middle)
-                Spacer(minLength: 8)
-                menu
+        browserBody(showTrailingMenu: true)
+            .sheet(item: $viewing) { entry in
+                NavigationStack {
+                    FileTextView(entry: entry, model: model)
+                        .toolbar { ToolbarItem(placement: .topBarLeading) { Button("Done") { viewing = nil }.accessibilityIdentifier("file-done") } }
+                }
             }
-            .padding(.horizontal, 12).padding(.vertical, 6)
-            content
-        }
-        .sheet(item: $viewing) { entry in
-            NavigationStack {
-                FileTextView(entry: entry, model: model)
-                    .toolbar { ToolbarItem(placement: .topBarLeading) { Button("Done") { viewing = nil }.accessibilityIdentifier("file-done") } }
+            .alert("Couldn't load this folder", isPresented: noticeShown, presenting: model.notice) { _ in
+                Button("OK", role: .cancel) {}
+            } message: { failure in
+                FailureText(failure)
             }
-        }
-        .alert("Couldn't load this folder", isPresented: noticeShown, presenting: model.notice) { _ in
-            Button("OK", role: .cancel) {}
-        } message: { failure in
-            FailureText(failure)
-        }
     }
 
     private var noticeShown: Binding<Bool> {
@@ -68,7 +100,7 @@ struct FilesView: View {
 
     private var inSheet: some View {
         NavigationStack {
-            content
+            browserBody(showTrailingMenu: false)
                 .navigationTitle(title)
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
@@ -89,68 +121,294 @@ struct FilesView: View {
         return String(localized: "Files")
     }
 
-    /// The last path component for the title; the whole path is shown above the list.
+    /// The last path component for the title; the whole path is shown in the breadcrumb strip.
     static func leaf(of path: String) -> String {
         let last = path.split(whereSeparator: { $0 == "/" || $0 == "\\" }).last.map(String.init)
         return last ?? path
     }
 
     @ViewBuilder
-    private var content: some View {
+    private func browserBody(showTrailingMenu: Bool) -> some View {
         switch model.folder {
         case .loading:
-            ProgressView().controlSize(.large).frame(maxWidth: .infinity, maxHeight: .infinity)
-                .accessibilityIdentifier("files-loading")
+            VStack(spacing: 0) {
+                if showTrailingMenu {
+                    HStack {
+                        Spacer()
+                        menu
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 8)
+                }
+                ProgressView()
+                    .controlSize(.large)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .accessibilityIdentifier("files-loading")
+            }
+            .background(theme.swiftUIBackground)
         case .failed(let failure):
             VStack(spacing: 14) {
                 FailureText(failure).multilineTextAlignment(.center)
-                Button("Retry") { Task { await model.reload() } }.buttonStyle(.borderedProminent).accessibilityIdentifier("files-retry")
+                Button("Retry") { Task { await model.reload() } }
+                    .buttonStyle(.borderedProminent)
+                    .accessibilityIdentifier("files-retry")
             }
-            .padding(28).frame(maxWidth: .infinity, maxHeight: .infinity)
+            .padding(28)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(theme.swiftUIBackground)
             .accessibilityIdentifier("files-failed")
         case .loaded(let listing):
-            list(listing)
+            loadedBrowser(listing, showTrailingMenu: showTrailingMenu)
         }
     }
 
-    private func list(_ listing: RemoteFiles.Listing) -> some View {
-        List {
-            Section {
-                if !listing.isTop {
-                    Button { Task { await model.up() } } label: { Label("Parent folder", systemImage: "arrow.up.left") }
-                        .accessibilityIdentifier("files-up")
-                }
-                ForEach(listing.entries) { entry in row(entry) }
-                if listing.entries.isEmpty { Text("No items to show").foregroundStyle(.secondary) }
-            } header: {
-                Text(verbatim: listing.path).lineLimit(2).truncationMode(.middle).textCase(nil)
+    private func loadedBrowser(_ listing: RemoteFiles.Listing, showTrailingMenu: Bool) -> some View {
+        let crumbs = breadcrumbs(for: listing.path)
+        let entries = filteredEntries(from: listing)
+
+        return GeometryReader { geo in
+            let isCompact = geo.size.height < 260
+            VStack(spacing: 0) {
+                // Breadcrumb bar: Up, Home, clickable path segments, optional trailing menu (matches DirectoryPickerSheet)
+                HStack(spacing: isCompact ? 6 : 8) {
+                    Button {
+                        query = ""
+                        Task { await model.up() }
+                    } label: {
+                        Image(systemName: "arrow.up")
+                            .font(.system(size: isCompact ? 12.5 : 14, weight: .medium))
+                            .foregroundStyle(!listing.isTop ? theme.swiftUIForeground.opacity(0.88) : theme.swiftUIMuted.opacity(0.4))
+                            .frame(width: isCompact ? 24 : 28, height: isCompact ? 24 : 28)
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(listing.isTop)
+                    .accessibilityLabel("Parent folder")
+                    .accessibilityIdentifier("files-up")
+
+                    Button {
+                        query = ""
+                        Task { await model.open(nil) }
+                    } label: {
+                        Image(systemName: "house")
+                            .font(.system(size: isCompact ? 12.5 : 14, weight: .medium))
+                            .foregroundStyle(theme.swiftUIForeground.opacity(0.88))
+                            .frame(width: isCompact ? 24 : 28, height: isCompact ? 24 : 28)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Home folder")
+                    .accessibilityIdentifier("files-home")
+
+                    ScrollViewReader { proxy in
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(spacing: 4) {
+                                ForEach(Array(crumbs.enumerated()), id: \.offset) { idx, crumb in
+                                    if idx > 0 {
+                                        Image(systemName: "chevron.right")
+                                            .font(.system(size: 9, weight: .semibold))
+                                            .foregroundStyle(theme.swiftUIMuted)
+                                    }
+                                    let isLast = idx == crumbs.count - 1
+                                    Button {
+                                        query = ""
+                                        Task { await model.open(crumb.path) }
+                                    } label: {
+                                        Text(verbatim: crumb.label)
+                                            .font(.caption.weight(isLast ? .semibold : .regular))
+                                            .foregroundStyle(isLast ? theme.swiftUIForeground : theme.swiftUIMuted)
+                                    }
+                                    .buttonStyle(.plain)
+                                    .id(idx)
+                                }
+                            }
+                        }
+                        .onChange(of: listing.path) { _, _ in
+                            if !crumbs.isEmpty { proxy.scrollTo(crumbs.count - 1, anchor: .trailing) }
+                        }
+                        .onAppear {
+                            if !crumbs.isEmpty { proxy.scrollTo(crumbs.count - 1, anchor: .trailing) }
+                        }
+                    }
+                    .accessibilityElement(children: .contain)
+                    .accessibilityLabel(Text(verbatim: listing.path))
                     .accessibilityIdentifier("files-path")
-            } footer: {
-                if listing.truncated { Text("Showing the first 300 items. The computer does not send more.") }
+
+                    if showTrailingMenu {
+                        menu
+                            .frame(width: isCompact ? 24 : 28, height: isCompact ? 24 : 28)
+                    }
+                }
+                .padding(.horizontal, isCompact ? 10 : 14)
+                .padding(.vertical, isCompact ? 4 : 8)
+
+                // Search / jump bar (matches DirectoryPickerSheet; compact when inside small grid/stack tiles)
+                if geo.size.height >= 135 {
+                    HStack(spacing: 8) {
+                        Image(systemName: "magnifyingglass")
+                            .foregroundStyle(theme.swiftUIMuted)
+                            .font(isCompact ? .caption : .subheadline)
+                        TextField("Search files, or enter path like /Users/me", text: $query)
+                            .font(isCompact ? .caption : .subheadline)
+                            .foregroundStyle(theme.swiftUIForeground)
+                            .autocorrectionDisabled()
+                            .textInputAutocapitalization(.never)
+                            .submitLabel(.go)
+                            .onSubmit {
+                                let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
+                                if q.hasPrefix("/") || q.hasPrefix("~") {
+                                    Task {
+                                        await model.open(q)
+                                        if model.notice == nil { query = "" }
+                                    }
+                                }
+                            }
+                        if !query.isEmpty {
+                            Button { query = "" } label: {
+                                Image(systemName: "xmark.circle.fill")
+                                    .foregroundStyle(theme.swiftUIMuted)
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                    .padding(.horizontal, isCompact ? 9 : 12)
+                    .frame(height: isCompact ? 28 : 36)
+                    .background(theme.swiftUISurfaceElevated, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(theme.swiftUIBorder, lineWidth: 1))
+                    .padding(.horizontal, isCompact ? 10 : 14)
+                    .padding(.bottom, isCompact ? 5 : 10)
+                }
+
+                // Recent workspace shortcuts (matches DirectoryPickerSheet; shown when enough vertical room)
+                if !isCompact && !recentPaths.isEmpty && query.isEmpty {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("RECENT")
+                            .font(.system(size: 10.5, weight: .semibold))
+                            .foregroundStyle(theme.swiftUIMuted)
+                            .padding(.horizontal, 16)
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(spacing: 8) {
+                                ForEach(recentPaths) { ws in
+                                    if let path = ws.path {
+                                        Button {
+                                            query = ""
+                                            Task { await model.open(path) }
+                                        } label: {
+                                            HStack(spacing: 7) {
+                                                Image(systemName: "folder")
+                                                    .font(.caption)
+                                                    .foregroundStyle(theme.swiftUIMuted)
+                                                VStack(alignment: .leading, spacing: 1) {
+                                                    Text(verbatim: ws.name)
+                                                        .font(.caption.weight(.medium))
+                                                        .foregroundStyle(theme.swiftUIForeground)
+                                                        .lineLimit(1)
+                                                    Text(verbatim: path)
+                                                        .font(.system(size: 10, design: .monospaced))
+                                                        .foregroundStyle(theme.swiftUIMuted)
+                                                        .lineLimit(1)
+                                                        .truncationMode(.head)
+                                                }
+                                            }
+                                            .padding(.horizontal, 10)
+                                            .padding(.vertical, 7)
+                                            .frame(maxWidth: 170, alignment: .leading)
+                                            .background(theme.swiftUISurface, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                                            .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(theme.swiftUIBorder, lineWidth: 1))
+                                        }
+                                        .buttonStyle(.plain)
+                                    }
+                                }
+                            }
+                            .padding(.horizontal, 14)
+                        }
+                    }
+                    .padding(.bottom, 8)
+                }
+
+                // Plain file & folder list (matches DirectoryPickerSheet's clean unboxed rows)
+                Group {
+                    if entries.isEmpty {
+                        VStack(spacing: 6) {
+                            Spacer()
+                            Image(systemName: "folder")
+                                .font(.title2)
+                                .foregroundStyle(theme.swiftUIMuted)
+                            Text(query.isEmpty ? "No items to show" : "No matching items")
+                                .font(.subheadline)
+                                .foregroundStyle(theme.swiftUIMuted)
+                            Spacer()
+                        }
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    } else {
+                        List {
+                            ForEach(entries) { entry in
+                                row(entry, compact: isCompact)
+                                    .listRowBackground(Color.clear)
+                                    .listRowSeparator(.hidden)
+                                    .listRowInsets(EdgeInsets(
+                                        top: isCompact ? 3 : 5,
+                                        leading: isCompact ? 10 : 16,
+                                        bottom: isCompact ? 3 : 5,
+                                        trailing: isCompact ? 10 : 16
+                                    ))
+                            }
+                            if listing.truncated {
+                                Text("Showing the first 300 items. The computer does not send more.")
+                                    .font(.caption)
+                                    .foregroundStyle(theme.swiftUIMuted)
+                                    .listRowBackground(Color.clear)
+                                    .listRowSeparator(.hidden)
+                            }
+                        }
+                        .listStyle(.plain)
+                        .scrollContentBackground(.hidden)
+                        .refreshable { await model.reload() }
+                    }
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .accessibilityIdentifier("files-list")
             }
+            .frame(width: geo.size.width, height: geo.size.height, alignment: .topLeading)
+            .clipped()
+            .background(theme.swiftUIBackground)
         }
-        .accessibilityIdentifier("files-list")
-        .refreshable { await model.reload() }
     }
 
-    private func row(_ entry: RemoteFiles.Entry) -> some View {
+    private func row(_ entry: RemoteFiles.Entry, compact: Bool = false) -> some View {
         Button {
             switch entry.kind {
-            case .folder: Task { await model.open(entry.path) }
-            case .file, .binary: viewing = entry
+            case .folder:
+                query = ""
+                Task { await model.open(entry.path) }
+            case .file, .binary:
+                viewing = entry
             }
         } label: {
-            HStack(spacing: 12) {
-                Image(systemName: entry.isImage && entry.kind == .file ? "photo" : Self.symbol(for: entry.kind)).foregroundStyle(entry.kind == .folder ? Color.accentColor : .secondary).frame(width: 26)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(verbatim: entry.name).foregroundStyle(.primary).lineLimit(2)
-                    if let detail = Self.detail(entry) { Text(verbatim: detail).font(.caption).foregroundStyle(.secondary) }
+            HStack(spacing: compact ? 8 : 12) {
+                Image(systemName: entry.isImage && entry.kind == .file ? "photo" : Self.symbol(for: entry.kind))
+                    .font(compact ? .subheadline : .body)
+                    .foregroundStyle(entry.kind == .folder ? theme.swiftUIAccent : theme.swiftUIMuted)
+                    .frame(width: compact ? 20 : 24)
+                VStack(alignment: .leading, spacing: compact ? 1 : 2) {
+                    Text(verbatim: entry.name)
+                        .font(compact ? .subheadline : .body)
+                        .foregroundStyle(theme.swiftUIForeground.opacity(0.94))
+                        .lineLimit(compact ? 1 : 2)
+                    if !compact, let detail = Self.detail(entry) {
+                        Text(verbatim: detail)
+                            .font(.caption)
+                            .foregroundStyle(theme.swiftUIMuted)
+                    }
                 }
                 Spacer(minLength: 0)
-                if entry.kind == .folder { Image(systemName: "chevron.right").font(.footnote).foregroundStyle(.tertiary) }
+                if entry.kind == .folder {
+                    Image(systemName: "chevron.right")
+                        .font(.caption2)
+                        .foregroundStyle(theme.swiftUIMuted.opacity(0.65))
+                }
             }
+            .padding(.vertical, compact ? 1 : 3)
+            .contentShape(Rectangle())
         }
-        // Plain: the default button style tints the whole label with the accent colour, which made every name look disabled.
         .buttonStyle(.plain)
         .accessibilityIdentifier("file-\(entry.name)")
     }
@@ -177,7 +435,11 @@ struct FilesView: View {
             }
             Button { Task { await model.reload() } } label: { Label("Refresh", systemImage: "arrow.clockwise") }
         } label: {
-            Image(systemName: "ellipsis.circle").accessibilityLabel("More").accessibilityIdentifier("files-menu")
+            Image(systemName: "ellipsis.circle")
+                .font(.system(size: 15, weight: .medium))
+                .foregroundStyle(theme.swiftUIForeground.opacity(0.85))
+                .accessibilityLabel("More")
+                .accessibilityIdentifier("files-menu")
         }
     }
 }

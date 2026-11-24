@@ -1431,13 +1431,13 @@
         }
       }
     },
-    "One large, others stacked": {
+    "Main & Stack": {
       "extractionState": "manual",
       "localizations": {
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "一个大块，其余堆叠"
+            "value": "主副分屏"
           }
         }
       }
@@ -2923,6 +2923,116 @@
           "stringUnit": {
             "state": "translated",
             "value": "直触"
+          }
+        }
+      }
+    },
+    "Sync": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "同步"
+          }
+        }
+      }
+    },
+    "Single": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "单独"
+          }
+        }
+      }
+    },
+    "Sync all borders": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "同步调整全部边框"
+          }
+        }
+      }
+    },
+    "Resize single border": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "单独调整当前边框"
+          }
+        }
+      }
+    },
+    "Reset proportions": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "重置窗口比例"
+          }
+        }
+      }
+    },
+    "Search files, or enter path like /Users/me": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "搜索文件，或输入路径如 /Users/me"
+          }
+        }
+      }
+    },
+    "No matching items": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "没有匹配的文件或文件夹"
+          }
+        }
+      }
+    },
+    "Home folder": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "主目录"
+          }
+        }
+      }
+    },
+    "Spread": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "排开"
+          }
+        }
+      }
+    },
+    "Spread windows": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "分散排开窗口"
           }
         }
       }

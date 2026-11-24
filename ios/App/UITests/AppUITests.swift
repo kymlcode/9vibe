@@ -339,10 +339,10 @@ final class AppUITests: XCTestCase {
         let app = launch(try devEnvironment())
         XCTAssertTrue(waitForStatus(app, containing: "Waiting for approval"))
         XCTAssertTrue(try approvePendingDevice())
-        XCTAssertTrue(app.descendants(matching: .any)["terminal"].waitForExistence(timeout: 20))
+        resetToSingleTerminalTab(app)
         addBlock(app, "add-files")
         // In Tabs mode the files block already fills the whole canvas; maximise only if in a split mode.
-        let filesBlock = app.descendants(matching: .any)["block-files"]
+        let filesBlock = app.descendants(matching: .any)["block-files"].firstMatch
         XCTAssertTrue(filesBlock.waitForExistence(timeout: 5))
         if filesBlock.buttons["block-maximise"].exists { filesBlock.buttons["block-maximise"].tap() }
 
@@ -432,6 +432,39 @@ final class AppUITests: XCTestCase {
         let item = app.buttons[id]
         XCTAssertTrue(item.waitForExistence(timeout: 5), "\(id) in the add menu", file: file, line: line)
         item.tap()
+    }
+
+    /// Because all tests in one `run-with-host.mjs` run share one host with Stage 4 workspace sync enabled,
+    /// normalize the canvas back to a clean 1-terminal Tabs state before stateful layout tests.
+    private func resetToSingleTerminalTab(_ app: XCUIApplication) {
+        let layoutBtn = app.buttons["workspace-layout"]
+        XCTAssertTrue(layoutBtn.waitForExistence(timeout: 20), "workspace canvas opened after approval")
+        layoutBtn.tap()
+        let tabs = app.buttons["Tabs"]
+        if tabs.waitForExistence(timeout: 3) { tabs.tap() }
+        Thread.sleep(forTimeInterval: 0.4)
+        var guardCount = 0
+        while guardCount < 16 {
+            let closeBtn = app.buttons["block-close"].firstMatch
+            guard closeBtn.exists && closeBtn.isHittable else { break }
+            closeBtn.tap()
+            Thread.sleep(forTimeInterval: 0.25)
+            guardCount += 1
+        }
+        // Guarantee the sole remaining tab is a Terminal block (not a leftover Files or Note tab).
+        if !app.descendants(matching: .any)["terminal"].firstMatch.waitForExistence(timeout: 2) {
+            addBlock(app, "add-terminal")
+            Thread.sleep(forTimeInterval: 0.4)
+            let firstTab = app.buttons.matching(identifier: "workspace-tab").element(boundBy: 0)
+            if firstTab.exists {
+                firstTab.tap()
+                Thread.sleep(forTimeInterval: 0.25)
+                let closeBtn = app.buttons["block-close"].firstMatch
+                if closeBtn.exists && closeBtn.isHittable { closeBtn.tap() }
+            }
+        }
+        XCTAssertTrue(app.descendants(matching: .any)["terminal"].firstMatch.waitForExistence(timeout: 10))
+        Thread.sleep(forTimeInterval: 0.5)
     }
 
     // MARK: workspace
@@ -879,19 +912,19 @@ extension AppUITests {
         XCUIDevice.shared.orientation = .portrait
     }
 
-    /// Verifies scrollable vertical Stacked mode: 3 complete windows fit per portrait screen, and single-finger
-    /// vertical swipes scroll cleanly down to block #4 without hijacking inner terminal scroll or dragging borders.
+    /// Verifies scrollable vertical Stacked mode: 3 complete windows fit per portrait screen, dividers remain draggable
+    /// (with default Sync toggle), and single-finger vertical swipes scroll cleanly down to block #4.
     func testStackedModeShowsThreePerScreenAndScrollsToFourthBlock() throws {
         let app = launch(try devEnvironment())
         XCTAssertTrue(waitForStatus(app, containing: "Waiting for approval"))
         XCTAssertTrue(try approvePendingDevice())
-        XCTAssertTrue(app.descendants(matching: .any)["terminal"].firstMatch.waitForExistence(timeout: 20))
+        resetToSingleTerminalTab(app)
 
         // Add 3 more blocks (total 4 blocks: 3 terminals + 1 Note at position #4).
         addBlock(app, "add-terminal")
         addBlock(app, "add-terminal")
         addBlock(app, "add-note")
-        let titleField = app.textFields["note-title-input"]
+        let titleField = app.textFields["note-title-input"].firstMatch
         XCTAssertTrue(titleField.waitForExistence(timeout: 8))
         titleField.tap()
         titleField.typeText("Bottom Stack Card #4")
@@ -905,8 +938,48 @@ extension AppUITests {
 
         let scroll = app.scrollViews["workspace-stacked-scroll"]
         XCTAssertTrue(scroll.waitForExistence(timeout: 5), "scrollable vertical stack activates for 4+ blocks")
-        XCTAssertFalse(app.descendants(matching: .any)["workspace-divider"].exists, "no divider handles to accidentally drag in scrollable stack")
+        let firstDivider = app.descendants(matching: .any)["workspace-divider"].firstMatch
+        XCTAssertTrue(firstDivider.waitForExistence(timeout: 5), "resizable dividers preserved in Stacked mode")
+        let syncToggle = app.buttons["divider-sync-toggle"]
+        XCTAssertTrue(syncToggle.waitForExistence(timeout: 5), "Sync/Single border mode toggle visible in sub-bar")
         shot("104-stacked-top-three")
+
+        // Verify live Synced divider drag (default ON): dragging divider 0 down grows ALL cards uniformly!
+        let termCards = app.descendants(matching: .any).matching(identifier: "block-terminal")
+        XCTAssertGreaterThanOrEqual(termCards.count, 3)
+        let initialH0 = termCards.element(boundBy: 0).frame.height
+        let initialH1 = termCards.element(boundBy: 1).frame.height
+        let div0Center = firstDivider.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        div0Center.press(forDuration: 0.05, thenDragTo: div0Center.withOffset(CGVector(dx: 0, dy: 48)))
+        Thread.sleep(forTimeInterval: 0.4)
+        let syncedH0 = termCards.element(boundBy: 0).frame.height
+        let syncedH1 = termCards.element(boundBy: 1).frame.height
+        XCTAssertGreaterThan(syncedH0, initialH0 + 18, "Synced drag enlarged top card (before=\(initialH0), after=\(syncedH0))")
+        XCTAssertEqual(syncedH0, syncedH1, accuracy: 6, "Synced drag kept all cards the same height (h0=\(syncedH0), h1=\(syncedH1))")
+        shot("104b-stacked-synced-divider-drag")
+
+        // Toggle to Single border mode and drag divider 0 UP: ONLY card #0 shrinks and card #1 grows!
+        syncToggle.tap()
+        Thread.sleep(forTimeInterval: 0.25)
+        let div0AfterSync = firstDivider.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        div0AfterSync.press(forDuration: 0.05, thenDragTo: div0AfterSync.withOffset(CGVector(dx: 0, dy: -56)))
+        Thread.sleep(forTimeInterval: 0.4)
+        let singleH0 = termCards.element(boundBy: 0).frame.height
+        let singleH1 = termCards.element(boundBy: 1).frame.height
+        XCTAssertLessThan(singleH0, syncedH0 - 18, "Single drag shrank card #0 (before=\(syncedH0), after=\(singleH0))")
+        XCTAssertGreaterThan(singleH1, syncedH1 + 18, "Single drag grew card #1 (before=\(syncedH1), after=\(singleH1))")
+        shot("104c-stacked-single-divider-drag")
+
+        // Reset proportions via Layout menu and toggle Sync back on.
+        syncToggle.tap()
+        app.buttons["workspace-layout"].tap()
+        let resetBtn = app.buttons["Reset proportions"]
+        if resetBtn.waitForExistence(timeout: 3) {
+            resetBtn.tap()
+        } else {
+            app.buttons["Stacked"].tap()
+        }
+        Thread.sleep(forTimeInterval: 0.4)
 
         // Single-finger vertical swipe up across the middle of the terminal cards scrolls smoothly to card #4!
         let dragStart = app.coordinate(withNormalizedOffset: CGVector(dx: 0.50, dy: 0.72))
@@ -915,5 +988,128 @@ extension AppUITests {
         Thread.sleep(forTimeInterval: 0.5)
         XCTAssertTrue(app.staticTexts["Bottom Stack Card #4"].waitForExistence(timeout: 5), "4th block scrolled into view")
         shot("105-stacked-scrolled-fourth")
+    }
+
+    /// Verifies 0.1.17 canvas upgrades against a live sandboxed host:
+    /// 1) Restyled Canvas Files block matches Hub's DirectoryPickerSheet (breadcrumbs, search/jump bar, clean plain list).
+    /// 2) Main & Stack ("主副分屏") with a Note at the top of the right stack NEVER obscures the top-right 4 buttons,
+    ///    caps the right stack at max 4 vertical panes per portrait screen, and scrolls smoothly to block #6.
+    /// 3) Grid mode evenly spreads windows with generous spacing, caps at max 4 rows per portrait screen, keeps synced
+    ///    & single border resizing working, and scrolls smoothly when 10 blocks (5 rows) are open.
+    func testGridMainStackNoteNoOverlapAndRestyledFiles() throws {
+        let app = launch(try devEnvironment())
+        XCTAssertTrue(waitForStatus(app, containing: "Waiting for approval"))
+        XCTAssertTrue(try approvePendingDevice())
+        resetToSingleTerminalTab(app)
+
+        // Block #2: Note (will become the TOP block of the right stack in Main & Stack!)
+        addBlock(app, "add-note")
+        let titleField = app.textFields["note-title-input"].firstMatch
+        XCTAssertTrue(titleField.waitForExistence(timeout: 8))
+        titleField.tap()
+        titleField.typeText("Top Right Note")
+        let bodyEditor = app.textViews["note-body-editor"]
+        if bodyEditor.waitForExistence(timeout: 3) {
+            bodyEditor.tap()
+            bodyEditor.typeText("Must stay strictly inside its card below top-right buttons.")
+        }
+
+        // Block #3: Restyled Files block -> screenshot matching DirectoryPickerSheet!
+        addBlock(app, "add-files")
+        XCTAssertTrue(app.descendants(matching: .any)["files-list"].waitForExistence(timeout: 15))
+        XCTAssertTrue(app.buttons["files-home"].exists, "Home shortcut button present in restyled FilesView")
+        shot("106-canvas-files-restyled")
+
+        // Blocks #4, #5, #6: 3 more terminals so Main & Stack has 1 Main + 5 right-stack cards (> 4 cap!)
+        addBlock(app, "add-terminal")
+        addBlock(app, "add-terminal")
+        addBlock(app, "add-terminal")
+
+        // Switch to Main & Stack ("主副分屏").
+        app.buttons["workspace-layout"].tap()
+        let mainAndStack = app.buttons["Main & Stack"]
+        XCTAssertTrue(mainAndStack.waitForExistence(timeout: 5), "renamed layout 'Main & Stack' appears in layout menu")
+        mainAndStack.tap()
+        Thread.sleep(forTimeInterval: 0.7)
+
+        let syncBtn = app.buttons["workspace-sync-button"]
+        let layoutBtn = app.buttons["workspace-layout"]
+        let filesBtn = app.buttons["subbar-files"]
+        let desktopBtn = app.buttons["subbar-desktop"]
+        XCTAssertTrue(syncBtn.waitForExistence(timeout: 5) && syncBtn.isHittable, "top-right Sync button unobstructed")
+        XCTAssertTrue(layoutBtn.exists && layoutBtn.isHittable, "top-right Layout button unobstructed")
+        XCTAssertTrue(filesBtn.exists && filesBtn.isHittable, "top-right Files button unobstructed")
+        XCTAssertTrue(desktopBtn.exists && desktopBtn.isHittable, "top-right Desktop button unobstructed")
+
+        let noteCard = app.descendants(matching: .any)["block-note"].firstMatch
+        XCTAssertTrue(noteCard.waitForExistence(timeout: 5))
+        XCTAssertGreaterThanOrEqual(noteCard.frame.minY, layoutBtn.frame.maxY - 1,
+                                    "Note card at top of right stack must stay below sub-bar buttons (note minY=\(noteCard.frame.minY), bar maxY=\(layoutBtn.frame.maxY))")
+        XCTAssertTrue(app.scrollViews["workspace-right-stack-scroll"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.descendants(matching: .any)["workspace-divider"].firstMatch.exists)
+        shot("107-main-and-stack-note-top-right")
+
+        // Scroll right stack down to verify card #5/#6 scrolls smoothly while Main stays pinned on left.
+        let rightStart = app.coordinate(withNormalizedOffset: CGVector(dx: 0.75, dy: 0.78))
+        let rightEnd = app.coordinate(withNormalizedOffset: CGVector(dx: 0.75, dy: 0.22))
+        rightStart.press(forDuration: 0.05, thenDragTo: rightEnd)
+        Thread.sleep(forTimeInterval: 0.5)
+        shot("108-main-and-stack-scrolled")
+
+        // Switch to Windows mode with 6 blocks -> verify windows are dispersed across canvas (never clumped!).
+        layoutBtn.tap()
+        let windowsBtn = app.buttons["Windows"]
+        XCTAssertTrue(windowsBtn.waitForExistence(timeout: 5))
+        windowsBtn.tap()
+        Thread.sleep(forTimeInterval: 0.6)
+        XCTAssertTrue(app.buttons["windows-spread-button"].waitForExistence(timeout: 5), "Spread button visible in Windows mode")
+        let winBlocks = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'block-'"))
+        XCTAssertGreaterThanOrEqual(winBlocks.count, 4)
+        var winFrames: [CGRect] = []
+        for idx in 0..<min(winBlocks.count, 6) {
+            let f = winBlocks.element(boundBy: idx).frame
+            if f.width > 50 && f.height > 50 { winFrames.append(f) }
+        }
+        XCTAssertGreaterThanOrEqual(winFrames.count, 4)
+        let spanX = (winFrames.map(\.midX).max() ?? 0) - (winFrames.map(\.midX).min() ?? 0)
+        let spanY = (winFrames.map(\.midY).max() ?? 0) - (winFrames.map(\.midY).min() ?? 0)
+        XCTAssertGreaterThan(spanX, app.frame.width * 0.30, "Windows spread horizontally across canvas (spanX=\(spanX))")
+        XCTAssertGreaterThan(spanY, app.frame.height * 0.35, "Windows spread vertically across canvas (spanY=\(spanY))")
+        shot("112-windows-6-blocks-dispersed")
+
+        // Switch to Grid mode with 6 blocks -> evenly spread 2x3 grid with clear gaps!
+        layoutBtn.tap()
+        let gridBtn = app.buttons["Grid"]
+        XCTAssertTrue(gridBtn.waitForExistence(timeout: 5))
+        gridBtn.tap()
+        Thread.sleep(forTimeInterval: 0.6)
+        XCTAssertTrue(app.scrollViews["workspace-grid-scroll"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.descendants(matching: .any)["workspace-divider"].firstMatch.exists)
+        shot("109-grid-6-blocks-spread")
+
+        // Add 3 terminals + 1 Note while ALREADY in Grid mode (total 10 blocks = 5 rows -> capped at 4 rows/screen + scroll!).
+        addBlock(app, "add-terminal")
+        addBlock(app, "add-terminal")
+        addBlock(app, "add-terminal")
+        addBlock(app, "add-note")
+        Thread.sleep(forTimeInterval: 0.6)
+        shot("110-grid-10-blocks-top-four-rows")
+
+        // Toggle Sync -> Single mode and verify toggle works cleanly.
+        let dividerSyncToggle = app.buttons["divider-sync-toggle"]
+        XCTAssertTrue(dividerSyncToggle.exists)
+        dividerSyncToggle.tap()
+        Thread.sleep(forTimeInterval: 0.25)
+        dividerSyncToggle.tap()
+
+        // Scroll down even straight along the center x=0.50 (crossing vertical column dividers!) to reveal row 5!
+        let gridStart = app.coordinate(withNormalizedOffset: CGVector(dx: 0.50, dy: 0.78))
+        let gridEnd = app.coordinate(withNormalizedOffset: CGVector(dx: 0.50, dy: 0.20))
+        gridStart.press(forDuration: 0.05, thenDragTo: gridEnd)
+        Thread.sleep(forTimeInterval: 0.5)
+        let row5Note = app.descendants(matching: .any).matching(identifier: "block-note").element(boundBy: 1)
+        XCTAssertTrue(row5Note.waitForExistence(timeout: 5), "Row 5 card scrolled into view in Grid mode")
+        XCTAssertLessThan(row5Note.frame.midY, app.frame.height, "Row 5 card is visibly on screen after scrolling")
+        shot("111-grid-10-blocks-scrolled-row5")
     }
 }

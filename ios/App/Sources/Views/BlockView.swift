@@ -17,15 +17,12 @@ struct BlockView: View {
     /// True when the workspace is already showing `TerminalCommandBar` directly below the terminal, so `TerminalHost`
     /// hides its redundant `TerminalAccessoryBar` (avoiding two stacked hide-keyboard buttons).
     var hasCommandBar = false
-    /// True in scrollable vertical-stack mode so dragging any block header scrolls the stack instead of docking.
+    /// True in structured tiled layouts (`Stacked`, `Grid`, `Main & Stack`) so 1-finger drags on any block header
+    /// scroll the enclosing canvas smoothly instead of accidentally starting a dock gesture.
     var disableHeaderDrag = false
-    /// True on stacked cards that are currently scroll-locked so 1-finger vertical swipes scroll the outer stack
-    /// cleanly instead of accidentally scrolling inside a terminal; tapping the card unlocks interaction.
-    var scrollLockContent = false
-    /// True on the one card the user explicitly tapped to interact with inside a scrollable vertical stack.
-    var isInteractiveInStack = false
-    var onTapUnlockStack: (() -> Void)? = nil
-    var onLockStack: (() -> Void)? = nil
+    /// True inside scrollable tiled canvases so terminal vertical drags at scroll boundaries hand off smoothly
+    /// to the outer canvas `ScrollView` while still allowing full inner terminal scrollback.
+    var allowTerminalScrollHandoff = false
     /// The title bar is being dragged (workspace coordinates) and let go.
     var onDrag: (DragGesture.Value) -> Void = { _ in }
     var onDragEnd: (DragGesture.Value) -> Void = { _ in }
@@ -45,34 +42,23 @@ struct BlockView: View {
         let edgeToEdge = mode == .tabs
         let appTheme = terminalSettings.appTheme
         let contentBg = isTerminal ? terminalSettings.activeTheme.swiftUIBackground : appTheme.swiftUIBackground
+        let cornerRadius: CGFloat = edgeToEdge ? 0 : 10
         VStack(spacing: 0) {
             if !edgeToEdge { header }
-            ZStack {
-                blockBody
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .allowsHitTesting(!scrollLockContent)
-                if scrollLockContent {
-                    // Transparent tap receiver that lets 1-finger vertical drags pass straight through to the outer ScrollView.
-                    Color.clear
-                        .contentShape(Rectangle())
-                        .onTapGesture {
-                            focus()
-                            onTapUnlockStack?()
-                        }
-                        .accessibilityIdentifier("stack-card-tap-area")
-                }
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .clipped()
+            blockBody
+                .frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity)
+                .clipped()
         }
+        .frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity, alignment: .topLeading)
         .background(contentBg)
-        .clipShape(RoundedRectangle(cornerRadius: edgeToEdge ? 0 : 8))
+        .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
         .overlay {
             if !edgeToEdge {
-                RoundedRectangle(cornerRadius: 8)
-                    .strokeBorder(focused ? appTheme.swiftUIAccent : appTheme.swiftUIBorder, lineWidth: focused ? 1.5 : 1)
+                RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                    .strokeBorder(focused ? appTheme.swiftUIAccent : appTheme.swiftUIBorder.opacity(0.95), lineWidth: focused ? 1.5 : 1)
             }
         }
+        .shadow(color: edgeToEdge ? .clear : Color.black.opacity(appTheme.isLight ? 0.08 : 0.28), radius: edgeToEdge ? 0 : 4, x: 0, y: edgeToEdge ? 0 : 2)
         .overlay(alignment: .bottomTrailing) { if mode == .windows && !maximised { resizeHandle } }
         .onAppear {
             if blockSession?.phase == .connected { hadConnected = true }
@@ -115,7 +101,7 @@ struct BlockView: View {
     @ViewBuilder
     private var blockBody: some View {
         if case .note(let noteTitle, let noteText) = block.kind {
-            NoteBlockView(title: noteTitle, text: noteText, syncFooterText: noteSyncFooterText) { [model, id = block.id] nextTitle, nextText in
+            NoteBlockView(title: noteTitle, text: noteText, syncFooterText: noteSyncFooterText, compact: mode != .tabs) { [model, id = block.id] nextTitle, nextText in
                 model.update { $0.setNote(id, title: nextTitle, text: nextText) }
             }
             .id("note:\(block.id.uuidString)")
@@ -212,22 +198,6 @@ struct BlockView: View {
             }
 
             Spacer(minLength: 2)
-            if isInteractiveInStack, let onLockStack {
-                Button(action: onLockStack) {
-                    HStack(spacing: 3) {
-                        Image(systemName: "arrow.up.and.down")
-                            .font(.system(size: 9.5, weight: .semibold))
-                        Text("Scroll canvas")
-                            .font(.system(size: 10, weight: .semibold))
-                    }
-                    .foregroundStyle(terminalSettings.appTheme.swiftUIAccent)
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 3)
-                    .background(terminalSettings.appTheme.swiftUIAccent.opacity(0.14), in: Capsule())
-                }
-                .buttonStyle(.plain)
-                .accessibilityIdentifier("stack-lock-scroll")
-            }
             if case .terminal = block.kind, let session = blockSession, let pane = model.pane(for: block.id) {
                 TerminalMenu(model: model, session: session, pane: pane)
             }
@@ -247,7 +217,6 @@ struct BlockView: View {
         .contentShape(Rectangle())
         .onTapGesture {
             focus()
-            if isInteractiveInStack { onLockStack?() }
         }
         .gesture(
             DragGesture(minimumDistance: 6, coordinateSpace: .named(WorkspaceView.space))
@@ -354,11 +323,13 @@ struct BlockView: View {
     }
 
     private var resizeHandle: some View {
-        Image(systemName: "arrow.down.right")
+        let appTheme = terminalSettings.appTheme
+        return Image(systemName: "arrow.down.right")
             .font(.system(size: 11, weight: .bold))
-            .foregroundStyle(.white.opacity(0.8))
+            .foregroundStyle(appTheme.swiftUIForeground.opacity(0.78))
             .frame(width: 28, height: 28)
-            .background(Color.white.opacity(0.14), in: RoundedRectangle(cornerRadius: 6))
+            .background(appTheme.swiftUISurfaceElevated.opacity(0.92), in: RoundedRectangle(cornerRadius: 6))
+            .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(appTheme.swiftUIBorder, lineWidth: 0.8))
             .padding(3)
             .contentShape(Rectangle())
             .gesture(DragGesture(minimumDistance: 1, coordinateSpace: .named(WorkspaceView.space))
@@ -382,6 +353,7 @@ struct BlockView: View {
         case .terminal:
             if let pane = model.pane(for: block.id) {
                 TerminalHost(pane: pane, isHidden: hidden, showAccessoryBar: !hasCommandBar,
+                             allowOuterScrollHandoff: allowTerminalScrollHandoff,
                              theme: terminalSettings.activeTheme, appTheme: terminalSettings.appTheme,
                              fontSize: terminalSettings.fontSize)
                     .id("\(computerKey):\(pane.terminalID ?? "none")")
@@ -391,7 +363,7 @@ struct BlockView: View {
             FilesView(session: session, embedded: true, startPath: path) { [model, id = block.id] loaded in
                 model.update { $0.setFilesPath(id, path: loaded) }
             }
-            .id("files:\(computerKey)")
+            .id("files:\(computerKey):\(block.id.uuidString)")
         case .desktop:
             RemoteDesktopView(session: session, embedded: true, focused: focused, hidden: hidden) { focus() }
                 .id("desktop:\(computerKey)")

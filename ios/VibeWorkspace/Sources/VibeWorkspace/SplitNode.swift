@@ -169,6 +169,11 @@ public struct TiledLayout: Equatable, Sendable {
     public var frames: [Placement] = []
     public var dividers: [Divider] = []
 
+    public init(frames: [Placement] = [], dividers: [Divider] = []) {
+        self.frames = frames
+        self.dividers = dividers
+    }
+
     public func frame(of id: UUID) -> CGRect? { frames.first { $0.id == id }?.frame }
 
     /// The block under `point`, and which of its edges the point is nearest to: where a dragged block would dock.

@@ -50,7 +50,7 @@ public struct Workspace: Equatable, Sendable {
     }
 
     /// Ready-made tiled shapes, applied to the blocks in their current order.
-    public enum Arrangement: CaseIterable, Sendable {
+    public enum Arrangement: String, Codable, CaseIterable, Sendable {
         /// All side by side.
         case columns
         /// All stacked.
@@ -69,13 +69,17 @@ public struct Workspace: Equatable, Sendable {
     public static let minRatio = 0.15
     /// Smallest window, unit coordinates, whatever the caller asks for.
     public static let minWindowSize = CGSize(width: 0.15, height: 0.15)
-    static let newWindowSize = CGSize(width: 0.7, height: 0.6)
+    static let newWindowSize = CGSize(width: 0.46, height: 0.32)
 
     public private(set) var blocks: [Block]
     public private(set) var tree: SplitNode?
     /// Back to front: the last one is on top.
     public private(set) var windows: [Window]
     public var mode: Mode
+    /// Active structured tiled arrangement (`.rows`, `.mainAndStack`, `.grid`), if chosen via `arrange(_:)`.
+    public private(set) var tiledArrangement: Arrangement?
+    /// User-adjusted border proportions for structured tiled layouts (persisted and synced).
+    public var tiledSizing: TiledSizing
     /// A block shown alone, over the whole workspace, in either mode.
     public private(set) var maximised: UUID?
     /// The block that takes touches: a desktop block controls the computer only while focused.
@@ -86,6 +90,8 @@ public struct Workspace: Equatable, Sendable {
         tree = nil
         windows = []
         self.mode = mode
+        tiledArrangement = nil
+        tiledSizing = TiledSizing()
     }
 
     /// A workspace with one block, the way the app opens a computer the first time.
@@ -131,12 +137,16 @@ public struct Workspace: Equatable, Sendable {
         if let session = kind.terminalSessionID, holder(of: session, on: computerID) != nil { kind = .terminal(sessionID: nil) }
         blocks.append(Block(id: id, kind: kind, computerID: computerID))
         if let tree {
-            let anchor = target.flatMap { tree.leaves.contains($0) ? $0 : nil } ?? focused.flatMap { tree.leaves.contains($0) ? $0 : nil } ?? tree.leaves.last!
-            self.tree = tree.inserting(id, beside: anchor, edge: edge)
+            if target == nil, mode == .tiled, let arr = tiledArrangement, arr != .columns {
+                self.tree = Self.shape(tree.leaves + [id], arr)
+            } else {
+                let anchor = target.flatMap { tree.leaves.contains($0) ? $0 : nil } ?? focused.flatMap { tree.leaves.contains($0) ? $0 : nil } ?? tree.leaves.last!
+                self.tree = tree.inserting(id, beside: anchor, edge: edge)
+            }
         } else {
             tree = .leaf(id)
         }
-        windows.append(Window(id: id, frame: cascadedFrame(), minimised: false))
+        windows.append(Window(id: id, frame: nextWindowFrame(), minimised: false))
         maximised = nil                               // the new block must be visible
         focused = id
         return id
@@ -146,6 +156,9 @@ public struct Workspace: Equatable, Sendable {
         guard block(id) != nil else { return }
         blocks.removeAll { $0.id == id }
         tree = tree?.removing(id)
+        if let arr = tiledArrangement, arr != .columns, let leaves = tree?.leaves, !leaves.isEmpty {
+            tree = Self.shape(leaves, arr)
+        }
         windows.removeAll { $0.id == id }
         if maximised == id { maximised = nil }
         if focused == id { focused = nil }
@@ -233,6 +246,7 @@ public struct Workspace: Equatable, Sendable {
         guard id != target, let tree, tree.leaves.contains(id), tree.leaves.contains(target),
               let rest = tree.removing(id) else { return }
         self.tree = rest.inserting(id, beside: target, edge: edge)
+        tiledArrangement = nil
         maximised = nil
     }
 
@@ -240,6 +254,8 @@ public struct Workspace: Equatable, Sendable {
         guard let order = tree?.leaves, !order.isEmpty else { return }
         tree = Self.shape(order, arrangement)
         mode = .tiled
+        tiledArrangement = arrangement
+        tiledSizing = TiledSizing()
         maximised = nil
     }
 
@@ -388,10 +404,154 @@ public struct Workspace: Equatable, Sendable {
         focused = id
     }
 
-    private func cascadedFrame() -> CGRect {
-        let step = 0.05 * Double(windows.count % 5)
-        return Self.clampFrame(CGRect(x: 0.05 + step, y: 0.05 + step, width: Self.newWindowSize.width, height: Self.newWindowSize.height),
-                               minimum: Self.minWindowSize)
+    /// True when at least two visible floating windows are piled tightly on top of each other (for example from
+    /// legacy cascaded layouts or after adding many blocks outside window mode).
+    public var windowsAreClustered: Bool {
+        let visible = windows.filter { !$0.minimised }
+        guard visible.count >= 2 else { return false }
+        var minCX: CGFloat = .infinity, maxCX: CGFloat = -.infinity
+        var minCY: CGFloat = .infinity, maxCY: CGFloat = -.infinity
+        for w in visible {
+            minCX = min(minCX, w.frame.midX)
+            maxCX = max(maxCX, w.frame.midX)
+            minCY = min(minCY, w.frame.midY)
+            maxCY = max(maxCY, w.frame.midY)
+        }
+        if (maxCX - minCX) < 0.22 && (maxCY - minCY) < 0.22 {
+            return true
+        }
+        // Check whether any pair of visible windows significantly obscures one another (>20% of the smaller window's area).
+        for i in 0..<visible.count {
+            let a = visible[i].frame
+            let areaA = max(a.width * a.height, 1e-6)
+            for j in (i + 1)..<visible.count {
+                let b = visible[j].frame
+                let overlap = a.intersection(b)
+                guard !overlap.isNull, overlap.width > 0, overlap.height > 0 else { continue }
+                let areaB = max(b.width * b.height, 1e-6)
+                if (overlap.width * overlap.height) / min(areaA, areaB) > 0.20 {
+                    return true
+                }
+            }
+        }
+        return false
+    }
+
+    /// Switches into floating Windows mode, exits maximise, and automatically spreads windows across the canvas if
+    /// they are currently clustered or heavily overlapping (while preserving already-dispersed custom positions).
+    public mutating func enterWindowsMode() {
+        mode = .windows
+        maximised = nil
+        if windowsAreClustered {
+            spreadWindows()
+        }
+    }
+
+    /// Disperses all visible (non-minimised) windows cleanly across the full workspace canvas so every window is
+    /// clearly visible and separated rather than piled in one corner.
+    public mutating func spreadWindows() {
+        let visibleIndices = windows.indices.filter { !windows[$0].minimised }
+        let count = visibleIndices.count
+        guard count > 0 else { return }
+
+        let frames = Self.dispersedWindowFrames(count: count)
+        for (slot, winIndex) in visibleIndices.enumerated() {
+            windows[winIndex].frame = Self.clampFrame(frames[slot], minimum: Self.minWindowSize)
+        }
+    }
+
+    static func dispersedWindowFrames(count: Int) -> [CGRect] {
+        switch count {
+        case ...0:
+            return []
+        case 1:
+            return [CGRect(x: 0.06, y: 0.08, width: 0.88, height: 0.68)]
+        case 2:
+            return [
+                CGRect(x: 0.03, y: 0.03, width: 0.72, height: 0.44),
+                CGRect(x: 0.25, y: 0.51, width: 0.72, height: 0.44),
+            ]
+        case 3:
+            return [
+                CGRect(x: 0.03, y: 0.025, width: 0.68, height: 0.295),
+                CGRect(x: 0.29, y: 0.350, width: 0.68, height: 0.295),
+                CGRect(x: 0.03, y: 0.675, width: 0.68, height: 0.295),
+            ]
+        case 4:
+            return [
+                CGRect(x: 0.025, y: 0.03, width: 0.46, height: 0.42),
+                CGRect(x: 0.515, y: 0.06, width: 0.46, height: 0.42),
+                CGRect(x: 0.025, y: 0.51, width: 0.46, height: 0.42),
+                CGRect(x: 0.515, y: 0.54, width: 0.46, height: 0.42),
+            ]
+        case 5, 6:
+            let rows: [CGFloat] = [0.025, 0.350, 0.675]
+            var out: [CGRect] = []
+            for i in 0..<count {
+                let row = i / 2
+                let col = i % 2
+                let isLastOdd = (count == 5 && i == 4)
+                let x: CGFloat = isLastOdd ? 0.27 : (col == 0 ? 0.025 : 0.515)
+                out.append(CGRect(x: x, y: rows[row], width: 0.46, height: 0.295))
+            }
+            return out
+        case 7, 8:
+            let rows: [CGFloat] = [0.02, 0.265, 0.51, 0.755]
+            var out: [CGRect] = []
+            for i in 0..<count {
+                let row = i / 2
+                let col = i % 2
+                let isLastOdd = (count == 7 && i == 6)
+                let x: CGFloat = isLastOdd ? 0.27 : (col == 0 ? 0.025 : 0.515)
+                out.append(CGRect(x: x, y: rows[row], width: 0.46, height: 0.22))
+            }
+            return out
+        default:
+            // Distribute 9+ windows evenly across 8 dispersed canvas zones with a small staggered offset per cycle.
+            let base = dispersedWindowFrames(count: 8)
+            var out: [CGRect] = []
+            for i in 0..<count {
+                let slot = base[i % 8]
+                let layer = CGFloat(i / 8)
+                let dx = ((i % 2 == 0) ? 1 : -1) * min(layer * 0.03, 0.09)
+                let dy = min(layer * 0.025, 0.075)
+                out.append(clampFrame(CGRect(x: slot.minX + dx, y: slot.minY + dy, width: slot.width, height: slot.height),
+                                      minimum: minWindowSize))
+            }
+            return out
+        }
+    }
+
+    /// Picks a dispersed, least-overlapping floating window frame for a newly added block.
+    private func nextWindowFrame() -> CGRect {
+        let existing = windows.filter { !$0.minimised }.map(\.frame)
+        let candidates: [CGRect] = [
+            CGRect(x: 0.025, y: 0.03, width: 0.46, height: 0.30),
+            CGRect(x: 0.515, y: 0.05, width: 0.46, height: 0.30),
+            CGRect(x: 0.025, y: 0.355, width: 0.46, height: 0.30),
+            CGRect(x: 0.515, y: 0.375, width: 0.46, height: 0.30),
+            CGRect(x: 0.025, y: 0.68, width: 0.46, height: 0.30),
+            CGRect(x: 0.515, y: 0.68, width: 0.46, height: 0.30),
+            CGRect(x: 0.27, y: 0.20, width: 0.46, height: 0.30),
+            CGRect(x: 0.27, y: 0.52, width: 0.46, height: 0.30),
+        ]
+        var best = candidates[0]
+        var bestOverlap: CGFloat = .infinity
+        for cand in candidates {
+            var totalOverlap: CGFloat = 0
+            for frame in existing {
+                let inter = cand.intersection(frame)
+                if !inter.isNull, inter.width > 0, inter.height > 0 {
+                    totalOverlap += inter.width * inter.height
+                }
+            }
+            if totalOverlap < bestOverlap - 1e-6 {
+                bestOverlap = totalOverlap
+                best = cand
+                if totalOverlap <= 1e-6 { break }
+            }
+        }
+        return Self.clampFrame(best, minimum: Self.minWindowSize)
     }
 
     // MARK: rules
@@ -439,19 +599,22 @@ public struct Workspace: Equatable, Sendable {
         windows = windows.filter { ids.contains($0.id) && seenWindows.insert($0.id).inserted }
             .map { Window(id: $0.id, frame: Self.clampFrame($0.frame, minimum: Self.minWindowSize), minimised: $0.minimised) }
         for b in kept where !seenWindows.contains(b.id) {
-            windows.append(Window(id: b.id, frame: cascadedFrame(), minimised: false))
+            windows.append(Window(id: b.id, frame: nextWindowFrame(), minimised: false))
         }
         if let m = maximised, !ids.contains(m) || window(m)?.minimised == true { maximised = nil }
         if let f = focused, !ids.contains(f) { focused = nil }
     }
 
     /// Used internally by `WorkspaceSync.merge` to assemble a merged layout and restore all invariants via `repair()`.
-    mutating func replaceContents(blocks: [Block], tree: SplitNode?, windows: [Window], maximised: UUID?, focused: UUID?) {
+    mutating func replaceContents(blocks: [Block], tree: SplitNode?, windows: [Window], maximised: UUID?, focused: UUID?,
+                                  tiledArrangement: Arrangement? = nil, tiledSizing: TiledSizing = TiledSizing()) {
         self.blocks = blocks
         self.tree = tree
         self.windows = windows
         self.maximised = maximised
         self.focused = focused
+        self.tiledArrangement = tiledArrangement
+        self.tiledSizing = tiledSizing
         repair()
     }
 }
@@ -461,7 +624,7 @@ public struct Workspace: Equatable, Sendable {
 extension Workspace: Codable {
     public enum FormatError: Error, Equatable { case newerVersion(Int) }
 
-    private enum Keys: String, CodingKey { case version, blocks, tree, windows, mode, maximised, focused }
+    private enum Keys: String, CodingKey { case version, blocks, tree, windows, mode, tiledArrangement, tiledSizing, maximised, focused }
 
     /// A block of a kind this app does not know (written by a newer version) is skipped instead of failing the whole file.
     private struct LenientBlock: Decodable {
@@ -477,6 +640,8 @@ extension Workspace: Codable {
         tree = try c.decodeIfPresent(SplitNode.self, forKey: .tree)
         windows = try c.decodeIfPresent([Window].self, forKey: .windows) ?? []
         mode = (try? c.decode(Mode.self, forKey: .mode)) ?? .tiled
+        tiledArrangement = try? c.decodeIfPresent(Arrangement.self, forKey: .tiledArrangement)
+        tiledSizing = (try? c.decodeIfPresent(TiledSizing.self, forKey: .tiledSizing)) ?? TiledSizing()
         maximised = try c.decodeIfPresent(UUID.self, forKey: .maximised)
         focused = try c.decodeIfPresent(UUID.self, forKey: .focused)
         repair()
@@ -489,6 +654,10 @@ extension Workspace: Codable {
         try c.encodeIfPresent(tree, forKey: .tree)
         try c.encode(windows, forKey: .windows)
         try c.encode(mode, forKey: .mode)
+        try c.encodeIfPresent(tiledArrangement, forKey: .tiledArrangement)
+        if !tiledSizing.isDefault {
+            try c.encode(tiledSizing, forKey: .tiledSizing)
+        }
         try c.encodeIfPresent(maximised, forKey: .maximised)
         try c.encodeIfPresent(focused, forKey: .focused)
     }

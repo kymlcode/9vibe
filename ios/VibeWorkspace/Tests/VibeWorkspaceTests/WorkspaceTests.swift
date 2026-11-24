@@ -487,4 +487,184 @@ final class WorkspaceTests: XCTestCase {
         w.arrange(.grid)
         XCTAssertFalse(w.isVerticalStack)
     }
+
+    func testStructuredStackedLayoutKeepsDividersAndSupportsSyncedAndSingleResize() {
+        var w = Workspace(mode: .tiled)
+        for i in 1...5 { w.add(.terminal(sessionID: "s\(i)")) }
+        w.arrange(.rows)
+        XCTAssertEqual(w.activeTiledArrangement, .rows)
+
+        let canvas = CGRect(x: 0, y: 0, width: 390, height: 636)
+        let initial = w.structuredTiledLayout(in: canvas, gap: 10, margin: 8)!
+        XCTAssertEqual(initial.scrollFrames.count, 5)
+        XCTAssertEqual(initial.scrollDividers.count, 4, "all 4 horizontal dividers preserved in scrollable stack")
+        XCTAssertTrue(initial.isScrollable)
+        // Inner height = 636 - 16 = 620; 3 visible slots with 2*10 gap -> 200pt per slot
+        XCTAssertEqual(initial.scrollFrames[0].frame.height, 200, accuracy: 0.5)
+        XCTAssertEqual(initial.scrollFrames[2].frame.maxY, canvas.height - 8, accuracy: 0.5)
+
+        // Synced drag (default): dragging divider 0 down +40pt grows ALL 5 rows uniformly from 200pt to 240pt
+        let startSizing = w.tiledSizing
+        let div0 = initial.scrollDividers[0]
+        w.applyDividerDrag(div0, translation: CGSize(width: 0, height: 40), from: startSizing, synced: true)
+        let afterSync = w.structuredTiledLayout(in: canvas, gap: 10, margin: 8)!
+        for i in 0..<5 {
+            XCTAssertEqual(afterSync.scrollFrames[i].frame.height, 240, accuracy: 0.5, "row \(i) resized synchronously")
+        }
+        XCTAssertEqual(afterSync.scrollDividers[0].frame.midY - initial.scrollDividers[0].frame.midY, 40, accuracy: 0.5, "divider tracks finger 1:1")
+
+        // Reset then Single drag: dragging divider 1 down +30pt moves ONLY row 1 (+30) and row 2 (-30)
+        w.resetTiledSizing()
+        let reset = w.structuredTiledLayout(in: canvas, gap: 10, margin: 8)!
+        let div1 = reset.scrollDividers[1]
+        w.applyDividerDrag(div1, translation: CGSize(width: 0, height: 30), from: w.tiledSizing, synced: false)
+        let afterSingle = w.structuredTiledLayout(in: canvas, gap: 10, margin: 8)!
+        XCTAssertEqual(afterSingle.scrollFrames[0].frame.height, 200, accuracy: 0.5, "row 0 untouched")
+        XCTAssertEqual(afterSingle.scrollFrames[1].frame.height, 230, accuracy: 0.5, "row 1 grew by 30")
+        XCTAssertEqual(afterSingle.scrollFrames[2].frame.height, 170, accuracy: 0.5, "row 2 shrank by 30")
+        XCTAssertEqual(afterSingle.scrollFrames[3].frame.height, 200, accuracy: 0.5, "row 3 untouched")
+
+        // Switching back to Synced mode and dragging divider 1 by +20pt equalizes ALL rows with zero jump and 1:1 tracking
+        let unevenSizing = w.tiledSizing
+        let unevenDiv1 = afterSingle.scrollDividers[1]
+        w.applyDividerDrag(unevenDiv1, translation: CGSize(width: 0, height: 20), from: unevenSizing, synced: true)
+        let reSynced = w.structuredTiledLayout(in: canvas, gap: 10, margin: 8)!
+        XCTAssertEqual(reSynced.scrollDividers[1].frame.midY - unevenDiv1.frame.midY, 20, accuracy: 0.5, "zero-jump 1:1 finger tracking")
+        let uniformH = reSynced.scrollFrames[0].frame.height
+        for i in 1..<5 {
+            XCTAssertEqual(reSynced.scrollFrames[i].frame.height, uniformH, accuracy: 0.5, "all rows equalized to same height")
+        }
+    }
+
+    func testWindowsSpreadDispersesWithoutClumpingAndDetectsLegacyClusters() {
+        // 1. Sequentially adding 4 blocks yields dispersed windows (never piled on top of each other).
+        var w = Workspace(mode: .windows)
+        for i in 1...4 { w.add(.terminal(sessionID: "s\(i)")) }
+        XCTAssertFalse(w.windowsAreClustered, "newly added windows spread across the canvas")
+        assertConsistent(w)
+
+        // 2. Explicit spreadWindows() produces strictly zero-overlap dispersed layouts for 2...8 windows.
+        for count in [2, 3, 4, 5, 6, 7, 8] {
+            var s = Workspace(mode: .windows)
+            for i in 0..<count { s.add(.terminal(sessionID: "t\(i)")) }
+            s.spreadWindows()
+            XCTAssertFalse(s.windowsAreClustered, "spreadWindows(\(count)) must not be clustered")
+            let frames = s.windows.map(\.frame)
+            for i in 0..<frames.count {
+                for j in (i + 1)..<frames.count {
+                    let inter = frames[i].intersection(frames[j])
+                    let area = inter.isNull ? 0 : inter.width * inter.height
+                    XCTAssertEqual(area, 0, accuracy: 1e-6, "count=\(count) windows \(i) & \(j) must not overlap")
+                }
+            }
+            let minX = frames.map(\.midX).min()!, maxX = frames.map(\.midX).max()!
+            let minY = frames.map(\.midY).min()!, maxY = frames.map(\.midY).max()!
+            XCTAssertGreaterThan(maxY - minY, 0.35, "count=\(count) spreads vertically across canvas")
+            if count >= 2 { XCTAssertGreaterThan(maxX - minX, 0.15, "count=\(count) spreads horizontally across canvas") }
+            assertConsistent(s)
+        }
+
+        // 3. Legacy clustered frames (all piled at 0.05..0.20, 0.70x0.60) are auto-spread on enterWindowsMode().
+        var legacy = Workspace(mode: .tabs)
+        let ids = (0..<4).map { i in legacy.add(.terminal(sessionID: "l\(i)"))! }
+        for (idx, id) in ids.enumerated() {
+            legacy.moveWindow(id, to: CGPoint(x: 0.05 + 0.05 * Double(idx), y: 0.05 + 0.05 * Double(idx)))
+            legacy.resizeWindow(id, to: CGSize(width: 0.70, height: 0.60))
+        }
+        legacy.toggleMaximised(ids[0])
+        XCTAssertTrue(legacy.windowsAreClustered, "legacy cascaded windows detected as clustered")
+        legacy.enterWindowsMode()
+        XCTAssertEqual(legacy.mode, .windows)
+        XCTAssertNil(legacy.maximised)
+        XCTAssertFalse(legacy.windowsAreClustered, "enterWindowsMode auto-dispersed legacy clustered windows")
+        assertConsistent(legacy)
+
+        // 4. Custom non-clustered user window positions are preserved when re-entering Windows mode.
+        var custom = Workspace(mode: .windows)
+        let a = custom.add(.terminal(sessionID: "c1"))!
+        let b = custom.add(.files(path: nil))!
+        custom.resizeWindow(a, to: CGSize(width: 0.40, height: 0.40))
+        custom.moveWindow(a, to: CGPoint(x: 0.02, y: 0.02))
+        custom.resizeWindow(b, to: CGSize(width: 0.40, height: 0.40))
+        custom.moveWindow(b, to: CGPoint(x: 0.55, y: 0.55))
+        custom.mode = .tabs
+        custom.enterWindowsMode()
+        XCTAssertEqual(custom.window(a)?.frame.origin, CGPoint(x: 0.02, y: 0.02), "custom layout preserved")
+        XCTAssertEqual(custom.window(b)?.frame.origin, CGPoint(x: 0.55, y: 0.55), "custom layout preserved")
+    }
+
+    func testStructuredGridLayoutSpreadsEvenlyCapsAtFourRowsPerScreenAndSyncsColumns() throws {
+        var w = Workspace(mode: .tiled)
+        for i in 1...4 { w.add(.terminal(sessionID: "s\(i)")) }
+        w.arrange(.grid)
+
+        // Adding blocks while in Grid must NOT clump them into one corner; they reflow cleanly across 2 columns.
+        for i in 5...10 { w.add(.terminal(sessionID: "s\(i)")) }
+        XCTAssertEqual(w.activeTiledArrangement, .grid)
+
+        let canvas = CGRect(x: 0, y: 0, width: 390, height: 646)
+        let layout = w.structuredTiledLayout(in: canvas, gap: 10, margin: 8)!
+        XCTAssertEqual(layout.rowCount, 5, "10 blocks -> 5 rows of 2")
+        XCTAssertTrue(layout.isScrollable, "5 rows exceed the 4-row-per-screen cap and scroll vertically")
+        // Inner height = 646 - 16 = 630; 4 visible rows with 3*10 gap -> 150pt per row
+        XCTAssertEqual(layout.scrollFrames[0].frame.height, 150, accuracy: 0.5)
+        XCTAssertEqual(layout.scrollFrames[0].frame.width, layout.scrollFrames[1].frame.width, accuracy: 0.5, "even 2-column width")
+        XCTAssertEqual(layout.scrollFrames[1].frame.minX - layout.scrollFrames[0].frame.maxX, 10, accuracy: 0.5, "consistent column gap")
+        // 4th row bottom aligns with bottom margin of 1st screen; 5th row sits cleanly below
+        XCTAssertEqual(layout.scrollFrames[7].frame.maxY, canvas.height - 8, accuracy: 0.5)
+        XCTAssertGreaterThan(layout.scrollFrames[8].frame.minY, canvas.height - 8)
+
+        // Dragging row 0's vertical column divider in Synced mode aligns ALL 5 rows' vertical borders together
+        let colDiv0 = layout.scrollDividers.first { $0.id == "col-0" }!
+        let startSizing = w.tiledSizing
+        w.applyDividerDrag(colDiv0, translation: CGSize(width: 36.4, height: 0), from: startSizing, synced: true)
+        let syncedGrid = w.structuredTiledLayout(in: canvas, gap: 10, margin: 8)!
+        let expectedLeftW = syncedGrid.scrollFrames[0].frame.width
+        for r in 0..<5 {
+            XCTAssertEqual(syncedGrid.scrollFrames[r * 2].frame.width, expectedLeftW, accuracy: 0.5, "row \(r) column synced")
+        }
+        XCTAssertGreaterThan(expectedLeftW, layout.scrollFrames[0].frame.width)
+
+        // Single mode changes ONLY row 2's column split
+        w.resetTiledSizing()
+        let freshGrid = w.structuredTiledLayout(in: canvas, gap: 10, margin: 8)!
+        let colDiv2 = freshGrid.scrollDividers.first { $0.id == "col-2" }!
+        w.applyDividerDrag(colDiv2, translation: CGSize(width: -40, height: 0), from: w.tiledSizing, synced: false)
+        let singleCol = w.structuredTiledLayout(in: canvas, gap: 10, margin: 8)!
+        XCTAssertEqual(singleCol.scrollFrames[0].frame.width, freshGrid.scrollFrames[0].frame.width, accuracy: 0.5, "row 0 unchanged")
+        XCTAssertLessThan(singleCol.scrollFrames[4].frame.width, freshGrid.scrollFrames[4].frame.width, "row 2 left col narrowed")
+
+        // Round-trips tiledArrangement & tiledSizing cleanly through Codable
+        let encoded = try JSONEncoder().encode(w)
+        let decoded = try JSONDecoder().decode(Workspace.self, from: encoded)
+        XCTAssertEqual(decoded, w)
+        assertConsistent(w)
+    }
+
+    func testMainAndStackPinsLeftMainAndCapsRightStackAtFourPerScreen() {
+        var w = Workspace(mode: .tiled)
+        for i in 1...7 { w.add(.terminal(sessionID: "s\(i)")) }
+        w.arrange(.mainAndStack)
+        XCTAssertEqual(w.activeTiledArrangement, .mainAndStack)
+
+        let canvas = CGRect(x: 0, y: 0, width: 390, height: 646)
+        let layout = w.structuredTiledLayout(in: canvas, gap: 10, margin: 8)!
+        XCTAssertEqual(layout.pinnedFrames.count, 1, "Main block pinned on left")
+        XCTAssertEqual(layout.pinnedFrames[0].frame.height, canvas.height - 16, accuracy: 0.5, "Main fills full height")
+        XCTAssertEqual(layout.pinnedDividers.count, 1, "center vertical split divider present")
+        XCTAssertEqual(layout.scrollFrames.count, 6, "remaining 6 blocks stacked on right")
+        XCTAssertEqual(layout.scrollDividers.count, 5, "5 horizontal dividers between right-stack blocks")
+        XCTAssertTrue(layout.isScrollable, "6 right-stack blocks exceed 4-per-screen cap and scroll vertically")
+        // 4 visible right-stack slots: (630 - 30) / 4 = 150pt each
+        XCTAssertEqual(layout.scrollFrames[0].frame.height, 150, accuracy: 0.5)
+        XCTAssertEqual(layout.scrollFrames[3].frame.maxY, canvas.height - 8, accuracy: 0.5)
+        XCTAssertGreaterThan(layout.scrollFrames[4].frame.minY, canvas.height - 8)
+
+        // Dragging center vertical divider widens Main pane
+        let centerDiv = layout.pinnedDividers[0]
+        w.applyDividerDrag(centerDiv, translation: CGSize(width: 40, height: 0), from: w.tiledSizing, synced: true)
+        let widened = w.structuredTiledLayout(in: canvas, gap: 10, margin: 8)!
+        XCTAssertGreaterThan(widened.pinnedFrames[0].frame.width, layout.pinnedFrames[0].frame.width)
+        XCTAssertLessThan(widened.scrollViewport.width, layout.scrollViewport.width)
+    }
 }

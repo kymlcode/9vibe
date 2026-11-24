@@ -12,8 +12,28 @@ export const MAX_NOTE_TEXT_CHARS = 100_000;
 export const MAX_STRING_FIELD_CHARS = 4096;
 
 const VALID_MODES = new Set(["tabs", "tiled", "windows"]);
+const VALID_ARRANGEMENTS = new Set(["columns", "rows", "mainAndStack", "grid"]);
 const VALID_KINDS = new Set(["terminal", "files", "desktop", "port", "note"]);
 const VALID_AXES = new Set(["horizontal", "vertical"]);
+
+function sanitizeTiledSizing(raw) {
+  if (!isPlainObject(raw)) return undefined;
+  const clampNum = (v, lo, hi, fallback) => {
+    if (typeof v !== "number" || !Number.isFinite(v)) return fallback;
+    return Math.min(Math.max(v, lo), hi);
+  };
+  const rowUnits = Array.isArray(raw.rowUnits)
+    ? raw.rowUnits.slice(0, MAX_BLOCKS).map((v) => clampNum(v, 0.42, 2.4, 1.0))
+    : [];
+  const columnRatios = Array.isArray(raw.columnRatios)
+    ? raw.columnRatios.slice(0, MAX_BLOCKS).map((v) => clampNum(v, 0.25, 0.75, 0.5))
+    : [];
+  const mainColumnRatio = clampNum(raw.mainColumnRatio, 0.28, 0.72, 0.5);
+  if (rowUnits.length === 0 && columnRatios.length === 0 && Math.abs(mainColumnRatio - 0.5) < 1e-6) {
+    return undefined;
+  }
+  return { rowUnits, columnRatios, mainColumnRatio };
+}
 
 function isPlainObject(v) {
   return v !== null && typeof v === "object" && !Array.isArray(v);
@@ -276,6 +296,9 @@ function repairWorkspace(raw) {
     focused = keptMap.get(idKey(focRaw));
   }
 
+  const tiledArrangement = VALID_ARRANGEMENTS.has(raw.tiledArrangement) ? raw.tiledArrangement : undefined;
+  const tiledSizing = sanitizeTiledSizing(raw.tiledSizing);
+
   const result = {
     version: WORKSPACE_FORMAT_VERSION,
     blocks,
@@ -283,6 +306,8 @@ function repairWorkspace(raw) {
     mode,
   };
   if (tree) result.tree = tree;
+  if (tiledArrangement) result.tiledArrangement = tiledArrangement;
+  if (tiledSizing) result.tiledSizing = tiledSizing;
   if (maximised) result.maximised = maximised;
   if (focused) result.focused = focused;
   return result;

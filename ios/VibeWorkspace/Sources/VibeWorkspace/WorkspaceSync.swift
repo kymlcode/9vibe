@@ -106,6 +106,8 @@ public enum WorkspaceSync {
         if structuralChange
             || old.mode != new.mode
             || old.tree != new.tree
+            || old.tiledArrangement != new.tiledArrangement
+            || old.tiledSizing != new.tiledSizing
             || old.windows != new.windows
             || old.maximised != new.maximised
             || old.focused != new.focused {
@@ -165,7 +167,9 @@ public enum WorkspaceSync {
                 tree: remoteDoc.workspace.tree,
                 windows: remoteDoc.workspace.windows + secondaryWindows,
                 maximised: remoteDoc.workspace.maximised,
-                focused: remoteDoc.workspace.focused
+                focused: remoteDoc.workspace.focused,
+                tiledArrangement: remoteDoc.workspace.tiledArrangement,
+                tiledSizing: remoteDoc.workspace.tiledSizing
             )
             let livePrimaryIDs = Set(adopted.blocks.filter { $0.computerID == nil }.map(\.id))
             var adoptedTs = remoteBlockTs.filter { livePrimaryIDs.contains($0.key) }
@@ -239,6 +243,14 @@ public enum WorkspaceSync {
 
         let localLayoutNewer = localState.layoutUpdatedAt > remoteDoc.layoutUpdatedAt
         let layoutSource = localLayoutNewer ? localWorkspace : remoteDoc.workspace
+        // Preserve local structured arrangement & divider sizing if an older host stripped those optional fields
+        // while keeping the exact same split tree.
+        let preserveLegacyLocalTiled = !localLayoutNewer
+            && remoteDoc.workspace.tiledArrangement == nil
+            && remoteDoc.workspace.tiledSizing.isDefault
+            && remoteDoc.workspace.tree == localWorkspace.tree
+        let resolvedArrangement = preserveLegacyLocalTiled ? localWorkspace.tiledArrangement : layoutSource.tiledArrangement
+        let resolvedSizing = preserveLegacyLocalTiled ? localWorkspace.tiledSizing : layoutSource.tiledSizing
 
         // Re-attach local secondary-computer blocks so Stage 2 multi-computer layouts remain intact.
         let secondaryWindows = localSecondaryBlocks.compactMap { localWorkspace.window($0.id) }
@@ -248,7 +260,9 @@ public enum WorkspaceSync {
             tree: layoutSource.tree,
             windows: layoutSource.windows + secondaryWindows,
             maximised: layoutSource.maximised,
-            focused: layoutSource.focused
+            focused: layoutSource.focused,
+            tiledArrangement: resolvedArrangement,
+            tiledSizing: resolvedSizing
         )
 
         let livePrimaryIDs = Set(merged.blocks.filter { $0.computerID == nil }.map(\.id))
@@ -270,7 +284,9 @@ public enum WorkspaceSync {
             tree: remoteDoc.workspace.tree,
             windows: remoteDoc.workspace.windows,
             maximised: remoteDoc.workspace.maximised,
-            focused: remoteDoc.workspace.focused
+            focused: remoteDoc.workspace.focused,
+            tiledArrangement: remoteDoc.workspace.tiledArrangement,
+            tiledSizing: remoteDoc.workspace.tiledSizing
         )
         let needsPush = mergedPrimaryDoc.workspace != remoteNormalized || nextTombstones != remoteTombstones
 
@@ -308,9 +324,11 @@ public enum WorkspaceSync {
 extension Workspace {
     /// Internal constructor used by `WorkspaceSync.merge` to rebuild a repaired workspace from merged blocks & layout.
     static func rebuilt(blocks: [Block], mode: Mode, tree: SplitNode?,
-                        windows: [Window], maximised: UUID?, focused: UUID?) -> Workspace {
+                        windows: [Window], maximised: UUID?, focused: UUID?,
+                        tiledArrangement: Arrangement? = nil, tiledSizing: TiledSizing = TiledSizing()) -> Workspace {
         var w = Workspace(mode: mode)
-        w.replaceContents(blocks: blocks, tree: tree, windows: windows, maximised: maximised, focused: focused)
+        w.replaceContents(blocks: blocks, tree: tree, windows: windows, maximised: maximised, focused: focused,
+                          tiledArrangement: tiledArrangement, tiledSizing: tiledSizing)
         return w
     }
 }
