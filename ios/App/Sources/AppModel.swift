@@ -74,6 +74,7 @@ final class AppModel {
     @ObservationIgnored private var cloudPushTask: Task<Void, Never>?
     @ObservationIgnored private var cloudSyncInFlight: Task<Void, Never>?
     @ObservationIgnored private var cloudSyncNeedsReplay = false
+    @ObservationIgnored private var cloudSyncReplaySilent = true
     @ObservationIgnored var cloudSyncDebounceNanoseconds: UInt64 = 750_000_000
     @ObservationIgnored var cloudNowMs: () -> Int64 = { Int64(Date().timeIntervalSince1970 * 1000) }
 
@@ -153,14 +154,24 @@ final class AppModel {
         return profile
     }
 
+    /// Removes a computer ONLY from this device and turns off Cloud Sync locally without wiping the cloud vault or
+    /// other devices (useful when a user wants to drop a computer locally without deleting it everywhere).
+    func deleteLocallyAndDisconnectCloudSync(_ profile: HostProfile) async {
+        await disableCloudSync(wipeRemote: false)
+        deleteLocally(profile)
+    }
+
     func delete(_ profile: HostProfile) {
         let localTouch = Int64((profile.nameUpdatedAt ?? profile.addedAt).timeIntervalSince1970.rounded(.down)) * 1000
         deleteLocally(profile)
         if isCloudSyncEnabled {
             var meta = workspaces.loadCloudMetadata()
             meta.bundle.computers.removeValue(forKey: profile.apiKeyHead)
+            meta.bundle.entries.removeValue(forKey: profile.apiKeyHead)
             meta.bundle.computerTombstones[profile.apiKeyHead] = max(cloudNowMs(), localTouch + 1000)
             try? workspaces.saveCloudMetadata(meta)
+            cloudSyncedComputerCount = meta.bundle.computers.count
+            cloudSyncedWorkspaceCount = meta.bundle.entries.count
             scheduleCloudPush()
         }
     }
@@ -347,7 +358,7 @@ final class AppModel {
             }
         }
         if isCloudSyncEnabled {
-            await syncCloudNow()
+            await syncCloudNow(silent: true)
         }
     }
 
@@ -422,26 +433,31 @@ final class AppModel {
         cloudPushTask = Task { [weak self] in
             if delay > 0 { try? await Task.sleep(nanoseconds: delay) }
             guard !Task.isCancelled, let self else { return }
-            await self.syncCloudNow()
+            await self.syncCloudNow(silent: true)
         }
     }
 
     /// Pulls, decrypts, LWW-merges across all paired computers (including multi-computer blocks and notes), and
     /// pushes any local updates back to the backend's encrypted sync vault with automatic CAS conflict resolution.
-    func syncCloudNow() async {
+    /// When `silent` is `true` (background poll / debounced push), keeps `cloudSyncStatus` calm so the UI never flashes.
+    func syncCloudNow(silent: Bool = false) async {
         guard isCloudSyncEnabled else {
             cloudSyncStatus = .disabled
             return
         }
         if let running = cloudSyncInFlight {
             cloudSyncNeedsReplay = true
+            cloudSyncReplaySilent = cloudSyncReplaySilent && silent
             await running.value
             return
         }
         let task = Task { @MainActor in
+            var passSilent = silent
             repeat {
                 cloudSyncNeedsReplay = false
-                await performCloudSyncPass()
+                cloudSyncReplaySilent = true
+                await performCloudSyncPass(silent: passSilent)
+                passSilent = cloudSyncReplaySilent
             } while cloudSyncNeedsReplay && isCloudSyncEnabled
         }
         cloudSyncInFlight = task
@@ -449,14 +465,16 @@ final class AppModel {
         cloudSyncInFlight = nil
     }
 
-    private func performCloudSyncPass() async {
+    private func performCloudSyncPass(silent: Bool) async {
         guard let key = cloudSyncKey else {
             cloudSyncStatus = .disabled
             return
         }
         cloudPushTask?.cancel()
         cloudPushTask = nil
-        cloudSyncStatus = .syncing
+        if !silent {
+            cloudSyncStatus = .syncing
+        }
 
         let client = makeVaultClient(backendURL)
         let now = cloudNowMs()
@@ -468,6 +486,7 @@ final class AppModel {
             var remoteRev = fetched.revision
             var mergedBundle = localBundle
             var shouldPush = !fetched.exists && (!localBundle.entries.isEmpty || !localBundle.computers.isEmpty)
+            var changedData = false
 
             if fetched.exists, let plain = fetched.plaintext,
                let remoteBundle = try? JSONDecoder().decode(CloudWorkspaceBundle.self, from: plain) {
@@ -475,6 +494,7 @@ final class AppModel {
                 mergedBundle = merged.bundle
                 if merged.changedLocally {
                     applyCloudBundleLocally(merged.bundle)
+                    changedData = true
                 }
                 shouldPush = merged.needsPush
             }
@@ -492,6 +512,7 @@ final class AppModel {
                     switch outcome {
                     case .saved(let nextRev, _):
                         remoteRev = nextRev
+                        changedData = true
                         attempt = 3
                     case .conflict(let serverRev, let serverPlain, _):
                         remoteRev = serverRev
@@ -501,6 +522,7 @@ final class AppModel {
                             mergedBundle = resolved.bundle
                             if resolved.changedLocally {
                                 applyCloudBundleLocally(mergedBundle)
+                                changedData = true
                             }
                             if !resolved.needsPush {
                                 attempt = 3
@@ -510,21 +532,31 @@ final class AppModel {
                 }
             }
 
-            let syncedAt = Date()
-            // NEVER write raw apiKeyTail secrets to plaintext local disk cache (`cloud-vault.json`).
-            let nextMeta = WorkspaceStore.CloudVaultMetadata(
-                revision: remoteRev,
-                lastSyncedAt: syncedAt,
-                bundle: mergedBundle.redactingSecrets()
-            )
-            try? workspaces.saveCloudMetadata(nextMeta)
-            cloudSyncedWorkspaceCount = mergedBundle.entries.count
-            cloudSyncedComputerCount = mergedBundle.computers.count
-            cloudSyncStatus = .synced(revision: remoteRev, at: syncedAt)
+            let redacted = mergedBundle.redactingSecrets()
+            let countsChanged = cloudSyncedWorkspaceCount != mergedBundle.entries.count
+                || cloudSyncedComputerCount != mergedBundle.computers.count
+            let revChanged = remoteRev != meta.revision
+
+            if !silent || changedData || revChanged || countsChanged || cloudSyncStatus == .idle {
+                let syncedAt = Date()
+                let nextMeta = WorkspaceStore.CloudVaultMetadata(
+                    revision: remoteRev,
+                    lastSyncedAt: syncedAt,
+                    bundle: redacted
+                )
+                try? workspaces.saveCloudMetadata(nextMeta)
+                cloudSyncedWorkspaceCount = mergedBundle.entries.count
+                cloudSyncedComputerCount = mergedBundle.computers.count
+                cloudSyncStatus = .synced(revision: remoteRev, at: syncedAt)
+            }
         } catch let err as VaultSyncClient.VaultError {
-            cloudSyncStatus = .error(Self.cloudErrorMessage(err))
+            if !silent || cloudSyncStatus == .idle {
+                cloudSyncStatus = .error(Self.cloudErrorMessage(err))
+            }
         } catch {
-            cloudSyncStatus = .error(String(describing: error))
+            if !silent || cloudSyncStatus == .idle {
+                cloudSyncStatus = .error(String(describing: error))
+            }
         }
     }
 

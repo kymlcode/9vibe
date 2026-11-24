@@ -676,6 +676,62 @@ final class WorkspaceModelTests: XCTestCase {
         await appB.syncCloudNow()
         XCTAssertEqual(appB.profiles.count, 1)
         XCTAssertNil(appB.profiles.first { $0.apiKeyHead == extraA.apiKeyHead })
+
+        // Silent background poll with no server changes keeps status calm (never flashes `.syncing` or bumps rev).
+        let statusBeforeSilent = appB.cloudSyncStatus
+        await appB.syncCloudNow(silent: true)
+        XCTAssertEqual(appB.cloudSyncStatus, statusBeforeSilent)
+
+        // Removing locally + disconnecting Cloud Sync on Device B leaves Device A and the cloud vault completely intact!
+        let remainingB = try XCTUnwrap(appB.profiles.first)
+        await appB.deleteLocallyAndDisconnectCloudSync(remainingB)
+        XCTAssertTrue(appB.profiles.isEmpty)
+        XCTAssertFalse(appB.isCloudSyncEnabled)
+        await appA.syncCloudNow()
+        XCTAssertEqual(appA.profiles.count, 1, "local-only removal on Device B must NOT wipe Device A")
+        XCTAssertEqual(appA.cloudSyncedComputerCount, 1)
+
+        // Deleting the last computer across all synced devices empties both computer & workspace counts cleanly.
+        appA.delete(macA)
+        XCTAssertEqual(appA.cloudSyncedComputerCount, 0)
+        XCTAssertEqual(appA.cloudSyncedWorkspaceCount, 0)
+        await appA.syncCloudNow()
+        XCTAssertEqual(appA.cloudSyncedComputerCount, 0)
+        XCTAssertEqual(appA.cloudSyncedWorkspaceCount, 0)
+    }
+
+    func testLandscapeDraftControllerTracksCaretMidTextAndClearsCleanly() {
+        let controller = LandscapeDraftController()
+        let tv = UITextView(frame: CGRect(x: 0, y: 0, width: 240, height: 100))
+        tv.inputView = UIView(frame: .zero)
+        controller.textView = tv
+
+        // Simulate pasting text -> caret automatically moves to end.
+        controller.insert("hello world")
+        XCTAssertEqual(controller.text, "hello world")
+        XCTAssertEqual(tv.selectedRange, NSRange(location: 11, length: 0))
+
+        // Move caret to middle ("hello| world") and insert -> caret follows mid-text edit!
+        tv.selectedRange = NSRange(location: 5, length: 0)
+        controller.insert(" 9vibe")
+        XCTAssertEqual(controller.text, "hello 9vibe world")
+        XCTAssertEqual(tv.selectedRange, NSRange(location: 11, length: 0))
+
+        // Delete backward from middle -> deletes 'e' right before caret and moves caret back 1!
+        controller.deleteBackward()
+        XCTAssertEqual(controller.text, "hello 9vib world")
+        XCTAssertEqual(tv.selectedRange, NSRange(location: 10, length: 0))
+
+        // Select a word ("9vib") and delete -> deletes entire selection!
+        tv.selectedRange = NSRange(location: 6, length: 4)
+        controller.deleteBackward()
+        XCTAssertEqual(controller.text, "hello  world")
+        XCTAssertEqual(tv.selectedRange, NSRange(location: 6, length: 0))
+
+        // Clear resets text and caret cleanly.
+        controller.clear()
+        XCTAssertEqual(controller.text, "")
+        XCTAssertEqual(tv.selectedRange, NSRange(location: 0, length: 0))
     }
 }
 

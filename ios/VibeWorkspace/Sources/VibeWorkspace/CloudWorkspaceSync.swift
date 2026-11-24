@@ -293,6 +293,7 @@ public enum CloudWorkspaceSync {
 
             if maxDel > 0 && maxDel >= maxTouch {
                 mergedCompTombs[key] = maxDel
+                mergedEntries.removeValue(forKey: key)
                 continue
             }
 

@@ -873,6 +873,7 @@ extension AppUITests {
     /// 2) Remote Desktop in landscape smoothly moves the floating tab bar to the left vertical rail and opens the
     ///    compact right-docked keyboard panel without blocking the left desktop canvas.
     func testCanvasSwipeAndLandscapeRemoteDesktopUI() throws {
+        XCUIDevice.shared.orientation = .portrait
         defer { XCUIDevice.shared.orientation = .portrait }
         let app = launch(try devEnvironment())
         XCTAssertTrue(waitForStatus(app, containing: "Waiting for approval"))
@@ -908,19 +909,36 @@ extension AppUITests {
         let sideKb = app.descendants(matching: .any)["desktop-landscape-keyboard"]
         XCTAssertTrue(sideKb.waitForExistence(timeout: 5), "right-docked landscape keyboard opened")
 
-        // Tap the expanded compose box above the right keyboard -> MUST NOT pop up the bottom iOS system keyboard!
-        let composeBox = app.buttons["landscape-kb-input"]
-        XCTAssertTrue(composeBox.waitForExistence(timeout: 5))
-        composeBox.tap()
+        // Tap the native UITextView input box above the right keyboard -> MUST NOT pop up the bottom iOS system keyboard!
+        let inputBox = app.textViews["landscape-kb-input"]
+        XCTAssertTrue(inputBox.waitForExistence(timeout: 5))
+        inputBox.tap()
         XCTAssertFalse(app.keyboards.firstMatch.waitForExistence(timeout: 1.5),
-                       "tapping landscape compose box must NEVER open the bottom iOS system keyboard")
+                       "tapping landscape input box must NEVER open the bottom iOS system keyboard")
 
-        // Type 'hi' using the right-side QWERTY keys -> fills the expanded compose buffer cleanly.
-        app.buttons["landscape-kb-key-h"].tap()
-        app.buttons["landscape-kb-key-i"].tap()
+        // Verify no confusing Compose toggle, visible text Clear button, and dedicated right-side Arrow Pad!
+        XCTAssertFalse(app.buttons["landscape-kb-compose-toggle"].exists, "confusing Compose toggle removed")
+        XCTAssertTrue(app.buttons["landscape-kb-clear"].exists, "text Clear button visible")
+        XCTAssertTrue(app.buttons["landscape-kb-arrow-up"].exists, "dedicated arrow pad visible on right of letter keys")
+        XCTAssertTrue(app.buttons["landscape-kb-arrow-down"].exists)
+        XCTAssertTrue(app.buttons["landscape-kb-arrow-left"].exists)
+        XCTAssertTrue(app.buttons["landscape-kb-arrow-right"].exists)
+
+        // Type 'hi' using the right-side QWERTY keys -> fills native UITextView with tracking caret, backspace works, Clear works!
+        let keyH = app.buttons["landscape-kb-key-h"]
+        let keyI = app.buttons["landscape-kb-key-i"]
+        let keyX = app.buttons["landscape-kb-key-x"]
+        keyH.tap()
+        keyI.tap()
+        keyX.tap()
+        app.buttons["landscape-kb-backspace"].tap()
         Thread.sleep(forTimeInterval: 0.3)
-        XCTAssertEqual(composeBox.value as? String, "hi", "right-side keyboard typed into compose buffer without system keyboard")
         shot("103-desktop-landscape-right-keyboard")
+        XCTAssertEqual(inputBox.value as? String, "hi",
+                       "right-side keyboard typed & deleted cleanly (sideKb=\(sideKb.frame), h=\(keyH.frame), i=\(keyI.frame))")
+        app.buttons["landscape-kb-clear"].tap()
+        Thread.sleep(forTimeInterval: 0.2)
+        XCTAssertEqual((inputBox.value as? String) ?? "", "", "Clear button emptied input box")
         XCUIDevice.shared.orientation = .portrait
     }
 

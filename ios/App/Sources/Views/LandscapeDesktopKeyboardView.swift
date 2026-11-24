@@ -3,9 +3,11 @@ import UIKit
 import VibeTransport
 
 /// Compact right-docked virtual keyboard for Landscape Remote Desktop mode.
-/// Uses a custom multi-line compose buffer above the QWERTY grid (NO native `TextField` first-responder),
-/// so tapping the compose area NEVER pops up the bottom iOS system keyboard over the remote screen while
-/// making full use of the vertical space between the header and the touch keyboard.
+/// - Top: native `UITextView` with `inputView = UIView(frame: .zero)` so tapping/editing/pasting/double-tap selecting/
+///   Select All all work natively with a live tracking iOS caret while NEVER popping up the bottom iOS system keyboard.
+/// - Middle: clean quick-key strip (`Esc`, `Tab`, `Ctrl`, `⌘`, `⌥`, `⇧`, `⌘C`, `⌘V`, `Del`).
+/// - Bottom: natural-proportion 4-row QWERTY / `123` / `#+=` keyboard on the left + dedicated `↑ ↓ ← →` arrow pad
+///   column on the right.
 struct LandscapeDesktopKeyboardView: View {
     enum Page { case letters, numbers, symbols }
 
@@ -16,10 +18,7 @@ struct LandscapeDesktopKeyboardView: View {
     @State private var page: Page = .letters
     @State private var shiftOnce = false
     @State private var capsLock = false
-    @State private var draftText = ""
-    /// True when typing on the right-side QWERTY keys writes into the multi-line compose buffer instead of sending
-    /// each character immediately. Toggled by tapping the compose card — NEVER triggers the iOS system keyboard!
-    @State private var composeFocused = false
+    @State private var draftController = LandscapeDraftController()
 
     private let haptic = UIImpactFeedbackGenerator(style: .light)
 
@@ -27,8 +26,9 @@ struct LandscapeDesktopKeyboardView: View {
         shiftOnce || capsLock || model.armed.contains(.shift)
     }
 
-    private var typingIntoDraft: Bool {
-        (composeFocused || !draftText.isEmpty) && model.armed.isEmpty
+    /// True when tapping right-side QWERTY keys edits the top input box (focused or non-empty, and no modifier armed).
+    private var editingInputBox: Bool {
+        (draftController.isFocused || !draftController.text.isEmpty) && model.armed.isEmpty
     }
 
     private static let letterRows: [[String]] = [
@@ -53,22 +53,32 @@ struct LandscapeDesktopKeyboardView: View {
         VStack(spacing: 0) {
             headerBar
             Divider().overlay(Color.white.opacity(0.10))
-            composeAreaCard
+            inputAreaCard
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .padding(.horizontal, 8)
                 .padding(.vertical, 6)
             Divider().overlay(Color.white.opacity(0.08))
             quickActionStrip
             Divider().overlay(Color.white.opacity(0.08))
-            keyGrid
-                .padding(.horizontal, 6)
-                .padding(.top, 6)
-                .padding(.bottom, 8)
+            HStack(alignment: .center, spacing: 6) {
+                keyGrid
+                    .frame(minWidth: 0, maxWidth: .infinity)
+                Color.white.opacity(0.10)
+                    .frame(width: 0.8)
+                    .padding(.vertical, 4)
+                arrowPadColumn
+                    .frame(width: 82)
+            }
+            .padding(.horizontal, 6)
+            .padding(.top, 6)
+            .padding(.bottom, 8)
         }
         .background(Color(red: 0.08, green: 0.09, blue: 0.11).opacity(0.96))
+        .clipped()
         .overlay(alignment: .leading) {
             Color.white.opacity(0.14).frame(width: 0.8)
         }
+        .onDisappear { draftController.resignFocus() }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("desktop-landscape-keyboard")
     }
@@ -88,7 +98,7 @@ struct LandscapeDesktopKeyboardView: View {
 
             Button {
                 haptic.impactOccurred()
-                composeFocused = false
+                draftController.resignFocus()
                 onSwitchToSystemKeyboard()
             } label: {
                 Text("System IME")
@@ -103,7 +113,7 @@ struct LandscapeDesktopKeyboardView: View {
 
             Button {
                 haptic.impactOccurred()
-                composeFocused = false
+                draftController.resignFocus()
                 onClose()
             } label: {
                 Image(systemName: "xmark")
@@ -120,120 +130,62 @@ struct LandscapeDesktopKeyboardView: View {
         .padding(.vertical, 6)
     }
 
-    // MARK: expanded multi-line compose buffer (fills space above keyboard; ZERO system keyboard popup!)
+    // MARK: native UITextView input card (real caret, tap/double-tap select, Select All, ZERO bottom system keyboard)
 
-    private var composeAreaCard: some View {
-        VStack(spacing: 0) {
-            // Tappable multi-line text buffer — custom SwiftUI view (never invokes iOS software keyboard).
-            Button {
-                haptic.impactOccurred()
-                composeFocused = true
-            } label: {
-                ScrollViewReader { proxy in
-                    ScrollView(.vertical, showsIndicators: true) {
-                        VStack(alignment: .leading, spacing: 0) {
-                            if draftText.isEmpty {
-                                HStack(spacing: 2) {
-                                    if composeFocused {
-                                        RoundedRectangle(cornerRadius: 1)
-                                            .fill(Color.accentColor)
-                                            .frame(width: 2, height: 15)
-                                    }
-                                    Text("Tap to compose with right keyboard, or tap keys to type live…")
-                                        .font(.system(size: 12.5))
-                                        .foregroundStyle(.white.opacity(composeFocused ? 0.55 : 0.40))
-                                        .multilineTextAlignment(.leading)
-                                }
-                            } else {
-                                HStack(alignment: .bottom, spacing: 1) {
-                                    Text(verbatim: draftText)
-                                        .font(.system(size: 13.5, design: .monospaced))
-                                        .foregroundStyle(.white.opacity(0.95))
-                                        .multilineTextAlignment(.leading)
-                                        .fixedSize(horizontal: false, vertical: true)
-                                    if composeFocused {
-                                        RoundedRectangle(cornerRadius: 1)
-                                            .fill(Color.accentColor)
-                                            .frame(width: 2, height: 15)
-                                    }
-                                }
-                            }
-                            Color.clear
-                                .frame(height: 1)
-                                .id("draft-end")
-                        }
-                        .frame(maxWidth: .infinity, alignment: .topLeading)
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 8)
-                    }
-                    .onChange(of: draftText) { _, _ in
-                        proxy.scrollTo("draft-end", anchor: .bottom)
-                    }
+    private var inputAreaCard: some View {
+        let isEmpty = draftController.text.isEmpty
+        return VStack(spacing: 0) {
+            ZStack(alignment: .topLeading) {
+                NoKeyboardTextView(controller: draftController)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .accessibilityIdentifier("landscape-kb-input")
+
+                if isEmpty {
+                    Text("Tap here to type or paste before sending; tap keys directly when unfocused…")
+                        .font(.system(size: 12.5))
+                        .foregroundStyle(.white.opacity(0.42))
+                        .padding(.horizontal, 11)
+                        .padding(.vertical, 9)
+                        .allowsHitTesting(false)
                 }
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-                .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
-            .accessibilityLabel(draftText.isEmpty ? "Type text to send…" : draftText)
-            .accessibilityValue(draftText)
-            .accessibilityIdentifier("landscape-kb-input")
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
 
             Divider().overlay(Color.white.opacity(0.08))
 
-            // Compact bottom utility bar inside the compose card: Mode pill, Paste, Clear, Send, Send + Return
+            // Clean text-labeled action bar: Paste | Clear (text!) | Spacer | Send | Send+Return
             HStack(spacing: 6) {
                 Button {
                     haptic.impactOccurred()
-                    composeFocused.toggle()
+                    draftController.pasteFromClipboard()
                 } label: {
-                    HStack(spacing: 4) {
-                        Circle()
-                            .fill(typingIntoDraft ? Color.accentColor : Color.green)
-                            .frame(width: 6, height: 6)
-                        Text(typingIntoDraft ? "Compose" : "Direct")
-                            .font(.system(size: 10.5, weight: .semibold))
-                            .foregroundStyle(.white.opacity(0.9))
-                    }
-                    .padding(.horizontal, 8)
-                    .frame(height: 26)
-                    .background(
-                        typingIntoDraft ? Color.accentColor.opacity(0.22) : Color.white.opacity(0.10),
-                        in: Capsule()
-                    )
+                    Text("Paste")
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundStyle(.white.opacity(0.92))
+                        .padding(.horizontal, 9)
+                        .frame(height: 26)
+                        .background(Color.white.opacity(0.12), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
                 }
                 .buttonStyle(.plain)
-                .accessibilityIdentifier("landscape-kb-compose-toggle")
+                .accessibilityIdentifier("landscape-kb-paste")
 
                 Button {
                     haptic.impactOccurred()
-                    if let pasted = UIPasteboard.general.string, !pasted.isEmpty {
-                        draftText.append(pasted)
-                        composeFocused = true
-                    }
+                    draftController.clear()
                 } label: {
-                    Image(systemName: "doc.on.clipboard")
-                        .font(.system(size: 12, weight: .medium))
-                        .foregroundStyle(.white.opacity(0.85))
-                        .frame(width: 28, height: 26)
-                        .background(Color.white.opacity(0.10), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                    Text("Clear")
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundStyle(isEmpty ? .white.opacity(0.35) : .white.opacity(0.92))
+                        .padding(.horizontal, 9)
+                        .frame(height: 26)
+                        .background(
+                            isEmpty ? Color.white.opacity(0.06) : Color.white.opacity(0.12),
+                            in: RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        )
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel("Paste")
-                .accessibilityIdentifier("landscape-kb-paste")
-
-                if !draftText.isEmpty {
-                    Button {
-                        haptic.impactOccurred()
-                        draftText = ""
-                    } label: {
-                        Image(systemName: "xmark.circle.fill")
-                            .font(.system(size: 13))
-                            .foregroundStyle(.white.opacity(0.55))
-                            .frame(width: 24, height: 26)
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("Clear")
-                }
+                .disabled(isEmpty)
+                .accessibilityIdentifier("landscape-kb-clear")
 
                 Spacer(minLength: 2)
 
@@ -243,16 +195,16 @@ struct LandscapeDesktopKeyboardView: View {
                 } label: {
                     Text("Send")
                         .font(.system(size: 11.5, weight: .semibold))
-                        .foregroundStyle(.white.opacity(draftText.isEmpty ? 0.45 : 1))
-                        .padding(.horizontal, 10)
+                        .foregroundStyle(.white.opacity(isEmpty ? 0.42 : 1))
+                        .padding(.horizontal, 11)
                         .frame(height: 26)
                         .background(
-                            draftText.isEmpty ? Color.white.opacity(0.10) : Color.accentColor,
+                            isEmpty ? Color.white.opacity(0.10) : Color.accentColor,
                             in: RoundedRectangle(cornerRadius: 6, style: .continuous)
                         )
                 }
                 .buttonStyle(.plain)
-                .disabled(draftText.isEmpty)
+                .disabled(isEmpty)
                 .accessibilityIdentifier("landscape-kb-send")
 
                 Button {
@@ -261,15 +213,15 @@ struct LandscapeDesktopKeyboardView: View {
                 } label: {
                     Image(systemName: "return")
                         .font(.system(size: 11.5, weight: .semibold))
-                        .foregroundStyle(.white.opacity(draftText.isEmpty ? 0.45 : 1))
+                        .foregroundStyle(.white.opacity(isEmpty ? 0.42 : 1))
                         .frame(width: 28, height: 26)
                         .background(
-                            draftText.isEmpty ? Color.white.opacity(0.10) : Color.accentColor.opacity(0.85),
+                            isEmpty ? Color.white.opacity(0.10) : Color.accentColor.opacity(0.85),
                             in: RoundedRectangle(cornerRadius: 6, style: .continuous)
                         )
                 }
                 .buttonStyle(.plain)
-                .disabled(draftText.isEmpty)
+                .disabled(isEmpty)
                 .accessibilityLabel("Return")
                 .accessibilityIdentifier("landscape-kb-send-enter")
             }
@@ -281,24 +233,23 @@ struct LandscapeDesktopKeyboardView: View {
         .overlay(
             RoundedRectangle(cornerRadius: 10, style: .continuous)
                 .strokeBorder(
-                    composeFocused ? Color.accentColor.opacity(0.85) : Color.white.opacity(0.14),
-                    lineWidth: composeFocused ? 1.2 : 0.9
+                    draftController.isFocused ? Color.accentColor.opacity(0.88) : Color.white.opacity(0.14),
+                    lineWidth: draftController.isFocused ? 1.25 : 0.9
                 )
         )
     }
 
     private func sendDraft(withReturn: Bool) {
-        let text = draftText
+        let text = draftController.takeTextAndClear()
         if !text.isEmpty {
             model.type(text)
-            draftText = ""
         }
         if withReturn {
             model.pressKey("enter")
         }
     }
 
-    // MARK: modifiers & quick keys
+    // MARK: modifiers & quick keys (arrows moved to their own dedicated pad on the right of the letter keyboard)
 
     private var quickActionStrip: some View {
         ScrollView(.horizontal, showsIndicators: false) {
@@ -309,10 +260,6 @@ struct LandscapeDesktopKeyboardView: View {
                 modKey("⌘", .command)
                 modKey("⌥", .alt)
                 modKey("⇧", .shift)
-                arrowKey("arrow.left", name: "left")
-                arrowKey("arrow.up", name: "up")
-                arrowKey("arrow.down", name: "down")
-                arrowKey("arrow.right", name: "right")
                 Button {
                     haptic.impactOccurred()
                     model.shortcut("c", [model.controlShortcuts ? .control : .command])
@@ -334,6 +281,36 @@ struct LandscapeDesktopKeyboardView: View {
         }
     }
 
+    // MARK: dedicated arrow pad on the right of the letter keyboard
+
+    private var arrowPadColumn: some View {
+        VStack(spacing: 5) {
+            arrowPadKey("arrow.up", name: "up", id: "landscape-kb-arrow-up", width: 42)
+            HStack(spacing: 4) {
+                arrowPadKey("arrow.left", name: "left", id: "landscape-kb-arrow-left", width: 39)
+                arrowPadKey("arrow.right", name: "right", id: "landscape-kb-arrow-right", width: 39)
+            }
+            arrowPadKey("arrow.down", name: "down", id: "landscape-kb-arrow-down", width: 42)
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("landscape-kb-arrow-pad")
+    }
+
+    private func arrowPadKey(_ symbol: String, name: String, id: String, width: CGFloat) -> some View {
+        Button {
+            haptic.impactOccurred()
+            model.pressKey(name)
+        } label: {
+            Image(systemName: symbol)
+                .font(.system(size: 13.5, weight: .semibold))
+                .foregroundStyle(.white)
+                .frame(width: width, height: Self.keyHeight)
+                .background(Color.white.opacity(0.16), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier(id)
+    }
+
     // MARK: natural-proportion QWERTY / 123 / #+= key grid (fixed 36pt row height so keys never stretch)
 
     private static let keyHeight: CGFloat = 36
@@ -347,7 +324,7 @@ struct LandscapeDesktopKeyboardView: View {
 
         return VStack(spacing: 5) {
             // Row 1 (10 keys)
-            HStack(spacing: 3.5) {
+            HStack(spacing: 3) {
                 ForEach(rows[0], id: \.self) { ch in
                     charButton(ch)
                 }
@@ -355,16 +332,16 @@ struct LandscapeDesktopKeyboardView: View {
             .frame(height: Self.keyHeight)
 
             // Row 2 (9 or 10 keys)
-            HStack(spacing: 3.5) {
+            HStack(spacing: 3) {
                 ForEach(rows[1], id: \.self) { ch in
                     charButton(ch)
                 }
             }
-            .padding(.horizontal, rows[1].count < 10 ? 10 : 0)
+            .padding(.horizontal, rows[1].count < 10 ? 8 : 0)
             .frame(height: Self.keyHeight)
 
             // Row 3: Shift/Page toggle + 7 keys + Backspace
-            HStack(spacing: 3.5) {
+            HStack(spacing: 3) {
                 if page == .letters {
                     Button {
                         haptic.impactOccurred()
@@ -378,9 +355,9 @@ struct LandscapeDesktopKeyboardView: View {
                         }
                     } label: {
                         Image(systemName: capsLock ? "capslock.fill" : (uppercased ? "shift.fill" : "shift"))
-                            .font(.system(size: 13, weight: .semibold))
+                            .font(.system(size: 12.5, weight: .semibold))
                             .foregroundStyle(uppercased ? .black : .white)
-                            .frame(width: 36, height: Self.keyHeight)
+                            .frame(width: 32, height: Self.keyHeight)
                             .background(uppercased ? Color.white : Color.white.opacity(0.18),
                                         in: RoundedRectangle(cornerRadius: 6, style: .continuous))
                     }
@@ -392,9 +369,9 @@ struct LandscapeDesktopKeyboardView: View {
                         page = (page == .numbers) ? .symbols : .numbers
                     } label: {
                         Text(verbatim: page == .numbers ? "#+=" : "123")
-                            .font(.system(size: 11, weight: .semibold))
+                            .font(.system(size: 10.5, weight: .semibold))
                             .foregroundStyle(.white)
-                            .frame(width: 38, height: Self.keyHeight)
+                            .frame(width: 34, height: Self.keyHeight)
                             .background(Color.white.opacity(0.18),
                                         in: RoundedRectangle(cornerRadius: 6, style: .continuous))
                     }
@@ -407,16 +384,16 @@ struct LandscapeDesktopKeyboardView: View {
 
                 Button {
                     haptic.impactOccurred()
-                    if typingIntoDraft {
-                        if !draftText.isEmpty { draftText.removeLast() }
+                    if editingInputBox {
+                        draftController.deleteBackward()
                     } else {
                         model.backspace()
                     }
                 } label: {
                     Image(systemName: "delete.left")
-                        .font(.system(size: 13, weight: .semibold))
+                        .font(.system(size: 12.5, weight: .semibold))
                         .foregroundStyle(.white)
-                        .frame(width: 36, height: Self.keyHeight)
+                        .frame(width: 32, height: Self.keyHeight)
                         .background(Color.white.opacity(0.18),
                                     in: RoundedRectangle(cornerRadius: 6, style: .continuous))
                 }
@@ -427,15 +404,15 @@ struct LandscapeDesktopKeyboardView: View {
             .frame(height: Self.keyHeight)
 
             // Row 4: 123/ABC + Space + Return
-            HStack(spacing: 5) {
+            HStack(spacing: 4) {
                 Button {
                     haptic.impactOccurred()
                     page = (page == .letters) ? .numbers : .letters
                 } label: {
                     Text(verbatim: page == .letters ? "123" : "ABC")
-                        .font(.system(size: 12, weight: .semibold))
+                        .font(.system(size: 11.5, weight: .semibold))
                         .foregroundStyle(.white)
-                        .frame(width: 52, height: Self.keyHeight)
+                        .frame(width: 44, height: Self.keyHeight)
                         .background(Color.white.opacity(0.18),
                                     in: RoundedRectangle(cornerRadius: 7, style: .continuous))
                 }
@@ -444,14 +421,14 @@ struct LandscapeDesktopKeyboardView: View {
 
                 Button {
                     haptic.impactOccurred()
-                    if typingIntoDraft {
-                        draftText.append(" ")
+                    if editingInputBox {
+                        draftController.insert(" ")
                     } else {
                         model.type(" ")
                     }
                 } label: {
                     Text("Space")
-                        .font(.system(size: 12, weight: .medium))
+                        .font(.system(size: 11.5, weight: .medium))
                         .foregroundStyle(.white.opacity(0.9))
                         .frame(maxWidth: .infinity)
                         .frame(height: Self.keyHeight)
@@ -463,16 +440,16 @@ struct LandscapeDesktopKeyboardView: View {
 
                 Button {
                     haptic.impactOccurred()
-                    if !draftText.isEmpty {
+                    if !draftController.text.isEmpty {
                         sendDraft(withReturn: true)
                     } else {
                         model.pressKey("enter")
                     }
                 } label: {
                     Text("Return")
-                        .font(.system(size: 12, weight: .semibold))
+                        .font(.system(size: 11.5, weight: .semibold))
                         .foregroundStyle(.white)
-                        .frame(width: 64, height: Self.keyHeight)
+                        .frame(width: 54, height: Self.keyHeight)
                         .background(Color.accentColor.opacity(0.9),
                                     in: RoundedRectangle(cornerRadius: 7, style: .continuous))
                 }
@@ -487,20 +464,21 @@ struct LandscapeDesktopKeyboardView: View {
         let display = (page == .letters && uppercased) ? raw.uppercased() : raw
         return Button {
             haptic.impactOccurred()
-            if typingIntoDraft {
-                draftText.append(display)
+            if editingInputBox {
+                draftController.insert(display)
             } else {
                 model.type(display)
             }
             if shiftOnce && !capsLock { shiftOnce = false }
         } label: {
             Text(verbatim: display)
-                .font(.system(size: 14, weight: .medium))
+                .font(.system(size: 13.5, weight: .medium))
                 .foregroundStyle(.white)
-                .frame(maxWidth: .infinity)
+                .frame(minWidth: 0, maxWidth: .infinity)
                 .frame(height: Self.keyHeight)
                 .background(Color.white.opacity(0.14),
                             in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityIdentifier("landscape-kb-key-\(raw)")
@@ -526,16 +504,6 @@ struct LandscapeDesktopKeyboardView: View {
         .buttonStyle(.plain)
     }
 
-    private func arrowKey(_ symbol: String, name: String) -> some View {
-        Button {
-            haptic.impactOccurred()
-            model.pressKey(name)
-        } label: {
-            miniCap(Image(systemName: symbol).font(.system(size: 11, weight: .semibold)), active: false)
-        }
-        .buttonStyle(.plain)
-    }
-
     private func modKey(_ title: String, _ mod: RemoteDesktopSession.Modifier) -> some View {
         Button {
             haptic.impactOccurred()
@@ -544,5 +512,136 @@ struct LandscapeDesktopKeyboardView: View {
             miniCap(Text(verbatim: title), active: model.armed.contains(mod))
         }
         .buttonStyle(.plain)
+    }
+}
+
+// MARK: - Native UITextView bridge with ZERO system keyboard popup
+
+@MainActor @Observable
+final class LandscapeDraftController {
+    var text: String = ""
+    var isFocused: Bool = false
+
+    @ObservationIgnored weak var textView: UITextView?
+
+    func focus() {
+        guard let tv = textView else { return }
+        if !tv.isFirstResponder {
+            tv.becomeFirstResponder()
+        }
+        isFocused = true
+    }
+
+    func resignFocus() {
+        textView?.resignFirstResponder()
+        isFocused = false
+    }
+
+    /// Inserts text at the live native caret / replaces current selection, automatically moving the caret & scrolling.
+    func insert(_ string: String) {
+        guard let tv = textView else {
+            text.append(string)
+            return
+        }
+        if tv.window != nil && !tv.isFirstResponder {
+            _ = tv.becomeFirstResponder()
+        }
+        tv.insertText(string)
+        tv.scrollRangeToVisible(tv.selectedRange)
+        text = tv.text ?? ""
+    }
+
+    /// Deletes the selected text or the character right before the live caret, keeping the caret synced & visible.
+    func deleteBackward() {
+        guard let tv = textView else {
+            if !text.isEmpty { text.removeLast() }
+            return
+        }
+        if tv.window != nil && !tv.isFirstResponder {
+            _ = tv.becomeFirstResponder()
+        }
+        tv.deleteBackward()
+        tv.scrollRangeToVisible(tv.selectedRange)
+        text = tv.text ?? ""
+    }
+
+    func pasteFromClipboard() {
+        guard let pasted = UIPasteboard.general.string, !pasted.isEmpty else { return }
+        insert(pasted)
+    }
+
+    func clear() {
+        if let tv = textView {
+            tv.text = ""
+            tv.selectedRange = NSRange(location: 0, length: 0)
+        }
+        text = ""
+    }
+
+    func takeTextAndClear() -> String {
+        let out = textView?.text ?? text
+        clear()
+        resignFocus()
+        return out
+    }
+}
+
+/// Real `UITextView` whose `inputView` is an empty zero-height `UIView`: preserves 100% native iOS caret movement,
+/// double-tap word selection, Select All, Copy/Cut/Paste menu, and scrolling — while completely suppressing the
+/// bottom iOS system keyboard and QuickType bar.
+private struct NoKeyboardTextView: UIViewRepresentable {
+    let controller: LandscapeDraftController
+
+    func makeCoordinator() -> Coordinator { Coordinator(controller: controller) }
+
+    func makeUIView(context: Context) -> UITextView {
+        let tv = UITextView(frame: .zero)
+        tv.backgroundColor = .clear
+        tv.textColor = UIColor.white.withAlphaComponent(0.95)
+        tv.tintColor = UIColor.systemBlue
+        tv.font = UIFont.monospacedSystemFont(ofSize: 13.5, weight: .regular)
+        tv.textContainerInset = UIEdgeInsets(top: 9, left: 7, bottom: 9, right: 7)
+        tv.autocorrectionType = .no
+        tv.autocapitalizationType = .none
+        tv.spellCheckingType = .no
+        tv.smartQuotesType = .no
+        tv.smartDashesType = .no
+        tv.alwaysBounceVertical = true
+        tv.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        tv.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        // Suppress the bottom iOS software keyboard & shortcut bar completely!
+        tv.inputView = UIView(frame: .zero)
+        tv.inputAccessoryView = nil
+        tv.inputAssistantItem.leadingBarButtonGroups = []
+        tv.inputAssistantItem.trailingBarButtonGroups = []
+        tv.delegate = context.coordinator
+        tv.text = controller.text
+        controller.textView = tv
+        return tv
+    }
+
+    func updateUIView(_ uiView: UITextView, context: Context) {
+        controller.textView = uiView
+        if uiView.text != controller.text {
+            uiView.text = controller.text
+        }
+    }
+
+    @MainActor
+    final class Coordinator: NSObject, UITextViewDelegate {
+        let controller: LandscapeDraftController
+        init(controller: LandscapeDraftController) { self.controller = controller }
+
+        func textViewDidBeginEditing(_ textView: UITextView) {
+            controller.isFocused = true
+        }
+
+        func textViewDidEndEditing(_ textView: UITextView) {
+            controller.isFocused = false
+        }
+
+        func textViewDidChange(_ textView: UITextView) {
+            controller.text = textView.text ?? ""
+        }
     }
 }

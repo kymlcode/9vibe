@@ -55,6 +55,8 @@ struct HomeHubView: View {
     @State private var copiedSyncKey = false
     @State private var scanningSyncKey = false
     @State private var confirmWipeCloud = false
+    @State private var deletingSyncedComputer: HostProfile?
+    @State private var syncFeedbackText: String?
 
     private var terminalSettings: TerminalSettings { TerminalSettings.shared }
     private var theme: AppTheme { terminalSettings.appTheme }
@@ -158,6 +160,24 @@ struct HomeHubView: View {
         } message: {
             Text("Removes your encrypted backup from the server and disconnects this device. Local workspaces stay intact.")
         }
+        .confirmationDialog("Remove computer?", isPresented: Binding(
+            get: { deletingSyncedComputer != nil },
+            set: { if !$0 { deletingSyncedComputer = nil } }
+        ), titleVisibility: .visible) {
+            if let target = deletingSyncedComputer {
+                Button("Delete from all synced devices", role: .destructive) {
+                    deletingSyncedComputer = nil
+                    app.delete(target)
+                }
+                Button("Remove from this device only") {
+                    deletingSyncedComputer = nil
+                    Task { await app.deleteLocallyAndDisconnectCloudSync(target) }
+                }
+            }
+            Button("Cancel", role: .cancel) { deletingSyncedComputer = nil }
+        } message: {
+            Text("Cloud Sync is active. Deleting from all synced devices also removes this computer from your other synced phones and iPads.")
+        }
         .task {
             guard !didAutoActivate else { return }
             didAutoActivate = true
@@ -165,7 +185,7 @@ struct HomeHubView: View {
                 app.activate(first, connect: true)
             }
             if app.isCloudSyncEnabled {
-                await app.syncCloudNow()
+                await app.syncCloudNow(silent: true)
             }
         }
         .task(id: app.isCloudSyncEnabled) {
@@ -174,7 +194,7 @@ struct HomeHubView: View {
                 try? await Task.sleep(nanoseconds: 10_000_000_000)
                 guard !Task.isCancelled else { break }
                 if scenePhase == .active && app.isCloudSyncEnabled {
-                    await app.syncCloudNow()
+                    await app.syncCloudNow(silent: true)
                 }
             }
         }
@@ -442,7 +462,7 @@ struct HomeHubView: View {
                     } label: { Label("Connect", systemImage: "bolt.fill") }
                 }
                 Divider()
-                Button(role: .destructive) { app.delete(profile) } label: { Label("Delete", systemImage: "trash") }
+                Button(role: .destructive) { requestDeleteComputer(profile) } label: { Label("Delete", systemImage: "trash") }
             } label: {
                 Image(systemName: "ellipsis")
                     .font(.system(size: 14))
@@ -455,7 +475,7 @@ struct HomeHubView: View {
         .listRowBackground(Color.clear)
         .listRowSeparator(.hidden)
         .listRowInsets(EdgeInsets(top: 4, leading: 12, bottom: 4, trailing: 10))
-        .swipeActions { Button("Delete", role: .destructive) { app.delete(profile) } }
+        .swipeActions { Button("Delete", role: .destructive) { requestDeleteComputer(profile) } }
 
         if isExpanded, let session = activeSession {
             computerBody(profile: profile, session: session)
@@ -1375,29 +1395,37 @@ struct HomeHubView: View {
     @ViewBuilder
     private func cloudSyncEnabledCards(key: SyncVaultKey) -> some View {
         let isSyncing = app.cloudSyncStatus == .syncing
+        let vaultHasContent = !app.profiles.isEmpty || app.cloudSyncedComputerCount > 0
         let dotColor: Color = switch app.cloudSyncStatus {
-        case .synced: .green
+        case .synced: vaultHasContent ? .green : .orange
         case .syncing: theme.swiftUIAccent
         case .error: .orange
         case .idle, .disabled: .gray
         }
 
-        // Status & manual sync card
+        // Status & manual sync card (fixed subtitle height prevents vertical jump/flash during sync)
         VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 10) {
                 Circle()
                     .fill(dotColor)
                     .frame(width: 9, height: 9)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(cloudSyncHeadline)
+                    Text(vaultHasContent ? cloudSyncHeadline : "Cloud vault is empty")
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(theme.swiftUIForeground)
                         .accessibilityIdentifier("cloud-sync-status")
-                    if case .synced(_, let date) = app.cloudSyncStatus, let date {
-                        Text(date, style: .relative)
-                            .font(.caption2)
-                            .foregroundStyle(theme.swiftUIMuted)
+                    Group {
+                        if isSyncing {
+                            Text("Checking cloud vault…")
+                        } else if case .synced(_, let date) = app.cloudSyncStatus, let date {
+                            Text(date, style: .relative)
+                        } else {
+                            Text("Ready")
+                        }
                     }
+                    .font(.caption2)
+                    .foregroundStyle(theme.swiftUIMuted)
+                    .frame(height: 14, alignment: .leading)
                 }
                 Spacer()
                 if isSyncing {
@@ -1420,7 +1448,24 @@ struct HomeHubView: View {
                 .background(Color.orange.opacity(0.12), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
             }
 
-            if app.profiles.isEmpty && app.cloudSyncedWorkspaceCount > 0 {
+            if !vaultHasContent {
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("No computers remain in this vault. Add a computer to resume syncing, or disconnect Cloud Sync on this device.")
+                        .font(.caption)
+                        .foregroundStyle(theme.swiftUIForeground.opacity(0.88))
+                        .fixedSize(horizontal: false, vertical: true)
+                    Button { adding = true } label: {
+                        Label("Add computer", systemImage: "plus.circle.fill")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(theme.swiftUIAccent)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("cloud-sync-empty-vault-add")
+                }
+                .padding(10)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(Color.orange.opacity(0.10), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+            } else if app.profiles.isEmpty && app.cloudSyncedWorkspaceCount > 0 {
                 VStack(alignment: .leading, spacing: 8) {
                     HStack(alignment: .top, spacing: 8) {
                         Image(systemName: "checkmark.seal.fill")
@@ -1458,28 +1503,54 @@ struct HomeHubView: View {
 
             Button {
                 UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                Task { await app.syncCloudNow() }
+                syncFeedbackText = nil
+                Task {
+                    await app.syncCloudNow(silent: false)
+                    switch app.cloudSyncStatus {
+                    case .synced(let rev, _):
+                        if app.cloudSyncedComputerCount == 0 && app.cloudSyncedWorkspaceCount == 0 {
+                            syncFeedbackText = String(localized: "Vault is empty — add a computer to sync.")
+                        } else {
+                            syncFeedbackText = String(localized: "Up to date (rev #\(rev))")
+                        }
+                    case .error(let msg):
+                        syncFeedbackText = msg
+                    default:
+                        break
+                    }
+                    try? await Task.sleep(nanoseconds: 3_000_000_000)
+                    syncFeedbackText = nil
+                }
             } label: {
                 HStack(spacing: 8) {
                     Image(systemName: "arrow.triangle.2.circlepath")
                         .font(.system(size: 13.5, weight: .semibold))
-                    Text("Sync now")
+                    Text(isSyncing ? "Syncing…" : "Sync now")
                         .font(.subheadline.weight(.semibold))
                 }
                 .foregroundStyle(.white)
                 .frame(maxWidth: .infinity)
                 .frame(height: 42)
-                .background(isSyncing ? theme.swiftUIAccent.opacity(0.55) : theme.swiftUIAccent, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .background(isSyncing ? theme.swiftUIAccent.opacity(0.65) : theme.swiftUIAccent, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
             }
             .buttonStyle(.plain)
             .disabled(isSyncing)
             .accessibilityIdentifier("cloud-sync-now")
+
+            if let syncFeedbackText {
+                Text(verbatim: syncFeedbackText)
+                    .font(.caption)
+                    .foregroundStyle(theme.swiftUIAccent)
+                    .frame(maxWidth: .infinity, alignment: .center)
+                    .accessibilityIdentifier("cloud-sync-feedback")
+            }
         }
         .padding(16)
         .background(theme.swiftUISurfaceElevated, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(theme.swiftUIBorder, lineWidth: 1))
 
-        // Sync Key & QR card
+        // Sync Key & QR card (hidden when the vault is completely empty so users never share an empty 0-computer QR)
+        if vaultHasContent {
         VStack(alignment: .leading, spacing: 12) {
             VStack(alignment: .leading, spacing: 3) {
                 Text("Sync Key")
@@ -1584,6 +1655,7 @@ struct HomeHubView: View {
         .padding(16)
         .background(theme.swiftUISurfaceElevated, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(theme.swiftUIBorder, lineWidth: 1))
+        }
 
         // Disconnect / Wipe card
         VStack(spacing: 0) {
@@ -1728,7 +1800,7 @@ struct HomeHubView: View {
                         app.activate(profile, connect: true)
                         app.activeTab = .sessions
                     }
-                    .swipeActions { Button("Delete", role: .destructive) { app.delete(profile) } }
+                    .swipeActions { Button("Delete", role: .destructive) { requestDeleteComputer(profile) } }
                 }
                 Button { adding = true } label: {
                     Label("Add computer", systemImage: "plus")
@@ -1750,7 +1822,7 @@ struct HomeHubView: View {
                 HStack {
                     Text("Version").foregroundStyle(theme.swiftUIForeground)
                     Spacer()
-                    Text(verbatim: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.1.20")
+                    Text(verbatim: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.1.21")
                         .foregroundStyle(theme.swiftUIMuted)
                 }
                 HStack {
@@ -1961,6 +2033,14 @@ struct HomeHubView: View {
             .padding(16)
             .padding(.top, 12)
             .padding(.bottom, 96)
+        }
+    }
+
+    private func requestDeleteComputer(_ profile: HostProfile) {
+        if app.isCloudSyncEnabled {
+            deletingSyncedComputer = profile
+        } else {
+            app.delete(profile)
         }
     }
 

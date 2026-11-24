@@ -3828,6 +3828,138 @@
           }
         }
       }
+    },
+    "Remove computer?": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "删除电脑？"
+          }
+        }
+      }
+    },
+    "Delete from all synced devices": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "从所有已同步设备中删除"
+          }
+        }
+      }
+    },
+    "Remove from this device only": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "仅从本机移除并断开云同步"
+          }
+        }
+      }
+    },
+    "Cloud Sync is active. Deleting from all synced devices also removes this computer from your other synced phones and iPads.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "当前已开启云同步。若选择“从所有已同步设备中删除”，其他已同步的手机和 iPad 也会移除此电脑。"
+          }
+        }
+      }
+    },
+    "Cloud vault is empty": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "云同步保险库为空"
+          }
+        }
+      }
+    },
+    "Checking cloud vault…": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在检查云端更新…"
+          }
+        }
+      }
+    },
+    "Ready": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已就绪"
+          }
+        }
+      }
+    },
+    "No computers remain in this vault. Add a computer to resume syncing, or disconnect Cloud Sync on this device.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "当前保险库中已没有任何电脑，二维码分享已暂停。请重新添加电脑或断开本设备云同步。"
+          }
+        }
+      }
+    },
+    "Vault is empty — add a computer to sync.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "云保险库为空，请先添加电脑再同步。"
+          }
+        }
+      }
+    },
+    "Up to date (rev #%lld)": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已是最新状态（版本 #%lld）"
+          }
+        }
+      }
+    },
+    "Syncing…": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在同步…"
+          }
+        }
+      }
+    },
+    "Tap here to type or paste before sending; tap keys directly when unfocused…": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "点此输入、粘贴或选中编辑文字后再发送；未选中时按键直输电脑…"
+          }
+        }
+      }
     }
   },
   "version": "1.0"

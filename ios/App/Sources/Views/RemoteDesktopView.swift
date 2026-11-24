@@ -49,7 +49,7 @@ struct RemoteDesktopView: View {
     var body: some View {
         GeometryReader { geo in
             let landscape = geo.size.width > geo.size.height && geo.size.width >= 520
-            let sideWidth = min(max(geo.size.width * 0.42, 308), 356)
+            let sideWidth = min(max(geo.size.width * 0.47, 352), 396)
 
             HStack(spacing: 0) {
                 ZStack {
