@@ -71,7 +71,6 @@ struct BlockView: View {
         case .terminal: "terminal"
         case .files: "files"
         case .desktop: "desktop"
-        case .browser: "browser"
         case .port: "port"
         case .note: "note"
         }
@@ -258,7 +257,7 @@ struct BlockView: View {
         switch block.kind {
         case .terminal:
             AgentIconView(kind: terminalAgentKind, size: 14)
-        case .files, .desktop, .browser, .port, .note:
+        case .files, .desktop, .port, .note:
             Image(systemName: Self.symbol(for: block.kind))
                 .font(.caption)
                 .foregroundStyle(.secondary)
@@ -282,9 +281,6 @@ struct BlockView: View {
             return AgentKind.cleanTitle(raw, kind: terminalAgentKind)
         case .files: return String(localized: "Files")
         case .desktop: return String(localized: "Remote desktop")
-        case .browser(let url):
-            if let url, let host = URL(string: url)?.host, !host.isEmpty { return host }
-            return String(localized: "Remote browser")
         case .port(let number, _):
             if let number { return ":\(number)" }
             return String(localized: "Port page")
@@ -299,7 +295,6 @@ struct BlockView: View {
         case .terminal: "terminal"
         case .files: "folder"
         case .desktop: "display"
-        case .browser: "globe"
         case .port: "network"
         case .note: "note.text"
         }
@@ -355,11 +350,6 @@ struct BlockView: View {
         case .desktop:
             RemoteDesktopView(session: session, embedded: true, focused: focused, hidden: hidden) { focus() }
                 .id("desktop:\(computerKey)")
-        case .browser(let url):
-            RemoteBrowserView(session: session, initialURL: url, hidden: hidden) { [model, id = block.id] navigated in
-                model.update { $0.setBrowserURL(id, url: navigated) }
-            }
-            .id("browser:\(computerKey)")
         case .port(let number, let path):
             PortPageView(session: session, port: number, path: path) { [model, id = block.id] nextPort, nextPath in
                 model.update { $0.setPort(id, number: nextPort, path: nextPath) }

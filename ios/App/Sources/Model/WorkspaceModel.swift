@@ -5,7 +5,7 @@ import VibeWorkspace
 
 /// A workspace on screen: the saved layout (`Workspace`, rules and geometry in `VibeWorkspace`) tied to one or more
 /// live computer sessions (`HostSession`). Each block resolves its own computer's `HostSession` and `TerminalPane`, so
-/// terminals, files, remote desktops, port pages, browsers and notes live side by side in one workspace and stay synced
+/// terminals, files, remote desktops, port pages and notes live side by side in one workspace and stay synced
 /// with the primary computer across connected devices (`workspace:get` / `workspace:set` / `workspace:updated`).
 @MainActor @Observable
 final class WorkspaceModel {
@@ -471,22 +471,6 @@ final class WorkspaceModel {
         _ = add(.files(path: path), on: computerID)
     }
 
-    /// Opens a Remote Browser block on `computerID` (reusing an existing one on that computer if present).
-    func openBrowser(url: String? = nil, on computerID: UUID? = nil) {
-        let stored = storedComputerID(for: computerID)
-        if let existing = workspace.blocks.first(where: { block in
-            guard block.computerID == stored, case .browser = block.kind else { return false }
-            return true
-        }) {
-            update {
-                if let url { $0.setBrowserURL(existing.id, url: url) }
-                if $0.window(existing.id)?.minimised == true { $0.restore(existing.id) } else { $0.focus(existing.id) }
-            }
-            return
-        }
-        _ = add(.browser(url: url), on: computerID)
-    }
-
     /// Adds a loopback Port Preview block for `computerID`.
     func openPort(_ number: Int? = nil, path: String? = nil, on computerID: UUID? = nil) {
         _ = add(.port(number: number, path: path), on: computerID)
@@ -495,6 +479,23 @@ final class WorkspaceModel {
     /// Adds a workspace Note block stored locally and synced with the primary computer's host.
     func addNote(title: String = "", text: String = "") {
         _ = add(.note(title: title, text: text), on: nil)
+    }
+
+    /// Switches active focus to the next (`offset = +1`) or previous (`offset = -1`) block in `workspace.blocks`.
+    /// Returns `true` when focus moved to another block.
+    @discardableResult
+    func selectAdjacentBlock(offset: Int) -> Bool {
+        guard workspace.blocks.count > 1, offset != 0 else { return false }
+        let currentID = workspace.activeTabID ?? workspace.blocks.first?.id
+        guard let currentID, let idx = workspace.blocks.firstIndex(where: { $0.id == currentID }) else { return false }
+        let nextIdx = idx + offset
+        guard workspace.blocks.indices.contains(nextIdx) else { return false }
+        let targetID = workspace.blocks[nextIdx].id
+        update {
+            if $0.window(targetID)?.minimised == true { $0.restore(targetID) } else { $0.focus(targetID) }
+            if let max = $0.maximised, max != targetID { $0.toggleMaximised(targetID) }
+        }
+        return true
     }
 
     /// Any other change to the layout. `save: false` while a finger is still dragging; the drag's end saves.

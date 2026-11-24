@@ -20,6 +20,10 @@ struct RemoteDesktopView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var scenePhase
     @State private var model: RemoteDesktopModel
+    /// In landscape orientation, the compact right-docked keyboard slides out from the trailing edge instead of
+    /// letting the full-width iOS system keyboard cover the bottom 65% of the remote desktop screen.
+    @State private var sideKeyboardVisible = false
+    @State private var isLandscapeViewport = false
 
     init(session: HostSession, embedded: Bool = false, focused: Bool = true, hidden: Bool = false,
          computers: [HostProfile] = [],
@@ -40,46 +44,101 @@ struct RemoteDesktopView: View {
     /// Touches reach the computer only when the picture is showing and (in a block) the block is focused.
     private var controlling: Bool { model.isStreaming && !hidden && (!embedded || focused) }
 
+    private var anyKeyboardVisible: Bool { model.keyboardVisible || sideKeyboardVisible }
+
     var body: some View {
-        ZStack {
-            Color.black.ignoresSafeArea()
-            DesktopSurface(model: model)
-                .ignoresSafeArea(.container, edges: [.horizontal, .bottom])      // still shrinks for the keyboard
-                // No touch reaches the picture until it is showing: a tap on a card or on a black screen must click nothing.
-                .allowsHitTesting(controlling)
-                .accessibilityIdentifier("desktop-surface")
-            if embedded && !focused && model.notice == .none {
-                Color.black.opacity(0.01).contentShape(Rectangle())
-                    .onTapGesture { onFocus() }
-                    .overlay(alignment: .bottom) {
-                        Label("Tap to control", systemImage: "hand.tap")
-                            .font(.footnote.weight(.medium))
-                            .padding(.horizontal, 12).padding(.vertical, 6)
-                            .background(.thinMaterial, in: Capsule())
-                            .padding(.bottom, 12)
-                            .allowsHitTesting(false)
+        GeometryReader { geo in
+            let landscape = geo.size.width > geo.size.height && geo.size.width >= 520
+            let sideWidth = min(max(geo.size.width * 0.36, 268), 320)
+
+            HStack(spacing: 0) {
+                ZStack {
+                    Color.black.ignoresSafeArea()
+                    DesktopSurface(model: model)
+                        .ignoresSafeArea(.container, edges: [.horizontal, .bottom])      // still shrinks for the keyboard
+                        // No touch reaches the picture until it is showing: a tap on a card or on a black screen must click nothing.
+                        .allowsHitTesting(controlling)
+                        .accessibilityIdentifier("desktop-surface")
+                    if embedded && !focused && model.notice == .none {
+                        Color.black.opacity(0.01).contentShape(Rectangle())
+                            .onTapGesture { onFocus() }
+                            .overlay(alignment: .bottom) {
+                                Label("Tap to control", systemImage: "hand.tap")
+                                    .font(.footnote.weight(.medium))
+                                    .padding(.horizontal, 12).padding(.vertical, 6)
+                                    .background(.thinMaterial, in: Capsule())
+                                    .padding(.bottom, 12)
+                                    .allowsHitTesting(false)
+                            }
+                            .accessibilityElement()
+                            .accessibilityLabel("Tap to control")
+                            .accessibilityAddTraits(.isButton)
+                            .accessibilityIdentifier("desktop-focus")
                     }
-                    .accessibilityElement()
-                    .accessibilityLabel("Tap to control")
-                    .accessibilityAddTraits(.isButton)
-                    .accessibilityIdentifier("desktop-focus")
+                    if model.notice != .none {
+                        Color.black.opacity(0.01).contentShape(Rectangle()).ignoresSafeArea()     // swallows every touch behind the card
+                    }
+                    noticeOverlay
+                    if let notice = model.refusedKey { refusalToast(notice) }
+                    if !model.composing.isEmpty { composingPreview }
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+                if landscape && sideKeyboardVisible {
+                    LandscapeDesktopKeyboardView(
+                        model: model,
+                        onSwitchToSystemKeyboard: {
+                            withAnimation(.spring(response: 0.30, dampingFraction: 0.86)) {
+                                sideKeyboardVisible = false
+                            }
+                            model.keyboardVisible = true
+                        },
+                        onClose: {
+                            withAnimation(.spring(response: 0.30, dampingFraction: 0.86)) {
+                                sideKeyboardVisible = false
+                            }
+                        }
+                    )
+                    .frame(width: sideWidth)
+                    .frame(maxHeight: .infinity)
+                    .transition(.move(edge: .trailing).combined(with: .opacity))
+                }
             }
-            if model.notice != .none {
-                Color.black.opacity(0.01).contentShape(Rectangle()).ignoresSafeArea()     // swallows every touch behind the card
+            .background(Color.black.ignoresSafeArea())
+            .animation(.spring(response: 0.32, dampingFraction: 0.86), value: sideKeyboardVisible)
+            .safeAreaInset(edge: .top, spacing: 0) { topBar(landscape: landscape) }
+            .safeAreaInset(edge: .bottom, spacing: 0) { if model.keyboardVisible { keyRow } }
+            .onAppear { isLandscapeViewport = landscape }
+            .onChange(of: landscape) { _, now in
+                isLandscapeViewport = now
+                if !now && sideKeyboardVisible {
+                    sideKeyboardVisible = false
+                }
             }
-            noticeOverlay
-            if let notice = model.refusedKey { refusalToast(notice) }
-            if !model.composing.isEmpty { composingPreview }
         }
-        .safeAreaInset(edge: .top, spacing: 0) { topBar }
-        .safeAreaInset(edge: .bottom, spacing: 0) { if model.keyboardVisible { keyRow } }
         .environment(\.colorScheme, .dark)
         .modifier(DarkPresentation(enabled: !embedded))
         // Focus moved to another block: the keyboard and any armed modifier go with it.
-        .onChange(of: focused) { _, now in if !now { model.keyboardVisible = false } }
+        .onChange(of: focused) { _, now in
+            if !now {
+                model.keyboardVisible = false
+                sideKeyboardVisible = false
+            }
+        }
         .onChange(of: hidden) { _, now in
-            if now { model.keyboardVisible = false }
+            if now {
+                model.keyboardVisible = false
+                sideKeyboardVisible = false
+            }
             model.hiddenChanged(now)
+        }
+        .onChange(of: sideKeyboardVisible) { _, open in
+            if !open { model.disarm(.keyboardHidden) }
+            // Re-fit remote desktop cleanly to the updated left viewport width after the slide animation settles.
+            Task { @MainActor in
+                try? await Task.sleep(nanoseconds: 220_000_000)
+                model.fit()
+            }
         }
         .onAppear { model.appeared(hidden: hidden) }
         .onDisappear { model.disappeared() }
@@ -106,7 +165,7 @@ struct RemoteDesktopView: View {
         }
     }
 
-    private var topBar: some View {
+    private func topBar(landscape: Bool) -> some View {
         HStack(spacing: 5) {
             if !embedded {
                 barButton("xmark", label: "Close", id: "desktop-close") { dismiss() }
@@ -159,9 +218,20 @@ struct RemoteDesktopView: View {
             Spacer(minLength: 2)
             moreMenu
             barButton("arrow.up.left.and.arrow.down.right", label: "Fit to window", id: "desktop-fit") { model.fit() }
-            barButton(model.keyboardVisible ? "keyboard.chevron.compact.down" : "keyboard", label: "Keyboard", id: "desktop-keyboard") {
+            barButton(anyKeyboardVisible ? "keyboard.chevron.compact.down" : "keyboard", label: "Keyboard", id: "desktop-keyboard") {
                 if embedded { onFocus() }                  // typing goes to the computer: this block takes the touches too
-                model.keyboardVisible.toggle()
+                if landscape {
+                    if model.keyboardVisible {
+                        model.keyboardVisible = false
+                    } else {
+                        withAnimation(.spring(response: 0.32, dampingFraction: 0.86)) {
+                            sideKeyboardVisible.toggle()
+                        }
+                    }
+                } else {
+                    sideKeyboardVisible = false
+                    model.keyboardVisible.toggle()
+                }
             }
         }
         .padding(.horizontal, 8).padding(.vertical, 6)

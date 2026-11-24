@@ -10,8 +10,6 @@ public enum BlockKind: Codable, Equatable, Sendable {
     case files(path: String?)
     /// The computer's screen. At most one per workspace per computer: the host streams one picture per client.
     case desktop
-    /// A streamed remote browser tab hosted on the computer (`url` is nil for the default landing page).
-    case browser(url: String?)
     /// A forwarded HTTP preview page for a loopback port on the computer (`number` nil until a port is chosen).
     case port(number: Int?, path: String?)
     /// A local workspace note block stored right inside the workspace layout file (works even offline).
@@ -171,7 +169,7 @@ public struct Workspace: Equatable, Sendable {
         case .terminal: blocks[index].kind = .terminal(sessionID: nil)
         case .files: blocks[index].kind = .files(path: nil)
         case .port: blocks[index].kind = .port(number: nil, path: nil)
-        case .desktop, .browser, .note: break
+        case .desktop, .note: break
         }
         return true
     }
@@ -188,11 +186,6 @@ public struct Workspace: Equatable, Sendable {
     public mutating func setFilesPath(_ id: UUID, path: String?) {
         guard let index = blocks.firstIndex(where: { $0.id == id }), case .files = blocks[index].kind else { return }
         blocks[index].kind = .files(path: path)
-    }
-
-    public mutating func setBrowserURL(_ id: UUID, url: String?) {
-        guard let index = blocks.firstIndex(where: { $0.id == id }), case .browser = blocks[index].kind else { return }
-        blocks[index].kind = .browser(url: url)
     }
 
     public mutating func setPort(_ id: UUID, number: Int?, path: String?) {

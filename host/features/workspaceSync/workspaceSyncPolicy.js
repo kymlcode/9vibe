@@ -12,7 +12,7 @@ export const MAX_NOTE_TEXT_CHARS = 100_000;
 export const MAX_STRING_FIELD_CHARS = 4096;
 
 const VALID_MODES = new Set(["tabs", "tiled", "windows"]);
-const VALID_KINDS = new Set(["terminal", "files", "desktop", "browser", "port", "note"]);
+const VALID_KINDS = new Set(["terminal", "files", "desktop", "port", "note"]);
 const VALID_AXES = new Set(["horizontal", "vertical"]);
 
 function isPlainObject(v) {

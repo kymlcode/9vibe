@@ -18,6 +18,8 @@ struct WorkspaceView: View {
     @State private var dragStart: CGRect?
     @State private var renamingSession: (session: HostSession, id: String)?
     @State private var renameSessionText = ""
+    @State private var lastSwipeActionAt = Date.distantPast
+    @State private var edgeBackProgress: CGFloat = 0
 
     struct Docking {
         let id: UUID
@@ -89,6 +91,8 @@ struct WorkspaceView: View {
                     }
                 }
                 .coordinateSpace(name: Self.space)
+                .simultaneousGesture(canvasSwipeGesture)
+                .overlay(alignment: .leading) { leftEdgeExitStrip }
             }
             if let block = activeBlock, case .terminal = block.kind,
                let blockSession = model.session(for: block), blockSession.phase == .connected,
@@ -100,6 +104,29 @@ struct WorkspaceView: View {
         .background(theme.swiftUIBackground)
         .overlay(alignment: .bottom) { if workspace.mode == .windows && workspace.maximised == nil { minimisedDock } }
         .overlay { if workspace.blocks.isEmpty { emptyState } }
+        .overlay(alignment: .leading) {
+            if edgeBackProgress > 0.05 {
+                HStack(spacing: 4) {
+                    Image(systemName: "chevron.left")
+                        .font(.system(size: 15, weight: .bold))
+                }
+                .foregroundStyle(.white)
+                .frame(width: 34, height: 52)
+                .background(theme.swiftUIAccent.opacity(0.92), in: Capsule())
+                .shadow(color: .black.opacity(0.28), radius: 8, x: 2)
+                .offset(x: min(edgeBackProgress * 28, 28) - 10)
+                .opacity(min(Double(edgeBackProgress) * 1.4, 1))
+                .allowsHitTesting(false)
+            }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .vibeWorkspaceSwipeTab)) { note in
+            guard workspace.mode == .tabs, activeBlock?.kind.isDesktop != true,
+                  let delta = (note.object as? NSNumber)?.intValue else { return }
+            triggerTabSwipe(delta: delta)
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .vibeWorkspaceEdgeBack)) { _ in
+            triggerEdgeExit()
+        }
         .onChange(of: workspace.mode) { _, _ in dismissKeyboard() }
         .onChange(of: workspace.activeTabID) { _, _ in dismissKeyboard() }
         .alert("Could not save the layout", isPresented: Binding(get: { model.storageProblem != nil }, set: { if !$0 { model.storageProblem = nil } })) {
@@ -129,6 +156,76 @@ struct WorkspaceView: View {
             for window in scene.windows { window.endEditing(true) }
         }
         UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+    }
+
+    // MARK: swipe navigation (center left/right switches tabs; left-edge swipe right exits canvas)
+
+    private func triggerTabSwipe(delta: Int) {
+        let now = Date()
+        guard now.timeIntervalSince(lastSwipeActionAt) > 0.25 else { return }
+        if withAnimation(.easeOut(duration: 0.18), { model.selectAdjacentBlock(offset: delta) }) {
+            lastSwipeActionAt = now
+            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        }
+    }
+
+    private func triggerEdgeExit() {
+        let now = Date()
+        guard now.timeIntervalSince(lastSwipeActionAt) > 0.3 else { return }
+        lastSwipeActionAt = now
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        dismissKeyboard()
+        dismiss()
+    }
+
+    /// Center horizontal swipe in Tabs mode switches adjacent blocks (disabled on Remote Desktop so touchpad drags stay intact).
+    private var canvasSwipeGesture: some Gesture {
+        DragGesture(minimumDistance: 24, coordinateSpace: .local)
+            .onEnded { value in
+                let dx = value.translation.width
+                let dy = value.translation.height
+                guard abs(dx) > abs(dy) * 1.4 else { return }
+                if value.startLocation.x <= 24 && dx > 56 {
+                    triggerEdgeExit()
+                    return
+                }
+                guard workspace.mode == .tabs, activeBlock?.kind.isDesktop != true else { return }
+                if dx < -56 {
+                    triggerTabSwipe(delta: 1)
+                } else if dx > 56 {
+                    triggerTabSwipe(delta: -1)
+                }
+            }
+    }
+
+    /// Thin leading bezel strip so swiping right from the left edge reliably exits Canvas from ANY block (including Remote Desktop).
+    private var leftEdgeExitStrip: some View {
+        Color.white.opacity(0.001)
+            .frame(width: 22)
+            .frame(maxHeight: .infinity)
+            .contentShape(Rectangle())
+            .highPriorityGesture(
+                DragGesture(minimumDistance: 8, coordinateSpace: .global)
+                    .onChanged { value in
+                        let dx = value.translation.width
+                        let dy = value.translation.height
+                        if dx > 0 && abs(dx) > abs(dy) {
+                            edgeBackProgress = min(max(dx / 80, 0), 1)
+                        } else {
+                            edgeBackProgress = 0
+                        }
+                    }
+                    .onEnded { value in
+                        let dx = value.translation.width
+                        let dy = value.translation.height
+                        let predicted = value.predictedEndTranslation.width
+                        withAnimation(.easeOut(duration: 0.18)) { edgeBackProgress = 0 }
+                        if (dx > 52 || predicted > 110) && abs(dx) > abs(dy) * 1.15 {
+                            triggerEdgeExit()
+                        }
+                    }
+            )
+            .zIndex(999)
     }
 
     // MARK: integrated top chrome
@@ -556,7 +653,7 @@ struct WorkspaceView: View {
             let summary = model.session(for: block)?.summary(for: pane?.terminalID)
             let raw = pane?.title ?? summary?.name
             AgentIconView(kind: AgentKind.from(agent: summary?.agent, title: raw), size: 14)
-        case .files, .desktop, .browser, .port, .note:
+        case .files, .desktop, .port, .note:
             Image(systemName: BlockView.symbol(for: block.kind))
                 .font(.system(size: 13))
         }
@@ -571,9 +668,6 @@ struct WorkspaceView: View {
             return AgentKind.cleanTitle(raw, kind: AgentKind.from(agent: summary?.agent, title: raw))
         case .files: return String(localized: "Files")
         case .desktop: return String(localized: "Remote desktop")
-        case .browser(let url):
-            if let url, let host = URL(string: url)?.host, !host.isEmpty { return host }
-            return String(localized: "Remote browser")
         case .port(let number, _):
             if let number { return ":\(number)" }
             return String(localized: "Port page")
@@ -597,9 +691,6 @@ struct WorkspaceView: View {
             Button { model.add(.desktop, on: targetID) } label: { Label("Remote desktop", systemImage: "display") }
                 .disabled(!workspace.canAdd(.desktop, on: storedTarget))
                 .accessibilityIdentifier("add-desktop")
-            Button { model.openBrowser(on: targetID) } label: { Label("Remote browser", systemImage: "globe") }
-                .disabled(!workspace.canAdd(.browser(url: nil), on: storedTarget))
-                .accessibilityIdentifier("add-browser")
             Button { model.openPort(on: targetID) } label: { Label("Port page", systemImage: "network") }
                 .disabled(!workspace.canAdd(.port(number: nil, path: nil), on: storedTarget))
                 .accessibilityIdentifier("add-port")
@@ -618,8 +709,6 @@ struct WorkspaceView: View {
                                 .disabled(!workspace.canAdd(.files(path: nil), on: otherStored))
                             Button { model.add(.desktop, on: other.id) } label: { Label("Remote desktop", systemImage: "display") }
                                 .disabled(!workspace.canAdd(.desktop, on: otherStored))
-                            Button { model.openBrowser(on: other.id) } label: { Label("Remote browser", systemImage: "globe") }
-                                .disabled(!workspace.canAdd(.browser(url: nil), on: otherStored))
                             Button { model.openPort(on: other.id) } label: { Label("Port page", systemImage: "network") }
                                 .disabled(!workspace.canAdd(.port(number: nil, path: nil), on: otherStored))
                         } label: {

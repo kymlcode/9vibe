@@ -53,22 +53,27 @@ struct HomeHubView: View {
     private var viewMode: ViewMode { ViewMode(rawValue: viewModeRaw) ?? .list }
 
     var body: some View {
-        ZStack(alignment: .bottom) {
-            theme.swiftUIBackground.ignoresSafeArea()
+        GeometryReader { geo in
+            let isDesktopLandscape = app.activeTab == .desktop && geo.size.width > geo.size.height
+            ZStack(alignment: isDesktopLandscape ? .leading : .bottom) {
+                theme.swiftUIBackground.ignoresSafeArea()
 
-            VStack(spacing: 0) {
-                if app.activeTab != .desktop {
-                    topBar
+                VStack(spacing: 0) {
+                    if app.activeTab != .desktop {
+                        topBar
+                    }
+                    tabContent(isDesktopLandscape: isDesktopLandscape)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
-                tabContent
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-            }
 
-            if !app.profiles.isEmpty {
-                floatingTabBar
-                    .padding(.bottom, 10)
-                    .ignoresSafeArea(.keyboard, edges: .bottom)
+                if !app.profiles.isEmpty {
+                    floatingTabBar(vertical: isDesktopLandscape)
+                        .padding(.leading, isDesktopLandscape ? 8 : 0)
+                        .padding(.bottom, isDesktopLandscape ? 0 : 10)
+                        .ignoresSafeArea(.keyboard, edges: .bottom)
+                }
             }
+            .animation(.spring(response: 0.36, dampingFraction: 0.84), value: isDesktopLandscape)
         }
         .toolbar(.hidden, for: .navigationBar)
         .sheet(isPresented: $adding) { AddHostView() }
@@ -77,10 +82,7 @@ struct HomeHubView: View {
                 session: target.session,
                 workspaceName: target.workspaceName,
                 cwd: target.cwd,
-                nextNumber: target.session.terminals.count + 1,
-                onOpenBrowser: {
-                    app.openBrowser(url: nil, on: target.profile)
-                }
+                nextNumber: target.session.terminals.count + 1
             ) { name, agentTag, launchCmd in
                 if let created = await target.session.createTerminal(
                     name: name, workspaceId: target.workspaceId, cwd: target.cwd,
@@ -233,12 +235,12 @@ struct HomeHubView: View {
     // MARK: tabs
 
     @ViewBuilder
-    private var tabContent: some View {
+    private func tabContent(isDesktopLandscape: Bool) -> some View {
         switch app.activeTab {
         case .sessions:
             sessionsTab
         case .desktop:
-            desktopTab
+            desktopTab(isLandscape: isDesktopLandscape)
         case .settings:
             settingsTab
         }
@@ -838,7 +840,7 @@ struct HomeHubView: View {
     // MARK: remote desktop tab
 
     @ViewBuilder
-    private var desktopTab: some View {
+    private func desktopTab(isLandscape: Bool) -> some View {
         if let session = app.desktopSession {
             if session.phase == .connected {
                 RemoteDesktopView(
@@ -850,7 +852,8 @@ struct HomeHubView: View {
                     onSelectComputer: { app.selectDesktopComputer($0, connect: true) }
                 )
                 .id(session.profile.id)
-                .padding(.bottom, 72)
+                .padding(.leading, isLandscape ? 62 : 0)
+                .padding(.bottom, isLandscape ? 0 : 72)
             } else {
                 VStack(spacing: 16) {
                     topBar
@@ -873,6 +876,7 @@ struct HomeHubView: View {
                     }
                     Spacer()
                 }
+                .padding(.leading, isLandscape ? 62 : 0)
             }
         } else if let target = app.desktopProfile {
             VStack(spacing: 14) {
@@ -888,6 +892,7 @@ struct HomeHubView: View {
                     .buttonStyle(.borderedProminent)
                 Spacer()
             }
+            .padding(.leading, isLandscape ? 62 : 0)
             .onAppear { app.selectDesktopComputer(target, connect: true) }
         } else {
             emptyComputersView
@@ -1173,22 +1178,25 @@ struct HomeHubView: View {
 
     // MARK: floating capsule switcher
 
-    private var floatingTabBar: some View {
-        HStack(spacing: 4) {
-            tabPill(tab: .sessions, symbol: "checklist", title: "Sessions", id: "tab-sessions")
-            canvasPill
-            tabPill(tab: .desktop, symbol: "display", title: "Remote Desktop", id: "tab-desktop")
-            tabPill(tab: .settings, symbol: "gearshape", title: "Settings", id: "tab-settings")
+    private func floatingTabBar(vertical: Bool) -> some View {
+        let layout = vertical ? AnyLayout(VStackLayout(spacing: 6)) : AnyLayout(HStackLayout(spacing: 4))
+        return layout {
+            tabPill(tab: .sessions, symbol: "checklist", title: "Sessions", id: "tab-sessions", compact: vertical)
+            canvasPill(compact: vertical)
+            tabPill(tab: .desktop, symbol: "display", title: "Remote Desktop", id: "tab-desktop", compact: vertical)
+            tabPill(tab: .settings, symbol: "gearshape", title: "Settings", id: "tab-settings", compact: vertical)
         }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 8)
+        .padding(.horizontal, vertical ? 6 : 10)
+        .padding(.vertical, vertical ? 10 : 8)
         .background(theme.swiftUISurfaceElevated.opacity(0.95), in: Capsule())
         .overlay(Capsule().strokeBorder(theme.swiftUIBorder, lineWidth: 1))
         .shadow(color: .black.opacity(theme.isLight ? 0.14 : 0.45), radius: 14, y: 5)
-        .padding(.horizontal, 16)
+        .padding(.horizontal, vertical ? 0 : 16)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier(vertical ? "floating-tab-rail-left" : "floating-tab-bar-bottom")
     }
 
-    private func tabPill(tab: AppModel.HomeTab, symbol: String, title: LocalizedStringKey, id: String) -> some View {
+    private func tabPill(tab: AppModel.HomeTab, symbol: String, title: LocalizedStringKey, id: String, compact: Bool) -> some View {
         let selected = app.activeTab == tab
         return Button {
             app.activeTab = tab
@@ -1196,43 +1204,62 @@ struct HomeHubView: View {
                 app.selectDesktopComputer(target, connect: true)
             }
         } label: {
-            VStack(spacing: 3) {
-                Image(systemName: symbol)
-                    .font(.system(size: 17, weight: .medium))
-                Text(title)
-                    .font(.system(size: 10, weight: .medium))
-                    .lineLimit(1)
+            Group {
+                if compact {
+                    Image(systemName: symbol)
+                        .font(.system(size: 17, weight: selected ? .semibold : .medium))
+                        .frame(width: 38, height: 38)
+                        .background(selected ? theme.swiftUIAccent.opacity(0.18) : Color.clear, in: Circle())
+                } else {
+                    VStack(spacing: 3) {
+                        Image(systemName: symbol)
+                            .font(.system(size: 17, weight: .medium))
+                        Text(title)
+                            .font(.system(size: 10, weight: .medium))
+                            .lineLimit(1)
+                    }
+                    .frame(minWidth: 64)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 4)
+                }
             }
             .foregroundStyle(selected ? theme.swiftUIAccent : theme.swiftUIMuted)
-            .frame(minWidth: 64)
-            .padding(.horizontal, 6)
-            .padding(.vertical, 4)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .accessibilityLabel(title)
         .accessibilityIdentifier(id)
     }
 
-    private var canvasPill: some View {
+    private func canvasPill(compact: Bool) -> some View {
         Button {
             if let profile = app.session?.profile ?? app.profiles.first {
                 app.open(profile)
             }
         } label: {
-            VStack(spacing: 3) {
-                Image(systemName: "rectangle.split.2x2")
-                    .font(.system(size: 17, weight: .medium))
-                Text("Canvas")
-                    .font(.system(size: 10, weight: .medium))
-                    .lineLimit(1)
+            Group {
+                if compact {
+                    Image(systemName: "rectangle.split.2x2")
+                        .font(.system(size: 17, weight: .medium))
+                        .frame(width: 38, height: 38)
+                } else {
+                    VStack(spacing: 3) {
+                        Image(systemName: "rectangle.split.2x2")
+                            .font(.system(size: 17, weight: .medium))
+                        Text("Canvas")
+                            .font(.system(size: 10, weight: .medium))
+                            .lineLimit(1)
+                    }
+                    .frame(minWidth: 64)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 4)
+                }
             }
             .foregroundStyle(theme.swiftUIMuted)
-            .frame(minWidth: 64)
-            .padding(.horizontal, 6)
-            .padding(.vertical, 4)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .accessibilityLabel("Canvas")
         .accessibilityIdentifier("tab-canvas")
     }
 
@@ -1265,12 +1292,11 @@ struct HomeHubView: View {
 private struct NewTerminalSheet: View {
     enum Tab { case create, history }
     enum Engine: String, CaseIterable, Identifiable {
-        case terminal, browser, claude, codex, opencode, antigravity, gemini
+        case terminal, claude, codex, opencode, antigravity, gemini
         var id: String { rawValue }
         var title: String {
             switch self {
             case .terminal: "Terminal"
-            case .browser: "Remote browser"
             case .claude: "Claude Code"
             case .codex: "Codex"
             case .opencode: "OpenCode"
@@ -1278,7 +1304,7 @@ private struct NewTerminalSheet: View {
             case .gemini: "Gemini CLI"
             }
         }
-        var agentTag: String? { (self == .terminal || self == .browser) ? nil : rawValue }
+        var agentTag: String? { self == .terminal ? nil : rawValue }
         var skipFlag: String? {
             switch self {
             case .claude: "--dangerously-skip-permissions"
@@ -1289,7 +1315,7 @@ private struct NewTerminalSheet: View {
         }
         func launchCommand(skipPermissions: Bool) -> String? {
             switch self {
-            case .terminal, .browser: return nil
+            case .terminal: return nil
             case .claude: return skipPermissions ? "claude --dangerously-skip-permissions" : "claude"
             case .codex: return skipPermissions ? "codex --full-auto" : "codex"
             case .opencode: return "opencode"
@@ -1303,7 +1329,6 @@ private struct NewTerminalSheet: View {
     let workspaceName: String?
     let cwd: String?
     let nextNumber: Int
-    let onOpenBrowser: () -> Void
     let onCreate: (String?, String?, String?) async -> Void
 
     @Environment(\.dismiss) private var dismiss
@@ -1321,7 +1346,6 @@ private struct NewTerminalSheet: View {
     private var placeholderName: String {
         switch engine {
         case .terminal: "Term \(nextNumber)"
-        case .browser: "Remote browser"
         case .claude: "Claude \(nextNumber)"
         case .codex: "Codex \(nextNumber)"
         case .opencode: "OpenCode \(nextNumber)"
@@ -1459,11 +1483,6 @@ private struct NewTerminalSheet: View {
                 .buttonStyle(.plain)
 
                 Button {
-                    if engine == .browser {
-                        dismiss()
-                        onOpenBrowser()
-                        return
-                    }
                     creating = true
                     Task {
                         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -1521,8 +1540,6 @@ private struct NewTerminalSheet: View {
     private func engineIcon(_ item: Engine) -> some View {
         switch item {
         case .terminal: AgentIconView(kind: .terminal, size: 18)
-        case .browser:
-            Image(systemName: "globe").font(.system(size: 16)).foregroundStyle(.white.opacity(0.9)).frame(width: 18, height: 18)
         case .claude: AgentIconView(kind: .claude, size: 18)
         case .codex: AgentIconView(kind: .codex, size: 18)
         case .opencode:

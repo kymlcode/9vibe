@@ -144,16 +144,13 @@ final class WorkspaceModelTests: XCTestCase {
         XCTAssertEqual(AgentKind.cleanTitle("Term 14", kind: .terminal), "Term 14")
     }
 
-    func testTerminalSettingsClampFontSizeAndNormalizeBrowserURLs() {
+    func testTerminalSettingsClampFontSize() {
         let s = TerminalSettings()
         s.fontSize = 5
         XCTAssertEqual(s.fontSize, TerminalSettings.minFontSize)
         s.fontSize = 40
         XCTAssertEqual(s.fontSize, TerminalSettings.maxFontSize)
         s.fontSize = 14
-        XCTAssertEqual(RemoteBrowser.normalizeURL("example.com"), "https://example.com")
-        XCTAssertEqual(RemoteBrowser.normalizeURL("https://9vibe.cc"), "https://9vibe.cc")
-        XCTAssertEqual(RemoteBrowser.normalizeURL("swift ui"), "https://www.google.com/search?q=swift%20ui")
     }
 
     func testThemeLibraryAndDayNightDualSlotSwitching() {
@@ -466,5 +463,24 @@ final class WorkspaceModelTests: XCTestCase {
         XCTAssertEqual(app.desktopProfile?.id, mac2.id)
         XCTAssertEqual(app.desktopSession?.profile.id, mac2.id)
         XCTAssertEqual(app.session?.profile.id, mac1.id, "switching Remote Desktop computer keeps Canvas primary intact")
+    }
+
+    func testSelectAdjacentBlockStepsForwardBackwardAndClampsAtBounds() throws {
+        let store = WorkspaceStore(directory: dir)
+        let model = WorkspaceModel(session: session(HostSessionTests.World()), store: store)
+        model.addNote(title: "N1", text: "")
+        model.openPort(3000, path: "/")
+        XCTAssertEqual(model.workspace.blocks.count, 3)
+
+        let ids = model.workspace.blocks.map(\.id)
+        model.update { $0.focus(ids[0]) }
+        XCTAssertFalse(model.selectAdjacentBlock(offset: -1), "clamps at leading edge")
+        XCTAssertTrue(model.selectAdjacentBlock(offset: 1))
+        XCTAssertEqual(model.workspace.activeTabID, ids[1])
+        XCTAssertTrue(model.selectAdjacentBlock(offset: 1))
+        XCTAssertEqual(model.workspace.activeTabID, ids[2])
+        XCTAssertFalse(model.selectAdjacentBlock(offset: 1), "clamps at trailing edge")
+        XCTAssertTrue(model.selectAdjacentBlock(offset: -1))
+        XCTAssertEqual(model.workspace.activeTabID, ids[1])
     }
 }

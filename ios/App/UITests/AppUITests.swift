@@ -834,4 +834,48 @@ extension AppUITests {
         XCTAssertTrue(app2.buttons["workspace-sync-button"].exists)
         shot("101-stage4-device2-restored")
     }
+
+    /// Verifies 0.1.15 UX upgrades against a real sandboxed host:
+    /// 1) Canvas center horizontal swipe switches between blocks, and left-edge swipe right exits back to Hub.
+    /// 2) Remote Desktop in landscape smoothly moves the floating tab bar to the left vertical rail and opens the
+    ///    compact right-docked keyboard panel without blocking the left desktop canvas.
+    func testCanvasSwipeAndLandscapeRemoteDesktopUI() throws {
+        defer { XCUIDevice.shared.orientation = .portrait }
+        let app = launch(try devEnvironment())
+        XCTAssertTrue(waitForStatus(app, containing: "Waiting for approval"))
+        XCTAssertTrue(try approvePendingDevice())
+        XCTAssertTrue(app.descendants(matching: .any)["terminal"].firstMatch.waitForExistence(timeout: 20))
+
+        // Add a Note block so Canvas has 2 tabs, then swipe right in the center to step back to Terminal 1.
+        addBlock(app, "add-note")
+        XCTAssertTrue(app.textFields["note-title-input"].waitForExistence(timeout: 8))
+        let midRight = app.coordinate(withNormalizedOffset: CGVector(dx: 0.72, dy: 0.50))
+        let midLeft = app.coordinate(withNormalizedOffset: CGVector(dx: 0.28, dy: 0.50))
+        midLeft.press(forDuration: 0.05, thenDragTo: midRight)
+        XCTAssertTrue(app.descendants(matching: .any)["terminal"].firstMatch.waitForExistence(timeout: 5), "center swipe right switched back to Terminal")
+
+        // Swipe from the left screen edge rightward -> exits Canvas cleanly back to Hub.
+        let edgeStart = app.coordinate(withNormalizedOffset: CGVector(dx: 0.02, dy: 0.50))
+        let edgeEnd = app.coordinate(withNormalizedOffset: CGVector(dx: 0.55, dy: 0.50))
+        edgeStart.press(forDuration: 0.05, thenDragTo: edgeEnd)
+        let desktopTabBtn = app.buttons["tab-desktop"]
+        XCTAssertTrue(desktopTabBtn.waitForExistence(timeout: 8), "left-edge swipe exited Canvas back to Hub")
+
+        // Open Remote Desktop tab and rotate to landscape -> left vertical rail + right-side keyboard!
+        desktopTabBtn.tap()
+        Thread.sleep(forTimeInterval: 0.6)
+        XCUIDevice.shared.orientation = .landscapeLeft
+        Thread.sleep(forTimeInterval: 1.0)
+        XCTAssertTrue(app.descendants(matching: .any)["floating-tab-rail-left"].waitForExistence(timeout: 8), "tab bar moved to left vertical rail in landscape")
+        shot("102-desktop-landscape-left-rail")
+
+        let kbBtn = app.buttons["desktop-keyboard"]
+        XCTAssertTrue(kbBtn.waitForExistence(timeout: 5))
+        kbBtn.tap()
+        let sideKb = app.descendants(matching: .any)["desktop-landscape-keyboard"]
+        XCTAssertTrue(sideKb.waitForExistence(timeout: 5), "right-docked landscape keyboard opened")
+        Thread.sleep(forTimeInterval: 0.5)
+        shot("103-desktop-landscape-right-keyboard")
+        XCUIDevice.shared.orientation = .portrait
+    }
 }

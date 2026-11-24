@@ -5,6 +5,10 @@ import UIKit
 extension Notification.Name {
     /// Posted when any Hide Keyboard button is tapped so `HostTerminalView` directly resigns first responder on iOS.
     static let vibeDismissTerminalKeyboard = Notification.Name("cc.9vibe.dismissTerminalKeyboard")
+    /// Posted when the user swipes horizontally across a terminal in Tabs mode (`object`: NSNumber +1 next / -1 previous).
+    static let vibeWorkspaceSwipeTab = Notification.Name("cc.9vibe.workspaceSwipeTab")
+    /// Posted when the user swipes right from the left screen edge to exit the Canvas back to the Hub.
+    static let vibeWorkspaceEdgeBack = Notification.Name("cc.9vibe.workspaceEdgeBack")
 }
 
 /// Padded container around `HostTerminalView` so terminal text keeps comfortable breathing room from the screen edges
@@ -27,6 +31,19 @@ final class TerminalContainerView: UIView {
             terminalView.topAnchor.constraint(equalTo: topAnchor, constant: Self.topInset),
             terminalView.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -Self.bottomInset),
         ])
+        let edge = UIScreenEdgePanGestureRecognizer(target: self, action: #selector(handleEdgeBack(_:)))
+        edge.edges = .left
+        addGestureRecognizer(edge)
+    }
+
+    @objc private func handleEdgeBack(_ recognizer: UIScreenEdgePanGestureRecognizer) {
+        if recognizer.state == .ended {
+            let dx = recognizer.translation(in: self).x
+            let vx = recognizer.velocity(in: self).x
+            if dx > 48 || vx > 340 {
+                NotificationCenter.default.post(name: .vibeWorkspaceEdgeBack, object: nil)
+            }
+        }
     }
 
     @available(*, unavailable) required init?(coder: NSCoder) { fatalError("not used") }
@@ -47,6 +64,9 @@ final class HostTerminalView: TerminalView, UIGestureRecognizerDelegate {
     var onLayout: ((_ cols: Int, _ rows: Int) -> Void)?
     private var reported: (cols: Int, rows: Int)?
     private var altScrollPan: UIPanGestureRecognizer?
+    private var tabSwipeLeft: UISwipeGestureRecognizer?
+    private var tabSwipeRight: UISwipeGestureRecognizer?
+    private var edgeBackPan: UIScreenEdgePanGestureRecognizer?
     private var altScrollRemainder: CGFloat = 0
     private var dismissKeyboardObserver: NSObjectProtocol?
 
@@ -62,6 +82,7 @@ final class HostTerminalView: TerminalView, UIGestureRecognizerDelegate {
         contentInsetAdjustmentBehavior = .never
         changeScrollback(Self.scrollbackLines)
         setupAlternateBufferScroll()
+        setupCanvasNavigationGestures()
         dismissKeyboardObserver = NotificationCenter.default.addObserver(
             forName: .vibeDismissTerminalKeyboard, object: nil, queue: .main
         ) { [weak self] _ in
@@ -94,6 +115,49 @@ final class HostTerminalView: TerminalView, UIGestureRecognizerDelegate {
         altScrollPan = pan
     }
 
+    private func setupCanvasNavigationGestures() {
+        let edge = UIScreenEdgePanGestureRecognizer(target: self, action: #selector(handleLeftEdgeBack(_:)))
+        edge.edges = .left
+        edge.delegate = self
+        addGestureRecognizer(edge)
+        edgeBackPan = edge
+
+        let left = UISwipeGestureRecognizer(target: self, action: #selector(handleHorizontalTabSwipe(_:)))
+        left.direction = .left
+        left.delegate = self
+        addGestureRecognizer(left)
+        tabSwipeLeft = left
+
+        let right = UISwipeGestureRecognizer(target: self, action: #selector(handleHorizontalTabSwipe(_:)))
+        right.direction = .right
+        right.delegate = self
+        right.require(toFail: edge)
+        addGestureRecognizer(right)
+        tabSwipeRight = right
+    }
+
+    @objc private func handleLeftEdgeBack(_ recognizer: UIScreenEdgePanGestureRecognizer) {
+        if recognizer.state == .ended {
+            let dx = recognizer.translation(in: self).x
+            let vx = recognizer.velocity(in: self).x
+            if dx > 52 || vx > 380 {
+                NotificationCenter.default.post(name: .vibeWorkspaceEdgeBack, object: nil)
+            }
+        }
+    }
+
+    @objc private func handleHorizontalTabSwipe(_ recognizer: UISwipeGestureRecognizer) {
+        guard recognizer.state == .ended else { return }
+        let startX = recognizer.location(in: self).x
+        // Swiping right from near the leading screen edge exits the canvas instead of stepping tabs.
+        if recognizer.direction == .right, startX < 24 {
+            NotificationCenter.default.post(name: .vibeWorkspaceEdgeBack, object: nil)
+            return
+        }
+        let delta = recognizer.direction == .left ? 1 : -1
+        NotificationCenter.default.post(name: .vibeWorkspaceSwipeTab, object: NSNumber(value: delta))
+    }
+
     /// Activate alternate-screen swipe-to-scroll ONLY when the remote app is in the alternate screen buffer (no scrollback).
     override func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
         if gestureRecognizer === altScrollPan {
@@ -101,7 +165,18 @@ final class HostTerminalView: TerminalView, UIGestureRecognizerDelegate {
             let v = altScrollPan?.velocity(in: self) ?? .zero
             return abs(v.y) > abs(v.x)
         }
+        if gestureRecognizer === tabSwipeRight {
+            return gestureRecognizer.location(in: self).x > 20
+        }
         return super.gestureRecognizerShouldBegin(gestureRecognizer)
+    }
+
+    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
+                           shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer) -> Bool {
+        if gestureRecognizer === tabSwipeLeft || gestureRecognizer === tabSwipeRight || gestureRecognizer === edgeBackPan {
+            return otherGestureRecognizer === panGestureRecognizer
+        }
+        return false
     }
 
     @objc private func handleAlternateBufferScroll(_ pan: UIPanGestureRecognizer) {
