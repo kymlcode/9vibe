@@ -17,6 +17,8 @@ process.env.VIBE9_WORKER_URL = base;
 fs.mkdirSync(path.join(HOME, ".9vibe", "config"), { recursive: true });
 const token = await import("../../host/cli/utils/token.js");
 const hostKey = await import("../../host/lib/hostKey.js");
+const { buildVaultSigningMessage, vaultIdForPublicKey } = await import("../../backend/vault/vaultRoutes.js");
+const { VAULT_PATH, VAULT_PUB_HEADER, VAULT_SIG_HEADER, VAULT_TS_HEADER } = await import("../../backend/constants.js");
 
 const pick = (alphabet, n) => Array.from(crypto.randomBytes(n), (b) => alphabet[b % alphabet.length]).join("");
 const head = `sk-${pick("abcdefghijklmnopqrstuvwxyz0123456789", 8)}-${pick("abcdefghijklmnpqrstuvwxyz123456789", 8)}`;
@@ -51,4 +53,49 @@ try {
   fs.rmSync(HOME, { recursive: true, force: true });
 }
 assert.equal((await call("POST", "/api/connect", { apiKey: head })).status, 404); ok("session is gone after delete");
+
+// Stage 4b encrypted sync vault smoke check (throwaway Ed25519 keypair, cleaned up via DELETE).
+const { publicKey: vaultPubKey, privateKey: vaultPrivKey } = crypto.generateKeyPairSync("ed25519");
+const vaultSpki = vaultPubKey.export({ format: "der", type: "spki" });
+const vaultRawPub = vaultSpki.subarray(vaultSpki.length - 32);
+const vaultPubB64 = vaultRawPub.toString("base64");
+const vaultId = vaultIdForPublicKey(vaultRawPub);
+const callVault = async (method, bodyObj) => {
+  const ts = Date.now();
+  const bodyBuf = bodyObj !== undefined ? Buffer.from(JSON.stringify(bodyObj), "utf8") : Buffer.alloc(0);
+  const msg = buildVaultSigningMessage({ method, path: VAULT_PATH, vaultId, timestampMs: ts, bodyBuffer: bodyBuf });
+  const sig = crypto.sign(null, msg, vaultPrivKey).toString("base64");
+  const r = await fetch(`${base}${VAULT_PATH}`, {
+    method,
+    headers: {
+      ...(bodyObj !== undefined ? { "Content-Type": "application/json" } : {}),
+      [VAULT_PUB_HEADER]: vaultPubB64,
+      [VAULT_TS_HEADER]: String(ts),
+      [VAULT_SIG_HEADER]: sig,
+    },
+    body: bodyObj !== undefined ? bodyBuf : undefined,
+  });
+  return { status: r.status, json: await r.json().catch(() => null) };
+};
+try {
+  assert.equal((await fetch(`${base}${VAULT_PATH}`)).status, 401); ok("vault unauthenticated GET refused (401)");
+  const g0 = await callVault("GET");
+  assert.equal(g0.status, 200);
+  assert.equal(g0.json.exists, false); ok("vault signed GET empty");
+  const ct = Buffer.from("live-smoke-check-opaque-ciphertext-payload-32-bytes").toString("base64");
+  const p1 = await callVault("PUT", { baseRevision: 0, ciphertext: ct });
+  assert.equal(p1.status, 200);
+  assert.equal(p1.json.revision, 1); ok("vault signed PUT saved rev 1");
+  const g1 = await callVault("GET");
+  assert.equal(g1.status, 200);
+  assert.equal(g1.json.ciphertext, ct); ok("vault signed GET returned exact ciphertext");
+  const conflict = await callVault("PUT", { baseRevision: 0, ciphertext: ct });
+  assert.equal(conflict.status, 409);
+  assert.equal(conflict.json.revision, 1); ok("vault stale baseRevision refused with CAS 409");
+} finally {
+  const del = await callVault("DELETE");
+  assert.equal(del.status, 200);
+  const g2 = await callVault("GET");
+  assert.equal(g2.json.exists, false); ok("vault deleted and cleaned up");
+}
 console.log(`${steps.length} checks passed against ${base}`);

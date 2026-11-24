@@ -14,7 +14,7 @@ done
 $SSH "$HOST" 'set -eu
   chown -R root:root /opt/9vibe/staging; chmod -R go-w /opt/9vibe/staging
   status=0
-  for t in hardening relay; do
+  for t in hardening relay vault; do
     out=$(sudo -u vibe env HOME=/var/lib/9vibe /opt/node/current/bin/node --test-timeout=60000 /opt/9vibe/staging/backend/test/$t.test.mjs 2>&1) && code=0 || code=$?
     echo "$t: $(echo "$out" | grep -E "^(ℹ|#) (pass|fail)" | tr "\n" " ")"
     [ "$code" -eq 0 ] || status=$code
