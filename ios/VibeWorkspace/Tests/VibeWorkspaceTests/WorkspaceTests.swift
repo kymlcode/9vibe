@@ -466,4 +466,25 @@ final class WorkspaceTests: XCTestCase {
         XCTAssertEqual(w.block(p)?.kind, .port(number: nil, path: nil), "port cleared when moving to another computer")
         assertConsistent(w)
     }
+
+    func testStackedScrollLayoutShowsThreePerScreenAndExpandsVerticallyForMore() {
+        var w = Workspace(mode: .tiled)
+        for i in 1...5 { w.add(.terminal(sessionID: "s\(i)")) }
+        w.arrange(.rows)
+        XCTAssertTrue(w.isVerticalStack)
+
+        let viewport = CGRect(x: 3, y: 3, width: 387, height: 612)
+        let layout = w.stackedScrollLayout(in: viewport, gap: 6, maxVisiblePerScreen: 3)
+        XCTAssertEqual(layout.frames.count, 5)
+        // Exactly 3 complete windows fill one screen: (612 - 12) / 3 = 200 pt each
+        XCTAssertEqual(layout.frames[0].frame.height, 200, accuracy: 0.5)
+        XCTAssertEqual(layout.frames[2].frame.maxY, viewport.maxY, accuracy: 0.5)
+        // Remaining 2 windows sit cleanly below viewport.maxY
+        XCTAssertGreaterThan(layout.frames[3].frame.minY, viewport.maxY)
+        XCTAssertGreaterThan(layout.contentHeight, viewport.height)
+
+        // Switching to grid is NOT a pure vertical stack
+        w.arrange(.grid)
+        XCTAssertFalse(w.isVerticalStack)
+    }
 }

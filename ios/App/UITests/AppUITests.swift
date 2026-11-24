@@ -878,4 +878,42 @@ extension AppUITests {
         shot("103-desktop-landscape-right-keyboard")
         XCUIDevice.shared.orientation = .portrait
     }
+
+    /// Verifies scrollable vertical Stacked mode: 3 complete windows fit per portrait screen, and single-finger
+    /// vertical swipes scroll cleanly down to block #4 without hijacking inner terminal scroll or dragging borders.
+    func testStackedModeShowsThreePerScreenAndScrollsToFourthBlock() throws {
+        let app = launch(try devEnvironment())
+        XCTAssertTrue(waitForStatus(app, containing: "Waiting for approval"))
+        XCTAssertTrue(try approvePendingDevice())
+        XCTAssertTrue(app.descendants(matching: .any)["terminal"].firstMatch.waitForExistence(timeout: 20))
+
+        // Add 3 more blocks (total 4 blocks: 3 terminals + 1 Note at position #4).
+        addBlock(app, "add-terminal")
+        addBlock(app, "add-terminal")
+        addBlock(app, "add-note")
+        let titleField = app.textFields["note-title-input"]
+        XCTAssertTrue(titleField.waitForExistence(timeout: 8))
+        titleField.tap()
+        titleField.typeText("Bottom Stack Card #4")
+
+        // Switch to Stacked layout.
+        app.buttons["workspace-layout"].tap()
+        let stacked = app.buttons["Stacked"]
+        XCTAssertTrue(stacked.waitForExistence(timeout: 5))
+        stacked.tap()
+        Thread.sleep(forTimeInterval: 0.5)
+
+        let scroll = app.scrollViews["workspace-stacked-scroll"]
+        XCTAssertTrue(scroll.waitForExistence(timeout: 5), "scrollable vertical stack activates for 4+ blocks")
+        XCTAssertFalse(app.descendants(matching: .any)["workspace-divider"].exists, "no divider handles to accidentally drag in scrollable stack")
+        shot("104-stacked-top-three")
+
+        // Single-finger vertical swipe up across the middle of the terminal cards scrolls smoothly to card #4!
+        let dragStart = app.coordinate(withNormalizedOffset: CGVector(dx: 0.50, dy: 0.72))
+        let dragEnd = app.coordinate(withNormalizedOffset: CGVector(dx: 0.50, dy: 0.20))
+        dragStart.press(forDuration: 0.05, thenDragTo: dragEnd)
+        Thread.sleep(forTimeInterval: 0.5)
+        XCTAssertTrue(app.staticTexts["Bottom Stack Card #4"].waitForExistence(timeout: 5), "4th block scrolled into view")
+        shot("105-stacked-scrolled-fourth")
+    }
 }

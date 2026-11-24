@@ -3,9 +3,8 @@ import UIKit
 import VibeTransport
 
 /// Compact right-docked virtual keyboard for Landscape Remote Desktop mode.
-/// Slides in from the trailing edge occupying only the right strip (~276–304pt) so the remote desktop screen
-/// stays maximized across the full vertical height on the left. Includes sticky modifiers, quick nav keys,
-/// 3-page touch keyboard (`abc` / `123` / `#+=`), and a 1-tap toggle to the iOS system IME for Chinese input.
+/// Features a dedicated input box above the keyboard (keeping the 4-row touch keyboard at natural,
+/// undistorted keycap proportions) plus sticky modifiers, quick arrows, and a 1-tap System IME toggle.
 struct LandscapeDesktopKeyboardView: View {
     enum Page { case letters, numbers, symbols }
 
@@ -16,6 +15,8 @@ struct LandscapeDesktopKeyboardView: View {
     @State private var page: Page = .letters
     @State private var shiftOnce = false
     @State private var capsLock = false
+    @State private var draftText = ""
+    @FocusState private var inputFocused: Bool
 
     private let haptic = UIImpactFeedbackGenerator(style: .light)
 
@@ -44,13 +45,16 @@ struct LandscapeDesktopKeyboardView: View {
     var body: some View {
         VStack(spacing: 0) {
             headerBar
-            Divider().overlay(Color.white.opacity(0.12))
+            Divider().overlay(Color.white.opacity(0.10))
+            inputComposerBar
+            Divider().overlay(Color.white.opacity(0.08))
+            Spacer(minLength: 4)
             quickActionStrip
             Divider().overlay(Color.white.opacity(0.08))
             keyGrid
                 .padding(.horizontal, 6)
-                .padding(.vertical, 6)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .padding(.top, 6)
+                .padding(.bottom, 8)
         }
         .background(Color(red: 0.08, green: 0.09, blue: 0.11).opacity(0.96))
         .overlay(alignment: .leading) {
@@ -75,6 +79,7 @@ struct LandscapeDesktopKeyboardView: View {
 
             Button {
                 haptic.impactOccurred()
+                inputFocused = false
                 onSwitchToSystemKeyboard()
             } label: {
                 Text("System IME")
@@ -89,6 +94,7 @@ struct LandscapeDesktopKeyboardView: View {
 
             Button {
                 haptic.impactOccurred()
+                inputFocused = false
                 onClose()
             } label: {
                 Image(systemName: "xmark")
@@ -103,6 +109,71 @@ struct LandscapeDesktopKeyboardView: View {
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 6)
+    }
+
+    // MARK: input box above keyboard (keeps keyboard aspect ratio natural + supports text/Chinese/paste compose)
+
+    private var inputComposerBar: some View {
+        HStack(spacing: 6) {
+            TextField("Type text to send…", text: $draftText)
+                .font(.system(size: 13.5))
+                .foregroundStyle(.white)
+                .tint(.accentColor)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+                .submitLabel(.send)
+                .focused($inputFocused)
+                .onSubmit { sendDraft(withReturn: true) }
+                .padding(.horizontal, 10)
+                .frame(height: 36)
+                .background(Color.white.opacity(0.10), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 9, style: .continuous)
+                        .strokeBorder(inputFocused ? Color.accentColor.opacity(0.85) : Color.white.opacity(0.14), lineWidth: 1)
+                )
+                .accessibilityIdentifier("landscape-kb-input")
+
+            if !draftText.isEmpty {
+                Button {
+                    haptic.impactOccurred()
+                    draftText = ""
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .font(.system(size: 15))
+                        .foregroundStyle(.white.opacity(0.45))
+                }
+                .buttonStyle(.plain)
+            }
+
+            Button {
+                haptic.impactOccurred()
+                sendDraft(withReturn: false)
+            } label: {
+                Text("Send")
+                    .font(.system(size: 12.5, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 11)
+                    .frame(height: 36)
+                    .background(draftText.isEmpty ? Color.white.opacity(0.14) : Color.accentColor,
+                                in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+            }
+            .buttonStyle(.plain)
+            .disabled(draftText.isEmpty)
+            .accessibilityIdentifier("landscape-kb-send")
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 7)
+    }
+
+    private func sendDraft(withReturn: Bool) {
+        let text = draftText
+        if !text.isEmpty {
+            model.type(text)
+            draftText = ""
+        }
+        if withReturn {
+            model.pressKey("enter")
+        }
     }
 
     // MARK: modifiers & quick keys
@@ -141,7 +212,9 @@ struct LandscapeDesktopKeyboardView: View {
         }
     }
 
-    // MARK: compact QWERTY / 123 / #+= key grid
+    // MARK: natural-proportion QWERTY / 123 / #+= key grid (fixed 36pt row height so keys never stretch)
+
+    private static let keyHeight: CGFloat = 36
 
     private var keyGrid: some View {
         let rows: [[String]] = switch page {
@@ -150,13 +223,14 @@ struct LandscapeDesktopKeyboardView: View {
         case .symbols: Self.symbolRows
         }
 
-        return VStack(spacing: 6) {
+        return VStack(spacing: 5) {
             // Row 1 (10 keys)
             HStack(spacing: 3.5) {
                 ForEach(rows[0], id: \.self) { ch in
                     charButton(ch)
                 }
             }
+            .frame(height: Self.keyHeight)
 
             // Row 2 (9 or 10 keys)
             HStack(spacing: 3.5) {
@@ -164,7 +238,8 @@ struct LandscapeDesktopKeyboardView: View {
                     charButton(ch)
                 }
             }
-            .padding(.horizontal, rows[1].count < 10 ? 8 : 0)
+            .padding(.horizontal, rows[1].count < 10 ? 10 : 0)
+            .frame(height: Self.keyHeight)
 
             // Row 3: Shift/Page toggle + 7 keys + Backspace
             HStack(spacing: 3.5) {
@@ -183,8 +258,7 @@ struct LandscapeDesktopKeyboardView: View {
                         Image(systemName: capsLock ? "capslock.fill" : (uppercased ? "shift.fill" : "shift"))
                             .font(.system(size: 13, weight: .semibold))
                             .foregroundStyle(uppercased ? .black : .white)
-                            .frame(width: 34)
-                            .frame(maxHeight: .infinity)
+                            .frame(width: 36, height: Self.keyHeight)
                             .background(uppercased ? Color.white : Color.white.opacity(0.18),
                                         in: RoundedRectangle(cornerRadius: 6, style: .continuous))
                     }
@@ -198,8 +272,7 @@ struct LandscapeDesktopKeyboardView: View {
                         Text(verbatim: page == .numbers ? "#+=" : "123")
                             .font(.system(size: 11, weight: .semibold))
                             .foregroundStyle(.white)
-                            .frame(width: 36)
-                            .frame(maxHeight: .infinity)
+                            .frame(width: 38, height: Self.keyHeight)
                             .background(Color.white.opacity(0.18),
                                         in: RoundedRectangle(cornerRadius: 6, style: .continuous))
                     }
@@ -212,13 +285,16 @@ struct LandscapeDesktopKeyboardView: View {
 
                 Button {
                     haptic.impactOccurred()
-                    model.backspace()
+                    if !draftText.isEmpty {
+                        draftText.removeLast()
+                    } else {
+                        model.backspace()
+                    }
                 } label: {
                     Image(systemName: "delete.left")
                         .font(.system(size: 13, weight: .semibold))
                         .foregroundStyle(.white)
-                        .frame(width: 34)
-                        .frame(maxHeight: .infinity)
+                        .frame(width: 36, height: Self.keyHeight)
                         .background(Color.white.opacity(0.18),
                                     in: RoundedRectangle(cornerRadius: 6, style: .continuous))
                 }
@@ -226,6 +302,7 @@ struct LandscapeDesktopKeyboardView: View {
                 .accessibilityLabel("Delete")
                 .accessibilityIdentifier("landscape-kb-backspace")
             }
+            .frame(height: Self.keyHeight)
 
             // Row 4: 123/ABC + Space + Return
             HStack(spacing: 5) {
@@ -236,8 +313,7 @@ struct LandscapeDesktopKeyboardView: View {
                     Text(verbatim: page == .letters ? "123" : "ABC")
                         .font(.system(size: 12, weight: .semibold))
                         .foregroundStyle(.white)
-                        .frame(width: 50)
-                        .frame(maxHeight: .infinity)
+                        .frame(width: 52, height: Self.keyHeight)
                         .background(Color.white.opacity(0.18),
                                     in: RoundedRectangle(cornerRadius: 7, style: .continuous))
                 }
@@ -246,12 +322,17 @@ struct LandscapeDesktopKeyboardView: View {
 
                 Button {
                     haptic.impactOccurred()
-                    model.type(" ")
+                    if !draftText.isEmpty {
+                        draftText.append(" ")
+                    } else {
+                        model.type(" ")
+                    }
                 } label: {
                     Text("Space")
                         .font(.system(size: 12, weight: .medium))
                         .foregroundStyle(.white.opacity(0.9))
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .frame(maxWidth: .infinity)
+                        .frame(height: Self.keyHeight)
                         .background(Color.white.opacity(0.14),
                                     in: RoundedRectangle(cornerRadius: 7, style: .continuous))
                 }
@@ -260,19 +341,23 @@ struct LandscapeDesktopKeyboardView: View {
 
                 Button {
                     haptic.impactOccurred()
-                    model.pressKey("enter")
+                    if !draftText.isEmpty {
+                        sendDraft(withReturn: true)
+                    } else {
+                        model.pressKey("enter")
+                    }
                 } label: {
                     Text("Return")
                         .font(.system(size: 12, weight: .semibold))
                         .foregroundStyle(.white)
-                        .frame(width: 62)
-                        .frame(maxHeight: .infinity)
+                        .frame(width: 64, height: Self.keyHeight)
                         .background(Color.accentColor.opacity(0.9),
                                     in: RoundedRectangle(cornerRadius: 7, style: .continuous))
                 }
                 .buttonStyle(.plain)
                 .accessibilityIdentifier("landscape-kb-return")
             }
+            .frame(height: Self.keyHeight)
         }
     }
 
@@ -280,13 +365,18 @@ struct LandscapeDesktopKeyboardView: View {
         let display = (page == .letters && uppercased) ? raw.uppercased() : raw
         return Button {
             haptic.impactOccurred()
-            model.type(display)
+            if !draftText.isEmpty && model.armed.isEmpty {
+                draftText.append(display)
+            } else {
+                model.type(display)
+            }
             if shiftOnce && !capsLock { shiftOnce = false }
         } label: {
             Text(verbatim: display)
-                .font(.system(size: 14.5, weight: .medium))
+                .font(.system(size: 14, weight: .medium))
                 .foregroundStyle(.white)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .frame(maxWidth: .infinity)
+                .frame(height: Self.keyHeight)
                 .background(Color.white.opacity(0.14),
                             in: RoundedRectangle(cornerRadius: 6, style: .continuous))
         }

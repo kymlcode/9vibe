@@ -283,6 +283,26 @@ public struct Workspace: Equatable, Sendable {
         return layout
     }
 
+    /// True when the workspace is in tiled mode arranged as a pure top-to-bottom stack (e.g. `arrange(.rows)`).
+    public var isVerticalStack: Bool {
+        mode == .tiled && maximised == nil && blocks.count > 1 && (tree?.isAllVertical == true)
+    }
+
+    /// Scrollable vertical stack layout: sizes each pane so at most `maxVisiblePerScreen` (default 3) complete panes fit
+    /// in one full viewport height, placing any remaining panes sequentially below for vertical scrolling.
+    public func stackedScrollLayout(in viewport: CGRect, gap: CGFloat = 6, maxVisiblePerScreen: Int = 3) -> (contentHeight: CGFloat, frames: [TiledLayout.Placement]) {
+        let ids = tree?.leaves ?? blocks.map(\.id)
+        guard !ids.isEmpty else { return (viewport.height, []) }
+        let visibleSlots = min(max(maxVisiblePerScreen, 1), ids.count)
+        let slotHeight = max(0, (viewport.height - gap * CGFloat(visibleSlots - 1)) / CGFloat(visibleSlots))
+        let frames: [TiledLayout.Placement] = ids.enumerated().map { index, id in
+            let y = viewport.minY + CGFloat(index) * (slotHeight + gap)
+            return .init(id: id, frame: CGRect(x: viewport.minX, y: y, width: viewport.width, height: slotHeight))
+        }
+        let contentHeight = viewport.minY * 2 + CGFloat(ids.count) * slotHeight + CGFloat(max(0, ids.count - 1)) * gap
+        return (contentHeight, frames)
+    }
+
     /// The single block shown full-screen in `.tabs` mode.
     public var activeTabID: UUID? {
         if let maximised, block(maximised) != nil { return maximised }

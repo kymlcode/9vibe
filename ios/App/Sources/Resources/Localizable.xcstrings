@@ -2882,6 +2882,50 @@
           }
         }
       }
+    },
+    "Scroll canvas": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "滚动画布"
+          }
+        }
+      }
+    },
+    "Type text to send…": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "输入要发送的文字…"
+          }
+        }
+      }
+    },
+    "Pad": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "触控"
+          }
+        }
+      }
+    },
+    "Tap": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "直触"
+          }
+        }
+      }
     }
   },
   "version": "1.0"

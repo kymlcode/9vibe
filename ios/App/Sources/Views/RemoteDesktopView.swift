@@ -49,13 +49,13 @@ struct RemoteDesktopView: View {
     var body: some View {
         GeometryReader { geo in
             let landscape = geo.size.width > geo.size.height && geo.size.width >= 520
-            let sideWidth = min(max(geo.size.width * 0.36, 268), 320)
+            let sideWidth = min(max(geo.size.width * 0.42, 308), 356)
 
             HStack(spacing: 0) {
                 ZStack {
                     Color.black.ignoresSafeArea()
                     DesktopSurface(model: model)
-                        .ignoresSafeArea(.container, edges: [.horizontal, .bottom])      // still shrinks for the keyboard
+                        .ignoresSafeArea(.container, edges: landscape ? .all : [.horizontal, .bottom])
                         // No touch reaches the picture until it is showing: a tap on a card or on a black screen must click nothing.
                         .allowsHitTesting(controlling)
                         .accessibilityIdentifier("desktop-surface")
@@ -84,35 +84,52 @@ struct RemoteDesktopView: View {
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
 
-                if landscape && sideKeyboardVisible {
-                    LandscapeDesktopKeyboardView(
-                        model: model,
-                        onSwitchToSystemKeyboard: {
-                            withAnimation(.spring(response: 0.30, dampingFraction: 0.86)) {
-                                sideKeyboardVisible = false
+                if landscape {
+                    if sideKeyboardVisible {
+                        LandscapeDesktopKeyboardView(
+                            model: model,
+                            onSwitchToSystemKeyboard: {
+                                withAnimation(.spring(response: 0.30, dampingFraction: 0.86)) {
+                                    sideKeyboardVisible = false
+                                }
+                                model.keyboardVisible = true
+                            },
+                            onClose: {
+                                withAnimation(.spring(response: 0.30, dampingFraction: 0.86)) {
+                                    sideKeyboardVisible = false
+                                }
                             }
-                            model.keyboardVisible = true
-                        },
-                        onClose: {
-                            withAnimation(.spring(response: 0.30, dampingFraction: 0.86)) {
-                                sideKeyboardVisible = false
-                            }
-                        }
-                    )
-                    .frame(width: sideWidth)
-                    .frame(maxHeight: .infinity)
-                    .transition(.move(edge: .trailing).combined(with: .opacity))
+                        )
+                        .frame(width: sideWidth)
+                        .frame(maxHeight: .infinity)
+                        .transition(.move(edge: .trailing).combined(with: .opacity))
+                    } else {
+                        landscapeRightControlRail
+                            .frame(width: 58)
+                            .frame(maxHeight: .infinity)
+                            .transition(.opacity)
+                    }
                 }
             }
             .background(Color.black.ignoresSafeArea())
             .animation(.spring(response: 0.32, dampingFraction: 0.86), value: sideKeyboardVisible)
-            .safeAreaInset(edge: .top, spacing: 0) { topBar(landscape: landscape) }
+            // Portrait uses topBar; Landscape moves ALL controls to the symmetric right rail so the desktop fills
+            // 100% of vertical screen height dead-centered between the left nav rail and right control rail!
+            .safeAreaInset(edge: .top, spacing: 0) {
+                if !landscape {
+                    topBar(landscape: false)
+                }
+            }
             .safeAreaInset(edge: .bottom, spacing: 0) { if model.keyboardVisible { keyRow } }
             .onAppear { isLandscapeViewport = landscape }
             .onChange(of: landscape) { _, now in
                 isLandscapeViewport = now
                 if !now && sideKeyboardVisible {
                     sideKeyboardVisible = false
+                }
+                Task { @MainActor in
+                    try? await Task.sleep(nanoseconds: 240_000_000)
+                    model.fit()
                 }
             }
         }
@@ -163,6 +180,116 @@ struct RemoteDesktopView: View {
         case .failed: .red
         default: .gray
         }
+    }
+
+    /// Symmetric right-side vertical control rail shown in landscape (replaces the top bar so the remote desktop
+    /// fills 100% of vertical screen height dead-centered between the left nav rail and right control rail).
+    private var landscapeRightControlRail: some View {
+        VStack(spacing: 8) {
+            if !embedded {
+                railButton("xmark", label: "Close", id: "desktop-close") { dismiss() }
+            }
+
+            if hasComputerSwitcher, let onSelectComputer {
+                Menu {
+                    Section("Switch computer") {
+                        ForEach(computers) { profile in
+                            Button {
+                                onSelectComputer(profile)
+                            } label: {
+                                if profile.id == session.profile.id {
+                                    Label(profile.name, systemImage: "checkmark")
+                                } else {
+                                    Label(profile.name, systemImage: "desktopcomputer")
+                                }
+                            }
+                        }
+                    }
+                } label: {
+                    ZStack(alignment: .bottomTrailing) {
+                        Image(systemName: "desktopcomputer")
+                            .font(.system(size: 16, weight: .medium))
+                            .foregroundStyle(.white)
+                            .frame(width: 38, height: 38)
+                        Circle()
+                            .fill(dotColor(for: phaseForComputer?(session.profile.id) ?? session.phase))
+                            .frame(width: 7, height: 7)
+                            .offset(x: -5, y: -5)
+                    }
+                }
+                .accessibilityLabel("Switch computer")
+                .accessibilityIdentifier("desktop-computer-picker")
+            }
+
+            // Compact Touchpad <-> Direct mode toggle
+            Button {
+                model.mode = (model.mode == .touchpad) ? .direct : .touchpad
+            } label: {
+                VStack(spacing: 2) {
+                    Image(systemName: model.mode == .touchpad ? "cursorarrow.motionlines" : "hand.tap")
+                        .font(.system(size: 15, weight: .semibold))
+                    Text(model.mode == .touchpad ? "Pad" : "Tap")
+                        .font(.system(size: 9, weight: .semibold))
+                        .lineLimit(1)
+                }
+                .foregroundStyle(.white)
+                .frame(width: 38, height: 38)
+                .background(Color.white.opacity(0.14), in: Circle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Pointer mode")
+            .accessibilityIdentifier("desktop-mode")
+
+            if !model.armed.isEmpty {
+                Text(verbatim: model.armed.map { RemoteDesktopModel.symbol(for: $0) }.joined())
+                    .font(.system(size: 11, weight: .bold))
+                    .foregroundStyle(.white)
+                    .frame(width: 34, height: 24)
+                    .background(Color.accentColor, in: Capsule())
+                    .accessibilityIdentifier("desktop-armed")
+            }
+
+            moreMenu
+                .frame(width: 38, height: 38)
+
+            railButton("arrow.up.left.and.arrow.down.right", label: "Fit to window", id: "desktop-fit") {
+                model.fit()
+            }
+
+            railButton(anyKeyboardVisible ? "keyboard.chevron.compact.down" : "keyboard",
+                       label: "Keyboard", id: "desktop-keyboard", active: anyKeyboardVisible) {
+                if embedded { onFocus() }
+                if model.keyboardVisible {
+                    model.keyboardVisible = false
+                } else {
+                    withAnimation(.spring(response: 0.32, dampingFraction: 0.86)) {
+                        sideKeyboardVisible.toggle()
+                    }
+                }
+            }
+        }
+        .padding(.horizontal, 6)
+        .padding(.vertical, 10)
+        .background(Color(white: 0.12).opacity(0.92), in: Capsule())
+        .overlay(Capsule().strokeBorder(Color.white.opacity(0.14), lineWidth: 1))
+        .shadow(color: .black.opacity(0.45), radius: 12, y: 4)
+        .padding(.trailing, 6)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("desktop-landscape-right-rail")
+    }
+
+    private func railButton(_ symbol: String, label: LocalizedStringKey, id: String,
+                            active: Bool = false, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .font(.system(size: 16, weight: .medium))
+                .foregroundStyle(active ? .white : .white.opacity(0.9))
+                .frame(width: 38, height: 38)
+                .background(active ? Color.accentColor : Color.clear, in: Circle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(label)
+        .accessibilityIdentifier(id)
     }
 
     private func topBar(landscape: Bool) -> some View {

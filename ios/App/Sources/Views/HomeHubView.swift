@@ -68,7 +68,7 @@ struct HomeHubView: View {
 
                 if !app.profiles.isEmpty {
                     floatingTabBar(vertical: isDesktopLandscape)
-                        .padding(.leading, isDesktopLandscape ? 8 : 0)
+                        .padding(.leading, isDesktopLandscape ? 6 : 0)
                         .padding(.bottom, isDesktopLandscape ? 0 : 10)
                         .ignoresSafeArea(.keyboard, edges: .bottom)
                 }
@@ -852,7 +852,7 @@ struct HomeHubView: View {
                     onSelectComputer: { app.selectDesktopComputer($0, connect: true) }
                 )
                 .id(session.profile.id)
-                .padding(.leading, isLandscape ? 62 : 0)
+                .padding(.leading, isLandscape ? 58 : 0)
                 .padding(.bottom, isLandscape ? 0 : 72)
             } else {
                 VStack(spacing: 16) {
@@ -1150,7 +1150,7 @@ struct HomeHubView: View {
                 HStack {
                     Text("Version").foregroundStyle(theme.swiftUIForeground)
                     Spacer()
-                    Text(verbatim: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.1.15")
+                    Text(verbatim: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.1.16")
                         .foregroundStyle(theme.swiftUIMuted)
                 }
                 HStack {

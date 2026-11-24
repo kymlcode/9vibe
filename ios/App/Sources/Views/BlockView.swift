@@ -17,6 +17,15 @@ struct BlockView: View {
     /// True when the workspace is already showing `TerminalCommandBar` directly below the terminal, so `TerminalHost`
     /// hides its redundant `TerminalAccessoryBar` (avoiding two stacked hide-keyboard buttons).
     var hasCommandBar = false
+    /// True in scrollable vertical-stack mode so dragging any block header scrolls the stack instead of docking.
+    var disableHeaderDrag = false
+    /// True on stacked cards that are currently scroll-locked so 1-finger vertical swipes scroll the outer stack
+    /// cleanly instead of accidentally scrolling inside a terminal; tapping the card unlocks interaction.
+    var scrollLockContent = false
+    /// True on the one card the user explicitly tapped to interact with inside a scrollable vertical stack.
+    var isInteractiveInStack = false
+    var onTapUnlockStack: (() -> Void)? = nil
+    var onLockStack: (() -> Void)? = nil
     /// The title bar is being dragged (workspace coordinates) and let go.
     var onDrag: (DragGesture.Value) -> Void = { _ in }
     var onDragEnd: (DragGesture.Value) -> Void = { _ in }
@@ -38,9 +47,23 @@ struct BlockView: View {
         let contentBg = isTerminal ? terminalSettings.activeTheme.swiftUIBackground : appTheme.swiftUIBackground
         VStack(spacing: 0) {
             if !edgeToEdge { header }
-            blockBody
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .clipped()
+            ZStack {
+                blockBody
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .allowsHitTesting(!scrollLockContent)
+                if scrollLockContent {
+                    // Transparent tap receiver that lets 1-finger vertical drags pass straight through to the outer ScrollView.
+                    Color.clear
+                        .contentShape(Rectangle())
+                        .onTapGesture {
+                            focus()
+                            onTapUnlockStack?()
+                        }
+                        .accessibilityIdentifier("stack-card-tap-area")
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .clipped()
         }
         .background(contentBg)
         .clipShape(RoundedRectangle(cornerRadius: edgeToEdge ? 0 : 8))
@@ -189,6 +212,22 @@ struct BlockView: View {
             }
 
             Spacer(minLength: 2)
+            if isInteractiveInStack, let onLockStack {
+                Button(action: onLockStack) {
+                    HStack(spacing: 3) {
+                        Image(systemName: "arrow.up.and.down")
+                            .font(.system(size: 9.5, weight: .semibold))
+                        Text("Scroll canvas")
+                            .font(.system(size: 10, weight: .semibold))
+                    }
+                    .foregroundStyle(terminalSettings.appTheme.swiftUIAccent)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 3)
+                    .background(terminalSettings.appTheme.swiftUIAccent.opacity(0.14), in: Capsule())
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("stack-lock-scroll")
+            }
             if case .terminal = block.kind, let session = blockSession, let pane = model.pane(for: block.id) {
                 TerminalMenu(model: model, session: session, pane: pane)
             }
@@ -206,10 +245,16 @@ struct BlockView: View {
         .background(focused ? terminalSettings.appTheme.swiftUIAccent.opacity(0.24) : terminalSettings.appTheme.swiftUISurface)
         .foregroundStyle(terminalSettings.appTheme.swiftUIForeground)
         .contentShape(Rectangle())
-        .onTapGesture { focus() }
-        .gesture(DragGesture(minimumDistance: 6, coordinateSpace: .named(WorkspaceView.space))
-            .onChanged { onDrag($0) }
-            .onEnded { onDragEnd($0) })
+        .onTapGesture {
+            focus()
+            if isInteractiveInStack { onLockStack?() }
+        }
+        .gesture(
+            DragGesture(minimumDistance: 6, coordinateSpace: .named(WorkspaceView.space))
+                .onChanged { onDrag($0) }
+                .onEnded { onDragEnd($0) },
+            including: disableHeaderDrag ? .none : .all
+        )
     }
 
     private var blockComputerPicker: some View {

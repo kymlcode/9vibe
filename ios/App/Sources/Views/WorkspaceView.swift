@@ -20,6 +20,10 @@ struct WorkspaceView: View {
     @State private var renameSessionText = ""
     @State private var lastSwipeActionAt = Date.distantPast
     @State private var edgeBackProgress: CGFloat = 0
+    /// In scrollable vertical-stack mode (>3 stacked blocks), tracks the single block unlocked for internal
+    /// terminal scrolling/typing; `nil` means 1-finger vertical drags anywhere scroll the stacked canvas cleanly.
+    @State private var interactiveStackBlockID: UUID? = nil
+    @State private var stackScrollTargetID: UUID? = nil
 
     struct Docking {
         let id: UUID
@@ -55,44 +59,94 @@ struct WorkspaceView: View {
             GeometryReader { geo in
                 let padding: CGFloat = workspace.mode == .tabs ? 0 : Self.gap / 2
                 let rect = CGRect(origin: .zero, size: geo.size).insetBy(dx: padding, dy: padding)
+                let isScrollableStack = workspace.isVerticalStack && workspace.blocks.count > 3
                 let stacked = false
                 let tiled = workspace.tiledLayout(in: rect, gap: Self.gap, stacked: stacked)
-                let shown: [TiledLayout.Placement] = switch workspace.mode {
-                case .tabs: workspace.tabLayout(in: rect)
-                case .tiled: tiled.frames
-                case .windows: workspace.windowLayout(in: rect)
+                let stackLayout = workspace.stackedScrollLayout(in: rect, gap: Self.gap, maxVisiblePerScreen: 3)
+                let shown: [TiledLayout.Placement] = if isScrollableStack {
+                    stackLayout.frames
+                } else {
+                    switch workspace.mode {
+                    case .tabs: workspace.tabLayout(in: rect)
+                    case .tiled: tiled.frames
+                    case .windows: workspace.windowLayout(in: rect)
+                    }
                 }
-                let hidden = workspace.hiddenPlacements(in: rect, gap: Self.gap, stacked: stacked)
+                let hidden = isScrollableStack ? [] : workspace.hiddenPlacements(in: rect, gap: Self.gap, stacked: stacked)
                 let shownOrder = Dictionary(uniqueKeysWithValues: shown.enumerated().map { ($1.id, $0) })
                 let frames = Dictionary(uniqueKeysWithValues: (shown + hidden).map { ($0.id, $0.frame) })
-                ZStack(alignment: .topLeading) {
-                    theme.swiftUIBackground.zIndex(0)
-                    // One ForEach over all blocks keeps each block's view identity across tab switches and maximise/minimise,
-                    // so terminals stay attached at full size and files views keep their folder instead of being torn down.
-                    ForEach(workspace.blocks) { block in
-                        if let frame = frames[block.id] {
-                            let order = shownOrder[block.id]
-                            let isHidden = order == nil
-                            blockView(block, size: rect.size, tiled: tiled, hidden: isHidden)
-                                .frame(width: frame.width, height: frame.height)
-                                .offset(x: frame.minX, y: frame.minY)
-                                .opacity(isHidden ? 0 : 1)
-                                .allowsHitTesting(!isHidden)
-                                .accessibilityHidden(isHidden)
-                                .zIndex(order.map { Double($0 + 1) } ?? -1)
+
+                Group {
+                    if isScrollableStack {
+                        ScrollViewReader { scrollProxy in
+                            ScrollView(.vertical, showsIndicators: true) {
+                                ZStack(alignment: .topLeading) {
+                                    theme.swiftUIBackground.zIndex(0)
+                                    ForEach(workspace.blocks) { block in
+                                        if let frame = frames[block.id] {
+                                            let order = shownOrder[block.id]
+                                            let unlocked = interactiveStackBlockID == block.id
+                                            blockView(
+                                                block,
+                                                size: rect.size,
+                                                tiled: tiled,
+                                                hidden: false,
+                                                disableHeaderDrag: true,
+                                                scrollLockContent: !unlocked,
+                                                isInteractiveInStack: unlocked
+                                            )
+                                            .frame(width: frame.width, height: frame.height)
+                                            .offset(x: frame.minX, y: frame.minY)
+                                            .zIndex(order.map { Double($0 + 1) } ?? 1)
+                                            .id(block.id)
+                                        }
+                                    }
+                                }
+                                .frame(width: geo.size.width, height: max(geo.size.height, stackLayout.contentHeight), alignment: .topLeading)
+                            }
+                            .accessibilityIdentifier("workspace-stacked-scroll")
+                            .onChange(of: stackScrollTargetID) { _, target in
+                                guard let target else { return }
+                                withAnimation(.easeOut(duration: 0.25)) {
+                                    scrollProxy.scrollTo(target, anchor: .center)
+                                }
+                                stackScrollTargetID = nil
+                            }
                         }
-                    }
-                    if workspace.mode == .tiled && workspace.maximised == nil && !stacked {
-                        ForEach(tiled.dividers, id: \.path) { divider in dividerHandle(divider) }
-                            .zIndex(Double(shown.count) + 2)
-                    }
-                    if let docking, let target = docking.target, target.id != docking.id, let frame = tiled.frame(of: target.id) {
-                        dockHint(frame, target.edge).zIndex(Double(shown.count) + 3)
+                    } else {
+                        ZStack(alignment: .topLeading) {
+                            theme.swiftUIBackground.zIndex(0)
+                            // One ForEach over all blocks keeps each block's view identity across tab switches and maximise/minimise,
+                            // so terminals stay attached at full size and files views keep their folder instead of being torn down.
+                            ForEach(workspace.blocks) { block in
+                                if let frame = frames[block.id] {
+                                    let order = shownOrder[block.id]
+                                    let isHidden = order == nil
+                                    blockView(block, size: rect.size, tiled: tiled, hidden: isHidden)
+                                        .frame(width: frame.width, height: frame.height)
+                                        .offset(x: frame.minX, y: frame.minY)
+                                        .opacity(isHidden ? 0 : 1)
+                                        .allowsHitTesting(!isHidden)
+                                        .accessibilityHidden(isHidden)
+                                        .zIndex(order.map { Double($0 + 1) } ?? -1)
+                                }
+                            }
+                            if workspace.mode == .tiled && workspace.maximised == nil && !stacked {
+                                ForEach(tiled.dividers, id: \.path) { divider in dividerHandle(divider) }
+                                    .zIndex(Double(shown.count) + 2)
+                            }
+                            if let docking, let target = docking.target, target.id != docking.id, let frame = tiled.frame(of: target.id) {
+                                dockHint(frame, target.edge).zIndex(Double(shown.count) + 3)
+                            }
+                        }
                     }
                 }
                 .coordinateSpace(name: Self.space)
                 .simultaneousGesture(canvasSwipeGesture)
                 .overlay(alignment: .leading) { leftEdgeExitStrip }
+                .onChange(of: isScrollableStack) { _, now in
+                    if now { interactiveStackBlockID = nil }
+                }
             }
             if let block = activeBlock, case .terminal = block.kind,
                let blockSession = model.session(for: block), blockSession.phase == .connected,
@@ -255,6 +309,9 @@ struct WorkspaceView: View {
                                     if $0.window(block.id)?.minimised == true { $0.restore(block.id) }
                                     else { $0.focus(block.id) }
                                     if let max = $0.maximised, max != block.id { $0.toggleMaximised(block.id) }
+                                }
+                                if workspace.isVerticalStack && workspace.blocks.count > 3 {
+                                    stackScrollTargetID = block.id
                                 }
                             } label: {
                                 HStack(spacing: 6) {
@@ -521,7 +578,10 @@ struct WorkspaceView: View {
         .accessibilityIdentifier("workspace-sync-button")
     }
 
-    private func blockView(_ block: Block, size: CGSize, tiled: TiledLayout, hidden: Bool) -> some View {
+    private func blockView(_ block: Block, size: CGSize, tiled: TiledLayout, hidden: Bool,
+                           disableHeaderDrag: Bool = false,
+                           scrollLockContent: Bool = false,
+                           isInteractiveInStack: Bool = false) -> some View {
         let showingCommandBar: Bool = {
             if let active = activeBlock, case .terminal = active.kind,
                let bs = model.session(for: active), bs.phase == .connected,
@@ -530,6 +590,11 @@ struct WorkspaceView: View {
         }()
         return BlockView(block: block, model: model, focused: workspace.focused == block.id, maximised: workspace.maximised == block.id,
                          mode: workspace.mode, hidden: hidden, hasCommandBar: showingCommandBar,
+                         disableHeaderDrag: disableHeaderDrag,
+                         scrollLockContent: scrollLockContent,
+                         isInteractiveInStack: isInteractiveInStack,
+                         onTapUnlockStack: { interactiveStackBlockID = block.id },
+                         onLockStack: { interactiveStackBlockID = nil },
                          onDrag: { value in titleDragged(block.id, value, size: size, tiled: tiled) },
                          onDragEnd: { value in titleDropped(block.id, value) },
                          onResize: { value in cornerDragged(block.id, value, size: size) },
@@ -583,16 +648,18 @@ struct WorkspaceView: View {
 
     private func dividerHandle(_ divider: TiledLayout.Divider) -> some View {
         let horizontal = divider.axis == .horizontal
-        let hit = horizontal ? divider.frame.insetBy(dx: -10, dy: 0) : divider.frame.insetBy(dx: 0, dy: -10)
+        // Constrain the drag hit target to the centered grip handle so swiping near card borders never triggers accidental resizes.
+        let hitWidth: CGFloat = horizontal ? 20 : min(divider.frame.width, 72)
+        let hitHeight: CGFloat = horizontal ? min(divider.frame.height, 72) : 20
         return ZStack {
             Color.white.opacity(0.001)
             Capsule().fill(Color.white.opacity(0.55))
-                .frame(width: horizontal ? 4 : 36, height: horizontal ? 36 : 4)
+                .frame(width: horizontal ? 4 : 38, height: horizontal ? 38 : 4)
         }
-        .frame(width: hit.width, height: hit.height)
+        .frame(width: hitWidth, height: hitHeight)
         .contentShape(Rectangle())
-        .offset(x: hit.minX, y: hit.minY)
-        .gesture(DragGesture(minimumDistance: 1, coordinateSpace: .named(Self.space))
+        .position(x: divider.frame.midX, y: divider.frame.midY)
+        .gesture(DragGesture(minimumDistance: 4, coordinateSpace: .named(Self.space))
             .onChanged { value in model.update(save: false) { $0.setRatio(divider.ratio(at: value.location), at: divider.path) } }
             .onEnded { _ in model.persist() })
         .accessibilityElement()

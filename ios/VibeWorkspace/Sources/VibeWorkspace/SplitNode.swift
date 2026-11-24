@@ -34,6 +34,15 @@ public indirect enum SplitNode: Equatable, Sendable {
         }
     }
 
+    /// True when every split in this subtree is `.vertical` (a pure top-to-bottom stack).
+    public var isAllVertical: Bool {
+        switch self {
+        case .leaf: true
+        case .split(let axis, _, let first, let second):
+            axis == .vertical && first.isAllVertical && second.isAllVertical
+        }
+    }
+
     /// The tree without `id`; its sibling takes the parent's place. Nil when `id` was the only block.
     func removing(_ id: UUID) -> SplitNode? {
         switch self {
