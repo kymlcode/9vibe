@@ -5,6 +5,7 @@ import SwiftUI
 /// pairing code. Where there is no camera (the simulator, a device without one) or the person said no, it says so and the
 /// code can still be typed or pasted.
 struct QRScannerView: View {
+    var prompt: LocalizedStringKey = "Point the camera at the QR code on your computer."
     let onCode: (String) -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var state = CameraState.checking
@@ -23,7 +24,7 @@ struct QRScannerView: View {
                     }
                     .ignoresSafeArea()
                     .overlay(alignment: .bottom) {
-                        Text("Point the camera at the QR code on your computer.")
+                        Text(prompt)
                             .font(.subheadline).padding(10).background(.thinMaterial, in: Capsule()).padding(.bottom, 32)
                     }
                 case .denied:

@@ -10,10 +10,7 @@ import VibeTransport
 /// custom name), and a floating bottom bar to switch between Sessions, Canvas, Remote Desktop and Settings.
 struct HomeHubView: View {
     enum ViewMode: String { case list, grid }
-    enum SettingsSection: String, CaseIterable, Identifiable {
-        case themes, font, sync, computers, about
-        var id: String { rawValue }
-    }
+    typealias SettingsSection = AppModel.SettingsSection
 
     private struct TerminalTarget: Identifiable {
         let id = UUID()
@@ -50,7 +47,6 @@ struct HomeHubView: View {
     @State private var renameWorkspaceText = ""
     @State private var renamingSession: (session: HostSession, id: String)?
     @State private var renameSessionText = ""
-    @State private var settingsSection: SettingsSection = .themes
     @State private var joinKeyText = ""
     @State private var cloudSyncError: String?
     @State private var revealSyncKey = false
@@ -77,12 +73,10 @@ struct HomeHubView: View {
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
 
-                if !app.profiles.isEmpty {
-                    floatingTabBar(vertical: isDesktopLandscape)
-                        .padding(.leading, isDesktopLandscape ? 6 : 0)
-                        .padding(.bottom, isDesktopLandscape ? 0 : 10)
-                        .ignoresSafeArea(.keyboard, edges: .bottom)
-                }
+                floatingTabBar(vertical: isDesktopLandscape)
+                    .padding(.leading, isDesktopLandscape ? 6 : 0)
+                    .padding(.bottom, isDesktopLandscape ? 0 : 10)
+                    .ignoresSafeArea(.keyboard, edges: .bottom)
             }
             .animation(.spring(response: 0.36, dampingFraction: 0.84), value: isDesktopLandscape)
         }
@@ -148,7 +142,7 @@ struct HomeHubView: View {
             Button("Cancel", role: .cancel) { renamingSession = nil }
         }
         .sheet(isPresented: $scanningSyncKey) {
-            QRScannerView { scanned in
+            QRScannerView(prompt: "Point the camera at the Sync Key QR code on your other device.") { scanned in
                 joinKeyText = scanned
                 handleJoinCloudSync()
             }
@@ -980,7 +974,7 @@ struct HomeHubView: View {
             .overlay(alignment: .bottom) { theme.swiftUIBorder.frame(height: 0.5) }
 
             Group {
-                switch settingsSection {
+                switch app.settingsSection {
                 case .themes:
                     ThemeGalleryView(embedded: true)
                 case .font:
@@ -998,9 +992,9 @@ struct HomeHubView: View {
     }
 
     private func settingsSectionPill(_ section: SettingsSection, symbol: String, title: LocalizedStringKey) -> some View {
-        let selected = settingsSection == section
+        let selected = app.settingsSection == section
         return Button {
-            withAnimation(.easeInOut(duration: 0.16)) { settingsSection = section }
+            withAnimation(.easeInOut(duration: 0.16)) { app.settingsSection = section }
         } label: {
             HStack(spacing: 5) {
                 Image(systemName: symbol)
@@ -1340,6 +1334,29 @@ struct HomeHubView: View {
                 .background(Color.orange.opacity(0.12), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
             }
 
+            if app.profiles.isEmpty && app.cloudSyncedWorkspaceCount > 0 {
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack(alignment: .top, spacing: 8) {
+                        Image(systemName: "checkmark.seal.fill")
+                            .font(.caption)
+                            .foregroundStyle(theme.swiftUIAccent)
+                        Text("Your synced workspaces are ready. Add your computer with its 10-character pairing code to restore its canvas and notes on this device.")
+                            .font(.caption)
+                            .foregroundStyle(theme.swiftUIForeground.opacity(0.9))
+                    }
+                    Button { adding = true } label: {
+                        Label("Add computer", systemImage: "desktopcomputer")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(theme.swiftUIAccent)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("cloud-sync-add-computer")
+                }
+                .padding(10)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(theme.swiftUIAccent.opacity(0.12), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+            }
+
             VStack(spacing: 8) {
                 cloudMetaRow(label: "Vault ID", value: "#\(key.shortFingerprint)", id: "cloud-sync-fingerprint")
                 theme.swiftUIBorder.frame(height: 0.5)
@@ -1644,7 +1661,7 @@ struct HomeHubView: View {
                 HStack {
                     Text("Version").foregroundStyle(theme.swiftUIForeground)
                     Spacer()
-                    Text(verbatim: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.1.18")
+                    Text(verbatim: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.1.19")
                         .foregroundStyle(theme.swiftUIMuted)
                 }
                 HStack {
@@ -1726,7 +1743,8 @@ struct HomeHubView: View {
     }
 
     private func canvasPill(compact: Bool) -> some View {
-        Button {
+        let hasComputer = !app.profiles.isEmpty
+        return Button {
             if let profile = app.session?.profile ?? app.profiles.first {
                 app.open(profile)
             }
@@ -1749,10 +1767,11 @@ struct HomeHubView: View {
                     .padding(.vertical, 4)
                 }
             }
-            .foregroundStyle(theme.swiftUIMuted)
+            .foregroundStyle(theme.swiftUIMuted.opacity(hasComputer ? 1 : 0.4))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .disabled(!hasComputer)
         .accessibilityLabel("Canvas")
         .accessibilityIdentifier("tab-canvas")
     }
@@ -1763,8 +1782,18 @@ struct HomeHubView: View {
         } description: {
             Text("Add the computer you want to control.")
         } actions: {
-            Button("Add computer") { adding = true }.buttonStyle(.borderedProminent)
+            VStack(spacing: 10) {
+                Button("Add computer") { adding = true }.buttonStyle(.borderedProminent)
+                Button {
+                    app.openCloudSyncSettings()
+                } label: {
+                    Label(app.isCloudSyncEnabled ? "Cloud Sync" : "Join Cloud Sync", systemImage: "icloud.and.arrow.up")
+                }
+                .buttonStyle(.bordered)
+                .accessibilityIdentifier("empty-join-cloud-sync")
+            }
         }
+        .padding(.bottom, 76)
     }
 
     private func toggleComputer(_ id: UUID) {

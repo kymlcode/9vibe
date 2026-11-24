@@ -3619,6 +3619,50 @@
           }
         }
       }
+    },
+    "Point the camera at a pairing QR code or a Cloud Sync QR code.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "请将镜头对准电脑配对二维码或另一台设备的云同步二维码。"
+          }
+        }
+      }
+    },
+    "Point the camera at the Sync Key QR code on your other device.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "请将镜头对准另一台设备上显示的云同步密钥二维码。"
+          }
+        }
+      }
+    },
+    "Join Cloud Sync": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "加入云同步"
+          }
+        }
+      }
+    },
+    "Your synced workspaces are ready. Add your computer with its 10-character pairing code to restore its canvas and notes on this device.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "云端工作区已就绪，请用 10 位配对码添加您的电脑，即可自动恢复画布布局与便签。"
+          }
+        }
+      }
     }
   },
   "version": "1.0"

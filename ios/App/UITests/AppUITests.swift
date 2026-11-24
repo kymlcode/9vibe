@@ -1184,5 +1184,44 @@ extension AppUITests {
         syncBtn.tap()
         Thread.sleep(forTimeInterval: 0.4)
         shot("116-canvas-dual-sync-menu")
+
+        // Device 2: brand-new empty iPhone (0 computers!) -> Settings & Cloud Sync are reachable immediately, AND
+        // scanning/entering Device 1's 9VSYNC key inside "Add computer" auto-routes to Cloud Sync without pairing error!
+        let copiedSyncKey = UIPasteboard.general.string ?? ""
+        XCTAssertTrue(copiedSyncKey.hasPrefix("9VSYNC-"), "Device 1 copied a valid 9VSYNC key: \(copiedSyncKey)")
+        app.terminate()
+
+        let app2 = launch(["VIBE_DEV_BACKEND": try backendURL()])
+        XCTAssertTrue(app2.staticTexts["No computers yet"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app2.buttons["empty-join-cloud-sync"].exists, "Join Cloud Sync shortcut visible on empty iPhone")
+        XCTAssertTrue(app2.buttons["tab-settings"].exists, "Settings tab visible on empty iPhone")
+        shot("117-empty-hub-cloud-sync-reachable")
+
+        // Open "Add computer" -> first enter a typo'd 9VSYNC key -> specific sync key error, NOT pairing code error!
+        openForm(app2, manual: false)
+        let pairField = app2.textFields["pair-code"]
+        pairField.tap()
+        pairField.typeText("9VSYNC-INVALID-KEY")
+        app2.buttons["pair-confirm"].tap()
+        let syncErr = app2.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "Invalid sync key")).firstMatch
+        XCTAssertTrue(syncErr.waitForExistence(timeout: 5), "Malformed 9VSYNC key gives Cloud Sync message instead of pairing code error")
+
+        // Now close & reopen "Add computer" and enter Device 1's REAL 9VSYNC key (same path as scanning QR in AddHostView!).
+        app2.buttons["Cancel"].tap()
+        openForm(app2, manual: false)
+        let pairField2 = app2.textFields["pair-code"]
+        pairField2.tap()
+        pairField2.typeText(copiedSyncKey)
+        app2.buttons["pair-confirm"].tap()
+
+        // Should dismiss AddHostView, switch straight to Settings -> Cloud Sync, pull Device 1's synced rev #1,
+        // and show the ready-to-pair tip banner!
+        let fp2 = app2.staticTexts["cloud-sync-fingerprint"]
+        XCTAssertTrue(fp2.waitForExistence(timeout: 12), "Auto-routed from Add computer to Settings -> Cloud Sync")
+        let synced2 = app2.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "Synced")).firstMatch
+        XCTAssertTrue(synced2.waitForExistence(timeout: 12), "Device 2 pulled Device 1's encrypted vault from live backend")
+        XCTAssertTrue(app2.buttons["cloud-sync-add-computer"].waitForExistence(timeout: 5), "Shows Add computer prompt when synced workspaces await pairing")
+        Thread.sleep(forTimeInterval: 0.4)
+        shot("118-auto-joined-cloud-sync-from-add-computer")
     }
 }

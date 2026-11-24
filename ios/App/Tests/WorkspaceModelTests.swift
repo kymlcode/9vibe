@@ -592,6 +592,55 @@ final class WorkspaceModelTests: XCTestCase {
         XCTAssertEqual(appA.cloudSyncStatus, .disabled)
         XCTAssertNil(vaultStore.currentCiphertext())
     }
+
+    func testJoiningCloudSyncBeforeAddingComputerRestoresWorkspaceImmediatelyOnAdd() async throws {
+        let vaultStore = FakeVaultStore()
+        FakeVaultURLProtocol.store = vaultStore
+        defer { FakeVaultURLProtocol.store = nil }
+
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [FakeVaultURLProtocol.self]
+        let mockSession = URLSession(configuration: config)
+        let backend = URL(string: "https://vault.test.local")!
+
+        let dirA = dir.appendingPathComponent("order-a", isDirectory: true)
+        let dirB = dir.appendingPathComponent("order-b", isDirectory: true)
+        try FileManager.default.createDirectory(at: dirA, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: dirB, withIntermediateDirectories: true)
+
+        let appA = AppModel(
+            store: ProfileStore(url: dirA.appendingPathComponent("hosts.json")),
+            secrets: InMemorySecretStore(),
+            backendURL: backend,
+            makeVaultClient: { VaultSyncClient(baseURL: $0, session: mockSession) }
+        )
+        appA.cloudSyncDebounceNanoseconds = 0
+
+        let macA = try appA.add(HostDraft(name: "Mac Studio", address: "http://10.0.0.2:2308", key: "sk-cccc1234-qrstuvwx-mnpqrstu", hostKey: ""))
+        appA.activate(macA, connect: false)
+        appA.workspace?.addNote(title: "Restored After Pair", text: "Joined Cloud Sync first!")
+        let key = try appA.enableNewCloudSync()
+        await appA.syncCloudNow()
+
+        // Brand-new Device B has ZERO computers yet -> joins Cloud Sync FIRST, then pairs Mac Studio SECOND.
+        let appB = AppModel(
+            store: ProfileStore(url: dirB.appendingPathComponent("hosts.json")),
+            secrets: InMemorySecretStore(),
+            backendURL: backend,
+            makeVaultClient: { VaultSyncClient(baseURL: $0, session: mockSession) }
+        )
+        appB.cloudSyncDebounceNanoseconds = 10_000_000_000 // long debounce so restoration comes directly from add()!
+        XCTAssertTrue(appB.profiles.isEmpty)
+
+        _ = try appB.joinCloudSync(keyText: key.formatted)
+        await appB.syncCloudNow()
+        XCTAssertEqual(appB.cloudSyncedWorkspaceCount, 1)
+
+        // Adding Mac Studio immediately applies the cached cloud workspace before opening Canvas!
+        let macB = try appB.add(HostDraft(name: "Mac Studio", address: "http://10.0.0.2:2308", key: "sk-cccc1234-qrstuvwx-mnpqrstu", hostKey: ""))
+        appB.activate(macB, connect: false)
+        XCTAssertTrue(appB.workspace?.workspace.blocks.contains { $0.kind == .note(title: "Restored After Pair", text: "Joined Cloud Sync first!") } == true)
+    }
 }
 
 private final class FakeVaultStore: @unchecked Sendable {

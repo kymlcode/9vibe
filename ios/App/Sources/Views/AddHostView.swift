@@ -1,4 +1,5 @@
 import SwiftUI
+import VibeProtocol
 import VibeTransport
 
 /// Adding a computer. The normal way is its one-time code (typed, pasted or scanned): the app checks the computer's keys
@@ -57,7 +58,7 @@ struct AddHostView: View {
                 }
             }
             .sheet(isPresented: $showScanner) {
-                QRScannerView { scanned in
+                QRScannerView(prompt: "Point the camera at a pairing QR code or a Cloud Sync QR code.") { scanned in
                     code = scanned
                     pair(scanned)
                 }
@@ -121,6 +122,27 @@ struct AddHostView: View {
     private func pair(_ text: String) {
         guard !isPairing else { return }
         problem = nil
+        // Smart auto-routing: if the user scanned or pasted a 9VSYNC Cloud Sync key (from another iPhone/iPad)
+        // here in "Add computer", seamlessly join the Cloud Sync Vault and jump straight to Settings -> Cloud Sync!
+        if SyncVaultKey.parse(text) != nil {
+            isPairing = true
+            Task {
+                defer { isPairing = false }
+                do {
+                    _ = try app.joinCloudSync(keyText: text)
+                    await app.syncCloudNow()
+                    app.openCloudSyncSettings()
+                    dismiss()
+                } catch {
+                    problem = "Could not save the sync key to this device's Keychain."
+                }
+            }
+            return
+        }
+        if Self.looksLikeSyncKeyAttempt(text) {
+            problem = "Invalid sync key. Check for typos or scan the QR code again."
+            return
+        }
         isPairing = true
         Task {
             defer { isPairing = false }
@@ -134,6 +156,11 @@ struct AddHostView: View {
                 problem = "Could not save the key on this device."
             }
         }
+    }
+
+    private static func looksLikeSyncKeyAttempt(_ raw: String) -> Bool {
+        let upper = raw.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+        return upper.hasPrefix("9VSYNC") || upper.contains("VIBE9://SYNC") || upper.contains("/SYNC#")
     }
 
     private func add() {

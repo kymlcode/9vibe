@@ -13,6 +13,11 @@ final class AppModel {
         case settings
     }
 
+    enum SettingsSection: String, CaseIterable, Identifiable, Sendable {
+        case themes, font, sync, computers, about
+        var id: String { rawValue }
+    }
+
     enum CloudSyncStatus: Equatable {
         case disabled
         case idle
@@ -38,6 +43,8 @@ final class AppModel {
     private(set) var workspace: WorkspaceModel?
     /// Active tab on the Home Hub (defaults to the Sessions/Workspaces overview).
     var activeTab: HomeTab = .sessions
+    /// Active subsection inside the Settings tab (so QR auto-routing or empty-state shortcuts can jump straight to Cloud Sync).
+    var settingsSection: SettingsSection = .themes
     /// Computer currently selected in the Remote Desktop tab (`nil` follows `session` or the first saved computer).
     var desktopComputerID: UUID?
     /// True while the user is viewing the multi-block terminal/files/desktop canvas.
@@ -109,6 +116,10 @@ final class AppModel {
         try secrets.set(tail, for: profile.secretAccount)
         if let index = profiles.firstIndex(where: { $0.id == profile.id }) { profiles[index] = profile } else { profiles.append(profile) }
         persist()
+        if isCloudSyncEnabled {
+            applyCloudBundleLocally(workspaces.loadCloudMetadata().bundle)
+            scheduleCloudPush()
+        }
         return profile
     }
 
@@ -132,6 +143,10 @@ final class AppModel {
         do { try secrets.set(paired.codeTail, for: profile.secretAccount) } catch { throw PairingStorageError.keychain }
         if let index = profiles.firstIndex(where: { $0.id == profile.id }) { profiles[index] = profile } else { profiles.append(profile) }
         persist()
+        if isCloudSyncEnabled {
+            applyCloudBundleLocally(workspaces.loadCloudMetadata().bundle)
+            scheduleCloudPush()
+        }
         return profile
     }
 
@@ -317,6 +332,13 @@ final class AppModel {
     }
 
     // MARK: Stage 4b end-to-end encrypted cloud sync
+
+    /// Jumps straight to Hub -> Settings -> Cloud Sync (e.g. after scanning a 9VSYNC QR code in Add computer).
+    func openCloudSyncSettings() {
+        showCanvas = false
+        activeTab = .settings
+        settingsSection = .sync
+    }
 
     /// Generates a new 256-bit Sync Vault key, saves it in the device Keychain, and triggers an initial sync.
     @discardableResult
