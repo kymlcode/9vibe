@@ -2,6 +2,7 @@ import Foundation
 import Observation
 import VibeProtocol
 import VibeTransport
+import VibeWorkspace
 
 /// App-wide state: the list of computers and the one open session.
 @MainActor @Observable
@@ -11,6 +12,21 @@ final class AppModel {
         case desktop
         case settings
     }
+
+    enum CloudSyncStatus: Equatable {
+        case disabled
+        case idle
+        case syncing
+        case synced(revision: Int, at: Date?)
+        case error(String)
+    }
+
+    enum CloudSyncKeyError: Error, Equatable {
+        case invalidKey
+        case keychainFailed
+    }
+
+    static let cloudVaultSecretAccount = "cloud-sync.vault-key"
 
     private(set) var profiles: [HostProfile]
     private(set) var deviceId: String
@@ -29,6 +45,14 @@ final class AppModel {
     /// Set when saving or reading local data failed; shown once.
     var storageProblem: String?
 
+    // MARK: Stage 4b end-to-end encrypted cloud sync state
+    private(set) var cloudSyncKey: SyncVaultKey?
+    private(set) var cloudSyncStatus: CloudSyncStatus = .disabled
+    private(set) var cloudSyncedWorkspaceCount: Int = 0
+
+    var isCloudSyncEnabled: Bool { cloudSyncKey != nil }
+    var cloudVaultFingerprint: String? { cloudSyncKey?.shortFingerprint }
+
     @ObservationIgnored private let store: ProfileStore
     @ObservationIgnored private let workspaces: WorkspaceStore
     @ObservationIgnored let secrets: SecretStore
@@ -37,12 +61,19 @@ final class AppModel {
     /// The backend that turns a one-time code into "where is the computer and which keys does it have".
     @ObservationIgnored let backendURL: URL
     @ObservationIgnored private let makeBackend: (URL) -> BackendClient
+    @ObservationIgnored private let makeVaultClient: (URL) -> VaultSyncClient
+    @ObservationIgnored private var cloudPushTask: Task<Void, Never>?
+    @ObservationIgnored private var cloudSyncInFlight: Task<Void, Never>?
+    @ObservationIgnored private var cloudSyncNeedsReplay = false
+    @ObservationIgnored var cloudSyncDebounceNanoseconds: UInt64 = 750_000_000
+    @ObservationIgnored var cloudNowMs: () -> Int64 = { Int64(Date().timeIntervalSince1970 * 1000) }
 
     static let defaultBackendURL = URL(string: "https://9vibe.cc")!
 
     init(store: ProfileStore, secrets: SecretStore, timing: HostSession.Timing = .init(),
          backendURL: URL = AppModel.defaultBackendURL,
          makeBackend: @escaping (URL) -> BackendClient = { BackendClient(baseURL: $0) },
+         makeVaultClient: @escaping (URL) -> VaultSyncClient = { VaultSyncClient(baseURL: $0) },
          makeWire: @escaping (HostEndpoint) -> WireSocket? = { _ in nil }) {
         self.store = store
         workspaces = WorkspaceStore(beside: store)
@@ -50,12 +81,20 @@ final class AppModel {
         self.makeWire = makeWire
         self.backendURL = backendURL
         self.makeBackend = makeBackend
+        self.makeVaultClient = makeVaultClient
         self.timing = timing
         let snapshot = store.load()
         profiles = snapshot.profiles
         deviceId = snapshot.deviceId
         // A new install writes its device id right away, so it stays the same even if the user adds nothing.
         if !FileManager.default.fileExists(atPath: store.url.path) { persist() }
+        // Load Stage 4b cloud sync vault key from Keychain if previously enabled.
+        if let raw = try? secrets.get(Self.cloudVaultSecretAccount), let key = SyncVaultKey.parse(raw) {
+            cloudSyncKey = key
+            let meta = workspaces.loadCloudMetadata()
+            cloudSyncedWorkspaceCount = meta.bundle.entries.count
+            cloudSyncStatus = meta.revision > 0 ? .synced(revision: meta.revision, at: meta.lastSyncedAt) : .idle
+        }
     }
 
     // MARK: computers
@@ -164,12 +203,16 @@ final class AppModel {
         // never stay claimed in `HostSession.panes` and trigger unwanted new terminal creations later.
         workspace?.tearDownPanes()
         // Before the first connect, so the connect already gives each terminal block its terminal.
-        workspace = WorkspaceModel(
+        let model = WorkspaceModel(
             session: opened,
             store: workspaces,
             existingSessionForComputer: { [weak self] cid in self?.sessions[cid] },
             sessionForComputer: { [weak self] cid in self?.session(for: cid, connect: true) }
         )
+        model.onLocalWorkspaceChanged = { [weak self] in
+            self?.scheduleCloudPush()
+        }
+        workspace = model
         session = opened
     }
 
@@ -267,6 +310,255 @@ final class AppModel {
                     await s.resumeIfNeeded()
                 }
             }
+        }
+        if isCloudSyncEnabled {
+            await syncCloudNow()
+        }
+    }
+
+    // MARK: Stage 4b end-to-end encrypted cloud sync
+
+    /// Generates a new 256-bit Sync Vault key, saves it in the device Keychain, and triggers an initial sync.
+    @discardableResult
+    func enableNewCloudSync() throws -> SyncVaultKey {
+        let key = SyncVaultKey.generate()
+        do {
+            try secrets.set(key.formatted, for: Self.cloudVaultSecretAccount)
+        } catch {
+            throw CloudSyncKeyError.keychainFailed
+        }
+        cloudSyncKey = key
+        cloudSyncStatus = .idle
+        workspaces.removeCloudMetadata()
+        Task { await self.syncCloudNow() }
+        return key
+    }
+
+    /// Joins an existing Sync Vault by validating and storing the user's `9VSYNC-...` key (typed, pasted, or scanned).
+    @discardableResult
+    func joinCloudSync(keyText: String) throws -> SyncVaultKey {
+        guard let key = SyncVaultKey.parse(keyText) else { throw CloudSyncKeyError.invalidKey }
+        do {
+            try secrets.set(key.formatted, for: Self.cloudVaultSecretAccount)
+        } catch {
+            throw CloudSyncKeyError.keychainFailed
+        }
+        cloudSyncKey = key
+        cloudSyncStatus = .idle
+        workspaces.removeCloudMetadata()
+        Task { await self.syncCloudNow() }
+        return key
+    }
+
+    /// Turns off cloud sync on this device; optionally deletes the encrypted ciphertext stored on the backend.
+    func disableCloudSync(wipeRemote: Bool = false) async {
+        cloudPushTask?.cancel()
+        cloudPushTask = nil
+        cloudSyncNeedsReplay = false
+        if let running = cloudSyncInFlight {
+            await running.value
+        }
+        if wipeRemote, let key = cloudSyncKey {
+            let client = makeVaultClient(backendURL)
+            _ = try? await client.delete(using: key)
+        }
+        try? secrets.remove(Self.cloudVaultSecretAccount)
+        workspaces.removeCloudMetadata()
+        cloudSyncKey = nil
+        cloudSyncedWorkspaceCount = 0
+        cloudSyncStatus = .disabled
+    }
+
+    /// Schedules a debounced encrypted push after local workspace or note edits.
+    func scheduleCloudPush() {
+        guard isCloudSyncEnabled else { return }
+        cloudPushTask?.cancel()
+        let delay = cloudSyncDebounceNanoseconds
+        cloudPushTask = Task { [weak self] in
+            if delay > 0 { try? await Task.sleep(nanoseconds: delay) }
+            guard !Task.isCancelled, let self else { return }
+            await self.syncCloudNow()
+        }
+    }
+
+    /// Pulls, decrypts, LWW-merges across all paired computers (including multi-computer blocks and notes), and
+    /// pushes any local updates back to the backend's encrypted sync vault with automatic CAS conflict resolution.
+    func syncCloudNow() async {
+        guard isCloudSyncEnabled else {
+            cloudSyncStatus = .disabled
+            return
+        }
+        if let running = cloudSyncInFlight {
+            cloudSyncNeedsReplay = true
+            await running.value
+            return
+        }
+        let task = Task { @MainActor in
+            repeat {
+                cloudSyncNeedsReplay = false
+                await performCloudSyncPass()
+            } while cloudSyncNeedsReplay && isCloudSyncEnabled
+        }
+        cloudSyncInFlight = task
+        await task.value
+        cloudSyncInFlight = nil
+    }
+
+    private func performCloudSyncPass() async {
+        guard let key = cloudSyncKey else {
+            cloudSyncStatus = .disabled
+            return
+        }
+        cloudPushTask?.cancel()
+        cloudPushTask = nil
+        cloudSyncStatus = .syncing
+
+        let client = makeVaultClient(backendURL)
+        let now = cloudNowMs()
+        let meta = workspaces.loadCloudMetadata()
+        let localBundle = buildLocalCloudBundle(base: meta.bundle, now: now)
+
+        do {
+            let fetched = try await client.fetch(using: key)
+            var remoteRev = fetched.revision
+            var mergedBundle = localBundle
+            var shouldPush = !fetched.exists && !localBundle.entries.isEmpty
+
+            if fetched.exists, let plain = fetched.plaintext,
+               let remoteBundle = try? JSONDecoder().decode(CloudWorkspaceBundle.self, from: plain) {
+                let merged = CloudWorkspaceSync.merge(local: localBundle, remote: remoteBundle, now: now)
+                mergedBundle = merged.bundle
+                if merged.changedLocally {
+                    applyCloudBundleLocally(merged.bundle)
+                }
+                shouldPush = merged.needsPush
+            }
+
+            if shouldPush {
+                let encoder = JSONEncoder()
+                encoder.outputFormatting = [.sortedKeys]
+                var attempt = 0
+                while attempt < 3 {
+                    attempt += 1
+                    mergedBundle.updatedAt = cloudNowMs()
+                    mergedBundle.updatedBy = deviceId
+                    let data = try encoder.encode(mergedBundle)
+                    let outcome = try await client.push(plaintext: data, baseRevision: remoteRev, using: key)
+                    switch outcome {
+                    case .saved(let nextRev, _):
+                        remoteRev = nextRev
+                        attempt = 3
+                    case .conflict(let serverRev, let serverPlain, _):
+                        remoteRev = serverRev
+                        if let serverPlain,
+                           let serverBundle = try? JSONDecoder().decode(CloudWorkspaceBundle.self, from: serverPlain) {
+                            let resolved = CloudWorkspaceSync.merge(local: mergedBundle, remote: serverBundle, now: cloudNowMs())
+                            mergedBundle = resolved.bundle
+                            if resolved.changedLocally {
+                                applyCloudBundleLocally(mergedBundle)
+                            }
+                            if !resolved.needsPush {
+                                attempt = 3
+                            }
+                        }
+                    }
+                }
+            }
+
+            let syncedAt = Date()
+            let nextMeta = WorkspaceStore.CloudVaultMetadata(revision: remoteRev, lastSyncedAt: syncedAt, bundle: mergedBundle)
+            try? workspaces.saveCloudMetadata(nextMeta)
+            cloudSyncedWorkspaceCount = mergedBundle.entries.count
+            cloudSyncStatus = .synced(revision: remoteRev, at: syncedAt)
+        } catch let err as VaultSyncClient.VaultError {
+            cloudSyncStatus = .error(Self.cloudErrorMessage(err))
+        } catch {
+            cloudSyncStatus = .error(String(describing: error))
+        }
+    }
+
+    private func buildLocalCloudBundle(base: CloudWorkspaceBundle, now: Int64) -> CloudWorkspaceBundle {
+        let localIDToKey = Dictionary(uniqueKeysWithValues: profiles.map { ($0.id, $0.apiKeyHead) })
+        var entries = base.entries
+        for profile in profiles {
+            let liveModel = (workspace?.computer == profile.id) ? workspace : nil
+            let ws: Workspace
+            let state: WorkspaceSyncState
+            if let liveModel {
+                ws = liveModel.workspace
+                state = liveModel.syncState
+            } else if let saved = workspaces.load(for: profile.id) {
+                ws = saved
+                state = workspaces.loadSyncState(for: profile.id)
+            } else {
+                continue
+            }
+            let entry = CloudWorkspaceSync.exportEntry(
+                workspace: ws,
+                state: state,
+                localIDToComputerKey: localIDToKey,
+                now: now
+            )
+            // Preserve any unmapped secondary blocks already in `base` for computers not paired on this device.
+            if let prev = entries[profile.apiKeyHead] {
+                let pairedKeys = Set(profiles.map(\.apiKeyHead))
+                let unmappedPrevBlocks = prev.workspace.blocks.filter { block in
+                    guard block.computerID != nil else { return false }
+                    let keyStr = block.id.uuidString.lowercased()
+                    guard let ckey = prev.secondaryComputerKeys[keyStr] else { return false }
+                    return !pairedKeys.contains(ckey) && entry.tombstones[keyStr] == nil
+                }
+                if !unmappedPrevBlocks.isEmpty {
+                    var combined = entry
+                    for b in unmappedPrevBlocks {
+                        let kStr = b.id.uuidString.lowercased()
+                        var w = combined.workspace
+                        _ = w.add(b.kind, on: b.computerID, id: b.id)
+                        combined.workspace = w
+                        if let sec = prev.secondaryComputerKeys[kStr] { combined.secondaryComputerKeys[kStr] = sec }
+                        if let ts = prev.blockTimestamps[kStr] { combined.blockTimestamps[kStr] = ts }
+                    }
+                    entries[profile.apiKeyHead] = combined
+                } else {
+                    entries[profile.apiKeyHead] = entry
+                }
+            } else {
+                entries[profile.apiKeyHead] = entry
+            }
+        }
+        return CloudWorkspaceBundle(
+            schemaVersion: CloudWorkspaceBundle.currentSchemaVersion,
+            updatedAt: now,
+            updatedBy: deviceId,
+            entries: entries
+        )
+    }
+
+    private func applyCloudBundleLocally(_ bundle: CloudWorkspaceBundle) {
+        let keyToLocalID = Dictionary(uniqueKeysWithValues: profiles.map { ($0.apiKeyHead, $0.id) })
+        for profile in profiles {
+            guard let entry = bundle.entries[profile.apiKeyHead] else { continue }
+            let imported = CloudWorkspaceSync.importEntry(entry, computerKeyToLocalID: keyToLocalID)
+            if let liveModel = workspace, liveModel.computer == profile.id {
+                liveModel.applyCloudWorkspace(imported.workspace, state: imported.state)
+            } else {
+                let existingState = workspaces.loadSyncState(for: profile.id)
+                var nextState = imported.state
+                nextState.revision = existingState.revision
+                try? workspaces.save(imported.workspace, for: profile.id)
+                try? workspaces.saveSyncState(nextState, for: profile.id)
+            }
+        }
+    }
+
+    private static func cloudErrorMessage(_ error: VaultSyncClient.VaultError) -> String {
+        switch error {
+        case .unauthorized: return String(localized: "Sync key rejected by server")
+        case .payloadTooLarge: return String(localized: "Workspace data exceeds sync limit")
+        case .rateLimited: return String(localized: "Too many sync requests, retrying shortly")
+        case .decryptFailed: return String(localized: "Could not decrypt cloud data with this key")
+        case .unreachable: return String(localized: "Cloud sync server unreachable")
+        case .badReply(let detail): return detail
         }
     }
 

@@ -32,6 +32,8 @@ struct WorkspaceView: View {
     @State private var activeDividerMetric: String?
     /// Programmatic scroll target when tapping a tab in the top strip while in a scrollable tiled mode.
     @State private var scrollTargetID: UUID?
+    /// Presents the custom themed layout switcher sheet matching the rest of 9Vibe's sheets.
+    @State private var showingLayoutPicker = false
 
     struct Docking {
         let id: UUID
@@ -152,6 +154,36 @@ struct WorkspaceView: View {
                 renamingSession = nil
             }
             Button("Cancel", role: .cancel) { renamingSession = nil }
+        }
+        .sheet(isPresented: $showingLayoutPicker) {
+            LayoutPickerSheet(
+                workspace: workspace,
+                syncDividers: $syncDividers,
+                onSelectTabs: {
+                    model.update { $0.mode = .tabs }
+                    showingLayoutPicker = false
+                },
+                onSelectArrangement: { arrangement in
+                    model.update { $0.arrange(arrangement) }
+                    showingLayoutPicker = false
+                },
+                onSelectWindows: {
+                    model.update { $0.enterWindowsMode() }
+                    showingLayoutPicker = false
+                },
+                onSpreadWindows: {
+                    withAnimation(.easeOut(duration: 0.22)) {
+                        model.update { $0.spreadWindows() }
+                    }
+                    showingLayoutPicker = false
+                },
+                onResetSizing: {
+                    withAnimation(.easeOut(duration: 0.2)) {
+                        model.update { $0.resetTiledSizing() }
+                    }
+                    showingLayoutPicker = false
+                }
+            )
         }
     }
 
@@ -810,43 +842,88 @@ struct WorkspaceView: View {
     }
 
     private var syncStatusMenu: some View {
-        let icon: String
-        let tint: Color
-        switch model.syncStatus {
-        case .synced:
-            icon = "checkmark.icloud"
-            tint = .green
-        case .syncing:
-            icon = "arrow.triangle.2.circlepath"
-            tint = theme.swiftUIAccent
-        case .localOnly:
-            icon = "icloud.slash"
-            tint = theme.swiftUIMuted
-        case .error:
-            icon = "exclamationmark.icloud"
-            tint = .orange
+        let isSyncing = model.syncStatus == .syncing || app.cloudSyncStatus == .syncing
+        let hasError: Bool = {
+            if case .error = model.syncStatus { return true }
+            if case .error = app.cloudSyncStatus { return true }
+            return false
+        }()
+        let isSynced: Bool = {
+            if case .synced = model.syncStatus { return true }
+            if case .synced = app.cloudSyncStatus { return true }
+            return false
+        }()
+        let icon: String = if isSyncing {
+            "arrow.triangle.2.circlepath"
+        } else if hasError {
+            "exclamationmark.icloud"
+        } else if isSynced {
+            "checkmark.icloud"
+        } else {
+            "icloud.slash"
         }
+        let tint: Color = if isSyncing {
+            theme.swiftUIAccent
+        } else if hasError {
+            .orange
+        } else if isSynced {
+            .green
+        } else {
+            theme.swiftUIMuted
+        }
+
         return Menu {
-            switch model.syncStatus {
-            case .synced(let rev):
-                Text("Synced with \(session.profile.name) (rev #\(rev))")
-            case .syncing:
-                Text("Syncing workspace…")
-            case .localOnly:
-                Text("Saved locally (offline or host sync unavailable)")
-            case .error(let msg):
-                Text("Sync issue: \(msg)")
+            Section("Host sync") {
+                switch model.syncStatus {
+                case .synced(let rev):
+                    Text("Synced with \(session.profile.name) (rev #\(rev))")
+                case .syncing:
+                    Text("Syncing workspace…")
+                case .localOnly:
+                    Text("Saved locally (offline or host sync unavailable)")
+                case .error(let msg):
+                    Text("Sync issue: \(msg)")
+                }
             }
-            if model.isMultiComputer {
-                Text("Blocks on other computers remain local to this device.")
+
+            Section("Cloud Sync") {
+                if app.isCloudSyncEnabled {
+                    switch app.cloudSyncStatus {
+                    case .synced(let rev, _):
+                        if rev > 0 {
+                            Text("Encrypted cloud vault synced (rev #\(rev))")
+                        } else {
+                            Text("Encrypted cloud vault ready")
+                        }
+                    case .syncing:
+                        Text("Syncing encrypted cloud vault…")
+                    case .idle, .disabled:
+                        Text("Encrypted cloud vault ready")
+                    case .error(let msg):
+                        Text("Cloud sync issue: \(msg)")
+                    }
+                } else {
+                    Text("Cloud Sync off — enable in Settings")
+                    if model.isMultiComputer {
+                        Text("Blocks on other computers remain local until Cloud Sync is enabled.")
+                    }
+                }
             }
+
             Divider()
             Button {
-                Task { await model.syncNow() }
+                Task {
+                    if session.phase == .connected {
+                        await model.syncNow()
+                    }
+                    if app.isCloudSyncEnabled {
+                        await app.syncCloudNow()
+                    }
+                }
             } label: {
                 Label("Sync now", systemImage: "arrow.triangle.2.circlepath")
             }
-            .disabled(session.phase != .connected)
+            .disabled(session.phase != .connected && !app.isCloudSyncEnabled)
         } label: {
             Image(systemName: icon)
                 .font(.system(size: 13.5, weight: .medium))
@@ -1047,65 +1124,20 @@ struct WorkspaceView: View {
         }
     }
 
-    /// Flat, non-overlapping layout menu: Tabs, Stacked, Main & Stack, Grid, Windows — plus border sync & reset controls.
+    /// Opens the custom themed layout switcher sheet (Tabs, Stacked, Main & Stack, Grid, Windows).
     private var layoutMenu: some View {
-        let activeArrangement = workspace.activeTiledArrangement
-        return Menu {
-            Button { model.update { $0.mode = .tabs } } label: {
-                if workspace.mode == .tabs { Label("Tabs", systemImage: "checkmark") }
-                else { Label("Tabs", systemImage: "rectangle.topthird.inset.filled") }
-            }
-            if workspace.blocks.count > 1 {
-                Button { model.update { $0.arrange(.rows) } } label: {
-                    if activeArrangement == .rows { Label("Stacked", systemImage: "checkmark") }
-                    else { Label("Stacked", systemImage: "rectangle.split.1x2") }
-                }
-                Button { model.update { $0.arrange(.mainAndStack) } } label: {
-                    if activeArrangement == .mainAndStack { Label("Main & Stack", systemImage: "checkmark") }
-                    else { Label("Main & Stack", systemImage: "rectangle.leadinghalf.inset.filled") }
-                }
-                Button { model.update { $0.arrange(.grid) } } label: {
-                    if activeArrangement == .grid { Label("Grid", systemImage: "checkmark") }
-                    else { Label("Grid", systemImage: "square.grid.2x2") }
-                }
-            }
-            Button { model.update { $0.enterWindowsMode() } } label: {
-                if workspace.mode == .windows { Label("Windows", systemImage: "checkmark") }
-                else { Label("Windows", systemImage: "macwindow.on.rectangle") }
-            }
-            if workspace.mode == .windows && workspace.blocks.count > 1 {
-                Divider()
-                Button {
-                    withAnimation(.easeOut(duration: 0.22)) {
-                        model.update { $0.spreadWindows() }
-                    }
-                } label: {
-                    Label("Spread windows", systemImage: "rectangle.3.group")
-                }
-            }
-            if activeArrangement != nil {
-                Divider()
-                Toggle(isOn: $syncDividers) {
-                    Label("Sync all borders", systemImage: "link")
-                }
-                if !workspace.tiledSizing.isDefault {
-                    Button {
-                        withAnimation(.easeOut(duration: 0.2)) {
-                            model.update { $0.resetTiledSizing() }
-                        }
-                    } label: {
-                        Label("Reset proportions", systemImage: "arrow.counterclockwise")
-                    }
-                }
-            }
+        Button {
+            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+            showingLayoutPicker = true
         } label: {
             Image(systemName: layoutIcon)
                 .font(.system(size: 14, weight: .medium))
-                .foregroundStyle(theme.swiftUIForeground.opacity(0.85))
+                .foregroundStyle(showingLayoutPicker ? theme.swiftUIAccent : theme.swiftUIForeground.opacity(0.85))
                 .frame(width: 28, height: 28)
-                .accessibilityLabel("Layout")
-                .accessibilityIdentifier("workspace-layout")
         }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Layout")
+        .accessibilityIdentifier("workspace-layout")
     }
 
     private var layoutIcon: String {
@@ -1215,5 +1247,358 @@ private struct DividerPanCatcher: UIViewRepresentable {
             guard recognizer.state == .ended else { return }
             parent.onDoubleTap()
         }
+    }
+}
+
+/// Custom themed layout picker sheet matching 9Vibe's overall visual language (`NewTerminalSheet`, `DirectoryPickerSheet`,
+/// `ThemeGalleryView`): crisp 2-column miniature wireframe cards for Tabs, Stacked, Main & Stack, Grid, and Windows, plus
+/// contextual border-sync / reset / spread controls.
+private struct LayoutPickerSheet: View {
+    enum LayoutChoice: String, Identifiable {
+        case tabs, stacked, mainAndStack, grid, windows
+        var id: String { rawValue }
+    }
+
+    let workspace: Workspace
+    @Binding var syncDividers: Bool
+    let onSelectTabs: () -> Void
+    let onSelectArrangement: (Workspace.Arrangement) -> Void
+    let onSelectWindows: () -> Void
+    let onSpreadWindows: () -> Void
+    let onResetSizing: () -> Void
+
+    @Environment(\.dismiss) private var dismiss
+
+    private var theme: AppTheme { TerminalSettings.shared.appTheme }
+    private var activeArrangement: Workspace.Arrangement? { workspace.activeTiledArrangement }
+    private var canSplit: Bool { workspace.blocks.count > 1 }
+
+    private var selectedChoice: LayoutChoice {
+        switch workspace.mode {
+        case .tabs: return .tabs
+        case .windows: return .windows
+        case .tiled:
+            switch activeArrangement {
+            case .rows: return .stacked
+            case .mainAndStack: return .mainAndStack
+            case .grid: return .grid
+            default: return .grid
+            }
+        }
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            // Sheet header (consistent with DirectoryPickerSheet & NewTerminalSheet)
+            HStack(spacing: 8) {
+                Image(systemName: "square.grid.2x2")
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(theme.swiftUIAccent)
+                Text("Canvas layout")
+                    .font(.headline.weight(.semibold))
+                    .foregroundStyle(theme.swiftUIForeground)
+                Text(verbatim: "\(workspace.blocks.count)")
+                    .font(.caption2.weight(.semibold).monospacedDigit())
+                    .foregroundStyle(theme.swiftUIMuted)
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 2)
+                    .background(theme.swiftUISurfaceElevated, in: Capsule())
+                    .overlay(Capsule().strokeBorder(theme.swiftUIBorder, lineWidth: 0.8))
+                Spacer()
+                Button { dismiss() } label: {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(theme.swiftUIMuted)
+                        .frame(width: 30, height: 30)
+                        .background(theme.swiftUISurfaceElevated, in: Circle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Close")
+                .accessibilityIdentifier("layout-picker-close")
+            }
+            .padding(.horizontal, 18)
+            .padding(.vertical, 14)
+            .background(theme.swiftUISurface)
+            .overlay(alignment: .bottom) { theme.swiftUIBorder.frame(height: 0.5) }
+
+            ScrollView {
+                VStack(alignment: .leading, spacing: 14) {
+                    let cols = [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)]
+                    LazyVGrid(columns: cols, spacing: 10) {
+                        layoutCard(
+                            choice: .tabs,
+                            title: "Tabs",
+                            subtitle: "Single full screen",
+                            enabled: true,
+                            action: onSelectTabs
+                        )
+                        layoutCard(
+                            choice: .stacked,
+                            title: "Stacked",
+                            subtitle: "3 panes per screen",
+                            enabled: canSplit,
+                            action: { onSelectArrangement(.rows) }
+                        )
+                        layoutCard(
+                            choice: .mainAndStack,
+                            title: "Main & Stack",
+                            subtitle: "Left main, right stack",
+                            enabled: canSplit,
+                            action: { onSelectArrangement(.mainAndStack) }
+                        )
+                        layoutCard(
+                            choice: .grid,
+                            title: "Grid",
+                            subtitle: "2 columns, max 4 rows",
+                            enabled: canSplit,
+                            action: { onSelectArrangement(.grid) }
+                        )
+                        layoutCard(
+                            choice: .windows,
+                            title: "Windows",
+                            subtitle: "Dispersed floating cards",
+                            enabled: true,
+                            action: onSelectWindows
+                        )
+                    }
+
+                    if !canSplit {
+                        HStack(spacing: 6) {
+                            Image(systemName: "info.circle")
+                                .font(.caption)
+                                .foregroundStyle(theme.swiftUIMuted)
+                            Text("Open 2 or more blocks to use split layouts.")
+                                .font(.caption)
+                                .foregroundStyle(theme.swiftUIMuted)
+                        }
+                        .padding(.horizontal, 4)
+                    }
+
+                    if activeArrangement != nil {
+                        VStack(spacing: 0) {
+                            HStack(spacing: 10) {
+                                Image(systemName: syncDividers ? "link" : "arrow.up.and.down")
+                                    .font(.system(size: 14, weight: .semibold))
+                                    .foregroundStyle(syncDividers ? theme.swiftUIAccent : theme.swiftUIMuted)
+                                    .frame(width: 24)
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text("Sync all borders")
+                                        .font(.subheadline.weight(.medium))
+                                        .foregroundStyle(theme.swiftUIForeground)
+                                    Text(syncDividers ? "Keep all windows equal height when dragging" : "Resize only the single border being dragged")
+                                        .font(.caption2)
+                                        .foregroundStyle(theme.swiftUIMuted)
+                                        .lineLimit(2)
+                                }
+                                Spacer(minLength: 6)
+                                Toggle("", isOn: $syncDividers)
+                                    .labelsHidden()
+                                    .tint(theme.swiftUIAccent)
+                                    .accessibilityIdentifier("layout-sync-borders-toggle")
+                            }
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 12)
+
+                            if !workspace.tiledSizing.isDefault {
+                                theme.swiftUIBorder.frame(height: 0.5)
+                                Button {
+                                    UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                                    onResetSizing()
+                                } label: {
+                                    HStack(spacing: 8) {
+                                        Image(systemName: "arrow.counterclockwise")
+                                            .font(.system(size: 13, weight: .semibold))
+                                        Text("Reset proportions")
+                                            .font(.subheadline.weight(.semibold))
+                                    }
+                                    .foregroundStyle(theme.swiftUIAccent)
+                                    .frame(maxWidth: .infinity)
+                                    .padding(.vertical, 11)
+                                    .contentShape(Rectangle())
+                                }
+                                .buttonStyle(.plain)
+                                .accessibilityLabel("Reset proportions")
+                                .accessibilityIdentifier("layout-reset-proportions")
+                            }
+                        }
+                        .background(theme.swiftUISurfaceElevated, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(theme.swiftUIBorder, lineWidth: 1))
+                    }
+
+                    if workspace.mode == .windows && canSplit {
+                        Button {
+                            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                            onSpreadWindows()
+                        } label: {
+                            HStack(spacing: 8) {
+                                Image(systemName: "rectangle.3.group")
+                                    .font(.system(size: 13, weight: .semibold))
+                                Text("Spread windows")
+                                    .font(.subheadline.weight(.semibold))
+                            }
+                            .foregroundStyle(theme.swiftUIAccent)
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 12)
+                            .background(theme.swiftUIAccent.opacity(0.12), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                            .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(theme.swiftUIAccent.opacity(0.4), lineWidth: 1))
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Spread windows")
+                        .accessibilityIdentifier("layout-spread-windows")
+                    }
+                }
+                .padding(16)
+            }
+        }
+        .background(theme.swiftUIBackground.ignoresSafeArea())
+        .presentationDetents([.fraction(0.64), .large])
+        .presentationDragIndicator(.visible)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("layout-picker-sheet")
+    }
+
+    private func layoutCard(choice: LayoutChoice, title: LocalizedStringKey, subtitle: LocalizedStringKey,
+                            enabled: Bool, action: @escaping () -> Void) -> some View {
+        let selected = selectedChoice == choice
+        return Button {
+            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+            action()
+        } label: {
+            VStack(alignment: .leading, spacing: 9) {
+                wireframePreview(choice, selected: selected)
+                    .frame(height: 46)
+                    .frame(maxWidth: .infinity)
+                    .padding(6)
+                    .background(theme.swiftUIBackground, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(selected ? theme.swiftUIAccent.opacity(0.45) : theme.swiftUIBorder.opacity(0.75), lineWidth: 0.8))
+
+                HStack(alignment: .center, spacing: 6) {
+                    VStack(alignment: .leading, spacing: 1.5) {
+                        Text(title)
+                            .font(.subheadline.weight(selected ? .semibold : .medium))
+                            .foregroundStyle(theme.swiftUIForeground)
+                            .lineLimit(1)
+                        Text(subtitle)
+                            .font(.system(size: 10.5))
+                            .foregroundStyle(theme.swiftUIMuted)
+                            .lineLimit(1)
+                    }
+                    Spacer(minLength: 2)
+                    if selected {
+                        Image(systemName: "checkmark.circle.fill")
+                            .font(.system(size: 15, weight: .semibold))
+                            .foregroundStyle(theme.swiftUIAccent)
+                    }
+                }
+            }
+            .padding(10)
+            .background(selected ? theme.swiftUIAccent.opacity(0.12) : theme.swiftUISurfaceElevated,
+                        in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .strokeBorder(selected ? theme.swiftUIAccent : theme.swiftUIBorder, lineWidth: selected ? 1.5 : 1)
+            )
+            .opacity(enabled ? 1 : 0.42)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(!enabled)
+        .accessibilityLabel(title)
+        .accessibilityIdentifier("layout-option-\(choice.rawValue)")
+    }
+
+    @ViewBuilder
+    private func wireframePreview(_ choice: LayoutChoice, selected: Bool) -> some View {
+        let fill = selected ? theme.swiftUIAccent.opacity(0.24) : theme.swiftUISurfaceElevated
+        let stroke = selected ? theme.swiftUIAccent.opacity(0.85) : theme.swiftUIBorder
+        let accentBar = selected ? theme.swiftUIAccent : theme.swiftUIMuted.opacity(0.55)
+
+        switch choice {
+        case .tabs:
+            VStack(spacing: 3) {
+                HStack(spacing: 3) {
+                    RoundedRectangle(cornerRadius: 2).fill(accentBar).frame(width: 24, height: 5)
+                    RoundedRectangle(cornerRadius: 2).fill(stroke.opacity(0.55)).frame(width: 20, height: 5)
+                    RoundedRectangle(cornerRadius: 2).fill(stroke.opacity(0.35)).frame(width: 20, height: 5)
+                    Spacer()
+                }
+                RoundedRectangle(cornerRadius: 4)
+                    .fill(fill)
+                    .overlay(RoundedRectangle(cornerRadius: 4).strokeBorder(stroke, lineWidth: 0.9))
+            }
+
+        case .stacked:
+            VStack(spacing: 3) {
+                ForEach(0..<3, id: \.self) { idx in
+                    RoundedRectangle(cornerRadius: 3)
+                        .fill(fill)
+                        .overlay(RoundedRectangle(cornerRadius: 3).strokeBorder(stroke, lineWidth: 0.85))
+                    if idx < 2 {
+                        Capsule().fill(accentBar).frame(width: 18, height: 2)
+                    }
+                }
+            }
+
+        case .mainAndStack:
+            HStack(spacing: 4) {
+                RoundedRectangle(cornerRadius: 4)
+                    .fill(fill)
+                    .overlay(RoundedRectangle(cornerRadius: 4).strokeBorder(stroke, lineWidth: 0.9))
+                Capsule().fill(accentBar).frame(width: 2, height: 18)
+                VStack(spacing: 3) {
+                    ForEach(0..<3, id: \.self) { _ in
+                        RoundedRectangle(cornerRadius: 3)
+                            .fill(fill)
+                            .overlay(RoundedRectangle(cornerRadius: 3).strokeBorder(stroke, lineWidth: 0.85))
+                    }
+                }
+            }
+
+        case .grid:
+            VStack(spacing: 4) {
+                ForEach(0..<2, id: \.self) { _ in
+                    HStack(spacing: 4) {
+                        RoundedRectangle(cornerRadius: 3)
+                            .fill(fill)
+                            .overlay(RoundedRectangle(cornerRadius: 3).strokeBorder(stroke, lineWidth: 0.85))
+                        RoundedRectangle(cornerRadius: 3)
+                            .fill(fill)
+                            .overlay(RoundedRectangle(cornerRadius: 3).strokeBorder(stroke, lineWidth: 0.85))
+                    }
+                }
+            }
+
+        case .windows:
+            GeometryReader { geo in
+                let w = geo.size.width * 0.44
+                let h = geo.size.height * 0.46
+                ZStack(alignment: .topLeading) {
+                    miniWindow(fill: fill, stroke: stroke, bar: accentBar)
+                        .frame(width: w, height: h)
+                        .offset(x: 2, y: 1)
+                    miniWindow(fill: fill, stroke: stroke, bar: accentBar)
+                        .frame(width: w, height: h)
+                        .offset(x: geo.size.width - w - 2, y: 5)
+                    miniWindow(fill: fill, stroke: stroke, bar: accentBar)
+                        .frame(width: w, height: h)
+                        .offset(x: geo.size.width * 0.27, y: geo.size.height - h - 1)
+                }
+            }
+        }
+    }
+
+    private func miniWindow(fill: Color, stroke: Color, bar: Color) -> some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 2) {
+                Circle().fill(bar).frame(width: 3, height: 3)
+                Spacer()
+            }
+            .padding(.horizontal, 3)
+            .frame(height: 6)
+            .background(stroke.opacity(0.35))
+            Rectangle().fill(fill)
+        }
+        .clipShape(RoundedRectangle(cornerRadius: 3, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 3, style: .continuous).strokeBorder(stroke, lineWidth: 0.85))
     }
 }

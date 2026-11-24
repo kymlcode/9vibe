@@ -483,4 +483,237 @@ final class WorkspaceModelTests: XCTestCase {
         XCTAssertTrue(model.selectAdjacentBlock(offset: -1))
         XCTAssertEqual(model.workspace.activeTabID, ids[1])
     }
+
+    func testAppModelStage4bCloudSyncMultiComputerRoundTripAndConflictMerge() async throws {
+        let vaultStore = FakeVaultStore()
+        FakeVaultURLProtocol.store = vaultStore
+        defer { FakeVaultURLProtocol.store = nil }
+
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [FakeVaultURLProtocol.self]
+        let mockSession = URLSession(configuration: config)
+        let backend = URL(string: "https://vault.test.local")!
+
+        let dirA = dir.appendingPathComponent("cloud-a", isDirectory: true)
+        let dirB = dir.appendingPathComponent("cloud-b", isDirectory: true)
+        try FileManager.default.createDirectory(at: dirA, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: dirB, withIntermediateDirectories: true)
+
+        var clock: Int64 = 1_700_000_000_000
+        let tick: () -> Int64 = { clock += 500; return clock }
+
+        let appA = AppModel(
+            store: ProfileStore(url: dirA.appendingPathComponent("hosts.json")),
+            secrets: InMemorySecretStore(),
+            backendURL: backend,
+            makeVaultClient: { VaultSyncClient(baseURL: $0, session: mockSession) }
+        )
+        appA.cloudSyncDebounceNanoseconds = 0
+        appA.cloudNowMs = tick
+
+        let appB = AppModel(
+            store: ProfileStore(url: dirB.appendingPathComponent("hosts.json")),
+            secrets: InMemorySecretStore(),
+            backendURL: backend,
+            makeVaultClient: { VaultSyncClient(baseURL: $0, session: mockSession) }
+        )
+        appB.cloudSyncDebounceNanoseconds = 0
+        appB.cloudNowMs = tick
+
+        // Both devices pair the SAME two computers (same apiKeyHead), but each device gets distinct local UUIDs!
+        let macA = try appA.add(HostDraft(name: "Mac Studio", address: "http://10.0.0.2:2308", key: "sk-aaaa1234-qrstuvwx-mnpqrstu", hostKey: ""))
+        let linuxA = try appA.add(HostDraft(name: "Linux Box", address: "http://10.0.0.3:2308", key: "sk-bbbb1234-qrstuvwx-mnpqrstu", hostKey: ""))
+
+        let macB = try appB.add(HostDraft(name: "Mac Studio", address: "http://10.0.0.2:2308", key: "sk-aaaa1234-qrstuvwx-mnpqrstu", hostKey: ""))
+        let linuxB = try appB.add(HostDraft(name: "Linux Box", address: "http://10.0.0.3:2308", key: "sk-bbbb1234-qrstuvwx-mnpqrstu", hostKey: ""))
+        XCTAssertNotEqual(macA.id, macB.id)
+        XCTAssertNotEqual(linuxA.id, linuxB.id)
+
+        // Device A builds a multi-computer workspace + Note while hosts are completely OFFLINE.
+        appA.activate(macA, connect: false)
+        let wsA = try XCTUnwrap(appA.workspace)
+        XCTAssertTrue(wsA.add(.terminal(sessionID: "linux-t1"), on: linuxA.id))
+        wsA.addNote(title: "Cloud Ops", text: "Multi-computer encrypted note")
+        let noteID = try XCTUnwrap(wsA.workspace.blocks.first { $0.kind.isNote }?.id)
+
+        // Device A enables Stage 4b Cloud Sync and syncs -> ciphertext pushed to server!
+        let key = try appA.enableNewCloudSync()
+        await appA.syncCloudNow()
+        guard case .synced(let rev1, _) = appA.cloudSyncStatus else {
+            return XCTFail("Expected synced state on Device A, got \(appA.cloudSyncStatus)")
+        }
+        XCTAssertEqual(rev1, 1)
+        XCTAssertEqual(appA.cloudSyncedWorkspaceCount, 1)
+
+        // Zero-knowledge assertion: server ciphertext does NOT leak plaintext strings.
+        let storedCipher = try XCTUnwrap(vaultStore.currentCiphertext())
+        XCTAssertFalse(storedCipher.contains("Cloud Ops"))
+        XCTAssertFalse(storedCipher.contains("Multi-computer encrypted note"))
+        XCTAssertFalse(storedCipher.contains("linux-t1"))
+
+        // Device B joins with the formatted 9VSYNC key and pulls while hosts remain offline.
+        _ = try appB.joinCloudSync(keyText: key.formatted)
+        await appB.syncCloudNow()
+        appB.activate(macB, connect: false)
+        let wsB = try XCTUnwrap(appB.workspace)
+
+        XCTAssertEqual(wsB.workspace.block(noteID)?.kind, .note(title: "Cloud Ops", text: "Multi-computer encrypted note"))
+        XCTAssertTrue(wsB.isMultiComputer, "Multi-computer secondary block synced across devices!")
+        XCTAssertNotNil(wsB.workspace.holder(of: "linux-t1", on: linuxB.id), "Secondary computer ID translated from linuxA.id -> linuxB.id")
+
+        // Force a REAL HTTP 409 CAS conflict: inject Device A's rev 2 onto the server right after Device B's GET
+        // and BEFORE Device B's PUT, verifying AppModel's CAS 409 retry loop decrypts, LWW-merges, and pushes rev 3!
+        wsA.update { $0.setNote(noteID, title: "Cloud Ops v2", text: "Edited on iPhone") }
+        await appA.syncCloudNow()
+        guard case .synced(let rev2, _) = appA.cloudSyncStatus else {
+            return XCTFail("Expected rev 2 on Device A, got \(appA.cloudSyncStatus)")
+        }
+        XCTAssertGreaterThanOrEqual(rev2, 2)
+
+        // Snapshot rev 2 on the server, rewind server to rev 1 during Device B's GET, then fast-forward back to rev 2
+        // right before Device B's PUT so Device B's PUT hits a real HTTP 409!
+        let rev2Cipher = try XCTUnwrap(vaultStore.currentCiphertext())
+        vaultStore.armConflictOnNextPut(conflictRevision: rev2, conflictCiphertext: rev2Cipher)
+
+        wsB.addNote(title: "From iPad", text: "Added concurrently")
+        await appB.syncCloudNow()
+        XCTAssertEqual(vaultStore.conflictCount(), 1, "PUT hit HTTP 409 and resolved via LWW merge retry")
+        XCTAssertEqual(wsB.workspace.block(noteID)?.kind, .note(title: "Cloud Ops v2", text: "Edited on iPhone"))
+        XCTAssertTrue(wsB.workspace.blocks.contains { $0.kind == .note(title: "From iPad", text: "Added concurrently") })
+
+        // Device A pulls the merged revision and sees Device B's new Note too!
+        await appA.syncCloudNow()
+        XCTAssertTrue(wsA.workspace.blocks.contains { $0.kind == .note(title: "From iPad", text: "Added concurrently") })
+        XCTAssertEqual(wsA.workspace.block(noteID)?.kind, .note(title: "Cloud Ops v2", text: "Edited on iPhone"))
+
+        // Wipe remote vault removes server ciphertext and disables local sync.
+        await appA.disableCloudSync(wipeRemote: true)
+        XCTAssertFalse(appA.isCloudSyncEnabled)
+        XCTAssertEqual(appA.cloudSyncStatus, .disabled)
+        XCTAssertNil(vaultStore.currentCiphertext())
+    }
+}
+
+private final class FakeVaultStore: @unchecked Sendable {
+    private let lock = NSLock()
+    private var revision = 0
+    private var ciphertext: String?
+    private var updatedAt: Int64 = 0
+    private var pendingConflict: (rev: Int, ct: String)?
+    private var conflictsTriggered = 0
+
+    func currentCiphertext() -> String? {
+        lock.lock(); defer { lock.unlock() }
+        return ciphertext
+    }
+
+    func conflictCount() -> Int {
+        lock.lock(); defer { lock.unlock() }
+        return conflictsTriggered
+    }
+
+    func armConflictOnNextPut(conflictRevision: Int, conflictCiphertext: String) {
+        lock.lock(); defer { lock.unlock() }
+        pendingConflict = (conflictRevision, conflictCiphertext)
+    }
+
+    func handle(method: String, body: Data) -> (Int, [String: Any]) {
+        lock.lock(); defer { lock.unlock() }
+        let now = Int64(Date().timeIntervalSince1970 * 1000)
+        switch method {
+        case "GET":
+            guard let ciphertext else {
+                return (200, ["exists": false, "revision": 0])
+            }
+            return (200, ["exists": true, "revision": revision, "ciphertext": ciphertext, "updatedAt": updatedAt])
+        case "PUT":
+            guard let obj = try? JSONSerialization.jsonObject(with: body) as? [String: Any],
+                  let nextCipher = obj["ciphertext"] as? String else {
+                return (400, ["error": "bad body"])
+            }
+            if let injected = pendingConflict {
+                pendingConflict = nil
+                revision = injected.rev + 1
+                ciphertext = injected.ct
+                updatedAt = now
+                conflictsTriggered += 1
+                return (409, [
+                    "error": "conflict",
+                    "exists": true,
+                    "revision": revision,
+                    "ciphertext": injected.ct,
+                    "updatedAt": updatedAt
+                ])
+            }
+            let baseRev = (obj["baseRevision"] as? Int) ?? 0
+            if baseRev != revision {
+                conflictsTriggered += 1
+                return (409, [
+                    "error": "conflict",
+                    "exists": ciphertext != nil,
+                    "revision": revision,
+                    "ciphertext": ciphertext ?? "",
+                    "updatedAt": updatedAt
+                ])
+            }
+            revision += 1
+            ciphertext = nextCipher
+            updatedAt = now
+            return (200, ["ok": true, "revision": revision, "updatedAt": updatedAt])
+        case "DELETE":
+            let existed = ciphertext != nil
+            ciphertext = nil
+            revision = 0
+            return (200, ["ok": true, "deleted": existed])
+        default:
+            return (405, ["error": "method not allowed"])
+        }
+    }
+}
+
+private final class FakeVaultURLProtocol: URLProtocol {
+    nonisolated(unsafe) static var store: FakeVaultStore?
+
+    override class func canInit(with request: URLRequest) -> Bool {
+        request.url?.path == "/api/vault/workspace"
+    }
+
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+
+    override func startLoading() {
+        guard let client, let url = request.url, let store = Self.store else { return }
+        // Verify auth signature headers are always attached.
+        let hasAuth = request.value(forHTTPHeaderField: "x-9vibe-vault-pub") != nil
+            && request.value(forHTTPHeaderField: "x-9vibe-vault-ts") != nil
+            && request.value(forHTTPHeaderField: "x-9vibe-vault-sig") != nil
+        let (code, payload): (Int, [String: Any])
+        if !hasAuth {
+            (code, payload) = (401, ["error": "missing auth headers"])
+        } else {
+            let body = Self.readBody(from: request)
+            (code, payload) = store.handle(method: request.httpMethod ?? "GET", body: body)
+        }
+        let data = (try? JSONSerialization.data(withJSONObject: payload)) ?? Data()
+        let resp = HTTPURLResponse(url: url, statusCode: code, httpVersion: "HTTP/1.1", headerFields: ["Content-Type": "application/json"])!
+        client.urlProtocol(self, didReceive: resp, cacheStoragePolicy: .notAllowed)
+        client.urlProtocol(self, didLoad: data)
+        client.urlProtocolDidFinishLoading(self)
+    }
+
+    override func stopLoading() {}
+
+    private static func readBody(from request: URLRequest) -> Data {
+        if let body = request.httpBody { return body }
+        guard let stream = request.httpBodyStream else { return Data() }
+        stream.open()
+        defer { stream.close() }
+        var out = Data()
+        var buf = [UInt8](repeating: 0, count: 4096)
+        while stream.hasBytesAvailable {
+            let n = stream.read(&buf, maxLength: buf.count)
+            if n <= 0 { break }
+            out.append(buf, count: n)
+        }
+        return out
+    }
 }

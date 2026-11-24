@@ -7,12 +7,14 @@ import { contextStorage } from "./cloudflareContext.js";
 import {
   CONNECTIONS_CHECK_INTERVAL_MS, DEFAULT_BIND_HOST, HEADERS_TIMEOUT_MS, KEEP_ALIVE_TIMEOUT_MS, LIMITED_WRITE_ROUTES,
   MAX_BODY_BYTES, MAX_TEMP_KEY_MINUTES, REQUEST_TIMEOUT_MS, ROUTE_ENV_KEYS, ROUTE_FILES, ROUTE_IP_HEADER, SHUTDOWN_GRACE_MS,
+  VAULT_PATH,
 } from "./constants.js";
 import { clientIpOf } from "./clientIp.js";
 import { openDatabase } from "./d1Sqlite.js";
 import { resolve } from "./loaderHooks.js";
 import { migrate } from "./migrate.js";
 import { createRelayHub } from "./relay/hub.js";
+import { createVaultHandler } from "./vault/vaultRoutes.js";
 import { createWriteLimiter } from "./writeLimiter.js";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -52,6 +54,7 @@ export function createBackend({ dbFile, trustProxy = false, env = {}, relayOverr
   migrate(db);
   const writeLimiter = createWriteLimiter();
   const hub = createRelayHub({ db, trustProxy, overrides: relayOverrides });
+  const handleVault = createVaultHandler({ db });
   const routeEnv = { DB: db, SIGNALING_DO: presenceRoom(hub) };
   for (const key of ROUTE_ENV_KEYS) if (env[key] !== undefined) routeEnv[key] = env[key];
 
@@ -60,6 +63,10 @@ export function createBackend({ dbFile, trustProxy = false, env = {}, relayOverr
     if (req.method === "GET" && url.pathname === "/api/health") {
       res.writeHead(200, { "Content-Type": "application/json" });
       return res.end(JSON.stringify({ status: "ok" }));
+    }
+    if (url.pathname === VAULT_PATH) {
+      const ip = clientIpOf(req, trustProxy);
+      return await handleVault(req, res, { ip });
     }
     const routeName = ROUTE_FILES[url.pathname];
     if (!routeName) return sendError(res, 404, "Not found");

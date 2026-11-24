@@ -80,3 +80,15 @@ export const RELAY_LOW_WATER_BYTES = 1024 * 1024;
 export const RELAY_BACKPRESSURE_POLL_MS = 20;
 export const RELAY_CLOSE = { badAuth: 4401, noHost: 4404, replaced: 4409, tooMany: 4429, tryAgain: 1013 };
 export const RELAY_DEFLATE = { threshold: 1024, zlibDeflateOptions: { level: 1 }, serverNoContextTakeover: true, clientNoContextTakeover: true, concurrencyLimit: 10 };
+
+// ---- Stage 4b: end-to-end encrypted cross-computer workspace sync vault ----
+export const VAULT_PATH = "/api/vault/workspace";
+export const VAULT_MAX_BODY_BYTES = 512 * 1024;
+export const VAULT_MAX_CIPHERTEXT_CHARS = 700 * 1024;
+export const VAULT_SIGNATURE_LABEL = "9vibe-vault-v1";
+export const VAULT_SKEW_MS = 5 * 60 * 1000;
+export const VAULT_WRITE_LIMIT = { limit: 60, windowMs: 60_000 };
+export const VAULT_IDLE_DAYS = 365;
+export const VAULT_PUB_HEADER = "x-9vibe-vault-pub";
+export const VAULT_TS_HEADER = "x-9vibe-vault-ts";
+export const VAULT_SIG_HEADER = "x-9vibe-vault-sig";

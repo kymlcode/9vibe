@@ -1025,10 +1025,19 @@ extension AppUITests {
         addBlock(app, "add-terminal")
         addBlock(app, "add-terminal")
 
-        // Switch to Main & Stack ("主副分屏").
+        // Switch to Main & Stack ("主副分屏") via the new custom themed LayoutPickerSheet!
         app.buttons["workspace-layout"].tap()
+        let layoutSheet = app.descendants(matching: .any)["layout-picker-sheet"]
+        XCTAssertTrue(layoutSheet.waitForExistence(timeout: 5), "custom themed layout picker sheet opened")
+        XCTAssertTrue(app.buttons["layout-option-tabs"].exists)
+        XCTAssertTrue(app.buttons["layout-option-stacked"].exists)
+        XCTAssertTrue(app.buttons["layout-option-mainAndStack"].exists)
+        XCTAssertTrue(app.buttons["layout-option-grid"].exists)
+        XCTAssertTrue(app.buttons["layout-option-windows"].exists)
+        Thread.sleep(forTimeInterval: 0.4)
+        shot("113-layout-picker-sheet")
         let mainAndStack = app.buttons["Main & Stack"]
-        XCTAssertTrue(mainAndStack.waitForExistence(timeout: 5), "renamed layout 'Main & Stack' appears in layout menu")
+        XCTAssertTrue(mainAndStack.waitForExistence(timeout: 5), "renamed layout 'Main & Stack' appears in layout picker")
         mainAndStack.tap()
         Thread.sleep(forTimeInterval: 0.7)
 
@@ -1111,5 +1120,69 @@ extension AppUITests {
         XCTAssertTrue(row5Note.waitForExistence(timeout: 5), "Row 5 card scrolled into view in Grid mode")
         XCTAssertLessThan(row5Note.frame.midY, app.frame.height, "Row 5 card is visibly on screen after scrolling")
         shot("111-grid-10-blocks-scrolled-row5")
+    }
+
+    /// Stage 4b end-to-end UI journey against a REAL sandboxed host AND REAL Node SQLite backend (`run-with-host.mjs --backend`):
+    /// 1) Connects to host, adds a Note on Canvas.
+    /// 2) Opens Hub -> Settings -> Cloud Sync, screenshots disabled setup UI.
+    /// 3) Enables zero-knowledge AES-256-GCM + Ed25519 Cloud Sync against the live `/api/vault/workspace` endpoint,
+    ///    verifies `Synced · rev #1` and Vault ID fingerprint, opens QR code & screenshots enabled UI.
+    /// 4) Returns to Canvas and opens the dual Host + Cloud sync status menu.
+    func testStage4bCloudSyncEndToEndAgainstLiveBackend() throws {
+        var launchEnv = try devEnvironment()
+        launchEnv["VIBE_DEV_BACKEND"] = try backendURL()
+        let app = launch(launchEnv)
+        XCTAssertTrue(waitForStatus(app, containing: "Waiting for approval"))
+        XCTAssertTrue(try approvePendingDevice())
+        resetToSingleTerminalTab(app)
+
+        // Add a Note so the workspace has real encrypted content to push to `/api/vault/workspace`.
+        addBlock(app, "add-note")
+        let titleField = app.textFields["note-title-input"].firstMatch
+        XCTAssertTrue(titleField.waitForExistence(timeout: 8))
+        titleField.tap()
+        titleField.typeText("Encrypted Cloud Note")
+
+        // Back to Hub -> Settings -> Cloud Sync tab.
+        app.buttons["canvas-back"].tap()
+        let settingsTab = app.buttons["tab-settings"]
+        XCTAssertTrue(settingsTab.waitForExistence(timeout: 8))
+        settingsTab.tap()
+
+        let syncTab = app.buttons["settings-tab-sync"]
+        XCTAssertTrue(syncTab.waitForExistence(timeout: 8), "Cloud Sync tab visible in Settings")
+        syncTab.tap()
+
+        let enableBtn = app.buttons["cloud-sync-enable"]
+        XCTAssertTrue(enableBtn.waitForExistence(timeout: 8), "Enable Cloud Sync CTA visible")
+        XCTAssertTrue(app.textFields["cloud-sync-join-input"].exists)
+        Thread.sleep(forTimeInterval: 0.4)
+        shot("114-cloud-sync-setup")
+
+        // Enable Cloud Sync -> automatically pushes encrypted workspace rev #1 to the live Node SQLite backend!
+        enableBtn.tap()
+        let fingerprint = app.staticTexts["cloud-sync-fingerprint"]
+        XCTAssertTrue(fingerprint.waitForExistence(timeout: 12), "Vault ID fingerprint appeared after enabling Cloud Sync")
+        let syncedStatus = app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "Synced")).firstMatch
+        XCTAssertTrue(syncedStatus.waitForExistence(timeout: 12), "Live backend accepted Ed25519 signature and saved encrypted vault")
+
+        // Show QR code for linking another iPhone/iPad & copy key.
+        let toggleQR = app.buttons["cloud-sync-toggle-qr"]
+        XCTAssertTrue(toggleQR.waitForExistence(timeout: 5))
+        toggleQR.tap()
+        XCTAssertTrue(app.images["cloud-sync-qr-image"].waitForExistence(timeout: 5), "CoreImage QR code rendered for Sync Key")
+        Thread.sleep(forTimeInterval: 0.4)
+        shot("115-cloud-sync-enabled")
+
+        app.buttons["cloud-sync-copy-key"].tap()
+        Thread.sleep(forTimeInterval: 0.2)
+
+        // Return to Canvas and inspect the updated dual Host + Cloud sync menu!
+        app.buttons["tab-canvas"].tap()
+        let syncBtn = app.buttons["workspace-sync-button"]
+        XCTAssertTrue(syncBtn.waitForExistence(timeout: 8))
+        syncBtn.tap()
+        Thread.sleep(forTimeInterval: 0.4)
+        shot("116-canvas-dual-sync-menu")
     }
 }

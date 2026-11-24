@@ -1,4 +1,8 @@
+import CoreImage
+import CoreImage.CIFilterBuiltins
 import SwiftUI
+import UIKit
+import VibeProtocol
 import VibeTransport
 
 /// Default home screen: shows saved computers, their project workspaces and live sessions (in Tree List or 2-column
@@ -7,7 +11,7 @@ import VibeTransport
 struct HomeHubView: View {
     enum ViewMode: String { case list, grid }
     enum SettingsSection: String, CaseIterable, Identifiable {
-        case themes, font, computers, about
+        case themes, font, sync, computers, about
         var id: String { rawValue }
     }
 
@@ -47,6 +51,13 @@ struct HomeHubView: View {
     @State private var renamingSession: (session: HostSession, id: String)?
     @State private var renameSessionText = ""
     @State private var settingsSection: SettingsSection = .themes
+    @State private var joinKeyText = ""
+    @State private var cloudSyncError: String?
+    @State private var revealSyncKey = false
+    @State private var showSyncKeyQR = false
+    @State private var copiedSyncKey = false
+    @State private var scanningSyncKey = false
+    @State private var confirmWipeCloud = false
 
     private var terminalSettings: TerminalSettings { TerminalSettings.shared }
     private var theme: AppTheme { terminalSettings.appTheme }
@@ -136,11 +147,30 @@ struct HomeHubView: View {
             }
             Button("Cancel", role: .cancel) { renamingSession = nil }
         }
+        .sheet(isPresented: $scanningSyncKey) {
+            QRScannerView { scanned in
+                joinKeyText = scanned
+                handleJoinCloudSync()
+            }
+        }
+        .confirmationDialog("Delete encrypted cloud data?", isPresented: $confirmWipeCloud, titleVisibility: .visible) {
+            Button("Delete cloud data", role: .destructive) {
+                revealSyncKey = false
+                showSyncKeyQR = false
+                Task { await app.disableCloudSync(wipeRemote: true) }
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("Removes your encrypted backup from the server and disconnects this device. Local workspaces stay intact.")
+        }
         .task {
             guard !didAutoActivate else { return }
             didAutoActivate = true
             if app.session == nil, let first = app.profiles.first, first.isPinned {
                 app.activate(first, connect: true)
+            }
+            if app.isCloudSyncEnabled {
+                await app.syncCloudNow()
             }
         }
     }
@@ -939,6 +969,7 @@ struct HomeHubView: View {
                 HStack(spacing: 8) {
                     settingsSectionPill(.themes, symbol: "paintpalette", title: "Themes")
                     settingsSectionPill(.font, symbol: "textformat.size", title: "Font size")
+                    settingsSectionPill(.sync, symbol: "icloud.and.arrow.up", title: "Cloud Sync")
                     settingsSectionPill(.computers, symbol: "desktopcomputer", title: "Computers")
                     settingsSectionPill(.about, symbol: "info.circle", title: "About")
                 }
@@ -954,6 +985,8 @@ struct HomeHubView: View {
                     ThemeGalleryView(embedded: true)
                 case .font:
                     fontSettingsPane
+                case .sync:
+                    cloudSyncSettingsPane
                 case .computers:
                     computersSettingsPane
                 case .about:
@@ -1101,6 +1134,467 @@ struct HomeHubView: View {
         }
     }
 
+    // MARK: Stage 4b encrypted cloud sync settings pane
+
+    private var cloudSyncSettingsPane: some View {
+        ScrollViewReader { scrollProxy in
+            ScrollView {
+                VStack(alignment: .leading, spacing: 16) {
+                    if let key = app.cloudSyncKey {
+                        cloudSyncEnabledCards(key: key)
+                    } else {
+                        cloudSyncSetupCards
+                    }
+                    Color.clear
+                        .frame(height: 96)
+                        .id("cloud-sync-bottom-spacer")
+                }
+                .padding(16)
+            }
+            .onChange(of: showSyncKeyQR) { _, shown in
+                guard shown else { return }
+                Task { @MainActor in
+                    try? await Task.sleep(nanoseconds: 60_000_000)
+                    withAnimation(.easeOut(duration: 0.25)) {
+                        scrollProxy.scrollTo("cloud-sync-bottom-spacer", anchor: .bottom)
+                    }
+                }
+            }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("cloud-sync-pane")
+    }
+
+    @ViewBuilder
+    private var cloudSyncSetupCards: some View {
+        // Overview + Enable card
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(spacing: 12) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .fill(theme.swiftUIAccent.opacity(0.16))
+                    Image(systemName: "lock.icloud.fill")
+                        .font(.system(size: 22, weight: .semibold))
+                        .foregroundStyle(theme.swiftUIAccent)
+                }
+                .frame(width: 44, height: 44)
+
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Encrypted Cloud Sync")
+                        .font(.headline.weight(.semibold))
+                        .foregroundStyle(theme.swiftUIForeground)
+                    Text("End-to-end encrypted across phones & iPads")
+                        .font(.caption)
+                        .foregroundStyle(theme.swiftUIMuted)
+                }
+                Spacer(minLength: 0)
+            }
+
+            VStack(alignment: .leading, spacing: 9) {
+                cloudFeatureRow(symbol: "rectangle.3.group", text: "Syncs multi-computer layouts & offline notes")
+                cloudFeatureRow(symbol: "key.fill", text: "No account or email — only your device key")
+                cloudFeatureRow(symbol: "lock.shield", text: "Server only sees AES-256-GCM ciphertext")
+            }
+            .padding(.top, 2)
+
+            Button {
+                cloudSyncError = nil
+                do {
+                    _ = try app.enableNewCloudSync()
+                    UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                } catch {
+                    cloudSyncError = String(localized: "Could not save the sync key to this device's Keychain.")
+                }
+            } label: {
+                HStack(spacing: 8) {
+                    Image(systemName: "icloud.and.arrow.up")
+                        .font(.system(size: 14, weight: .semibold))
+                    Text("Enable Cloud Sync")
+                        .font(.subheadline.weight(.semibold))
+                }
+                .foregroundStyle(.white)
+                .frame(maxWidth: .infinity)
+                .frame(height: 44)
+                .background(theme.swiftUIAccent, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("cloud-sync-enable")
+        }
+        .padding(16)
+        .background(theme.swiftUISurfaceElevated, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(theme.swiftUIBorder, lineWidth: 1))
+
+        // Join existing vault card
+        VStack(alignment: .leading, spacing: 12) {
+            VStack(alignment: .leading, spacing: 3) {
+                Text("Already using Cloud Sync on another device?")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(theme.swiftUIForeground)
+                Text("Paste or scan your 9VSYNC key to merge workspaces.")
+                    .font(.caption)
+                    .foregroundStyle(theme.swiftUIMuted)
+            }
+
+            HStack(spacing: 8) {
+                TextField("9VSYNC-…", text: $joinKeyText)
+                    .font(.system(size: 13, design: .monospaced))
+                    .foregroundStyle(theme.swiftUIForeground)
+                    .autocorrectionDisabled()
+                    .textInputAutocapitalization(.characters)
+                    .padding(.horizontal, 12)
+                    .frame(height: 40)
+                    .background(theme.swiftUIBackground, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(theme.swiftUIBorder, lineWidth: 1))
+                    .accessibilityIdentifier("cloud-sync-join-input")
+
+                Button { scanningSyncKey = true } label: {
+                    Image(systemName: "qrcode.viewfinder")
+                        .font(.system(size: 18, weight: .medium))
+                        .foregroundStyle(theme.swiftUIForeground)
+                        .frame(width: 40, height: 40)
+                        .background(theme.swiftUIBackground, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(theme.swiftUIBorder, lineWidth: 1))
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Scan QR")
+                .accessibilityIdentifier("cloud-sync-scan-qr")
+            }
+
+            if let cloudSyncError {
+                Text(verbatim: cloudSyncError)
+                    .font(.caption)
+                    .foregroundStyle(.red)
+                    .accessibilityIdentifier("cloud-sync-error")
+            }
+
+            let trimmed = joinKeyText.trimmingCharacters(in: .whitespacesAndNewlines)
+            Button { handleJoinCloudSync() } label: {
+                Text("Join Sync Vault")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(trimmed.isEmpty ? theme.swiftUIMuted : theme.swiftUIAccent)
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 42)
+                    .background(
+                        trimmed.isEmpty ? theme.swiftUIBackground : theme.swiftUIAccent.opacity(0.14),
+                        in: RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                            .strokeBorder(trimmed.isEmpty ? theme.swiftUIBorder : theme.swiftUIAccent.opacity(0.45), lineWidth: 1)
+                    )
+            }
+            .buttonStyle(.plain)
+            .disabled(trimmed.isEmpty)
+            .accessibilityIdentifier("cloud-sync-join-button")
+        }
+        .padding(16)
+        .background(theme.swiftUISurfaceElevated, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(theme.swiftUIBorder, lineWidth: 1))
+    }
+
+    @ViewBuilder
+    private func cloudSyncEnabledCards(key: SyncVaultKey) -> some View {
+        let isSyncing = app.cloudSyncStatus == .syncing
+        let dotColor: Color = switch app.cloudSyncStatus {
+        case .synced: .green
+        case .syncing: theme.swiftUIAccent
+        case .error: .orange
+        case .idle, .disabled: .gray
+        }
+
+        // Status & manual sync card
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 10) {
+                Circle()
+                    .fill(dotColor)
+                    .frame(width: 9, height: 9)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(cloudSyncHeadline)
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(theme.swiftUIForeground)
+                        .accessibilityIdentifier("cloud-sync-status")
+                    if case .synced(_, let date) = app.cloudSyncStatus, let date {
+                        Text(date, style: .relative)
+                            .font(.caption2)
+                            .foregroundStyle(theme.swiftUIMuted)
+                    }
+                }
+                Spacer()
+                if isSyncing {
+                    ProgressView()
+                        .controlSize(.small)
+                }
+            }
+
+            if case .error(let msg) = app.cloudSyncStatus {
+                HStack(spacing: 8) {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .font(.caption)
+                        .foregroundStyle(.orange)
+                    Text(verbatim: msg)
+                        .font(.caption)
+                        .foregroundStyle(theme.swiftUIForeground.opacity(0.9))
+                }
+                .padding(10)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(Color.orange.opacity(0.12), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+            }
+
+            VStack(spacing: 8) {
+                cloudMetaRow(label: "Vault ID", value: "#\(key.shortFingerprint)", id: "cloud-sync-fingerprint")
+                theme.swiftUIBorder.frame(height: 0.5)
+                cloudMetaRow(label: "Synced workspaces", value: "\(app.cloudSyncedWorkspaceCount)")
+                theme.swiftUIBorder.frame(height: 0.5)
+                cloudMetaRow(label: "Encryption", value: "AES-256-GCM · Ed25519")
+            }
+            .padding(12)
+            .background(theme.swiftUIBackground, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(theme.swiftUIBorder, lineWidth: 0.8))
+
+            Button {
+                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                Task { await app.syncCloudNow() }
+            } label: {
+                HStack(spacing: 8) {
+                    Image(systemName: "arrow.triangle.2.circlepath")
+                        .font(.system(size: 13.5, weight: .semibold))
+                    Text("Sync now")
+                        .font(.subheadline.weight(.semibold))
+                }
+                .foregroundStyle(.white)
+                .frame(maxWidth: .infinity)
+                .frame(height: 42)
+                .background(isSyncing ? theme.swiftUIAccent.opacity(0.55) : theme.swiftUIAccent, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            }
+            .buttonStyle(.plain)
+            .disabled(isSyncing)
+            .accessibilityIdentifier("cloud-sync-now")
+        }
+        .padding(16)
+        .background(theme.swiftUISurfaceElevated, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(theme.swiftUIBorder, lineWidth: 1))
+
+        // Sync Key & QR card
+        VStack(alignment: .leading, spacing: 12) {
+            VStack(alignment: .leading, spacing: 3) {
+                Text("Sync Key")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(theme.swiftUIForeground)
+                Text("Keep this key private. Anyone with it can decrypt your synced layouts and notes.")
+                    .font(.caption)
+                    .foregroundStyle(theme.swiftUIMuted)
+            }
+
+            HStack(spacing: 8) {
+                Text(verbatim: revealSyncKey ? key.formatted : "9VSYNC-•••••-•••••-•••••-…-\(key.shortFingerprint)")
+                    .font(.system(size: 12, design: .monospaced))
+                    .foregroundStyle(theme.swiftUIForeground)
+                    .lineLimit(revealSyncKey ? 3 : 1)
+                    .textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+
+                Button { revealSyncKey.toggle() } label: {
+                    Image(systemName: revealSyncKey ? "eye.slash" : "eye")
+                        .font(.system(size: 14, weight: .medium))
+                        .foregroundStyle(theme.swiftUIMuted)
+                        .frame(width: 30, height: 30)
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("cloud-sync-reveal-key")
+            }
+            .padding(12)
+            .background(theme.swiftUIBackground, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(theme.swiftUIBorder, lineWidth: 0.8))
+
+            HStack(spacing: 10) {
+                Button {
+                    UIPasteboard.general.string = key.formatted
+                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                    copiedSyncKey = true
+                    Task {
+                        try? await Task.sleep(nanoseconds: 2_000_000_000)
+                        copiedSyncKey = false
+                    }
+                } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: copiedSyncKey ? "checkmark" : "doc.on.doc")
+                            .font(.system(size: 13, weight: .semibold))
+                        Text(copiedSyncKey ? "Copied" : "Copy key")
+                            .font(.subheadline.weight(.medium))
+                    }
+                    .foregroundStyle(copiedSyncKey ? .green : theme.swiftUIForeground)
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 38)
+                    .background(theme.swiftUIBackground, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).strokeBorder(theme.swiftUIBorder, lineWidth: 0.9))
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("cloud-sync-copy-key")
+
+                Button {
+                    withAnimation(.easeInOut(duration: 0.18)) { showSyncKeyQR.toggle() }
+                } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: "qrcode")
+                            .font(.system(size: 13, weight: .semibold))
+                        Text(showSyncKeyQR ? "Hide QR" : "Show QR")
+                            .font(.subheadline.weight(.medium))
+                    }
+                    .foregroundStyle(showSyncKeyQR ? theme.swiftUIAccent : theme.swiftUIForeground)
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 38)
+                    .background(
+                        showSyncKeyQR ? theme.swiftUIAccent.opacity(0.14) : theme.swiftUIBackground,
+                        in: RoundedRectangle(cornerRadius: 9, style: .continuous)
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 9, style: .continuous)
+                            .strokeBorder(showSyncKeyQR ? theme.swiftUIAccent.opacity(0.45) : theme.swiftUIBorder, lineWidth: 0.9)
+                    )
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("cloud-sync-toggle-qr")
+            }
+
+            if showSyncKeyQR, let qr = Self.makeQRImage(from: key.formatted) {
+                VStack(spacing: 8) {
+                    Image(uiImage: qr)
+                        .interpolation(.none)
+                        .resizable()
+                        .scaledToFit()
+                        .frame(width: 176, height: 176)
+                        .padding(12)
+                        .background(Color.white, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        .accessibilityIdentifier("cloud-sync-qr-image")
+                    Text("Scan on another iPhone or iPad to link")
+                        .font(.caption)
+                        .foregroundStyle(theme.swiftUIMuted)
+                }
+                .frame(maxWidth: .infinity)
+                .padding(.top, 4)
+                .id("cloud-sync-qr-anchor")
+            }
+        }
+        .padding(16)
+        .background(theme.swiftUISurfaceElevated, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(theme.swiftUIBorder, lineWidth: 1))
+
+        // Disconnect / Wipe card
+        VStack(spacing: 0) {
+            Button {
+                revealSyncKey = false
+                showSyncKeyQR = false
+                Task { await app.disableCloudSync(wipeRemote: false) }
+            } label: {
+                HStack(spacing: 10) {
+                    Image(systemName: "icloud.slash")
+                        .font(.system(size: 14, weight: .medium))
+                        .foregroundStyle(theme.swiftUIForeground.opacity(0.85))
+                    Text("Disconnect this device")
+                        .font(.subheadline.weight(.medium))
+                        .foregroundStyle(theme.swiftUIForeground)
+                    Spacer()
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 13)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("cloud-sync-disconnect")
+
+            theme.swiftUIBorder.frame(height: 0.5)
+
+            Button { confirmWipeCloud = true } label: {
+                HStack(spacing: 10) {
+                    Image(systemName: "trash")
+                        .font(.system(size: 14, weight: .medium))
+                        .foregroundStyle(.red)
+                    Text("Delete cloud data")
+                        .font(.subheadline.weight(.medium))
+                        .foregroundStyle(.red)
+                    Spacer()
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 13)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("cloud-sync-wipe")
+        }
+        .background(theme.swiftUISurfaceElevated, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(theme.swiftUIBorder, lineWidth: 1))
+    }
+
+    private var cloudSyncHeadline: LocalizedStringKey {
+        switch app.cloudSyncStatus {
+        case .synced(let rev, _):
+            return rev > 0 ? "Synced · rev #\(rev)" : "Cloud Sync active"
+        case .syncing:
+            return "Syncing encrypted vault…"
+        case .error:
+            return "Cloud sync error"
+        case .idle:
+            return "Cloud Sync ready"
+        case .disabled:
+            return "Cloud Sync"
+        }
+    }
+
+    private func cloudFeatureRow(symbol: String, text: LocalizedStringKey) -> some View {
+        HStack(spacing: 10) {
+            Image(systemName: symbol)
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(theme.swiftUIAccent)
+                .frame(width: 20)
+            Text(text)
+                .font(.caption)
+                .foregroundStyle(theme.swiftUIForeground.opacity(0.88))
+        }
+    }
+
+    private func cloudMetaRow(label: LocalizedStringKey, value: String, id: String? = nil) -> some View {
+        HStack {
+            Text(label)
+                .font(.caption)
+                .foregroundStyle(theme.swiftUIMuted)
+            Spacer()
+            if let id {
+                Text(verbatim: value)
+                    .font(.caption.monospaced().weight(.medium))
+                    .foregroundStyle(theme.swiftUIForeground)
+                    .accessibilityIdentifier(id)
+            } else {
+                Text(verbatim: value)
+                    .font(.caption.monospaced().weight(.medium))
+                    .foregroundStyle(theme.swiftUIForeground)
+            }
+        }
+    }
+
+    private func handleJoinCloudSync() {
+        cloudSyncError = nil
+        do {
+            _ = try app.joinCloudSync(keyText: joinKeyText)
+            joinKeyText = ""
+            UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+        } catch AppModel.CloudSyncKeyError.invalidKey {
+            cloudSyncError = String(localized: "Invalid sync key. Check for typos or scan the QR code again.")
+        } catch {
+            cloudSyncError = String(localized: "Could not save the sync key to this device's Keychain.")
+        }
+    }
+
+    private static let qrContext = CIContext()
+
+    private static func makeQRImage(from text: String) -> UIImage? {
+        let filter = CIFilter.qrCodeGenerator()
+        filter.message = Data(text.utf8)
+        filter.correctionLevel = "M"
+        guard let output = filter.outputImage,
+              let cg = qrContext.createCGImage(output, from: output.extent) else { return nil }
+        return UIImage(cgImage: cg)
+    }
+
     private var computersSettingsPane: some View {
         List {
             Section("Computers") {
@@ -1150,7 +1644,7 @@ struct HomeHubView: View {
                 HStack {
                     Text("Version").foregroundStyle(theme.swiftUIForeground)
                     Spacer()
-                    Text(verbatim: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.1.17")
+                    Text(verbatim: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.1.18")
                         .foregroundStyle(theme.swiftUIMuted)
                 }
                 HStack {

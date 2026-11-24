@@ -1,10 +1,11 @@
-import { KEYED_SESSION_IDLE_DAYS, KEYLESS_SESSION_IDLE_DAYS } from "./constants.js";
+import { KEYED_SESSION_IDLE_DAYS, KEYLESS_SESSION_IDLE_DAYS, VAULT_IDLE_DAYS } from "./constants.js";
 import { rewriteNow } from "./d1Sqlite.js";
 
-// Replaces the Cloudflare cron: expired pairing codes, old admin-login rows, and idle sessions.
+// Replaces the Cloudflare cron: expired pairing codes, old admin-login rows, idle sessions, and dormant sync vaults.
 export function cleanupExpired(db, now = Date.now()) {
   const run = (sql, ...params) => Number(db.raw.prepare(rewriteNow(sql)).run(...params).changes);
   const idle = (days) => `COALESCE(agentSeenAt, lastAccessAt) < datetime('now', '-${days} days')`;
+  const vaultCutoff = now - VAULT_IDLE_DAYS * 24 * 60 * 60 * 1000;
   return {
     tempKeys: run("DELETE FROM temp_keys WHERE expires_at < ?", now),
     loginLog: run("DELETE FROM adminLoginLog WHERE createdAt < datetime('now', '-30 days')"),
@@ -16,5 +17,6 @@ export function cleanupExpired(db, now = Date.now()) {
     sessionsKeyed: run(`DELETE FROM sessions WHERE hostPublicKey IS NOT NULL AND ${idle(KEYED_SESSION_IDLE_DAYS)}`),
     // A code whose session is gone can still be verified and would never be cleaned while unexpired.
     orphanTempKeys: run("DELETE FROM temp_keys WHERE api_key NOT IN (SELECT apiKey FROM sessions)"),
+    vaults: run("DELETE FROM sync_vaults WHERE updated_at < ?", vaultCutoff),
   };
 }

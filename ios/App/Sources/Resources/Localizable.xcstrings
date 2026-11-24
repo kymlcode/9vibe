@@ -3036,6 +3036,589 @@
           }
         }
       }
+    },
+    "Canvas layout": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "画布视图"
+          }
+        }
+      }
+    },
+    "Single full screen": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "单窗全屏专注"
+          }
+        }
+      }
+    },
+    "3 panes per screen": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "单屏 3 窗可滚动"
+          }
+        }
+      }
+    },
+    "Left main, right stack": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "左主屏 + 右侧堆叠"
+          }
+        }
+      }
+    },
+    "2 columns, max 4 rows": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "双列排布，单屏 4 行"
+          }
+        }
+      }
+    },
+    "Dispersed floating cards": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "自由浮动分散排开"
+          }
+        }
+      }
+    },
+    "Open 2 or more blocks to use split layouts.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "打开 2 个及以上窗口后即可使用分屏布局。"
+          }
+        }
+      }
+    },
+    "Keep all windows equal height when dragging": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "拖动任一边框时保持所有窗口高度一致"
+          }
+        }
+      }
+    },
+    "Resize only the single border being dragged": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "仅单独调整当前拖动的这一根边框"
+          }
+        }
+      }
+    },
+    "Cloud Sync": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "云同步"
+          }
+        }
+      }
+    },
+    "Encrypted Cloud Sync": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "端到端加密云同步"
+          }
+        }
+      }
+    },
+    "End-to-end encrypted across phones & iPads": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在多台 iPhone 与 iPad 间端到端加密同步"
+          }
+        }
+      }
+    },
+    "Syncs multi-computer layouts & offline notes": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "跨电脑画布布局与离线便签自动同步"
+          }
+        }
+      }
+    },
+    "No account or email — only your device key": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无需账号或邮箱，仅凭设备同步密钥"
+          }
+        }
+      }
+    },
+    "Server only sees AES-256-GCM ciphertext": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "服务器仅保存 AES-256-GCM 密文，无法读取内容"
+          }
+        }
+      }
+    },
+    "Enable Cloud Sync": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "开启加密云同步"
+          }
+        }
+      }
+    },
+    "Already using Cloud Sync on another device?": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已在其他设备上开启云同步？"
+          }
+        }
+      }
+    },
+    "Paste or scan your 9VSYNC key to merge workspaces.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "粘贴或扫描 9VSYNC 同步密钥即可合并工作区。"
+          }
+        }
+      }
+    },
+    "Join Sync Vault": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "加入同步保险库"
+          }
+        }
+      }
+    },
+    "Scan QR": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "扫码"
+          }
+        }
+      }
+    },
+    "Invalid sync key. Check for typos or scan the QR code again.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "同步密钥无效，请检查拼写或重新扫描二维码。"
+          }
+        }
+      }
+    },
+    "Could not save the sync key to this device's Keychain.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无法将同步密钥保存到本机钥匙串。"
+          }
+        }
+      }
+    },
+    "Cloud Sync active": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "云同步已开启"
+          }
+        }
+      }
+    },
+    "Cloud Sync ready": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "云同步已就绪"
+          }
+        }
+      }
+    },
+    "Synced · rev #%lld": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已同步 · 版本 #%lld"
+          }
+        }
+      }
+    },
+    "Syncing encrypted vault…": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在同步加密保险库…"
+          }
+        }
+      }
+    },
+    "Cloud sync error": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "云同步异常"
+          }
+        }
+      }
+    },
+    "Vault ID": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "保险库 ID"
+          }
+        }
+      }
+    },
+    "Synced workspaces": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已同步工作区"
+          }
+        }
+      }
+    },
+    "Encryption": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "加密方式"
+          }
+        }
+      }
+    },
+    "Sync Key": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "同步密钥"
+          }
+        }
+      }
+    },
+    "Keep this key private. Anyone with it can decrypt your synced layouts and notes.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "请妥善保管此密钥，持有它即可解密您同步的画布布局与便签。"
+          }
+        }
+      }
+    },
+    "Copy key": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "复制密钥"
+          }
+        }
+      }
+    },
+    "Copied": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已复制"
+          }
+        }
+      }
+    },
+    "Show QR": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "显示二维码"
+          }
+        }
+      }
+    },
+    "Hide QR": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "隐藏二维码"
+          }
+        }
+      }
+    },
+    "Scan on another iPhone or iPad to link": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在另一台 iPhone 或 iPad 上扫描即可关联"
+          }
+        }
+      }
+    },
+    "Disconnect this device": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "断开本设备同步"
+          }
+        }
+      }
+    },
+    "Delete cloud data": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "清除云端加密数据"
+          }
+        }
+      }
+    },
+    "Delete encrypted cloud data?": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "确定清除云端加密数据？"
+          }
+        }
+      }
+    },
+    "Removes your encrypted backup from the server and disconnects this device. Local workspaces stay intact.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "将删除服务器上的加密备份并断开本设备同步，本地工作区数据不受影响。"
+          }
+        }
+      }
+    },
+    "Host sync": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "宿主同步"
+          }
+        }
+      }
+    },
+    "Encrypted cloud vault synced (rev #%lld)": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "加密云保险库已同步（版本 #%lld）"
+          }
+        }
+      }
+    },
+    "Syncing encrypted cloud vault…": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在同步加密云保险库…"
+          }
+        }
+      }
+    },
+    "Encrypted cloud vault ready": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "加密云保险库已就绪"
+          }
+        }
+      }
+    },
+    "Cloud sync issue: %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "云同步异常：%@"
+          }
+        }
+      }
+    },
+    "Cloud Sync off — enable in Settings": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "云同步未开启（可在设置中启用）"
+          }
+        }
+      }
+    },
+    "Blocks on other computers remain local until Cloud Sync is enabled.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "开启云同步前，其他电脑的面板仅保存在本设备本地。"
+          }
+        }
+      }
+    },
+    "Sync key rejected by server": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "服务器拒绝了此同步密钥"
+          }
+        }
+      }
+    },
+    "Workspace data exceeds sync limit": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "工作区数据超出云同步大小限制"
+          }
+        }
+      }
+    },
+    "Too many sync requests, retrying shortly": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "同步请求过于频繁，稍后自动重试"
+          }
+        }
+      }
+    },
+    "Could not decrypt cloud data with this key": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无法使用当前密钥解密云端数据"
+          }
+        }
+      }
+    },
+    "Cloud sync server unreachable": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无法连接云同步服务器"
+          }
+        }
+      }
     }
   },
   "version": "1.0"

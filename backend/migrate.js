@@ -5,14 +5,17 @@ import { fileURLToPath } from "node:url";
 import { rewriteNow } from "./d1Sqlite.js";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
-const BASE_FILE = path.join(HERE, "schema", "000_base.sql");
+const SCHEMA_DIR = path.join(HERE, "schema");
 const MIGRATIONS_DIR = path.join(HERE, "..", "web", "migrations");
 
 export function migrate(db) {
   const raw = db.raw;
   raw.exec("CREATE TABLE IF NOT EXISTS schema_migrations (name TEXT PRIMARY KEY, appliedAt TEXT DEFAULT CURRENT_TIMESTAMP)");
-  const files = [{ name: "000_base.sql", file: BASE_FILE }, ...fs.readdirSync(MIGRATIONS_DIR).filter((f) => f.endsWith(".sql")).sort()
-    .map((f) => ({ name: f, file: path.join(MIGRATIONS_DIR, f) }))];
+  const schemaFiles = fs.readdirSync(SCHEMA_DIR).filter((f) => f.endsWith(".sql")).sort()
+    .map((f) => ({ name: f, file: path.join(SCHEMA_DIR, f) }));
+  const webFiles = fs.readdirSync(MIGRATIONS_DIR).filter((f) => f.endsWith(".sql")).sort()
+    .map((f) => ({ name: f, file: path.join(MIGRATIONS_DIR, f) }));
+  const files = [...schemaFiles, ...webFiles];
   const done = [];
   // One writer at a time: a second process starting together waits here, then finds everything applied.
   raw.exec("BEGIN IMMEDIATE");

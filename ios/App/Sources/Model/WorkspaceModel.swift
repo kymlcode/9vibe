@@ -46,6 +46,8 @@ final class WorkspaceModel {
     @ObservationIgnored var syncDebounceNanoseconds: UInt64 = 350_000_000
     /// Clock hook for deterministic unit tests (epoch milliseconds).
     @ObservationIgnored var nowMs: () -> Int64 = { Int64(Date().timeIntervalSince1970 * 1000) }
+    /// Notifies `AppModel` when a user-initiated edit persisted locally so Stage 4b cloud sync can push debounced updates.
+    @ObservationIgnored var onLocalWorkspaceChanged: (() -> Void)?
 
     /// What a computer opened for the first time shows: one terminal in full-screen tabs mode.
     static var firstLayout: Workspace {
@@ -504,6 +506,27 @@ final class WorkspaceModel {
         if save { persist() }
     }
 
+    /// Applies a merged Stage 4b cloud workspace update into this live workspace without triggering a cloud echo loop.
+    func applyCloudWorkspace(_ nextWorkspace: Workspace, state nextCloudState: WorkspaceSyncState) {
+        let preservedHostRev = syncState.revision
+        var mergedState = nextCloudState
+        mergedState.revision = preservedHostRev
+        syncState = mergedState
+        saveSyncStateQuietly()
+
+        guard nextWorkspace != workspace else { return }
+        let old = workspace
+        reconcilePanes(from: old, to: nextWorkspace)
+        isApplyingRemoteSync = true
+        defer { isApplyingRemoteSync = false }
+        workspace = nextWorkspace
+        lastRecordedWorkspace = nextWorkspace
+        saveWorkspaceFile()
+        if session.phase == .connected {
+            schedulePush()
+        }
+    }
+
     func persist(userInitiated: Bool = true) {
         saveWorkspaceFile()
         guard !isApplyingRemoteSync else { return }
@@ -517,6 +540,9 @@ final class WorkspaceModel {
                 schedulePush()
             }
             lastRecordedWorkspace = workspace
+            if userInitiated {
+                onLocalWorkspaceChanged?()
+            }
         }
     }
 

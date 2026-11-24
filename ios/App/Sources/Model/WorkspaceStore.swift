@@ -55,6 +55,42 @@ final class WorkspaceStore {
         try encoder.encode(state).write(to: syncURL(for: computer), options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
     }
 
+    /// Persistent local cache of the Stage 4b cloud vault revision and last merged portable bundle.
+    /// Holds zero secrets (the `SyncVaultKey` lives exclusively in `SecretStore` / Keychain).
+    struct CloudVaultMetadata: Codable, Equatable {
+        var revision: Int
+        var lastSyncedAt: Date?
+        var bundle: CloudWorkspaceBundle
+
+        init(revision: Int = 0, lastSyncedAt: Date? = nil, bundle: CloudWorkspaceBundle = CloudWorkspaceBundle()) {
+            self.revision = revision
+            self.lastSyncedAt = lastSyncedAt
+            self.bundle = bundle
+        }
+    }
+
+    var cloudVaultURL: URL { directory.appendingPathComponent("cloud-vault.json") }
+
+    func loadCloudMetadata() -> CloudVaultMetadata {
+        guard FileManager.default.fileExists(atPath: cloudVaultURL.path),
+              let data = try? Data(contentsOf: cloudVaultURL),
+              let decoded = try? JSONDecoder().decode(CloudVaultMetadata.self, from: data) else {
+            return CloudVaultMetadata()
+        }
+        return decoded
+    }
+
+    func saveCloudMetadata(_ meta: CloudVaultMetadata) throws {
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        try encoder.encode(meta).write(to: cloudVaultURL, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+    }
+
+    func removeCloudMetadata() {
+        try? FileManager.default.removeItem(at: cloudVaultURL)
+    }
+
     /// The computer was removed from this phone.
     func remove(for computer: UUID) {
         try? FileManager.default.removeItem(at: url(for: computer))
