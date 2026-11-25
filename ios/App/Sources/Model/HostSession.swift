@@ -56,8 +56,8 @@ final class HostSession {
         var reconnectDelays: [TimeInterval] = [0.05, 0.35, 1.0, 2.5, 5.0, 10.0]
         /// Minimum duration to hold the calm progress bar on a manual Retry that still fails (prevents instant jitter).
         var minManualRetryDisplaySeconds: TimeInterval = 0.25
-        /// Fast-path dial timeout when trying a cached tunnel URL before falling back to backend resolution.
-        var fastDirectTimeout: TimeInterval = 3.0
+        /// Fast-path dial timeout when trying a cached tunnel URL before falling back to parallel backend resolution.
+        var fastDirectTimeout: TimeInterval = 2.0
     }
 
     private(set) var profile: HostProfile
@@ -161,6 +161,12 @@ final class HostSession {
         }
     }
 
+    /// True when local snapshot cache has prior sessions for this computer so Canvas can render a 0ms cached preview
+    /// while the encrypted connection establishes in the background on cold launch.
+    var hasCachedCanvasPreview: Bool {
+        !cachedTerminals.isEmpty
+    }
+
     init(profile: HostProfile, deviceId: String, secrets: SecretStore,
          makeWire: @escaping (HostEndpoint) -> WireSocket? = { _ in nil },
          makeBackend: @escaping (URL) -> BackendClient = { BackendClient(baseURL: $0) }, timing: Timing = Timing()) {
@@ -174,6 +180,7 @@ final class HostSession {
             self.cachedTerminals = snapshot.terminals
             self.cachedWorkspaces = snapshot.workspaces
             self.claimedHistoryByTerminal = snapshot.claimedHistory
+            self.lastResolvedURL = snapshot.lastResolvedURL
         }
     }
 
@@ -214,8 +221,8 @@ final class HostSession {
         var usedFastCachedURL = false
         if let backendURL = profile.backendURL {
             if let cached = lastResolvedURL, profile.pendingTempKey == nil {
-                // Fast-path reconnect: skip backend /api/connect round-trip using the tunnel URL already
-                // verified against pinned host keys in this session (credentials remain sealed to hostX25519).
+                // Fast-path cold start & reconnect: skip backend /api/connect round-trip using the tunnel URL already
+                // verified against pinned host keys (persisted in snapshot cache; credentials remain sealed to hostX25519).
                 address = cached
                 usedFastCachedURL = true
             } else {
@@ -310,12 +317,18 @@ final class HostSession {
     }
 
     private func finishConnected(on conn: HostConnection) async {
-        phase = .connected
-        isRetrying = false
-        reconnectAttempt = 0
+        // Fetch live sessions & workspaces BEFORE flipping `phase = .connected` so Canvas views mount once with
+        // authoritative folder scopes and live terminal IDs instead of churning through an empty-list frame and
+        // triggering redundant joins.
         subscribeToHostChanges(on: conn)
         remoteDesktop.releaseOwed()                                // a mouse button the old connection left down on the computer
-        await refreshTerminals()
+        await refreshTerminals(on: conn, markConnectedBeforeSync: true)
+        guard connection === conn else { return }
+        if phase != .connected {
+            phase = .connected
+            isRetrying = false
+            reconnectAttempt = 0
+        }
         await bindAll()
         onConnectedForSync?()
     }
@@ -543,10 +556,23 @@ final class HostSession {
 
     func refreshTerminals() async {
         guard phase == .connected, let conn = connection else { return }
+        await refreshTerminals(on: conn, markConnectedBeforeSync: false)
+    }
+
+    private func refreshTerminals(on conn: HostConnection, markConnectedBeforeSync: Bool) async {
+        guard connection === conn else { return }
         async let sessionsReq = try? TerminalSession.list(on: conn)
         async let workspacesReq = try? TerminalSession.listWorkspaces(on: conn)
-        guard let list = await sessionsReq else { return }
+        guard let list = await sessionsReq else {
+            if markConnectedBeforeSync && connection === conn {
+                phase = .connected
+                isRetrying = false
+                reconnectAttempt = 0
+            }
+            return
+        }
         let ws = await workspacesReq
+        guard connection === conn else { return }
         terminals = list
         let liveIDs = Set(list.map(\.id))
         if !claimedHistoryByTerminal.isEmpty {
@@ -558,7 +584,19 @@ final class HostSession {
         if let ws { workspaces = ws }
         cachedTerminals = list
         if let ws { cachedWorkspaces = ws }
-        HostSessionSnapshotCache.save(terminals: list, workspaces: workspaces, claimedHistory: claimedHistoryByTerminal, for: profile.id)
+        HostSessionSnapshotCache.save(
+            terminals: list,
+            workspaces: workspaces,
+            claimedHistory: claimedHistoryByTerminal,
+            lastResolvedURL: lastResolvedURL,
+            for: profile.id
+        )
+        TerminalSnapshotCache.prune(keeping: liveIDs, computerID: profile.id)
+        if markConnectedBeforeSync {
+            phase = .connected
+            isRetrying = false
+            reconnectAttempt = 0
+        }
         onTerminalsUpdated?(list)
         Task { [weak self] in await self?.refreshAllWorkspaceHistory() }
         await assignTerminals()
@@ -703,13 +741,13 @@ final class HostSession {
         if let conn = connection {
             try? await TerminalSession.claimAgentSession(on: conn, sessionId: createdID, agent: item.agent, conversationId: item.sessionId)
         }
-        HostSessionSnapshotCache.save(terminals: terminals, workspaces: workspaces, claimedHistory: claimedHistoryByTerminal, for: profile.id)
+        HostSessionSnapshotCache.save(terminals: terminals, workspaces: workspaces, claimedHistory: claimedHistoryByTerminal, lastResolvedURL: lastResolvedURL, for: profile.id)
         return createdID
     }
 
     func summary(for terminalID: String?) -> TerminalSession.Summary? {
         guard let terminalID else { return nil }
-        return terminals.first { $0.id == terminalID }
+        return terminals.first { $0.id == terminalID } ?? cachedTerminals.first { $0.id == terminalID }
     }
 
     func createWorkspace(name: String, path: String? = nil) async throws -> TerminalSession.HostWorkspace {
@@ -892,28 +930,48 @@ final class HostSession {
     }
 
     fileprivate func bind(_ pane: TerminalPane, sink: TerminalSink, cols: Int, rows: Int) async {
+        let sizeChanged = pane.size != (cols, rows)
         pane.sink = sink
         pane.size = (cols, rows)
+        if let conn = connection, phase == .connected,
+           let id = pane.terminalID,
+           let existing = pane.session,
+           existing.id == id,
+           existing.isBound(to: conn),
+           pane.boundSink === sink {
+            if sizeChanged { try? existing.resize(cols: cols, rows: rows) }
+            return
+        }
         await bindIfPossible(pane)
     }
 
     private func bindIfPossible(_ pane: TerminalPane) async {
         guard phase == .connected, let conn = connection, let id = pane.terminalID, let sink = pane.sink,
               panes.contains(where: { $0 === pane }) else { return }
+        // Guard against concurrent double-joins (e.g. `bindAll()` racing `TerminalHost.laidOut()`): a second join
+        // in flight for the same `(terminalID, connection, sink)` would otherwise trigger duplicate 256KB replays.
+        if let existing = pane.session, existing.id == id, existing.isBound(to: conn), pane.boundSink === sink {
+            return
+        }
         pane.session?.detach()
         let session = TerminalSession.attach(to: id, on: conn)
         session.onData = { [weak sink, weak pane] data in
-            pane?.recordPreview(data)
+            pane?.recordOutput(data, isReplay: false)
             sink?.feed(data)
         }
         session.onReplayData = { [weak sink, weak pane] data in
-            pane?.recordPreview(data)
+            pane?.recordOutput(data, isReplay: true)
             sink?.feedReplay(data)
         }
-        session.onReset = { [weak sink] in sink?.reset() }
+        session.onReset = { [weak sink, weak pane] in
+            pane?.resetOutputCacheForReplay()
+            sink?.reset()
+        }
         pane.session = session
+        pane.boundSink = sink
         do {
             try await session.join(cols: pane.size.cols, rows: pane.size.rows)
+            guard pane.session === session else { return }
             // Ensure the host PTY matches the real viewport dimensions BEFORE running any resume CLI command.
             try? session.resize(cols: pane.size.cols, rows: pane.size.rows)
             pane.failedJoins = 0
@@ -931,6 +989,7 @@ final class HostSession {
             // pane's view is rebuilt for the new terminal and joins it when it lays out.
             if case HostError.badReply = error {
                 pane.session = nil
+                pane.boundSink = nil
                 pane.failedJoins += 1
                 pane.show(nil)
                 await refreshTerminals()
@@ -942,8 +1001,10 @@ final class HostSession {
 
     private func detachAll() {
         for pane in panes {
+            pane.flushSnapshotNow()
             pane.session?.detach()
             pane.session = nil
+            pane.boundSink = nil
         }
     }
 }
@@ -965,12 +1026,35 @@ final class TerminalPane {
 
     @ObservationIgnored fileprivate weak var host: HostSession?
     @ObservationIgnored fileprivate weak var sink: TerminalSink?
+    /// The sink that `session` is currently bound to (prevents concurrent double-joins while still allowing a freshly
+    /// rebuilt SwiftUI view to bind cleanly).
+    @ObservationIgnored fileprivate weak var boundSink: TerminalSink?
     @ObservationIgnored fileprivate var size: (cols: Int, rows: Int) = (80, 24)
     @ObservationIgnored fileprivate var session: TerminalSession?
     /// Joins in a row that failed because the terminal was gone (`HostSession.maxFailedJoins`).
     @ObservationIgnored fileprivate var failedJoins = 0
     /// Whether an unassigned pane may automatically spawn a brand-new blank terminal on the host.
     @ObservationIgnored fileprivate var autoCreate: Bool
+    /// Rolling 48KB raw ANSI tail kept in memory and periodically persisted to `TerminalSnapshotCache` so cold-starting
+    /// directly into Canvas renders the last terminal screen immediately on frame 0.
+    @ObservationIgnored private var recentOutput = Data()
+    @ObservationIgnored private var snapshotSaveTask: Task<Void, Never>?
+
+    var computerID: UUID? { host?.profile.id }
+
+    /// True when this pane has either live in-memory output or an on-disk cached terminal snapshot for instant cold start.
+    var hasCachedPreview: Bool {
+        if !recentOutput.isEmpty { return true }
+        guard let cid = host?.profile.id, let tid = terminalID else { return false }
+        return TerminalSnapshotCache.exists(computerID: cid, terminalID: tid)
+    }
+
+    /// Returns the most recent cached terminal bytes (in-memory or disk) for 0ms initial rendering before live join completes.
+    func cachedSnapshot() -> Data? {
+        if !recentOutput.isEmpty { return recentOutput }
+        guard let cid = host?.profile.id, let tid = terminalID else { return nil }
+        return TerminalSnapshotCache.load(computerID: cid, terminalID: tid)
+    }
 
     fileprivate init(id: UUID, host: HostSession, autoCreate: Bool = true) {
         self.id = id
@@ -982,10 +1066,13 @@ final class TerminalPane {
     /// binds again from scratch, so nothing of the old terminal's screen state carries over.
     fileprivate func show(_ terminalID: String?) {
         guard terminalID != self.terminalID else { return }
+        flushSnapshotNow()
         session?.detach()
         session = nil
         sink = nil
+        boundSink = nil
         title = nil
+        recentOutput.removeAll(keepingCapacity: false)
         self.terminalID = terminalID
         onTerminalChanged?(terminalID)
     }
@@ -1010,6 +1097,37 @@ final class TerminalPane {
     func catchUp() async {
         _ = try? await session?.catchUp(timeout: 3)
         _ = try? await session?.syncSessionHistory(force: false, timeout: 4)
+    }
+
+    fileprivate func resetOutputCacheForReplay() {
+        recentOutput.removeAll(keepingCapacity: true)
+    }
+
+    fileprivate func recordOutput(_ data: Data, isReplay: Bool) {
+        recordPreview(data)
+        guard !data.isEmpty else { return }
+        recentOutput.append(data)
+        if recentOutput.count > TerminalSnapshotCache.maxBytes {
+            recentOutput = TerminalSnapshotCache.trimmedTail(recentOutput, maxBytes: TerminalSnapshotCache.maxBytes)
+        }
+        scheduleSnapshotSave(delayNanoseconds: isReplay ? 300_000_000 : 1_500_000_000)
+    }
+
+    private func scheduleSnapshotSave(delayNanoseconds: UInt64) {
+        guard host?.profile.id != nil, terminalID != nil else { return }
+        snapshotSaveTask?.cancel()
+        snapshotSaveTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: delayNanoseconds)
+            guard !Task.isCancelled, let self else { return }
+            self.flushSnapshotNow()
+        }
+    }
+
+    func flushSnapshotNow() {
+        snapshotSaveTask?.cancel()
+        snapshotSaveTask = nil
+        guard !recentOutput.isEmpty, let cid = host?.profile.id, let tid = terminalID else { return }
+        TerminalSnapshotCache.save(recentOutput, computerID: cid, terminalID: tid)
     }
 
     /// Extracts up to 3 recent readable lines (ANSI escape codes stripped) for grid-card previews.
@@ -1079,6 +1197,7 @@ enum HostSessionSnapshotCache {
         let terminals: [CachedTerminal]
         let workspaces: [CachedWorkspace]
         let claimedHistory: [String: String]?
+        let lastResolvedURL: String?
     }
 
     private static func url(for profileID: UUID) -> URL? {
@@ -1087,7 +1206,7 @@ enum HostSessionSnapshotCache {
     }
 
     static func save(terminals: [TerminalSession.Summary], workspaces: [TerminalSession.HostWorkspace],
-                     claimedHistory: [String: String] = [:], for profileID: UUID) {
+                     claimedHistory: [String: String] = [:], lastResolvedURL: URL? = nil, for profileID: UUID) {
         guard let dest = url(for: profileID) else { return }
         let snap = Snapshot(
             terminals: terminals.map {
@@ -1097,14 +1216,15 @@ enum HostSessionSnapshotCache {
             workspaces: workspaces.map {
                 .init(id: $0.id, name: $0.name, path: $0.path, createdAt: $0.createdAt)
             },
-            claimedHistory: claimedHistory.isEmpty ? nil : claimedHistory
+            claimedHistory: claimedHistory.isEmpty ? nil : claimedHistory,
+            lastResolvedURL: lastResolvedURL?.absoluteString
         )
         if let data = try? JSONEncoder().encode(snap) {
             try? data.write(to: dest, options: .atomic)
         }
     }
 
-    static func load(for profileID: UUID) -> (terminals: [TerminalSession.Summary], workspaces: [TerminalSession.HostWorkspace], claimedHistory: [String: String])? {
+    static func load(for profileID: UUID) -> (terminals: [TerminalSession.Summary], workspaces: [TerminalSession.HostWorkspace], claimedHistory: [String: String], lastResolvedURL: URL?)? {
         guard let src = url(for: profileID),
               let data = try? Data(contentsOf: src),
               let snap = try? JSONDecoder().decode(Snapshot.self, from: data) else { return nil }
@@ -1117,7 +1237,97 @@ enum HostSessionSnapshotCache {
             workspaces: snap.workspaces.map {
                 TerminalSession.HostWorkspace(id: $0.id, name: $0.name, path: $0.path, createdAt: $0.createdAt)
             },
-            claimedHistory: snap.claimedHistory ?? [:]
+            claimedHistory: snap.claimedHistory ?? [:],
+            lastResolvedURL: snap.lastResolvedURL.flatMap(URL.init(string:))
         )
+    }
+}
+
+/// Disk-persisted 48KB raw ANSI tail per `(computerID, terminalID)` so cold-starting directly into Canvas renders
+/// the terminal's recent conversation at 0ms while the encrypted link connects and live scrollback catches up.
+enum TerminalSnapshotCache {
+    static let maxBytes = 48 * 1024
+
+    private static var cacheDirectory: URL? {
+        FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first?
+            .appendingPathComponent("9vibe-terminal-snapshots", isDirectory: true)
+    }
+
+    private static func filePrefix(for computerID: UUID) -> String {
+        "\(computerID.uuidString.lowercased())-"
+    }
+
+    private static func sanitizedTerminalID(_ terminalID: String) -> String {
+        let allowed = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-_"))
+        let cleaned = terminalID.unicodeScalars.map { allowed.contains($0) ? Character($0) : "_" }
+        return String(cleaned.prefix(80))
+    }
+
+    static func fileURL(computerID: UUID, terminalID: String) -> URL? {
+        cacheDirectory?.appendingPathComponent("\(filePrefix(for: computerID))\(sanitizedTerminalID(terminalID)).bin")
+    }
+
+    /// Trims `data` to at most `maxBytes` from the tail, advancing past any broken UTF-8 continuation byte or split
+    /// ANSI escape sequence fragment so replaying the cached tail renders cleanly without garbled head characters.
+    static func trimmedTail(_ data: Data, maxBytes: Int = Self.maxBytes) -> Data {
+        guard data.count > maxBytes else { return data }
+        var slice = Data(data.suffix(maxBytes))
+        // Skip leading UTF-8 continuation bytes (10xxxxxx).
+        var start = 0
+        while start < slice.count && start < 4 && (slice[start] & 0xC0) == 0x80 {
+            start += 1
+        }
+        // If we sliced mid-CSI/OSC sequence (not already starting with ESC or newline), advance to the next ESC or LF
+        // within a short 256-byte window so partial ANSI fragments never print as garbage text.
+        if start < slice.count && slice[start] != 0x1B && slice[start] != 0x0A {
+            let scanEnd = min(slice.count, start + 256)
+            for idx in (start + 1)..<scanEnd {
+                if slice[idx] == 0x1B || slice[idx] == 0x0A {
+                    start = (slice[idx] == 0x0A) ? (idx + 1) : idx
+                    break
+                }
+            }
+        }
+        if start > 0 && start < slice.count {
+            slice = Data(slice.subdata(in: start..<slice.count))
+        }
+        return slice
+    }
+
+    static func save(_ data: Data, computerID: UUID, terminalID: String) {
+        guard !data.isEmpty, let dir = cacheDirectory, let dest = fileURL(computerID: computerID, terminalID: terminalID) else { return }
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let bounded = trimmedTail(data, maxBytes: maxBytes)
+        try? bounded.write(to: dest, options: .atomic)
+    }
+
+    static func exists(computerID: UUID, terminalID: String) -> Bool {
+        guard let src = fileURL(computerID: computerID, terminalID: terminalID) else { return false }
+        return FileManager.default.fileExists(atPath: src.path)
+    }
+
+    static func load(computerID: UUID, terminalID: String) -> Data? {
+        guard let src = fileURL(computerID: computerID, terminalID: terminalID),
+              let data = try? Data(contentsOf: src), !data.isEmpty else { return nil }
+        return data
+    }
+
+    static func prune(keeping liveTerminalIDs: Set<String>, computerID: UUID) {
+        guard let dir = cacheDirectory,
+              let files = try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil) else { return }
+        let prefix = filePrefix(for: computerID)
+        let keepNames = Set(liveTerminalIDs.map { "\(prefix)\(sanitizedTerminalID($0)).bin" })
+        for file in files where file.lastPathComponent.hasPrefix(prefix) && !keepNames.contains(file.lastPathComponent) {
+            try? FileManager.default.removeItem(at: file)
+        }
+    }
+
+    static func removeAll(computerID: UUID) {
+        guard let dir = cacheDirectory,
+              let files = try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil) else { return }
+        let prefix = filePrefix(for: computerID)
+        for file in files where file.lastPathComponent.hasPrefix(prefix) {
+            try? FileManager.default.removeItem(at: file)
+        }
     }
 }

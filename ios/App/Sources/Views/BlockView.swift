@@ -17,6 +17,8 @@ struct BlockView: View {
     /// True when the workspace is already showing `TerminalCommandBar` directly below the terminal, so `TerminalHost`
     /// hides its redundant `TerminalAccessoryBar` (avoiding two stacked hide-keyboard buttons).
     var hasCommandBar = false
+    /// Resting height of `TerminalCommandBar` so `TerminalContainerView` computes exact keyboard inset without resizing the PTY.
+    var commandBarHeight: CGFloat = 0
     /// True in structured tiled layouts (`Stacked`, `Grid`, `Main & Stack`) so 1-finger drags on any block header
     /// scroll the enclosing canvas smoothly instead of accidentally starting a dock gesture.
     var disableHeaderDrag = false
@@ -117,11 +119,22 @@ struct BlockView: View {
                             .accessibilityIdentifier("reconnecting")
                     }
             case .idle, .connecting:
-                PatientLoadingView(kind: .computer(name: session.profile.name))
-                    .padding(24)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .background(terminalSettings.appTheme.swiftUIBackground)
-                    .accessibilityIdentifier("block-connecting")
+                if case .terminal = block.kind,
+                   let pane = model.pane(for: block.id),
+                   (pane.hasCachedPreview || session.hasCachedCanvasPreview) {
+                    content(for: session)
+                        .overlay(alignment: .top) {
+                            CalmProgressTrack(height: 2.5, accent: terminalSettings.appTheme.swiftUIAccent)
+                                .allowsHitTesting(false)
+                                .accessibilityIdentifier("block-connecting")
+                        }
+                } else {
+                    PatientLoadingView(kind: .computer(name: session.profile.name))
+                        .padding(24)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .background(terminalSettings.appTheme.swiftUIBackground)
+                        .accessibilityIdentifier("block-connecting")
+                }
             case .awaitingApproval:
                 VStack(spacing: 10) {
                     Image(systemName: "lock.shield")
@@ -356,8 +369,11 @@ struct BlockView: View {
         case .terminal:
             if let pane = model.pane(for: block.id) {
                 TerminalHost(pane: pane, isHidden: hidden, showAccessoryBar: !hasCommandBar,
+                             commandBarHeight: hasCommandBar ? commandBarHeight : 0,
                              allowOuterScrollHandoff: allowTerminalScrollHandoff,
-                             theme: terminalSettings.activeTheme, appTheme: terminalSettings.appTheme,
+                             theme: terminalSettings.activeTheme,
+                             preserveNativeCLIColors: terminalSettings.preserveNativeCLIColors,
+                             appTheme: terminalSettings.appTheme,
                              fontSize: terminalSettings.fontSize)
                     .id("\(computerKey):\(pane.terminalID ?? "none")")
                     .simultaneousGesture(TapGesture().onEnded { focus() })

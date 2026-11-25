@@ -52,6 +52,8 @@ struct SessionView: View {
     private var showingWorkspace: Bool {
         if workspace.isMultiComputer { return true }
         if case .connected = session.phase { return true }
+        if case .idle = session.phase, session.hasCachedCanvasPreview { return true }
+        if case .connecting = session.phase, session.hasCachedCanvasPreview { return true }
         if case .failed = session.phase, hadWorkspace && (session.isReconnecting || session.isRetrying) { return true }
         return false
     }
@@ -63,6 +65,9 @@ struct SessionView: View {
         } else {
             switch session.phase {
             case .connected:
+                WorkspaceView(model: workspace, isCanvasVisible: isCanvasVisible)
+            case .idle where session.hasCachedCanvasPreview,
+                 .connecting where session.hasCachedCanvasPreview:
                 WorkspaceView(model: workspace, isCanvasVisible: isCanvasVisible)
             case .failed where hadWorkspace && (session.isReconnecting || session.isRetrying):
                 WorkspaceView(model: workspace, isCanvasVisible: isCanvasVisible)

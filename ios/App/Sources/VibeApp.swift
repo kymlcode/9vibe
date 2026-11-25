@@ -11,9 +11,13 @@ struct VibeApp: App {
             RootView()
                 .environment(model)
         }
-        // Phones suspend network connections in the background: on return, check every live link and patch up missed output.
+        // Phones suspend network connections in the background: flush snapshots when leaving and catch up on return.
         .onChange(of: scenePhase) { _, phase in
-            if phase == .active { Task { await model.resumeAllSessionsIfNeeded() } }
+            if phase == .active {
+                Task { await model.resumeAllSessionsIfNeeded() }
+            } else {
+                model.flushAllSnapshots()
+            }
         }
     }
 }
@@ -55,12 +59,29 @@ struct RootView: View {
         .tint(appTheme.swiftUIAccent)
         .environment(\.colorScheme, scheme)
         .preferredColorScheme(settings.appearanceMode == .system ? nil : scheme)
-        .onAppear { settings.systemIsLight = (systemColorScheme == .light) }
-        .onChange(of: systemColorScheme) { _, now in settings.systemIsLight = (now == .light) }
+        .onAppear { syncSystemAppearance(fallback: systemColorScheme) }
+        .onChange(of: systemColorScheme) { _, now in syncSystemAppearance(fallback: now) }
+        .onChange(of: settings.appearanceMode) { _, _ in syncSystemAppearance(fallback: systemColorScheme) }
         .alert("Could not save", isPresented: Binding(get: { app.storageProblem != nil }, set: { if !$0 { app.storageProblem = nil } })) {
             Button("OK", role: .cancel) {}
         } message: {
             Text(app.storageProblem ?? "")
+        }
+    }
+
+    private func syncSystemAppearance(fallback scheme: ColorScheme) {
+        if settings.appearanceMode == .system {
+            let screenStyle = UIScreen.main.traitCollection.userInterfaceStyle
+            if screenStyle != .unspecified {
+                settings.systemIsLight = (screenStyle == .light)
+            } else {
+                settings.systemIsLight = (scheme == .light)
+            }
+        } else {
+            let screenStyle = UIScreen.main.traitCollection.userInterfaceStyle
+            if screenStyle != .unspecified {
+                settings.systemIsLight = (screenStyle == .light)
+            }
         }
     }
 }

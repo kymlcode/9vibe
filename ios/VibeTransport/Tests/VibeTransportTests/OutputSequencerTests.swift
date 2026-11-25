@@ -132,4 +132,37 @@ final class OutputSequencerTests: XCTestCase {
         XCTAssertEqual(TerminalSession.bytes(of: ["enc": "b64", "data": "AQID"]), Data([1, 2, 3]))
         XCTAssertNil(TerminalSession.bytes(of: ["enc": "bin"]))
     }
+
+    func testCoalescedHostGapPacketsDeliverOnceAdvanceSeqAndDrainStash() {
+        // Real host `seqStore.getGap(2, 4)` coalesces chunks 2..4 into one packet carrying `fromSeq: 2, seq: 4, gap: true`.
+        var s = OutputSequencer()
+        XCTAssertEqual(delivered(s.accept(live(1))), ["c1"])
+        XCTAssertEqual(s.accept(live(5)), [.requestGap(from: 2, to: 4)])
+        XCTAssertEqual(s.accept(live(6)), [])
+
+        let actions = s.accept(OutputChunk(seq: 4, data: d("c2c3c4"), gap: true, fromSeq: 2))
+        XCTAssertEqual(delivered(actions), ["c2c3c4", "c5", "c6"], "coalesced gap packet must advance seq and drain stashed live chunks")
+        XCTAssertEqual(s.lastSeq, 6)
+        XCTAssertEqual(s.stashedCount, 0)
+
+        // Legacy host (no `fromSeq`) coalescing chunks 7..9 into one packet with `seq: 9, gap: true`.
+        XCTAssertEqual(s.accept(live(10)), [.requestGap(from: 7, to: 9)])
+        let legacyActions = s.accept(OutputChunk(seq: 9, data: d("c7c8c9"), gap: true))
+        XCTAssertEqual(delivered(legacyActions), ["c7c8c9", "c10"])
+        XCTAssertEqual(s.lastSeq, 10)
+        XCTAssertEqual(s.stashedCount, 0)
+    }
+
+    func testPartiallyOverlappingGapPacketRequestsExactRemainingTailWithoutDuplication() {
+        var s = OutputSequencer()
+        _ = s.accept(live(10))
+        _ = s.accept(live(11))
+        // Coalesced packet covering 11..14 arrives after live 11 was already delivered: must NOT feed duplicate 11!
+        let actions = s.accept(OutputChunk(seq: 14, data: d("c11c12c13c14"), gap: true, fromSeq: 11))
+        XCTAssertEqual(actions, [.requestGap(from: 12, to: 14)])
+        XCTAssertEqual(s.lastSeq, 11)
+        let exact = s.accept(OutputChunk(seq: 14, data: d("c12c13c14"), gap: true, fromSeq: 12))
+        XCTAssertEqual(delivered(exact), ["c12c13c14"])
+        XCTAssertEqual(s.lastSeq, 14)
+    }
 }

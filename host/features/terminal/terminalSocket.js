@@ -87,6 +87,9 @@ const sessions = new Map();
 const workspaces = new Map();        // workspaceId -> { id, name, path, createdAt }
 const sessionWorkspaces = {};        // sessionId -> workspaceId
 const sessionOrder = [];             // ordered sessionIds (drag reorder within workspace)
+// Sockets currently awaiting daemon joinSession replay per sessionId — routes replay packets
+// ONLY to joining sockets instead of broadcasting 256KB replays onto already-open terminals.
+const joiningSockets = new Map();    // sessionId -> Set<socket>
 
 // sessionId -> workspace root, produced once by the group->workspace migration. Applied
 // when syncDaemonSessions rebuilds the session map from metadata.
@@ -420,7 +423,17 @@ export function setupTerminalSocket(io, apiKey) {
         // after a reset+replay without a false gap.
         const seq = replay === true ? currentSeq(sessionId) : nextSeq(sessionId);
         if (replay !== true) cacheChunk(sessionId, seq, piece); // plan G: recover gaps without a flash
-        broadcast(io, "output", { sessionId, enc: "bin", data: piece, replay: replay === true, seq });
+        const payload = { sessionId, enc: "bin", data: piece, replay: replay === true, seq };
+        if (replay === true) {
+          const targets = joiningSockets.get(sessionId);
+          if (targets && targets.size > 0) {
+            for (const target of targets) {
+              try { target.emit("output", payload); } catch {}
+            }
+            continue;
+          }
+        }
+        broadcast(io, "output", payload);
       }
     });
 
@@ -550,7 +563,7 @@ export async function setupTerminalHandlers(socket, io, apiKey) {
   socket.emit("srvCaps", { env2: 1 });
   socket.emit("serverInfo", setupTerminalSocket._buildServerInfo?.());
 
-  setupSessionHandlers(socket, io, sessions, workspaces, sessionWorkspaces, sessionOrder);
+  setupSessionHandlers(socket, io, sessions, workspaces, sessionWorkspaces, sessionOrder, joiningSockets);
 
   setupInputHandlers(socket, sessions);
   setupPushHandlers(socket, io);

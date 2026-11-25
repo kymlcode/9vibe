@@ -87,6 +87,15 @@ public final class TerminalSession {
     private var subscription: HostConnection.Subscription?
     private var joined = false
     private var rejoining = false
+    private var joinInFlight = false
+    private var joinGeneration = 0
+    /// True ONLY while this client's own `join()` is expecting scrollback replay chunks. Once our replay finishes
+    /// (or live output resumes), any unsolicited `replay: true` packet broadcast by the host when another device or
+    /// tab joins the same session is ignored instead of duplicating 256KB of scrollback into this terminal.
+    private var acceptingReplay = false
+    private var replayBytesReceived = 0
+    private var replayExpectedBytes: Int?
+    private var replayWindowTask: Task<Void, Never>?
     /// Live seq reported during `join()` before a delayed replay chunk arrives; if a late replay stops below this
     /// seq, we immediately pull `(replaySeq + 1)...expectedLiveSeq` so the latest turn is never lost.
     private var expectedLiveSeq: Int?
@@ -96,6 +105,11 @@ public final class TerminalSession {
     init(id: String, connection: HostConnection) {
         self.id = id
         self.connection = connection
+    }
+
+    /// True when this session object talks over `connection`.
+    public func isBound(to connection: HostConnection) -> Bool {
+        self.connection === connection
     }
 
     // MARK: lifecycle
@@ -231,25 +245,65 @@ public final class TerminalSession {
     @discardableResult
     public func join(cols: Int, rows: Int) async throws -> JoinInfo {
         lastSize = (cols, rows)
+        joinGeneration += 1
+        let myGen = joinGeneration
+        replayWindowTask?.cancel()
+        replayWindowTask = nil
         subscription?.cancel()
         sequencer.reset()
         expectedLiveSeq = nil
+        joined = false
+        joinInFlight = true
+        acceptingReplay = true
+        replayBytesReceived = 0
+        replayExpectedBytes = nil
         // Listen before asking, or the replay that follows the ack can race past us.
         subscription = connection.on("output") { [weak self] items in self?.handleOutput(items) }
         onReset?()
-        let reply = try await connection.request("joinSession", ["sessionId": id, "cols": cols, "rows": rows])
+        let reply: Any
+        do {
+            reply = try await connection.request("joinSession", ["sessionId": id, "cols": cols, "rows": rows])
+        } catch {
+            if myGen == joinGeneration {
+                joinInFlight = false
+                acceptingReplay = false
+            }
+            throw error
+        }
+        guard myGen == joinGeneration else {
+            return JoinInfo(name: id, cwd: nil, total: 0, replaySize: 0)
+        }
         guard let dict = reply as? [String: Any], dict["success"] as? Bool == true else {
+            joinInFlight = false
+            acceptingReplay = false
             throw HostError.badReply("joinSession: \(reply)")
         }
         // Daemon replays carry the host's live seq snapshot. If live output already advanced past our replay seq
         // during join, pull the missing tail via requestGap (falling back to rejoin on ring miss) instead of skipping
         // forward and dropping the latest turn!
         let replaySize = dict["replaySize"] as? Int ?? 0
+        replayExpectedBytes = replaySize
         let liveSeq: Int?
         if let ackSeq = dict["seq"] as? Int {
             liveSeq = ackSeq
         } else {
             liveSeq = try? await livePosition()
+        }
+        guard myGen == joinGeneration else {
+            return JoinInfo(name: id, cwd: nil, total: 0, replaySize: 0)
+        }
+        joinInFlight = false
+        if replaySize > 0 && replayBytesReceived >= replaySize {
+            acceptingReplay = false
+        } else {
+            // Brief grace window in case replay slices arrive right after the ack (or on hosts that omit replaySize);
+            // the first live chunk after join ack also closes this gate immediately so future replays broadcast for
+            // other devices never duplicate scrollback into this terminal.
+            replayWindowTask = Task { [weak self] in
+                try? await Task.sleep(nanoseconds: 500_000_000)
+                guard !Task.isCancelled, let self, self.joinGeneration == myGen else { return }
+                self.acceptingReplay = false
+            }
         }
         if let seq = liveSeq {
             if let current = sequencer.lastSeq {
@@ -312,9 +366,14 @@ public final class TerminalSession {
 
     /// Stop listening (the PTY keeps running on the host).
     public func detach() {
+        joinGeneration += 1
+        replayWindowTask?.cancel()
+        replayWindowTask = nil
         subscription?.cancel()
         subscription = nil
         joined = false
+        joinInFlight = false
+        acceptingReplay = false
         expectedLiveSeq = nil
     }
 
@@ -330,8 +389,23 @@ public final class TerminalSession {
         guard let dict = items.first as? [String: Any], dict["sessionId"] as? String == id,
               dict["isHistoryPrefix"] as? Bool != true,   // scroll-up history is a separate feature
               let data = Self.bytes(of: dict) else { return }
+        let isReplay = dict["replay"] as? Bool == true
+        if isReplay {
+            guard acceptingReplay else { return }
+            replayBytesReceived += data.count
+            if !joinInFlight, let expected = replayExpectedBytes, expected > 0, replayBytesReceived >= expected {
+                acceptingReplay = false
+                replayWindowTask?.cancel()
+                replayWindowTask = nil
+            }
+        } else if !joinInFlight && acceptingReplay {
+            acceptingReplay = false
+            replayWindowTask?.cancel()
+            replayWindowTask = nil
+        }
         let chunk = OutputChunk(seq: dict["seq"] as? Int, data: data,
-                                replay: dict["replay"] as? Bool == true, gap: dict["gap"] as? Bool == true)
+                                replay: isReplay, gap: dict["gap"] as? Bool == true,
+                                fromSeq: dict["fromSeq"] as? Int)
         let pendingExpected = chunk.replay ? expectedLiveSeq : nil
         if chunk.replay { expectedLiveSeq = nil }
         apply(sequencer.accept(chunk))
@@ -345,6 +419,7 @@ public final class TerminalSession {
     }
 
     private func requestGapOrRejoinThrowing(from: Int, to: Int) throws {
+        sequencer.noteGapRequested(through: to)
         try connection.requestAsync("requestGap", ["sessionId": id, "fromSeq": from, "toSeq": to], timeout: 5) { [weak self] reply in
             guard let self, let dict = reply as? [String: Any], dict["hit"] as? Bool == false else { return }
             self.triggerRejoin()

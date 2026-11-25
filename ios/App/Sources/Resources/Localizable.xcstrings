@@ -4587,6 +4587,215 @@
           }
         }
       }
+    },
+    "App appearance": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "应用界面外观"
+          }
+        }
+      }
+    },
+    "Controls navigation bars, lists and cards in light or dark mode, independent of terminal window colors.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "控制导航栏、列表与卡片的日间/夜间浅深色，与下方终端窗口配色互不影响。"
+          }
+        }
+      }
+    },
+    "Terminal window colors": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "终端窗口配色"
+          }
+        }
+      }
+    },
+    "Applies only to terminal windows in the canvas (background, cursor and terminal palette).": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "仅作用于画布中的终端窗口（背景、光标与终端文字样式），不改变应用界面颜色。"
+          }
+        }
+      }
+    },
+    "Preserve native CLI text colors": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "保留 CLI 原生文字配色"
+          }
+        }
+      }
+    },
+    "Keep native syntax colors from Claude Code, Antigravity, Codex and other CLIs; themes only adjust window background and cursor.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "保留 Claude Code、Antigravity、Codex 等智能体终端自带的文字高亮配色，主题仅调整终端背景与光标。"
+          }
+        }
+      }
+    },
+    "Day terminal": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "日间终端配色"
+          }
+        }
+      }
+    },
+    "Night terminal": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "夜间终端配色"
+          }
+        }
+      }
+    },
+    "Editing": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "编辑中"
+          }
+        }
+      }
+    },
+    "Native CLI colors": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "CLI 原生配色"
+          }
+        }
+      }
+    },
+    "Theme palette": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "主题文字配色"
+          }
+        }
+      }
+    },
+    "Follow system · Day": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "跟随系统 · 当前日间"
+          }
+        }
+      }
+    },
+    "Follow system · Night": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "跟随系统 · 当前夜间"
+          }
+        }
+      }
+    },
+    "Editing Day terminal palette": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在编辑「日间终端配色」"
+          }
+        }
+      }
+    },
+    "Editing Night terminal palette": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在编辑「夜间终端配色」"
+          }
+        }
+      }
+    },
+    "Tap a color scheme below to assign it": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "点选下方方案即可应用"
+          }
+        }
+      }
+    },
+    "Preview as Day": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "切到日间查看"
+          }
+        }
+      }
+    },
+    "Preview as Night": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "切到夜间查看"
+          }
+        }
+      }
+    },
+    "System auto-switches between Day and Night terminal palettes; tap either card below to configure.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "跟随系统时自动切换日间/夜间终端配色；点选下方卡片可分别预览与配置。"
+          }
+        }
+      }
     }
   },
   "version": "1.0"

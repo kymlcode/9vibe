@@ -79,6 +79,53 @@ struct TerminalTheme: Identifiable, Equatable, Hashable, Sendable {
     var previewMagenta: SwiftUI.Color { Self.color(ansi.count > 5 ? ansi[5] : accent) }
     var previewCyan: SwiftUI.Color { Self.color(ansi.count > 6 ? ansi[6] : accent) }
 
+    // MARK: Native CLI text color palettes (Claude Code, Antigravity, Codex, etc.)
+
+    /// Crisp default foreground hex used when "Preserve native CLI text colors" is enabled.
+    static let nativeCLIDarkForeground: UInt32 = 0xF2F2F7
+    static let nativeCLILightForeground: UInt32 = 0x1C1C1E
+
+    /// Authentic macOS/xterm-style 16-color ANSI palette for dark terminal windows so agent CLIs
+    /// (Claude Code, Antigravity, Codex, OpenCode, etc.) keep their original high-contrast syntax colors.
+    static let nativeCLIDarkANSI: [UInt32] = [
+        0x1C1C1E, 0xE5534B, 0x3FB950, 0xE3B341, 0x539BF5, 0xD2A8FF, 0x56D4DD, 0xE6EDF3,
+        0x8B949E, 0xFF7B72, 0x56D364, 0xF2CC60, 0x79C0FF, 0xE2C5FF, 0x76E3EA, 0xFFFFFF
+    ]
+
+    /// High-contrast native CLI 16-color ANSI palette tuned for light terminal windows so agent CLIs
+    /// remain vivid and readable without white/bright-white or muted tones fading into gray.
+    static let nativeCLILightANSI: [UInt32] = [
+        0x1C1C1E, 0xC41A16, 0x007A33, 0x9A6700, 0x0969DA, 0x8250DF, 0x05768C, 0x3A3A3C,
+        0x6E6E73, 0xDF3026, 0x1A8F44, 0xB37400, 0x1F6FEB, 0x9A5BFF, 0x0A8BA3, 0x1C1C1E
+    ]
+
+    func effectiveForegroundHex(preserveNativeCLIColors: Bool) -> UInt32 {
+        guard preserveNativeCLIColors else { return foreground }
+        return isLight ? Self.nativeCLILightForeground : Self.nativeCLIDarkForeground
+    }
+
+    func effectiveANSIHex(preserveNativeCLIColors: Bool) -> [UInt32] {
+        guard preserveNativeCLIColors else { return ansi }
+        return isLight ? Self.nativeCLILightANSI : Self.nativeCLIDarkANSI
+    }
+
+    func effectiveForegroundColor(preserveNativeCLIColors: Bool) -> UIColor {
+        Self.uiColor(effectiveForegroundHex(preserveNativeCLIColors: preserveNativeCLIColors))
+    }
+
+    func effectiveSwiftUIForeground(preserveNativeCLIColors: Bool) -> SwiftUI.Color {
+        Self.color(effectiveForegroundHex(preserveNativeCLIColors: preserveNativeCLIColors))
+    }
+
+    func effectiveSwiftTermPalette(preserveNativeCLIColors: Bool) -> [SwiftTerm.Color] {
+        effectiveANSIHex(preserveNativeCLIColors: preserveNativeCLIColors).map(Self.swiftTermColor)
+    }
+
+    func effectivePreviewColor(ansiIndex: Int, preserveNativeCLIColors: Bool) -> SwiftUI.Color {
+        let palette = effectiveANSIHex(preserveNativeCLIColors: preserveNativeCLIColors)
+        return Self.color(palette.indices.contains(ansiIndex) ? palette[ansiIndex] : accent)
+    }
+
     // MARK: Built-in iTerm2-Color-Schemes library (18 dark + light classics)
 
     static let defaultNightID = "catppuccin-mocha"
@@ -89,37 +136,37 @@ struct TerminalTheme: Identifiable, Equatable, Hashable, Sendable {
         TerminalTheme(
             id: "catppuccin-mocha", name: "Catppuccin Mocha", family: "Catppuccin", isLight: false,
             background: 0x1E1E2E, surface: 0x181825, surfaceElevated: 0x313244, border: 0x45475A,
-            foreground: 0xCDD6F4, muted: 0x9399B2, accent: 0x89B4FA, selection: 0x585B70,
+            foreground: 0xE6ECFF, muted: 0x9399B2, accent: 0x89B4FA, selection: 0x585B70,
             ansi: [
-                0x45475A, 0xF38BA8, 0xA6E3A1, 0xF9E2AF, 0x89B4FA, 0xF5C2E7, 0x94E2D5, 0xBAC2DE,
-                0x585B70, 0xF38BA8, 0xA6E3A1, 0xF9E2AF, 0x89B4FA, 0xF5C2E7, 0x94E2D5, 0xA6ADC8
+                0x45475A, 0xF38BA8, 0xA6E3A1, 0xF9E2AF, 0x89B4FA, 0xF5C2E7, 0x94E2D5, 0xD4DCF8,
+                0x6C7086, 0xF38BA8, 0xA6E3A1, 0xF9E2AF, 0x89B4FA, 0xF5C2E7, 0x94E2D5, 0xFFFFFF
             ]
         ),
         TerminalTheme(
             id: "catppuccin-macchiato", name: "Catppuccin Macchiato", family: "Catppuccin", isLight: false,
             background: 0x24273A, surface: 0x1E2030, surfaceElevated: 0x363A4F, border: 0x494D64,
-            foreground: 0xCAD3F5, muted: 0x939AB7, accent: 0xC6A0F6, selection: 0x5B6078,
+            foreground: 0xE4EAFF, muted: 0x939AB7, accent: 0xC6A0F6, selection: 0x5B6078,
             ansi: [
-                0x494D64, 0xED8796, 0xA6DA95, 0xEED49F, 0x8AADF4, 0xF5BDE6, 0x8BD5CA, 0xB8C0E0,
-                0x5B6078, 0xED8796, 0xA6DA95, 0xEED49F, 0x8AADF4, 0xF5BDE6, 0x8BD5CA, 0xA5ADCB
+                0x494D64, 0xED8796, 0xA6DA95, 0xEED49F, 0x8AADF4, 0xF5BDE6, 0x8BD5CA, 0xD2DAF6,
+                0x6E738D, 0xED8796, 0xA6DA95, 0xEED49F, 0x8AADF4, 0xF5BDE6, 0x8BD5CA, 0xFFFFFF
             ]
         ),
         TerminalTheme(
             id: "ayu-mirage", name: "Ayu Mirage", family: "Ayu", isLight: false,
             background: 0x1F2430, surface: 0x171B24, surfaceElevated: 0x293040, border: 0x3A4254,
-            foreground: 0xCCCAC2, muted: 0x707A8C, accent: 0xFFCC66, selection: 0x33415E,
+            foreground: 0xEBE8DF, muted: 0x707A8C, accent: 0xFFCC66, selection: 0x33415E,
             ansi: [
-                0x191E2A, 0xED8274, 0xA6CC70, 0xFAD07B, 0x6DCbfa, 0xCFB8FA, 0x90E1C6, 0xC7C7C7,
-                0x686868, 0xF28779, 0xBAE67E, 0xFFD580, 0x73D0FF, 0xD4BFFF, 0x95E6CB, 0xFFFFFF
+                0x191E2A, 0xED8274, 0xA6CC70, 0xFAD07B, 0x6DCBFA, 0xCFB8FA, 0x90E1C6, 0xDCDAD2,
+                0x707A8C, 0xF28779, 0xBAE67E, 0xFFD580, 0x73D0FF, 0xD4BFFF, 0x95E6CB, 0xFFFFFF
             ]
         ),
         TerminalTheme(
             id: "ayu-dark", name: "Ayu Dark", family: "Ayu", isLight: false,
             background: 0x0B0E14, surface: 0x07090D, surfaceElevated: 0x151A24, border: 0x252D3D,
-            foreground: 0xBFBDB6, muted: 0x636A72, accent: 0xE6B450, selection: 0x273747,
+            foreground: 0xE6E4DC, muted: 0x636A72, accent: 0xE6B450, selection: 0x273747,
             ansi: [
-                0x11151C, 0xEA6C73, 0x7FD962, 0xF9AF4F, 0x53BDFA, 0xC792EA, 0x90E1C6, 0xC7C7C7,
-                0x686868, 0xF07178, 0xAAD94C, 0xFFB454, 0x59C2FF, 0xD2A6FF, 0x95E6CB, 0xFFFFFF
+                0x11151C, 0xEA6C73, 0x7FD962, 0xF9AF4F, 0x53BDFA, 0xC792EA, 0x90E1C6, 0xD8D6CE,
+                0x6C7682, 0xF07178, 0xAAD94C, 0xFFB454, 0x59C2FF, 0xD2A6FF, 0x95E6CB, 0xFFFFFF
             ]
         ),
         TerminalTheme(
@@ -134,10 +181,10 @@ struct TerminalTheme: Identifiable, Equatable, Hashable, Sendable {
         TerminalTheme(
             id: "everforest-dark", name: "Everforest Dark", family: "Everforest", isLight: false,
             background: 0x2D353B, surface: 0x232A2E, surfaceElevated: 0x374148, border: 0x475258,
-            foreground: 0xD3C6AA, muted: 0x859289, accent: 0xA7C080, selection: 0x543A48,
+            foreground: 0xEAE0C8, muted: 0x859289, accent: 0xA7C080, selection: 0x543A48,
             ansi: [
-                0x475258, 0xE67E80, 0xA7C080, 0xDBBC7F, 0x7FBBB3, 0xD699B6, 0x83C092, 0xD3C6AA,
-                0x56635F, 0xE67E80, 0xA7C080, 0xDBBC7F, 0x7FBBB3, 0xD699B6, 0x83C092, 0xE6DFC8
+                0x475258, 0xE67E80, 0xA7C080, 0xDBBC7F, 0x7FBBB3, 0xD699B6, 0x83C092, 0xDFD4BA,
+                0x7A8478, 0xEE8A8C, 0xB5CF8E, 0xE6C88C, 0x8EC9C1, 0xE2A6C3, 0x92CFA0, 0xF7F0DE
             ]
         ),
         TerminalTheme(
@@ -145,53 +192,53 @@ struct TerminalTheme: Identifiable, Equatable, Hashable, Sendable {
             background: 0x193549, surface: 0x122738, surfaceElevated: 0x21445E, border: 0x2E5878,
             foreground: 0xFFFFFF, muted: 0x88B0CC, accent: 0xFFC600, selection: 0x0050A4,
             ansi: [
-                0x000000, 0xFF0000, 0x38DE21, 0xFFE50A, 0x1460D2, 0xFF005D, 0x00BBBB, 0xBBBBBB,
-                0x555555, 0xF40E17, 0x3BD01D, 0xEDC809, 0x5555FF, 0xFF55FF, 0x6AE3FA, 0xFFFFFF
+                0x000000, 0xFF3333, 0x38DE21, 0xFFE50A, 0x3A86FF, 0xFF3B8D, 0x00D4D4, 0xE6EEF5,
+                0x6F8FA6, 0xFF5959, 0x52F23A, 0xFFF04D, 0x66A3FF, 0xFF66AA, 0x6AE3FA, 0xFFFFFF
             ]
         ),
         TerminalTheme(
             id: "seoul256-dark", name: "Seoul256 Dark", family: "Seoul256", isLight: false,
             background: 0x3A3A3A, surface: 0x303030, surfaceElevated: 0x484848, border: 0x585858,
-            foreground: 0xD0D0D0, muted: 0x9E9E9E, accent: 0xD7AF87, selection: 0x5F5F5F,
+            foreground: 0xEFEFEF, muted: 0x9E9E9E, accent: 0xD7AF87, selection: 0x5F5F5F,
             ansi: [
-                0x4E4E4E, 0xD68787, 0x5F875F, 0xD8AF5F, 0x85ADD4, 0xD7AFD7, 0x87AFAD, 0xD0D0D0,
-                0x626262, 0xD75F87, 0x87AF87, 0xFFD787, 0xADD4FB, 0xFFAFD7, 0x87D7D7, 0xE4E4E4
+                0x4E4E4E, 0xE08A8A, 0x78B078, 0xE2B86B, 0x8BB8E8, 0xE0AEE0, 0x8BC2C0, 0xE0E0E0,
+                0x8A8A8A, 0xF0789C, 0x96CC96, 0xFFD787, 0xADD4FB, 0xFFAFD7, 0x87D7D7, 0xFFFFFF
             ]
         ),
         TerminalTheme(
             id: "apprentice", name: "Apprentice", family: "Apprentice", isLight: false,
             background: 0x262626, surface: 0x1C1C1C, surfaceElevated: 0x333333, border: 0x444444,
-            foreground: 0xBCBCBC, muted: 0x878787, accent: 0x87AFD7, selection: 0x444444,
+            foreground: 0xEAEAEA, muted: 0x8C8C8C, accent: 0x87AFD7, selection: 0x444444,
             ansi: [
-                0x1C1C1C, 0xAF5F5F, 0x5F875F, 0x87875F, 0x5F87AF, 0x5F5F87, 0x5F8787, 0x6C6C6C,
-                0x444444, 0xFF8700, 0x87AF87, 0xFFFFAF, 0x87AFD7, 0x8787AF, 0x5FAFAF, 0xFFFFFF
+                0x1C1C1C, 0xD76B6B, 0x78B078, 0xD7B56D, 0x78A8D8, 0xA88AD8, 0x6FB8B8, 0xD6D6D6,
+                0x767676, 0xFF8733, 0x95CC95, 0xFFFFAF, 0x99C2EB, 0xBBA0E8, 0x7CD0D0, 0xFFFFFF
             ]
         ),
         TerminalTheme(
             id: "tokyo-night", name: "Tokyo Night", family: "Tokyo Night", isLight: false,
             background: 0x1A1B26, surface: 0x16161E, surfaceElevated: 0x24283B, border: 0x3B4261,
-            foreground: 0xC0CAF5, muted: 0x7982A9, accent: 0x7AA2F7, selection: 0x33467C,
+            foreground: 0xDCE4FF, muted: 0x7982A9, accent: 0x7AA2F7, selection: 0x33467C,
             ansi: [
-                0x15161E, 0xF7768E, 0x9ECE6A, 0xE0AF68, 0x7AA2F7, 0xBB9AF7, 0x7DCFFF, 0xA9B1D6,
-                0x414868, 0xF7768E, 0x9ECE6A, 0xE0AF68, 0x7AA2F7, 0xBB9AF7, 0x7DCFFF, 0xC0CAF5
+                0x15161E, 0xF7768E, 0x9ECE6A, 0xE0AF68, 0x7AA2F7, 0xBB9AF7, 0x7DCFFF, 0xC8D3F5,
+                0x565F89, 0xFF8AA0, 0xB0DE7E, 0xF0C078, 0x8FB4FF, 0xCCAFFF, 0x96DBFF, 0xFFFFFF
             ]
         ),
         TerminalTheme(
             id: "gruvbox-dark", name: "Gruvbox Dark", family: "Gruvbox", isLight: false,
             background: 0x282828, surface: 0x1D2021, surfaceElevated: 0x3C3836, border: 0x504945,
-            foreground: 0xEBDBB2, muted: 0xA89984, accent: 0xFE8019, selection: 0x504945,
+            foreground: 0xFBF1C7, muted: 0xA89984, accent: 0xFE8019, selection: 0x504945,
             ansi: [
-                0x282828, 0xCC241D, 0x98971A, 0xD79921, 0x458588, 0xB16286, 0x689D6A, 0xA89984,
-                0x928374, 0xFB4934, 0xB8BB26, 0xFABD2F, 0x83A598, 0xD3869B, 0x8EC07C, 0xEBDBB2
+                0x282828, 0xEB4838, 0xA8B820, 0xE8AA28, 0x689D9A, 0xD37CA2, 0x7EB878, 0xEBDBB2,
+                0x928374, 0xFB4934, 0xB8BB26, 0xFABD2F, 0x83A598, 0xD3869B, 0x8EC07C, 0xFBF1C7
             ]
         ),
         TerminalTheme(
             id: "nord", name: "Nord", family: "Nord", isLight: false,
             background: 0x2E3440, surface: 0x242933, surfaceElevated: 0x3B4252, border: 0x4C566A,
-            foreground: 0xD8DEE9, muted: 0x8F9BB3, accent: 0x88C0D0, selection: 0x434C5E,
+            foreground: 0xECEFF4, muted: 0x8F9BB3, accent: 0x88C0D0, selection: 0x434C5E,
             ansi: [
-                0x3B4252, 0xBF616A, 0xA3BE8C, 0xEBCB8B, 0x81A1C1, 0xB48EAD, 0x88C0D0, 0xE5E9F0,
-                0x4C566A, 0xBF616A, 0xA3BE8C, 0xEBCB8B, 0x81A1C1, 0xB48EAD, 0x8FBCBB, 0xECEFF4
+                0x3B4252, 0xD06A74, 0xA3BE8C, 0xEBCB8B, 0x81A1C1, 0xC096B8, 0x88C0D0, 0xE5E9F0,
+                0x67748C, 0xDF7A84, 0xB4D09E, 0xF5D89B, 0x93B5D6, 0xD0A8C8, 0x96D1E0, 0xFFFFFF
             ]
         ),
         TerminalTheme(
@@ -200,53 +247,53 @@ struct TerminalTheme: Identifiable, Equatable, Hashable, Sendable {
             foreground: 0xFCFCFA, muted: 0x939293, accent: 0xFFD866, selection: 0x5B595C,
             ansi: [
                 0x403E41, 0xFF6188, 0xA9DC76, 0xFFD866, 0xFC9867, 0xAB9DF2, 0x78DCE8, 0xFCFCFA,
-                0x727072, 0xFF6188, 0xA9DC76, 0xFFD866, 0xFC9867, 0xAB9DF2, 0x78DCE8, 0xFCFCFA
+                0x7E7C7E, 0xFF7396, 0xB8E68A, 0xFFE280, 0xFFA87D, 0xBDB0FF, 0x8EE6F2, 0xFFFFFF
             ]
         ),
         // --- Light themes (5) ---
         TerminalTheme(
             id: "catppuccin-latte", name: "Catppuccin Latte", family: "Catppuccin", isLight: true,
             background: 0xEFF1F5, surface: 0xE6E9EF, surfaceElevated: 0xFFFFFF, border: 0xCCD0DA,
-            foreground: 0x4C4F69, muted: 0x6C6F85, accent: 0x1E66F5, selection: 0xACB0BE,
+            foreground: 0x24273A, muted: 0x6C6F85, accent: 0x1E66F5, selection: 0xACB0BE,
             ansi: [
-                0x5C5F77, 0xD20F39, 0x40A02B, 0xDF8E1D, 0x1E66F5, 0xEA76CB, 0x179299, 0xACB0BE,
-                0x6C6F85, 0xD20F39, 0x40A02B, 0xDF8E1D, 0x1E66F5, 0xEA76CB, 0x179299, 0xBCC0CC
+                0x24273A, 0xD20F39, 0x2D8A22, 0xC67308, 0x1E66F5, 0xC23EB0, 0x0E7C84, 0x4C4F69,
+                0x6C6F85, 0xE0244D, 0x389E2A, 0xDF8E1D, 0x2B72FF, 0xD652C2, 0x179299, 0x1E2030
             ]
         ),
         TerminalTheme(
             id: "ayu-light", name: "Ayu Light", family: "Ayu", isLight: true,
             background: 0xFAFAFA, surface: 0xF0F1F3, surfaceElevated: 0xFFFFFF, border: 0xDCDFE4,
-            foreground: 0x5C6166, muted: 0x8A9199, accent: 0xFF9940, selection: 0xD1E4F4,
+            foreground: 0x22262A, muted: 0x767D86, accent: 0xE67E22, selection: 0xD1E4F4,
             ansi: [
-                0x000000, 0xF07171, 0x86B300, 0xF2AE49, 0x399EE6, 0xA37ACC, 0x4CBF99, 0xC7C7C7,
-                0x686868, 0xF51818, 0x6B9400, 0xE69500, 0x1F8CEB, 0x8C5AC7, 0x31A882, 0x5C6166
+                0x1C2024, 0xD93838, 0x5E8C00, 0xC47600, 0x1979C2, 0x824EC2, 0x1E8A68, 0x4A5056,
+                0x68707A, 0xEE4242, 0x6F9E00, 0xDB8800, 0x268CE0, 0x9461D6, 0x289E78, 0x1C2024
             ]
         ),
         TerminalTheme(
             id: "everforest-light", name: "Everforest Light", family: "Everforest", isLight: true,
             background: 0xFDF6E3, surface: 0xF4F0D9, surfaceElevated: 0xFFFBEF, border: 0xDFDAC4,
-            foreground: 0x5C6A72, muted: 0x829181, accent: 0x8DA101, selection: 0xEAE4CA,
+            foreground: 0x2B3339, muted: 0x75827A, accent: 0x6E8700, selection: 0xEAE4CA,
             ansi: [
-                0x5C6A72, 0xF85552, 0x8DA101, 0xDFA000, 0x3A94C5, 0xDF69BA, 0x35A77C, 0xDFDDC8,
-                0x708089, 0xF85552, 0x8DA101, 0xDFA000, 0x3A94C5, 0xDF69BA, 0x35A77C, 0xA6B0A0
+                0x2B3339, 0xD9413E, 0x6B8200, 0xB87E00, 0x2679A8, 0xBA4896, 0x228A62, 0x4B565C,
+                0x708089, 0xF0524F, 0x7D9600, 0xCF9100, 0x338DBF, 0xD15CA8, 0x2FA174, 0x1E2428
             ]
         ),
         TerminalTheme(
             id: "seoul256-light", name: "Seoul256 Light", family: "Seoul256", isLight: true,
-            background: 0xE4E4E4, surface: 0xD8D8D8, surfaceElevated: 0xF2F2F2, border: 0xC4C4C4,
-            foreground: 0x4E4E4E, muted: 0x767676, accent: 0xAF5F5F, selection: 0xC6C6C6,
+            background: 0xEFEFEF, surface: 0xE2E2E2, surfaceElevated: 0xF8F8F8, border: 0xCCCCCC,
+            foreground: 0x262626, muted: 0x6E6E6E, accent: 0xAF4A4A, selection: 0xC8D4E0,
             ansi: [
-                0x4E4E4E, 0xAF5F5F, 0x5F875F, 0xAF875F, 0x5F87AF, 0x875F87, 0x5F8787, 0xBCBCBC,
-                0x767676, 0xD75F5F, 0x5FAF5F, 0xD7875F, 0x5FAFD7, 0xAF5FAF, 0x5FAFAF, 0x4E4E4E
+                0x262626, 0xB83B3B, 0x3C7A3C, 0xA86E2A, 0x2B6AA8, 0x874587, 0x2A7A7A, 0x4A4A4A,
+                0x6E6E6E, 0xD44848, 0x4A944A, 0xC28234, 0x3880C4, 0xA354A3, 0x359494, 0x1C1C1C
             ]
         ),
         TerminalTheme(
             id: "solarized-light", name: "Solarized Light", family: "Solarized", isLight: true,
             background: 0xFDF6E3, surface: 0xEEE8D5, surfaceElevated: 0xFFFDF5, border: 0xDDD6C1,
-            foreground: 0x657B83, muted: 0x93A1A1, accent: 0x268BD2, selection: 0xEEE8D5,
+            foreground: 0x073642, muted: 0x657B83, accent: 0x268BD2, selection: 0xE5DEC9,
             ansi: [
-                0x073642, 0xDC322F, 0x859900, 0xB58900, 0x268BD2, 0xD33682, 0x2AA198, 0xEEE8D5,
-                0x002B36, 0xCB4B16, 0x586E75, 0x657B83, 0x839496, 0x6C71C4, 0x93A1A1, 0xFDF6E3
+                0x073642, 0xDC322F, 0x6C8000, 0xA67C00, 0x1E7EC4, 0xC82C78, 0x1C8F87, 0x4A6068,
+                0x657B83, 0xCB4B16, 0x2AA198, 0xB58900, 0x268BD2, 0x6C71C4, 0x00879B, 0x002B36
             ]
         ),
     ]
@@ -327,6 +374,7 @@ final class TerminalSettings {
     private static let nightThemeKey = "terminalNightThemeID"
     private static let modeKey = "terminalAppearanceMode"
     private static let fontSizeKey = "terminalFontSize"
+    private static let preserveNativeCLIColorsKey = "terminalPreserveNativeCLIColors"
 
     var dayThemeID: String {
         didSet { UserDefaults.standard.set(dayThemeID, forKey: Self.dayThemeKey) }
@@ -338,6 +386,12 @@ final class TerminalSettings {
 
     var appearanceMode: AppearanceMode {
         didSet { UserDefaults.standard.set(appearanceMode.rawValue, forKey: Self.modeKey) }
+    }
+
+    /// When true, terminal themes style the window background, caret and selection while keeping authentic
+    /// high-contrast native CLI text/ANSI colors for Claude Code, Antigravity, Codex and other terminal tools.
+    var preserveNativeCLIColors: Bool {
+        didSet { UserDefaults.standard.set(preserveNativeCLIColors, forKey: Self.preserveNativeCLIColorsKey) }
     }
 
     /// Updated from the un-overridden system color scheme at `RootView`.
@@ -401,6 +455,12 @@ final class TerminalSettings {
 
         let savedMode = UserDefaults.standard.string(forKey: Self.modeKey).flatMap(AppearanceMode.init(rawValue:))
         appearanceMode = savedMode ?? .system
+
+        if UserDefaults.standard.object(forKey: Self.preserveNativeCLIColorsKey) == nil {
+            preserveNativeCLIColors = true
+        } else {
+            preserveNativeCLIColors = UserDefaults.standard.bool(forKey: Self.preserveNativeCLIColorsKey)
+        }
 
         let savedSize = UserDefaults.standard.double(forKey: Self.fontSizeKey)
         fontSize = savedSize >= Self.minFontSize && savedSize <= Self.maxFontSize ? savedSize : 14

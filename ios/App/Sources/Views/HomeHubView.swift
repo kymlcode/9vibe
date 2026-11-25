@@ -511,7 +511,7 @@ struct HomeHubView: View {
             }
 
             Menu {
-                Button { app.open(profile) } label: { Label("Open canvas", systemImage: "rectangle.split.2x2") }
+                Button { app.open(profile, connect: true) } label: { Label("Open canvas", systemImage: "rectangle.split.2x2") }
                 Button {
                     app.selectDesktopComputer(profile, connect: true)
                     app.activeTab = .desktop
@@ -1490,6 +1490,14 @@ struct HomeHubView: View {
     /// Dedicated Font Size settings panel with real-time simulated terminal preview rendered in the active terminal theme.
     private var fontSettingsPane: some View {
         let term = terminalSettings.activeTheme
+        let keepCLI = terminalSettings.preserveNativeCLIColors
+        let fg = term.effectiveSwiftUIForeground(preserveNativeCLIColors: keepCLI)
+        let red = term.effectivePreviewColor(ansiIndex: 1, preserveNativeCLIColors: keepCLI)
+        let green = term.effectivePreviewColor(ansiIndex: 2, preserveNativeCLIColors: keepCLI)
+        let yellow = term.effectivePreviewColor(ansiIndex: 3, preserveNativeCLIColors: keepCLI)
+        let blue = term.effectivePreviewColor(ansiIndex: 4, preserveNativeCLIColors: keepCLI)
+        let magenta = term.effectivePreviewColor(ansiIndex: 5, preserveNativeCLIColors: keepCLI)
+        let cyan = term.effectivePreviewColor(ansiIndex: 6, preserveNativeCLIColors: keepCLI)
         let size = CGFloat(terminalSettings.fontSize)
         let presets: [Double] = [11, 13, 14, 16, 18, 20]
         return ScrollView {
@@ -1497,9 +1505,9 @@ struct HomeHubView: View {
                 // Live terminal preview box
                 VStack(alignment: .leading, spacing: 0) {
                     HStack(spacing: 6) {
-                        Circle().fill(term.previewRed).frame(width: 9, height: 9)
-                        Circle().fill(term.previewYellow).frame(width: 9, height: 9)
-                        Circle().fill(term.previewGreen).frame(width: 9, height: 9)
+                        Circle().fill(red).frame(width: 9, height: 9)
+                        Circle().fill(yellow).frame(width: 9, height: 9)
+                        Circle().fill(green).frame(width: 9, height: 9)
                         Spacer()
                         Text(verbatim: "\(term.name) · \(Int(terminalSettings.fontSize)) pt")
                             .font(.caption2.monospaced())
@@ -1510,20 +1518,20 @@ struct HomeHubView: View {
                     .background(term.swiftUISurface)
 
                     VStack(alignment: .leading, spacing: 5) {
-                        (Text(verbatim: "~/remotecoding ").foregroundStyle(term.previewCyan)
-                         + Text(verbatim: "$ ").foregroundStyle(term.previewGreen)
-                         + Text(verbatim: "git status -sb").foregroundStyle(term.swiftUIForeground))
+                        (Text(verbatim: "~/remotecoding ").foregroundStyle(cyan)
+                         + Text(verbatim: "$ ").foregroundStyle(green)
+                         + Text(verbatim: "git status -sb").foregroundStyle(fg))
                         (Text(verbatim: "## ").foregroundStyle(term.swiftUIMuted)
-                         + Text(verbatim: "main...origin/main").foregroundStyle(term.previewBlue))
-                        (Text(verbatim: " M ").foregroundStyle(term.previewYellow)
-                         + Text(verbatim: "TerminalHost.swift").foregroundStyle(term.swiftUIForeground))
-                        (Text(verbatim: "func ").foregroundStyle(term.previewMagenta)
-                         + Text(verbatim: "render").foregroundStyle(term.previewBlue)
-                         + Text(verbatim: "(size: ").foregroundStyle(term.swiftUIForeground)
-                         + Text(verbatim: "\(Int(terminalSettings.fontSize))").foregroundStyle(term.previewYellow)
-                         + Text(verbatim: ")").foregroundStyle(term.swiftUIForeground))
-                        (Text(verbatim: "✓ ").foregroundStyle(term.previewGreen)
-                         + Text(verbatim: "中文与 English 等宽预览 123456").foregroundStyle(term.swiftUIForeground))
+                         + Text(verbatim: "main...origin/main").foregroundStyle(blue))
+                        (Text(verbatim: " M ").foregroundStyle(yellow)
+                         + Text(verbatim: "TerminalHost.swift").foregroundStyle(fg))
+                        (Text(verbatim: "func ").foregroundStyle(magenta)
+                         + Text(verbatim: "render").foregroundStyle(blue)
+                         + Text(verbatim: "(size: ").foregroundStyle(fg)
+                         + Text(verbatim: "\(Int(terminalSettings.fontSize))").foregroundStyle(yellow)
+                         + Text(verbatim: ")").foregroundStyle(fg))
+                        (Text(verbatim: "✓ ").foregroundStyle(green)
+                         + Text(verbatim: "中文与 English 等宽预览 123456").foregroundStyle(fg))
                     }
                     .font(.system(size: size, design: .monospaced))
                     .lineSpacing(3)
@@ -2342,7 +2350,7 @@ struct HomeHubView: View {
         let hasComputer = !app.profiles.isEmpty
         return Button {
             if let profile = app.session?.profile ?? app.profiles.first {
-                app.open(profile)
+                app.open(profile, connect: true)
             }
         } label: {
             Group {

@@ -205,8 +205,20 @@ function attachPtyListeners(ptyProcess, sessionId, sessionData, io, sessions) {
   });
 }
 
-export function setupSessionHandlers(socket, io, sessions, workspaces, sessionWorkspaces, sessionOrder = []) {
+export function setupSessionHandlers(socket, io, sessions, workspaces, sessionWorkspaces, sessionOrder = [], joiningSockets = null) {
   const persist = () => saveWorkspaces(workspaces, sessionWorkspaces, sessionOrder);
+  const trackJoinSocket = (sessionId) => {
+    if (!joiningSockets || !sessionId) return () => {};
+    let set = joiningSockets.get(sessionId);
+    if (!set) { set = new Set(); joiningSockets.set(sessionId, set); }
+    set.add(socket);
+    return () => {
+      const cur = joiningSockets.get(sessionId);
+      if (!cur) return;
+      cur.delete(socket);
+      if (cur.size === 0) joiningSockets.delete(sessionId);
+    };
+  };
 
   // Both names are broadcast during transition so clients on previous versions refresh.
   const broadcastChanged = () => {
@@ -242,17 +254,17 @@ export function setupSessionHandlers(socket, io, sessions, workspaces, sessionWo
   socket.on("getSessions", async (callback) => {
     capsLogger.info("[diag] getSessions arrived (socket ready to answer)");
     try {
-      const list = [];
-      // Fetch live cwd for daemon sessions (OSC 7 updates daemon-side, not agent cache)
+      // Fetch live cwd for daemon sessions concurrently so cold start scales cleanly with many tabs.
       const useDaemon = PERSISTENCE_MODE === "daemon" && daemonClient.isConnected();
-      for (const [id, session] of sessions) {
+      const entries = [...sessions.entries()];
+      const list = await Promise.all(entries.map(async ([id, session]) => {
         let cwd = session.cwd;
         if (useDaemon && session.daemon) {
           const liveCwd = await daemonClient.getSessionCwd(id);
           if (liveCwd) { cwd = liveCwd; if (session.cwd !== liveCwd) session.cwd = liveCwd; }
         }
         const workspaceId = sessionWorkspaces[id] || null;
-        list.push({
+        return {
           id, name: session.name, createdAt: session.createdAt, restored: session.restored || false,
           shellId: session.shellId, shellLabel: session.shellLabel, cwd,
           workspaceId,
@@ -261,8 +273,8 @@ export function setupSessionHandlers(socket, io, sessions, workspaces, sessionWo
           workspacePath: session.workspacePath || workspaces.get(workspaceId)?.path || null,
           groupId: workspaceId, // legacy field, drop at 2.6
           agent: session.agent || getSessionAgent(id) || null
-        });
-      }
+        };
+      }));
       // Sort by persisted order; unranked ids (new sessions) fall to the end, stable
       const rank = new Map(sessionOrder.map((id, i) => [id, i]));
       list.sort((a, b) => (rank.has(a.id) ? rank.get(a.id) : Infinity) - (rank.has(b.id) ? rank.get(b.id) : Infinity));
@@ -637,7 +649,13 @@ export function setupSessionHandlers(socket, io, sessions, workspaces, sessionWo
         session = { daemon: true, name: autoName, createdAt: Date.now(), cwd: created.cwd, shellId: created.shellId, shellLabel: created.shellLabel, lastCols: cols, lastRows: rows };
         sessions.set(sessionId, session);
         saveSessionMetadata(sessions);
-        const result = await daemonClient.joinSession(sessionId);
+        const releaseJoin = trackJoinSocket(sessionId);
+        let result;
+        try {
+          result = await daemonClient.joinSession(sessionId);
+        } finally {
+          releaseJoin();
+        }
         return callback({ success: result.success, name: session.name, cwd: result.cwd || session.cwd, recreated: true, error: result.error });
       } catch (e) {
         return callback({ success: false, error: e.message });
@@ -660,7 +678,13 @@ export function setupSessionHandlers(socket, io, sessions, workspaces, sessionWo
           session.lastRows = rows;
           saveSessionMetadata(sessions);
         }
-        const result = await daemonClient.joinSession(sessionId);
+        const releaseJoin = trackJoinSocket(sessionId);
+        let result;
+        try {
+          result = await daemonClient.joinSession(sessionId);
+        } finally {
+          releaseJoin();
+        }
         // Apply client viewport dimensions immediately on join so newly created/resumed CLIs render at real screen size.
         if (Number.isInteger(joinCols) && Number.isInteger(joinRows) &&
             joinCols >= RESPAWN_MIN_COLS && joinRows >= RESPAWN_MIN_ROWS &&
@@ -769,7 +793,7 @@ export function setupSessionHandlers(socket, io, sessions, workspaces, sessionWo
     const chunks = getGap(sessionId, fromSeq, toSeq);
     if (!chunks) return callback?.({ hit: false });
     for (const c of chunks) {
-      socket.emit("output", { sessionId, seq: c.seq, enc: c.enc, data: c.data, gap: true });
+      socket.emit("output", { sessionId, fromSeq: c.fromSeq, seq: c.seq, enc: c.enc, data: c.data, gap: true });
     }
     callback?.({ hit: true, count: chunks.length });
   });

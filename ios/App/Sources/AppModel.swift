@@ -191,6 +191,7 @@ final class AppModel {
             workspace?.removeBlocks(on: profile.id)
         }
         if let removed = sessions.removeValue(forKey: profile.id) { removed.disconnect() }
+        TerminalSnapshotCache.removeAll(computerID: profile.id)
         do { try secrets.remove(profile.secretAccount) } catch { storageProblem = String(describing: error) }
         workspaces.remove(for: profile.id)
         persist()
@@ -233,13 +234,16 @@ final class AppModel {
     }
 
     /// Connects to a computer and opens its multi-block canvas immediately (also used by DevLaunch and tests).
-    func open(_ profile: HostProfile) {
-        activate(profile, connect: false)
-        if let workspace, let hostSession = sessions[profile.id], !hostSession.workspaces.isEmpty, workspace.folderScope == .all {
-            // Keep Canvas scoped to a single workspace folder instead of dumping every folder's sessions together.
-            let focusedSid = workspace.workspace.activeTabID.flatMap { workspace.workspace.block($0)?.kind.terminalSessionID }
-            let targetFolderID = hostSession.summary(for: focusedSid)?.workspaceId ?? hostSession.workspaces.first?.id
-            workspace.setFolderScope(.folder(id: targetFolderID), preservingFocusOn: focusedSid)
+    func open(_ profile: HostProfile, connect: Bool = false) {
+        activate(profile, connect: connect)
+        if let workspace, let hostSession = sessions[profile.id], workspace.folderScope == .all {
+            let wsList = hostSession.workspaces.isEmpty ? hostSession.cachedWorkspaces : hostSession.workspaces
+            if !wsList.isEmpty {
+                // Keep Canvas scoped to a single workspace folder instead of dumping every folder's sessions together.
+                let focusedSid = workspace.workspace.activeTabID.flatMap { workspace.workspace.block($0)?.kind.terminalSessionID }
+                let targetFolderID = hostSession.summary(for: focusedSid)?.workspaceId ?? wsList.first?.id
+                workspace.setFolderScope(.folder(id: targetFolderID), preservingFocusOn: focusedSid)
+            }
         }
         showCanvas = true
     }
@@ -353,7 +357,18 @@ final class AppModel {
 
     /// Leaves the canvas screen back to the Home Hub while keeping all connections and terminals alive.
     func closeCanvas() {
+        workspace?.flushTerminalSnapshots()
         showCanvas = false
+    }
+
+    /// Flushes cached terminal snapshots for all active sessions (called when the app moves to background).
+    func flushAllSnapshots() {
+        workspace?.flushTerminalSnapshots()
+        for hostSession in sessions.values {
+            for pane in hostSession.panes {
+                pane.flushSnapshotNow()
+            }
+        }
     }
 
     /// Disconnects a specific computer without tearing down other connected computers.

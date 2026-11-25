@@ -36,6 +36,9 @@ struct WorkspaceView: View {
     @State private var scrollTargetID: UUID?
     /// Presents the custom themed layout switcher sheet matching the rest of 9Vibe's sheets.
     @State private var showingLayoutPicker = false
+    /// Measured resting height of `TerminalCommandBar` so the canvas keeps a constant frame across keyboard show/hide
+    /// (preventing PTY row-resize & SIGWINCH redraw storms while keyboard overlap is applied via `contentInset.bottom`).
+    @State private var commandBarHeight: CGFloat = 104
 
     struct Docking {
         let id: UUID
@@ -66,42 +69,74 @@ struct WorkspaceView: View {
         return session
     }
 
+    /// Active terminal bar descriptor when the focused block is a terminal (shown immediately with cached preview so
+    /// the canvas never shifts vertically when the connection completes).
+    private var activeCommandBarTarget: (pane: TerminalPane, cwd: String?, isConnected: Bool)? {
+        guard let block = activeBlock, case .terminal = block.kind,
+              let blockSession = model.session(for: block),
+              (blockSession.phase == .connected || blockSession.hasCachedCanvasPreview),
+              let pane = model.pane(for: block.id) else { return nil }
+        let cwd = blockSession.summary(for: pane.terminalID)?.cwd ?? blockSession.summary(for: pane.terminalID)?.workspacePath
+        return (pane, cwd, blockSession.phase == .connected)
+    }
+
     var body: some View {
-        VStack(spacing: 0) {
-            integratedTopBar
-                .zIndex(20)
-            subStatusBar
-                .zIndex(15)
-            GeometryReader { geo in
-                let canvasRect = CGRect(origin: .zero, size: geo.size)
-                let structured = workspace.structuredTiledLayout(
-                    in: canvasRect,
-                    gap: Self.tiledGap,
-                    margin: Self.tiledMargin
-                )
+        let commandBar = activeCommandBarTarget
+        ZStack(alignment: .bottom) {
+            // Back layer ignores the soft keyboard safe area so opening/closing the keyboard or switching IME height
+            // NEVER shrinks `HostTerminalView.bounds`, never runs `Buffer.resize()`, and never triggers host SIGWINCH
+            // redraws. Keyboard overlap is handled smoothly via `UIScrollView.contentInset.bottom` in `TerminalHost`.
+            VStack(spacing: 0) {
+                integratedTopBar
+                    .zIndex(20)
+                subStatusBar
+                    .zIndex(15)
+                GeometryReader { geo in
+                    let canvasRect = CGRect(origin: .zero, size: geo.size)
+                    let structured = workspace.structuredTiledLayout(
+                        in: canvasRect,
+                        gap: Self.tiledGap,
+                        margin: Self.tiledMargin
+                    )
 
-                Group {
-                    if let structured {
-                        structuredCanvas(structured, canvasSize: geo.size)
-                    } else {
-                        classicCanvas(in: geo.size)
+                    Group {
+                        if let structured {
+                            structuredCanvas(structured, canvasSize: geo.size)
+                        } else {
+                            classicCanvas(in: geo.size)
+                        }
                     }
+                    .frame(width: geo.size.width, height: geo.size.height, alignment: .topLeading)
+                    .clipped()
+                    .coordinateSpace(name: Self.space)
+                    .simultaneousGesture(canvasSwipeGesture)
+                    .overlay(alignment: .leading) { leftEdgeExitStrip }
+                    .overlay(alignment: .top) { dividerResizeHUD }
                 }
-                .frame(width: geo.size.width, height: geo.size.height, alignment: .topLeading)
                 .clipped()
-                .coordinateSpace(name: Self.space)
-                .simultaneousGesture(canvasSwipeGesture)
-                .overlay(alignment: .leading) { leftEdgeExitStrip }
-                .overlay(alignment: .top) { dividerResizeHUD }
-            }
-            .clipped()
-            .zIndex(1)
+                .zIndex(1)
 
-            if let block = activeBlock, case .terminal = block.kind,
-               let blockSession = model.session(for: block), blockSession.phase == .connected,
-               let pane = model.pane(for: block.id) {
-                let cwd = blockSession.summary(for: pane.terminalID)?.cwd ?? blockSession.summary(for: pane.terminalID)?.workspacePath
-                TerminalCommandBar(pane: pane, cwd: cwd)
+                if commandBar != nil {
+                    Color.clear
+                        .frame(height: commandBarHeight)
+                }
+            }
+            .ignoresSafeArea(.keyboard, edges: .bottom)
+
+            if let commandBar {
+                TerminalCommandBar(pane: commandBar.pane, cwd: commandBar.cwd, isConnected: commandBar.isConnected)
+                    .background(
+                        GeometryReader { barGeo in
+                            Color.clear
+                                .onAppear {
+                                    let h = barGeo.size.height
+                                    if h > 20 && abs(commandBarHeight - h) > 0.5 { commandBarHeight = h }
+                                }
+                                .onChange(of: barGeo.size.height) { _, h in
+                                    if h > 20 && abs(commandBarHeight - h) > 0.5 { commandBarHeight = h }
+                                }
+                        }
+                    )
                     .zIndex(10)
             }
         }
@@ -216,7 +251,7 @@ struct WorkspaceView: View {
                         block,
                         size: canvasSize,
                         tiled: TiledLayout(),
-                        hidden: false,
+                        hidden: !isCanvasVisible,
                         disableHeaderDrag: true,
                         allowTerminalScrollHandoff: false
                     )
@@ -240,7 +275,7 @@ struct WorkspaceView: View {
                                     block,
                                     size: layout.scrollViewport.size,
                                     tiled: TiledLayout(),
-                                    hidden: false,
+                                    hidden: !isCanvasVisible,
                                     disableHeaderDrag: true,
                                     allowTerminalScrollHandoff: layout.isScrollable
                                 )
@@ -329,7 +364,7 @@ struct WorkspaceView: View {
                 if let frame = frames[block.id] {
                     let order = shownOrder[block.id]
                     let isHidden = order == nil
-                    blockView(block, size: rect.size, tiled: tiled, hidden: isHidden)
+                    blockView(block, size: rect.size, tiled: tiled, hidden: isHidden || !isCanvasVisible)
                         .frame(width: frame.width, height: frame.height)
                         .clipped()
                         .offset(x: frame.minX, y: frame.minY)
@@ -716,7 +751,7 @@ struct WorkspaceView: View {
                     Section("Switch computer") {
                         ForEach(app.profiles) { profile in
                             Button {
-                                app.open(profile)
+                                app.open(profile, connect: true)
                             } label: {
                                 if profile.id == model.computer { Label(profile.name, systemImage: "checkmark") }
                                 else { Label(profile.name, systemImage: "desktopcomputer") }
@@ -1032,15 +1067,11 @@ struct WorkspaceView: View {
     private func blockView(_ block: Block, size: CGSize, tiled: TiledLayout, hidden: Bool,
                            disableHeaderDrag: Bool = false,
                            allowTerminalScrollHandoff: Bool = false) -> some View {
-        let showingCommandBar: Bool = {
-            if let active = activeBlock, case .terminal = active.kind,
-               let bs = model.session(for: active), bs.phase == .connected,
-               model.pane(for: active.id) != nil { return true }
-            return false
-        }()
+        let showingCommandBar = activeCommandBarTarget != nil
         let effectiveHidden = hidden || !isCanvasVisible
         return BlockView(block: block, model: model, focused: workspace.focused == block.id && isCanvasVisible, maximised: workspace.maximised == block.id,
                          mode: workspace.mode, hidden: effectiveHidden, hasCommandBar: showingCommandBar,
+                         commandBarHeight: showingCommandBar ? commandBarHeight : 0,
                          disableHeaderDrag: disableHeaderDrag,
                          allowTerminalScrollHandoff: allowTerminalScrollHandoff,
                          onDrag: { value in titleDragged(block.id, value, size: size, tiled: tiled) },

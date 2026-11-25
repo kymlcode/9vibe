@@ -72,12 +72,14 @@ export const getGap = (sessionId, fromSeq, toSeq) => {
   const out = [];
   let parts = [];
   let partsBytes = 0;
+  let batchStartSeq = 0;
   let lastSeq = 0;
   const flush = () => {
     if (!parts.length) return;
-    out.push({ seq: lastSeq, enc: "bin", data: Buffer.concat(parts) });
+    out.push({ fromSeq: batchStartSeq, seq: lastSeq, enc: "bin", data: Buffer.concat(parts) });
     parts = [];
     partsBytes = 0;
+    batchStartSeq = 0;
   };
   for (let s = fromSeq; s <= toSeq; s++) {
     const c = m.get(s);
@@ -86,6 +88,7 @@ export const getGap = (sessionId, fromSeq, toSeq) => {
     // chunk must not overshoot. Bound in raw bytes so the legacy b64 re-encode
     // at the send door also stays under CONTROL_RTC_MAX_BYTES.
     if (parts.length && partsBytes + c.size > GAP_PACKET_MAX_RAW) flush();
+    if (!parts.length) batchStartSeq = s;
     parts.push(c.data);
     partsBytes += c.size;
     lastSeq = s;

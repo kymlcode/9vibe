@@ -8,6 +8,7 @@ import UIKit
 struct TerminalCommandBar: View {
     let pane: TerminalPane
     let cwd: String?
+    var isConnected: Bool = true
     @State private var draft = ""
     @State private var history: [String] = []
     @State private var armedCtrl = false
@@ -80,9 +81,10 @@ struct TerminalCommandBar: View {
                         .font(.system(size: 15, weight: .semibold))
                         .foregroundStyle(.white)
                         .frame(width: 44, height: 36)
-                        .background(theme.swiftUIAccent, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        .background(theme.swiftUIAccent.opacity(isConnected ? 1 : 0.45), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
                 }
                 .buttonStyle(.plain)
+                .disabled(!isConnected)
                 .accessibilityLabel("Send")
                 .accessibilityIdentifier("terminal-command-send")
             }

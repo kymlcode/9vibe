@@ -333,4 +333,45 @@ final class TerminalSessionTests: XCTestCase {
         try await t.destroy()
         XCTAssertEqual(wire.emitted("deleteSession").first?.first as? String, "session-1")
     }
+
+    func testUnsolicitedReplayBroadcastAfterJoinIsIgnoredAndNeverDuplicatesScrollback() async throws {
+        let (conn, wire, script) = try await admitted()
+        script.peek = 10
+        let t = TerminalSession.attach(to: "session-1", on: conn)
+        let s = sink(t)
+        t.onReplayData = { s.replayParts.append(String(decoding: $0, as: UTF8.self)) }
+        script.joinHook = { [unowned self] in self.chunk(wire, 10, "INITIAL", replay: true) }
+        try await t.join(cols: 80, rows: 24)
+        chunk(wire, 11, "live1")
+        // Simulate another device/tab joining the same session on an older host that broadcasts `replay: true`:
+        chunk(wire, 11, "DUPLICATE_256KB_REPLAY", replay: true)
+        chunk(wire, 12, "live2")
+        XCTAssertEqual(s.replayParts, ["INITIAL"], "unsolicited broadcast replay must be ignored")
+        XCTAssertEqual(s.text, "live1live2", "live stream continues cleanly without duplication")
+    }
+
+    func testCatchUpWithCoalescedHostGapPacketDeliversExactlyOnceWithoutPyramidDuplication() async throws {
+        let (conn, wire, script) = try await admitted()
+        let t = TerminalSession.attach(to: "session-1", on: conn)
+        let s = sink(t)
+        try await t.join(cols: 80, rows: 24)
+        chunk(wire, 11, "a")
+        script.peek = 15
+        let missed = try await t.catchUp()
+        XCTAssertEqual(missed, 4)
+        let gapReqsBefore = wire.emitted("requestGap").count
+        // Host `seqStore.getGap(12, 15)` coalesces chunks 12..15 into a single packet with `fromSeq: 12, seq: 15, gap: true`.
+        wire.deliver("output", [[
+            "sessionId": "session-1",
+            "enc": "bin",
+            "fromSeq": 12,
+            "seq": 15,
+            "gap": true,
+            "data": Data("12-13-14-15".utf8),
+        ]])
+        XCTAssertEqual(s.text, "a12-13-14-15", "coalesced catch-up gap must deliver once cleanly")
+        XCTAssertEqual(wire.emitted("requestGap").count, gapReqsBefore, "must NOT re-request overlapping sub-ranges")
+        chunk(wire, 16, "-16")
+        XCTAssertEqual(s.text, "a12-13-14-15-16")
+    }
 }

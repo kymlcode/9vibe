@@ -381,7 +381,7 @@ struct AddHostView: View {
             do {
                 let profile = try await app.pair(code: text, name: codeName)
                 dismiss()
-                app.open(profile)
+                app.open(profile, connect: true)
             } catch let e as PairingError {
                 problem = Self.message(for: e)
             } catch {

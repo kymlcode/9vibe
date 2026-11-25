@@ -18,18 +18,16 @@ final class TerminalContainerView: UIView {
     static let horizontalInset: CGFloat = 12
     static let topInset: CGFloat = 6
     static let bottomInset: CGFloat = 4
+    static let jumpButtonSize: CGFloat = 34
+    static let jumpButtonVisibleAlpha: CGFloat = 0.58
 
     let terminalView: HostTerminalView
     let scrollToBottomButton: UIButton = {
         var config = UIButton.Configuration.filled()
         config.cornerStyle = .capsule
-        config.contentInsets = NSDirectionalEdgeInsets(top: 7, leading: 12, bottom: 7, trailing: 12)
-        config.imagePadding = 5
-        let sym = UIImage.SymbolConfiguration(pointSize: 12, weight: .semibold)
+        config.contentInsets = .zero
+        let sym = UIImage.SymbolConfiguration(pointSize: 13.5, weight: .semibold)
         config.image = UIImage(systemName: "arrow.down.to.line", withConfiguration: sym)
-        var titleAttr = AttributedString(String(localized: "Jump to bottom"))
-        titleAttr.font = .systemFont(ofSize: 12.5, weight: .semibold)
-        config.attributedTitle = titleAttr
         let b = UIButton(configuration: config)
         b.translatesAutoresizingMaskIntoConstraints = false
         b.accessibilityLabel = String(localized: "Jump to bottom")
@@ -38,12 +36,17 @@ final class TerminalContainerView: UIView {
         b.isHidden = true
         b.transform = CGAffineTransform(scaleX: 0.9, y: 0.9)
         b.layer.shadowColor = UIColor.black.cgColor
-        b.layer.shadowOpacity = 0.22
-        b.layer.shadowRadius = 8
-        b.layer.shadowOffset = CGSize(width: 0, height: 3)
+        b.layer.shadowOpacity = 0.08
+        b.layer.shadowRadius = 4
+        b.layer.shadowOffset = CGSize(width: 0, height: 1)
         return b
     }()
     private var showingJumpButton = false
+    private var jumpButtonBottomConstraint: NSLayoutConstraint!
+    private var commandBarHeight: CGFloat = 0
+    private var lastKeyboardEndFrame: CGRect?
+    private var isKeyboardVisible = false
+    private var keyboardObservers: [NSObjectProtocol] = []
 
     init(terminalView: HostTerminalView) {
         self.terminalView = terminalView
@@ -51,14 +54,18 @@ final class TerminalContainerView: UIView {
         terminalView.translatesAutoresizingMaskIntoConstraints = false
         addSubview(terminalView)
         addSubview(scrollToBottomButton)
+        let jumpBottom = scrollToBottomButton.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -10)
+        jumpButtonBottomConstraint = jumpBottom
         NSLayoutConstraint.activate([
             terminalView.leadingAnchor.constraint(equalTo: leadingAnchor, constant: Self.horizontalInset),
             terminalView.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -Self.horizontalInset),
             terminalView.topAnchor.constraint(equalTo: topAnchor, constant: Self.topInset),
             terminalView.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -Self.bottomInset),
 
-            scrollToBottomButton.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -14),
-            scrollToBottomButton.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -14),
+            scrollToBottomButton.widthAnchor.constraint(equalToConstant: Self.jumpButtonSize),
+            scrollToBottomButton.heightAnchor.constraint(equalToConstant: Self.jumpButtonSize),
+            scrollToBottomButton.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -10),
+            jumpBottom,
         ])
         scrollToBottomButton.addTarget(self, action: #selector(handleScrollToBottomTap), for: .touchUpInside)
         terminalView.onScrolledFromBottomChanged = { [weak self] away in
@@ -67,14 +74,89 @@ final class TerminalContainerView: UIView {
         let edge = UIScreenEdgePanGestureRecognizer(target: self, action: #selector(handleEdgeBack(_:)))
         edge.edges = .left
         addGestureRecognizer(edge)
+        installKeyboardObservers()
+    }
+
+    deinit {
+        for obs in keyboardObservers { NotificationCenter.default.removeObserver(obs) }
+    }
+
+    func setCommandBarHeight(_ height: CGFloat) {
+        let clamped = max(0, height)
+        guard abs(commandBarHeight - clamped) > 0.5 else { return }
+        commandBarHeight = clamped
+        if isKeyboardVisible, let frame = lastKeyboardEndFrame {
+            applyKeyboardOverlap(for: frame, visible: true, duration: 0, curveRaw: 0)
+        }
+    }
+
+    private func installKeyboardObservers() {
+        let willChange = NotificationCenter.default.addObserver(
+            forName: UIResponder.keyboardWillChangeFrameNotification, object: nil, queue: .main
+        ) { [weak self] note in
+            Task { @MainActor [weak self] in
+                self?.handleKeyboardNotification(note, hiding: false)
+            }
+        }
+        let willHide = NotificationCenter.default.addObserver(
+            forName: UIResponder.keyboardWillHideNotification, object: nil, queue: .main
+        ) { [weak self] note in
+            Task { @MainActor [weak self] in
+                self?.handleKeyboardNotification(note, hiding: true)
+            }
+        }
+        keyboardObservers = [willChange, willHide]
+    }
+
+    private func handleKeyboardNotification(_ note: Notification, hiding: Bool) {
+        let info = note.userInfo ?? [:]
+        let endFrame = (info[UIResponder.keyboardFrameEndUserInfoKey] as? NSValue)?.cgRectValue ?? .zero
+        let duration = (info[UIResponder.keyboardAnimationDurationUserInfoKey] as? Double) ?? 0.25
+        let curveRaw = (info[UIResponder.keyboardAnimationCurveUserInfoKey] as? UInt) ?? 7
+        let visible: Bool
+        if hiding || endFrame.isEmpty {
+            visible = false
+        } else if let win = window {
+            let kbInWin = win.convert(endFrame, from: nil)
+            visible = kbInWin.minY < win.bounds.height - 2
+        } else {
+            visible = false
+        }
+        isKeyboardVisible = visible
+        lastKeyboardEndFrame = visible ? endFrame : nil
+        applyKeyboardOverlap(for: endFrame, visible: visible, duration: duration, curveRaw: curveRaw)
+    }
+
+    private func applyKeyboardOverlap(for keyboardEndFrame: CGRect, visible: Bool, duration: TimeInterval, curveRaw: UInt) {
+        let overlap: CGFloat
+        if visible, let win = window, bounds.height > 0 {
+            let kbInWin = win.convert(keyboardEndFrame, from: nil)
+            let myInWin = convert(bounds, to: win)
+            let obstructionTopY = kbInWin.minY - commandBarHeight
+            let raw = max(0, myInWin.maxY - obstructionTopY)
+            overlap = min(raw, max(0, bounds.height - 64))
+        } else {
+            overlap = 0
+        }
+        guard abs(terminalView.keyboardOverlap - overlap) > 0.5 else { return }
+        jumpButtonBottomConstraint.constant = -10 - overlap
+        let options = UIView.AnimationOptions(rawValue: (curveRaw << 16) | UIView.AnimationOptions.beginFromCurrentState.rawValue)
+        terminalView.setKeyboardOverlap(overlap, duration: duration, animationOptions: options)
+        if duration > 0 && window != nil {
+            UIView.animate(withDuration: duration, delay: 0, options: options) {
+                self.layoutIfNeeded()
+            }
+        } else {
+            layoutIfNeeded()
+        }
     }
 
     func applyAppTheme(_ appTheme: AppTheme) {
         var config = scrollToBottomButton.configuration ?? .filled()
-        config.baseBackgroundColor = appTheme.surfaceElevatedUIColor.withAlphaComponent(0.95)
+        config.baseBackgroundColor = appTheme.surfaceElevatedUIColor.withAlphaComponent(0.45)
         config.baseForegroundColor = appTheme.accentUIColor
-        config.background.strokeColor = TerminalTheme.uiColor(appTheme.border)
-        config.background.strokeWidth = 0.9
+        config.background.strokeColor = TerminalTheme.uiColor(appTheme.border, alpha: 0.45)
+        config.background.strokeWidth = 0.8
         scrollToBottomButton.configuration = config
     }
 
@@ -84,7 +166,7 @@ final class TerminalContainerView: UIView {
         if visible {
             scrollToBottomButton.isHidden = false
             UIView.animate(withDuration: 0.22, delay: 0, usingSpringWithDamping: 0.82, initialSpringVelocity: 0.4, options: [.allowUserInteraction, .beginFromCurrentState]) {
-                self.scrollToBottomButton.alpha = 1
+                self.scrollToBottomButton.alpha = Self.jumpButtonVisibleAlpha
                 self.scrollToBottomButton.transform = .identity
             }
         } else {
@@ -152,23 +234,380 @@ final class HostTerminalView: TerminalView, UIGestureRecognizerDelegate {
     private var hasInitialBottomSnap = false
     private var isViewReady = false
     private(set) var isSnappingToBottom = false
+    private(set) var keyboardOverlap: CGFloat = 0
+    private var anchoredOffsetY: CGFloat?
+    private var anchoredTrimmedLines: Int = 0
+    private var isApplyingManagedScroll = false
+    private var isApplyingExternalOffset = false
+    private var inSwiftTermInternalScroll = false
     private var snapCompletionWork: DispatchWorkItem?
     private var dismissKeyboardObserver: NSObjectProtocol?
 
-    override var contentOffset: CGPoint {
-        didSet {
-            guard isViewReady else { return }
-            if isTracking && isSnappingToBottom {
-                snapCompletionWork?.cancel()
-                snapCompletionWork = nil
-                isSnappingToBottom = false
-            }
-            updateScrolledFromBottomState()
+    private struct AppliedTerminalColors {
+        let background: UIColor
+        let foreground: UIColor
+        let palette: [SwiftTerm.Color]
+        let caret: UIColor
+        let selectionBackground: UIColor
+        let isLight: Bool
+    }
+    private var appliedColors: AppliedTerminalColors?
+
+    /// Atomically applies background (including `layer.backgroundColor`, which SwiftTerm leaves black on iOS),
+    /// foreground, 16-color ANSI palette, caret and selection colors, then forces a full-screen repaint.
+    func applyTerminalColors(
+        background: UIColor,
+        foreground: UIColor,
+        palette: [SwiftTerm.Color],
+        caret: UIColor,
+        selectionBackground: UIColor,
+        isLight: Bool
+    ) {
+        appliedColors = AppliedTerminalColors(
+            background: background,
+            foreground: foreground,
+            palette: palette,
+            caret: caret,
+            selectionBackground: selectionBackground,
+            isLight: isLight
+        )
+        backgroundColor = background
+        layer.backgroundColor = background.cgColor
+        installColors(palette)
+        nativeBackgroundColor = background
+        nativeForegroundColor = foreground
+        caretColor = caret
+        selectedTextBackgroundColor = selectionBackground
+        selectedTextForegroundColor = foreground
+        indicatorStyle = isLight ? .black : .white
+        getTerminal().updateFullScreen()
+        setNeedsDisplay(bounds)
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            self.setNeedsDisplay(self.bounds)
         }
+    }
+
+    func reapplyTerminalColorsIfNeeded() {
+        guard let c = appliedColors else { return }
+        applyTerminalColors(
+            background: c.background,
+            foreground: c.foreground,
+            palette: c.palette,
+            caret: c.caret,
+            selectionBackground: c.selectionBackground,
+            isLight: c.isLight
+        )
+    }
+
+    func refreshDisplayAfterReveal() {
+        reapplyTerminalColorsIfNeeded()
+        getTerminal().updateFullScreen()
+        setNeedsDisplay(bounds)
+    }
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        if window != nil {
+            refreshDisplayAfterReveal()
+        }
+    }
+
+    /// Estimated monospace row height in points (uses actual rendered caret cell height when available).
+    var estimatedCellHeight: CGFloat {
+        if caretFrame.height > 4 && caretFrame.height < 200 {
+            return caretFrame.height
+        }
+        return max(12, ceil(font.lineHeight))
+    }
+
+    var baseMaxScrollOffsetY: CGFloat {
+        max(0, contentSize.height - bounds.height)
     }
 
     var maxScrollOffsetY: CGFloat {
         max(0, contentSize.height - bounds.height + adjustedContentInset.bottom)
+    }
+
+    /// Reference bottom offset for follow mode and away-from-bottom detection.
+    /// - When keyboard is hidden (`keyboardOverlap == 0`), this is `baseMaxScrollOffsetY`.
+    /// - When keyboard is open (`keyboardOverlap > 0`), short single-screen sessions whose active prompt already sits
+    ///   above the keyboard stay at `0` (zero movement!), while taller/scrolled sessions reveal the latest active rows
+    ///   directly above `TerminalCommandBar` without scrolling into empty trailing rows or jittering on TUI repaints.
+    private func followReferenceOffsetY() -> CGFloat {
+        let baseMax = baseMaxScrollOffsetY
+        guard keyboardOverlap > 0.5 else { return baseMax }
+        let fullMax = maxScrollOffsetY
+        if baseMax > 1 {
+            return fullMax
+        }
+        let cellH = estimatedCellHeight
+        let visibleHeight = max(cellH, bounds.height - keyboardOverlap)
+        let activeBottomY: CGFloat
+        if caretFrame.height > 0 && caretFrame.maxY > 0 {
+            activeBottomY = min(contentSize.height, caretFrame.maxY + cellH * 2)
+        } else {
+            activeBottomY = 0
+        }
+        let neededY = max(0, activeBottomY - visibleHeight)
+        return min(fullMax, neededY)
+    }
+
+    private func desiredFollowOffsetY(allowDecreasing: Bool) -> CGFloat {
+        let target = followReferenceOffsetY()
+        if allowDecreasing || keyboardOverlap <= 0.5 {
+            return target
+        }
+        // While keyboard is open in live-follow mode, avoid up/down jitter if a TUI briefly erases and redraws lines.
+        let current = min(maxScrollOffsetY, max(0, super.contentOffset.y))
+        return max(current, target)
+    }
+
+    private func clampedAnchoredOffsetY() -> CGFloat {
+        let currentTrimmed = getTerminal().buffer.totalLinesTrimmed
+        let trimmedDelta = max(0, currentTrimmed - anchoredTrimmedLines)
+        if trimmedDelta > 0 {
+            anchoredTrimmedLines = currentTrimmed
+            if let base = anchoredOffsetY {
+                anchoredOffsetY = max(0, base - CGFloat(trimmedDelta) * estimatedCellHeight)
+            }
+        }
+        let raw = anchoredOffsetY ?? super.contentOffset.y
+        return max(0, min(maxScrollOffsetY, raw))
+    }
+
+    private func applyManagedOffsetY(_ y: CGFloat, animated: Bool = false) {
+        let clampedY = max(0, min(maxScrollOffsetY, y))
+        if !animated && abs(super.contentOffset.y - clampedY) <= 0.5 && super.contentOffset.x == 0 {
+            return
+        }
+        isApplyingManagedScroll = true
+        if animated {
+            super.setContentOffset(CGPoint(x: 0, y: clampedY), animated: true)
+        } else {
+            super.contentOffset = CGPoint(x: 0, y: clampedY)
+        }
+        isApplyingManagedScroll = false
+    }
+
+    private func setScrolledFromBottom(_ away: Bool) {
+        if away != isScrolledFromBottom {
+            isScrolledFromBottom = away
+            onScrolledFromBottomChanged?(away)
+        }
+    }
+
+    private func recordUserScrollPosition(_ offsetY: CGFloat, forceEvaluate: Bool) {
+        guard isViewReady else { return }
+        let terminal = getTerminal()
+        if terminal.isCurrentBufferAlternate {
+            updateScrolledFromBottomState()
+            return
+        }
+        let clampedY = max(0, min(maxScrollOffsetY, offsetY))
+        let refBottom = followReferenceOffsetY()
+        let distanceFromBottom = refBottom - clampedY
+        let awayThreshold: CGFloat = isScrolledFromBottom ? 6 : 14
+        let away = refBottom > 12 && distanceFromBottom > awayThreshold
+        if away {
+            anchoredOffsetY = clampedY
+            anchoredTrimmedLines = terminal.buffer.totalLinesTrimmed
+            setScrolledFromBottom(true)
+        } else if forceEvaluate || isScrolledFromBottom {
+            anchoredOffsetY = nil
+            setScrolledFromBottom(false)
+        }
+    }
+
+    /// Adjusts bottom scroll inset cleanly when the soft keyboard shows/hides WITHOUT resizing `bounds` or firing PTY
+    /// `SIGWINCH`: a scrolled-up user stays 100% locked at their exact reading position, while a bottom-following user
+    /// shifts smoothly ONCE only if the latest line would be covered by the keyboard.
+    func setKeyboardOverlap(_ overlap: CGFloat, duration: TimeInterval, animationOptions: UIView.AnimationOptions) {
+        let nextOverlap = max(0, overlap)
+        guard abs(nextOverlap - keyboardOverlap) > 0.5 else { return }
+        let wasPinned = isScrolledFromBottom
+        let savedY = super.contentOffset.y
+        keyboardOverlap = nextOverlap
+
+        let applyInsetAndOffset = {
+            var inset = self.contentInset
+            inset.bottom = nextOverlap
+            self.contentInset = inset
+            var ind = self.verticalScrollIndicatorInsets
+            ind.bottom = nextOverlap
+            self.verticalScrollIndicatorInsets = ind
+
+            if wasPinned {
+                // Keep exact reading position fixed (only clamp if hiding keyboard shrank maxScrollOffsetY below savedY).
+                let lockedY = max(0, min(self.maxScrollOffsetY, savedY))
+                self.anchoredOffsetY = lockedY
+                self.applyManagedOffsetY(lockedY, animated: false)
+            } else if !self.getTerminal().isCurrentBufferAlternate {
+                let targetY = self.desiredFollowOffsetY(allowDecreasing: nextOverlap == 0)
+                self.applyManagedOffsetY(targetY, animated: false)
+            }
+            self.updateScrolledFromBottomState()
+        }
+
+        if duration > 0 && window != nil {
+            UIView.animate(withDuration: duration, delay: 0, options: animationOptions, animations: applyInsetAndOffset)
+        } else {
+            applyInsetAndOffset()
+        }
+    }
+
+    override func setContentOffset(_ contentOffset: CGPoint, animated: Bool) {
+        let clamped = CGPoint(x: 0, y: contentOffset.y)
+        if isApplyingManagedScroll {
+            super.setContentOffset(clamped, animated: animated)
+            return
+        }
+        isApplyingExternalOffset = true
+        super.setContentOffset(clamped, animated: animated)
+        isApplyingExternalOffset = false
+        if !animated {
+            recordUserScrollPosition(clamped.y, forceEvaluate: true)
+        }
+    }
+
+    override var contentOffset: CGPoint {
+        get { super.contentOffset }
+        set {
+            guard isViewReady else {
+                super.contentOffset = newValue
+                return
+            }
+            let sanitized = CGPoint(x: 0, y: newValue.y)
+
+            if isApplyingManagedScroll || isApplyingExternalOffset {
+                super.contentOffset = sanitized
+                return
+            }
+
+            if isTracking || isDragging || isDecelerating {
+                if isTracking && isSnappingToBottom {
+                    snapCompletionWork?.cancel()
+                    snapCompletionWork = nil
+                    isSnappingToBottom = false
+                }
+                super.contentOffset = sanitized
+                recordUserScrollPosition(sanitized.y, forceEvaluate: false)
+                return
+            }
+
+            if isSnappingToBottom {
+                super.contentOffset = sanitized
+                return
+            }
+
+            // Intercept SwiftTerm's internal `updateScroller()` / `ensureCaretIsVisible()` / `resetManualScrollTracking()`
+            // so momentum deceleration never snaps back to lift-off, scrolled-up users NEVER jump on output or input,
+            // and keyboard inset never ping-pongs with `yDisp * cellHeight`.
+            if isScrolledFromBottom {
+                let lockedY = clampedAnchoredOffsetY()
+                applyManagedOffsetY(lockedY, animated: false)
+                return
+            }
+            if inSwiftTermInternalScroll {
+                let followY = desiredFollowOffsetY(allowDecreasing: false)
+                applyManagedOffsetY(followY, animated: false)
+                return
+            }
+            // Direct external programmatic `contentOffset = ...` while at bottom (e.g. accessibility / tests): honor it.
+            super.contentOffset = sanitized
+            recordUserScrollPosition(sanitized.y, forceEvaluate: true)
+        }
+    }
+
+    override func scrolled(source terminal: Terminal, yDisp: Int) {
+        let savedY = super.contentOffset.y
+        inSwiftTermInternalScroll = true
+        super.scrolled(source: terminal, yDisp: yDisp)
+        inSwiftTermInternalScroll = false
+        if isTracking || isDragging || isDecelerating {
+            return
+        }
+        if isScrolledFromBottom {
+            let lockedY = clampedAnchoredOffsetY()
+            applyManagedOffsetY(lockedY, animated: false)
+            updateScrolledFromBottomState()
+        } else if !terminal.isCurrentBufferAlternate {
+            let targetY = desiredFollowOffsetY(allowDecreasing: false)
+            applyManagedOffsetY(max(savedY, targetY), animated: false)
+            updateScrolledFromBottomState()
+        }
+    }
+
+    override func bufferActivated(source: Terminal) {
+        let wasPinned = isScrolledFromBottom
+        inSwiftTermInternalScroll = true
+        super.bufferActivated(source: source)
+        inSwiftTermInternalScroll = false
+        if wasPinned && !source.isCurrentBufferAlternate {
+            applyManagedOffsetY(clampedAnchoredOffsetY(), animated: false)
+        }
+        updateScrolledFromBottomState()
+    }
+
+    override func sizeChanged(source: Terminal) {
+        inSwiftTermInternalScroll = true
+        super.sizeChanged(source: source)
+        inSwiftTermInternalScroll = false
+    }
+
+    private func finalizeUserScrollRest() {
+        guard isViewReady else { return }
+        let clampedY = max(0, min(maxScrollOffsetY, super.contentOffset.y))
+        recordUserScrollPosition(clampedY, forceEvaluate: true)
+        let terminal = getTerminal()
+        guard !terminal.isCurrentBufferAlternate else { return }
+        // Synchronize SwiftTerm's internal `yDisp` & `userScrolling` with the exact final momentum-coasted offset so
+        // SwiftTerm's selection coordinates and subsequent updates match where the user landed (fixing SwiftTerm's
+        // `guard isTracking` momentum bug!).
+        let cellH = estimatedCellHeight
+        let totalRows = max(terminal.rows, Int(round(contentSize.height / cellH)))
+        let maxRow = max(0, totalRows - terminal.rows)
+        let targetRow = isScrolledFromBottom
+            ? max(0, min(maxRow, Int(floor((clampedY + 0.5) / cellH))))
+            : maxRow
+        isApplyingManagedScroll = true
+        scrollTo(row: targetRow, notifyAccessibility: false)
+        super.contentOffset = CGPoint(x: 0, y: isScrolledFromBottom ? clampedY : desiredFollowOffsetY(allowDecreasing: true))
+        isApplyingManagedScroll = false
+        if isScrolledFromBottom {
+            anchoredOffsetY = clampedY
+            anchoredTrimmedLines = terminal.buffer.totalLinesTrimmed
+        }
+    }
+
+    func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
+        if isSnappingToBottom {
+            snapCompletionWork?.cancel()
+            snapCompletionWork = nil
+            isSnappingToBottom = false
+        }
+    }
+
+    func scrollViewDidEndDragging(_ scrollView: UIScrollView, willDecelerate decelerate: Bool) {
+        if !decelerate {
+            finalizeUserScrollRest()
+        }
+    }
+
+    func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) {
+        finalizeUserScrollRest()
+    }
+
+    func scrollViewDidEndScrollingAnimation(_ scrollView: UIScrollView) {
+        if isSnappingToBottom {
+            snapCompletionWork?.cancel()
+            snapCompletionWork = nil
+            isSnappingToBottom = false
+            if !isTracking && !isDragging {
+                applyManagedOffsetY(desiredFollowOffsetY(allowDecreasing: true), animated: false)
+            }
+            updateScrolledFromBottomState()
+        }
     }
 
     func updateScrolledFromBottomState() {
@@ -182,18 +621,16 @@ final class HostTerminalView: TerminalView, UIGestureRecognizerDelegate {
             if isSnappingToBottom && !isTracking {
                 away = false
             } else {
-                let maxY = maxScrollOffsetY
-                away = maxY > 24 && (maxY - contentOffset.y) > 28
+                let refBottom = followReferenceOffsetY()
+                let threshold: CGFloat = isScrolledFromBottom ? 6 : 14
+                away = refBottom > 12 && (refBottom - super.contentOffset.y) > threshold
             }
         }
-        if away != isScrolledFromBottom {
-            isScrolledFromBottom = away
-            onScrolledFromBottomChanged?(away)
-        }
+        setScrolledFromBottom(away)
     }
 
     /// Scrolls smoothly (or instantly on initial entry / replay) to the very bottom of the session and re-engages
-    /// SwiftTerm's live auto-follow mode.
+    /// live auto-follow mode.
     func scrollToBottom(animated: Bool) {
         guard isViewReady else { return }
         snapCompletionWork?.cancel()
@@ -213,22 +650,17 @@ final class HostTerminalView: TerminalView, UIGestureRecognizerDelegate {
             return
         }
         altScrolledUpSteps = 0
-        let targetY = maxScrollOffsetY
-        if animated && abs(contentOffset.y - targetY) > 1 {
+        anchoredOffsetY = nil
+        setScrolledFromBottom(false)
+        let targetY = desiredFollowOffsetY(allowDecreasing: true)
+        if animated && abs(super.contentOffset.y - targetY) > 1 {
             isSnappingToBottom = true
-            if isScrolledFromBottom {
-                isScrolledFromBottom = false
-                onScrolledFromBottomChanged?(false)
-            }
-            setContentOffset(CGPoint(x: 0, y: targetY), animated: true)
+            applyManagedOffsetY(targetY, animated: true)
             let work = DispatchWorkItem { [weak self] in
                 guard let self else { return }
                 self.isSnappingToBottom = false
-                if !self.isTracking {
-                    let finalY = self.maxScrollOffsetY
-                    if abs(self.contentOffset.y - finalY) > 0.5 {
-                        self.setContentOffset(CGPoint(x: 0, y: finalY), animated: false)
-                    }
+                if !self.isTracking && !self.isDragging {
+                    self.applyManagedOffsetY(self.desiredFollowOffsetY(allowDecreasing: true), animated: false)
                 }
                 self.updateScrolledFromBottomState()
             }
@@ -237,10 +669,48 @@ final class HostTerminalView: TerminalView, UIGestureRecognizerDelegate {
             return
         }
         isSnappingToBottom = false
-        if abs(contentOffset.y - targetY) > 0.5 {
-            setContentOffset(CGPoint(x: 0, y: targetY), animated: false)
-        }
+        applyManagedOffsetY(targetY, animated: false)
         updateScrolledFromBottomState()
+    }
+
+    /// Resets scroll-anchor state before a fresh replay (join / rejoin) so the replay lands cleanly at the latest output.
+    func resetScrollAnchorForReplay() {
+        snapCompletionWork?.cancel()
+        snapCompletionWork = nil
+        isSnappingToBottom = false
+        anchoredOffsetY = nil
+        anchoredTrimmedLines = 0
+        setScrolledFromBottom(false)
+    }
+
+    /// Feeds raw bytes while guarding against SwiftTerm's internal `updateScroller()` / `synchronizedOutputChanged`
+    /// fighting keyboard bottom insets or yanking a user who scrolled up.
+    func feedWithScrollGuard(byteArray: ArraySlice<UInt8>) {
+        inSwiftTermInternalScroll = true
+        feed(byteArray: byteArray)
+        inSwiftTermInternalScroll = false
+        settleScrollAfterLiveFeed()
+    }
+
+    func feedWithScrollGuard(text: String) {
+        inSwiftTermInternalScroll = true
+        feed(text: text)
+        inSwiftTermInternalScroll = false
+        settleScrollAfterLiveFeed()
+    }
+
+    /// Ensures the viewport reflects the latest state after feeding live output without ever disturbing a user who
+    /// is dragging, decelerating, or reading earlier scrollback.
+    func settleScrollAfterLiveFeed() {
+        guard isViewReady else { return }
+        if isTracking || isDragging || isDecelerating { return }
+        if isScrolledFromBottom {
+            applyManagedOffsetY(clampedAnchoredOffsetY(), animated: false)
+            updateScrolledFromBottomState()
+        } else if !getTerminal().isCurrentBufferAlternate {
+            applyManagedOffsetY(desiredFollowOffsetY(allowDecreasing: false), animated: false)
+            updateScrolledFromBottomState()
+        }
     }
 
     override init(frame: CGRect, font: UIFont? = nil) {
@@ -248,8 +718,11 @@ final class HostTerminalView: TerminalView, UIGestureRecognizerDelegate {
         isViewReady = true
         // Always prioritize natural iOS touch scrolling over xterm mouse-drag reporting.
         allowMouseReporting = false
+        delegate = self
         showsVerticalScrollIndicator = true
+        showsHorizontalScrollIndicator = false
         alwaysBounceVertical = true
+        alwaysBounceHorizontal = false
         isScrollEnabled = true
         isDirectionalLockEnabled = true
         delaysContentTouches = false
@@ -404,13 +877,24 @@ final class HostTerminalView: TerminalView, UIGestureRecognizerDelegate {
     }
 
     override func layoutSubviews() {
+        let wasPinned = isScrolledFromBottom
+        let savedY = super.contentOffset.y
+        inSwiftTermInternalScroll = true
         super.layoutSubviews()
+        inSwiftTermInternalScroll = false
         guard bounds.width > 40, bounds.height > 40 else { return }      // not laid out yet
         if !hasInitialBottomSnap {
             hasInitialBottomSnap = true
             scrollToBottom(animated: false)
-        } else if !isTracking && !isScrolledFromBottom && !getTerminal().isCurrentBufferAlternate {
-            scrollToBottom(animated: false)
+        } else if isTracking || isDragging || isDecelerating {
+            // Never disturb an active touch or momentum coast.
+        } else if wasPinned {
+            // Preserve the user's exact reading position across any layout/rotation/divider pass.
+            let lockedY = max(0, min(maxScrollOffsetY, anchoredOffsetY ?? savedY))
+            anchoredOffsetY = lockedY
+            applyManagedOffsetY(lockedY, animated: false)
+        } else if !getTerminal().isCurrentBufferAlternate {
+            applyManagedOffsetY(desiredFollowOffsetY(allowDecreasing: false), animated: false)
         }
         updateScrolledFromBottomState()
         let terminal = getTerminal()
@@ -609,9 +1093,12 @@ struct TerminalHost: UIViewRepresentable {
     var isHidden: Bool = false
     /// Set to `false` when `TerminalCommandBar` is already docked below the terminal so only ONE hide-keyboard bar appears.
     var showAccessoryBar: Bool = true
+    /// Resting height of `TerminalCommandBar` when docked below the canvas (used to compute exact keyboard inset).
+    var commandBarHeight: CGFloat = 0
     /// Set to `true` inside scrollable tiled canvases (Stacked, Grid, Main & Stack) so boundary vertical drags hand off to the outer ScrollView.
     var allowOuterScrollHandoff: Bool = false
     var theme: TerminalTheme = TerminalSettings.shared.theme
+    var preserveNativeCLIColors: Bool = TerminalSettings.shared.preserveNativeCLIColors
     var appTheme: AppTheme = TerminalSettings.shared.appTheme
     var fontSize: Double = TerminalSettings.shared.fontSize
 
@@ -621,8 +1108,11 @@ struct TerminalHost: UIViewRepresentable {
         let view = HostTerminalView(frame: .zero, font: UIFont.monospacedSystemFont(ofSize: CGFloat(fontSize), weight: .regular))
         view.allowOuterScrollHandoff = allowOuterScrollHandoff
         let container = TerminalContainerView(terminalView: view)
+        container.setCommandBarHeight(showAccessoryBar ? 0 : commandBarHeight)
         let coordinator = context.coordinator
         coordinator.view = view
+        coordinator.isCurrentlyHidden = isHidden
+        coordinator.wasHidden = isHidden
         view.terminalDelegate = coordinator
         view.onLayout = { [weak coordinator] cols, rows in coordinator?.laidOut(cols: cols, rows: rows) }
         #if !os(visionOS)
@@ -639,12 +1129,18 @@ struct TerminalHost: UIViewRepresentable {
             view.getTerminal().setCursorStyle(.steadyBlock)
         }
         #endif
+        // Cold-start 0ms preview: render the cached local terminal tail immediately before live join completes.
+        if let cached = pane.cachedSnapshot(), !cached.isEmpty {
+            coordinator.feedCachedSnapshot(cached)
+        }
         return container
     }
 
     func updateUIView(_ container: TerminalContainerView, context: Context) {
         let coordinator = context.coordinator
+        coordinator.isCurrentlyHidden = isHidden
         container.terminalView.allowOuterScrollHandoff = allowOuterScrollHandoff
+        container.setCommandBarHeight(showAccessoryBar ? 0 : commandBarHeight)
         if coordinator.appliedShowAccessoryBar != showAccessoryBar {
             coordinator.appliedShowAccessoryBar = showAccessoryBar
             container.terminalView.inputAccessoryView = showAccessoryBar
@@ -659,9 +1155,13 @@ struct TerminalHost: UIViewRepresentable {
             container.terminalView.resignFirstResponder()
         }
         if coordinator.wasHidden && !isHidden {
-            Task { await pane.catchUp() }
-            DispatchQueue.main.async { [weak view = container.terminalView] in
-                view?.scrollToBottom(animated: false)
+            container.terminalView.refreshDisplayAfterReveal()
+            if !coordinator.isBound {
+                // Lazy background tab just became visible: join immediately at its current viewport size!
+                coordinator.bindNowIfReady()
+            } else {
+                coordinator.flushPendingResizeIfNeeded()
+                Task { await pane.catchUp() }
             }
         }
         coordinator.wasHidden = isHidden
@@ -670,15 +1170,20 @@ struct TerminalHost: UIViewRepresentable {
     private func applyAppearance(to container: TerminalContainerView, context: Context) {
         let view = container.terminalView
         let coordinator = context.coordinator
-        if coordinator.appliedTheme != theme {
+        if coordinator.appliedTheme != theme || coordinator.appliedPreserveNativeCLIColors != preserveNativeCLIColors {
             coordinator.appliedTheme = theme
+            coordinator.appliedPreserveNativeCLIColors = preserveNativeCLIColors
+            let fgColor = theme.effectiveForegroundColor(preserveNativeCLIColors: preserveNativeCLIColors)
+            let palette = theme.effectiveSwiftTermPalette(preserveNativeCLIColors: preserveNativeCLIColors)
             container.backgroundColor = theme.backgroundColor
-            view.installColors(theme.swiftTermPalette)
-            view.nativeBackgroundColor = theme.backgroundColor
-            view.nativeForegroundColor = theme.foregroundColor
-            view.caretColor = theme.accentColor
-            view.selectedTextBackgroundColor = theme.selectionColor
-            view.indicatorStyle = theme.isLight ? .black : .white
+            view.applyTerminalColors(
+                background: theme.backgroundColor,
+                foreground: fgColor,
+                palette: palette,
+                caret: theme.accentColor,
+                selectionBackground: theme.selectionColor,
+                isLight: theme.isLight
+            )
         }
         if coordinator.appliedAppTheme != appTheme {
             coordinator.appliedAppTheme = appTheme
@@ -700,24 +1205,81 @@ struct TerminalHost: UIViewRepresentable {
         let pane: TerminalPane
         weak var view: HostTerminalView?
         var appliedTheme: TerminalTheme?
+        var appliedPreserveNativeCLIColors: Bool?
         var appliedAppTheme: AppTheme?
         var appliedFontSize: Double?
         var appliedShowAccessoryBar: Bool?
         var wasHidden: Bool = false
-        private var bound = false
-        /// True only while replayed output is being fed. SwiftTerm answers queries synchronously inside `feed`, on this
-        /// (main) thread, so nothing the person types can arrive in between.
+        var isCurrentlyHidden: Bool = false
+        private(set) var isBound = false
+        private var latestLayoutSize: (cols: Int, rows: Int)?
+        private var lastSentResize: (cols: Int, rows: Int)?
+        private var resizeDebounceTask: Task<Void, Never>?
+        /// True only while replayed or cached output is being fed. SwiftTerm answers queries synchronously inside
+        /// `feed`, on this (main) thread, so nothing the person types can arrive in between.
         private var replaying = false
 
         init(pane: TerminalPane) { self.pane = pane }
 
-        /// First call: join the terminal at this size. Later calls (rotation, keyboard): tell the host.
+        deinit {
+            resizeDebounceTask?.cancel()
+        }
+
+        /// Feeds the disk-cached terminal snapshot on frame 0 before live network replay arrives.
+        func feedCachedSnapshot(_ data: Data) {
+            replaying = true
+            defer { replaying = false }
+            view?.resetScrollAnchorForReplay()
+            view?.feedWithScrollGuard(byteArray: ArraySlice([UInt8](data)))
+            view?.scrollToBottom(animated: false)
+        }
+
+        /// First visible layout: join the terminal at this size immediately. Hidden background tabs defer binding until
+        /// revealed so they never flood the cold-start WebSocket with competing 256KB replays. Later real size changes
+        /// (rotation, divider drag) are debounced so transient animations never spam host SIGWINCH redraws.
         func laidOut(cols: Int, rows: Int) {
-            if bound {
-                pane.resize(cols: cols, rows: rows)
-            } else {
-                bound = true
+            latestLayoutSize = (cols, rows)
+            if isBound {
+                guard !isCurrentlyHidden else { return }
+                scheduleDebouncedResize(cols: cols, rows: rows)
+            } else if !isCurrentlyHidden {
+                isBound = true
+                lastSentResize = (cols, rows)
                 Task { await pane.bind(sink: self, cols: cols, rows: rows) }
+            }
+        }
+
+        func bindNowIfReady() {
+            guard !isBound else { return }
+            let size: (cols: Int, rows: Int)
+            if let latestLayoutSize {
+                size = latestLayoutSize
+            } else if let view {
+                let t = view.getTerminal()
+                guard t.cols >= 10, t.rows >= 2 else { return }
+                size = (t.cols, t.rows)
+            } else {
+                return
+            }
+            isBound = true
+            lastSentResize = size
+            Task { await pane.bind(sink: self, cols: size.cols, rows: size.rows) }
+        }
+
+        func flushPendingResizeIfNeeded() {
+            guard isBound, let size = latestLayoutSize else { return }
+            if let last = lastSentResize, last.cols == size.cols, last.rows == size.rows { return }
+            scheduleDebouncedResize(cols: size.cols, rows: size.rows)
+        }
+
+        private func scheduleDebouncedResize(cols: Int, rows: Int) {
+            if let last = lastSentResize, last.cols == cols, last.rows == rows { return }
+            resizeDebounceTask?.cancel()
+            resizeDebounceTask = Task { [weak self] in
+                try? await Task.sleep(nanoseconds: 140_000_000)
+                guard !Task.isCancelled, let self, !self.isCurrentlyHidden else { return }
+                self.lastSentResize = (cols, rows)
+                self.pane.resize(cols: cols, rows: rows)
             }
         }
 
@@ -725,43 +1287,36 @@ struct TerminalHost: UIViewRepresentable {
 
         func feed(_ data: Data) {
             let wasSnapping = view?.isSnappingToBottom ?? false
-            let shouldFollow = wasSnapping || (!(view?.isScrolledFromBottom ?? false) && !(view?.isTracking ?? false))
             if wasSnapping {
-                // Disengage SwiftTerm's `userScrolling` before feeding live bytes so `updateScroller()` stays pinned to bottom.
                 view?.scrollToBottom(animated: false)
             }
-            view?.feed(byteArray: ArraySlice([UInt8](data)))
-            if shouldFollow {
-                view?.scrollToBottom(animated: false)
-            } else {
-                view?.updateScrolledFromBottomState()
-            }
+            view?.feedWithScrollGuard(byteArray: ArraySlice([UInt8](data)))
         }
 
         func feedReplay(_ data: Data) {
             replaying = true
             defer { replaying = false }
-            view?.feed(byteArray: ArraySlice([UInt8](data)))
-            // Always land at the very bottom after replaying scrollback so the latest output is immediately in view.
+            let userPinned = view?.isScrolledFromBottom ?? false
+            view?.feedWithScrollGuard(byteArray: ArraySlice([UInt8](data)))
+            guard !userPinned else { return }
+            // Land at the very bottom after replaying scrollback so the latest output is immediately in view.
             view?.scrollToBottom(animated: false)
             DispatchQueue.main.async { [weak view = self.view] in
-                view?.scrollToBottom(animated: false)
-            }
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { [weak view = self.view] in
-                guard let view, !view.isTracking, !view.isScrolledFromBottom else { return }
+                guard let view, !view.isTracking, !view.isDragging, !view.isDecelerating, !view.isScrolledFromBottom else { return }
                 view.scrollToBottom(animated: false)
             }
         }
 
-        func reset() { view?.feed(text: "\u{1B}c") }          // RIS: clear screen and scrollback before the replay
+        func reset() {
+            view?.resetScrollAnchorForReplay()
+            view?.feedWithScrollGuard(text: "\u{1B}c")          // RIS: clear screen and scrollback before the replay
+            view?.reapplyTerminalColorsIfNeeded()
+        }
 
         // MARK: TerminalViewDelegate
 
         func send(source: TerminalView, data: ArraySlice<UInt8>) {
             if replaying { return }   // an answer to a query in old output (see feedReplay)
-            if data.contains(0x0D) || data.contains(0x0A) {
-                view?.scrollToBottom(animated: false)
-            }
             pane.sendInput(Data(data))
         }
         func sizeChanged(source: TerminalView, newCols: Int, newRows: Int) {}      // reported by HostTerminalView.layoutSubviews

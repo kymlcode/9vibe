@@ -927,10 +927,97 @@ final class WorkspaceModelTests: XCTestCase {
         XCTAssertTrue(termView.isScrolledFromBottom)
         XCTAssertFalse(container.scrollToBottomButton.isHidden, "scrolling up reveals the jump-to-bottom button")
 
+        // Jump button must be compact icon-only (no text label) and translucent so terminal text stays readable behind it.
+        XCTAssertNil(container.scrollToBottomButton.configuration?.title, "jump button must not display text")
+        XCTAssertNil(container.scrollToBottomButton.configuration?.attributedTitle, "jump button must not display attributed text")
+        XCTAssertNotNil(container.scrollToBottomButton.configuration?.image, "jump button keeps its down-arrow icon")
+        XCTAssertLessThanOrEqual(TerminalContainerView.jumpButtonSize, 38)
+        XCTAssertLessThan(TerminalContainerView.jumpButtonVisibleAlpha, 0.70, "jump button stays highly translucent")
+
         // Tapping jump-to-bottom snaps back to the very bottom and hides the button.
         termView.scrollToBottom(animated: false)
         XCTAssertEqual(termView.contentOffset.y, termView.maxScrollOffsetY, accuracy: 2.0)
         XCTAssertFalse(termView.isScrolledFromBottom)
+    }
+
+    func testPreserveNativeCLIColorsAndThemeContrastKeepTerminalTextCrispAndNonGray() {
+        let s = TerminalSettings()
+        let prevPreserve = s.preserveNativeCLIColors
+        let prevMode = s.appearanceMode
+        let prevDay = s.dayThemeID
+        let prevNight = s.nightThemeID
+        defer {
+            s.preserveNativeCLIColors = prevPreserve
+            s.appearanceMode = prevMode
+            s.dayThemeID = prevDay
+            s.nightThemeID = prevNight
+        }
+
+        // Toggle persists across instances.
+        s.preserveNativeCLIColors = false
+        XCTAssertFalse(TerminalSettings().preserveNativeCLIColors)
+        s.preserveNativeCLIColors = true
+        XCTAssertTrue(TerminalSettings().preserveNativeCLIColors)
+
+        // Assigning a theme to the non-active slot under Follow System preserves `.system` mode.
+        s.appearanceMode = .system
+        s.systemIsLight = false
+        let everforestLight = TerminalTheme.byID("everforest-light")!
+        s.assign(everforestLight, to: .day)
+        XCTAssertEqual(s.appearanceMode, .system)
+        XCTAssertEqual(s.dayThemeID, "everforest-light")
+
+        // Every built-in theme must maintain strong foreground/background luminance contrast (never washed-out gray)
+        // and vivid non-gray bright ANSI colors (e.g. Solarized Light bright green/cyan/blue).
+        func luminance(_ hex: UInt32) -> Double {
+            let r = Double((hex >> 16) & 0xFF) / 255.0
+            let g = Double((hex >> 8) & 0xFF) / 255.0
+            let b = Double(hex & 0xFF) / 255.0
+            return 0.2126 * r + 0.7152 * g + 0.0722 * b
+        }
+        for theme in TerminalTheme.catalog {
+            for keepCLI in [false, true] {
+                let bgL = luminance(theme.background)
+                let fgL = luminance(theme.effectiveForegroundHex(preserveNativeCLIColors: keepCLI))
+                XCTAssertGreaterThan(abs(fgL - bgL), 0.45, "\(theme.id) (keepCLI=\(keepCLI)) must have high fg/bg contrast")
+                let palette = theme.effectiveANSIHex(preserveNativeCLIColors: keepCLI)
+                XCTAssertEqual(palette.count, 16)
+                // ANSI 15 (bright white) must also stay clearly legible against the window background.
+                XCTAssertGreaterThan(abs(luminance(palette[15]) - bgL), 0.45, "\(theme.id) ANSI 15 must never blend into background")
+            }
+        }
+
+        // Native CLI mode preserves distinct high-contrast ANSI colors while keeping the chosen theme's window background.
+        let solarized = TerminalTheme.byID("solarized-light")!
+        XCTAssertEqual(solarized.effectiveForegroundHex(preserveNativeCLIColors: true), TerminalTheme.nativeCLILightForeground)
+        XCTAssertEqual(solarized.effectiveANSIHex(preserveNativeCLIColors: true), TerminalTheme.nativeCLILightANSI)
+        let apprentice = TerminalTheme.byID("apprentice")!
+        XCTAssertEqual(apprentice.effectiveForegroundHex(preserveNativeCLIColors: true), TerminalTheme.nativeCLIDarkForeground)
+        XCTAssertEqual(apprentice.effectiveANSIHex(preserveNativeCLIColors: true), TerminalTheme.nativeCLIDarkANSI)
+
+        // HostTerminalView updates layer.backgroundColor, nativeForegroundColor, selectedTextForegroundColor and
+        // preserves its applied colors across theme switches AND full RIS (\e c) reset!
+        let termView = HostTerminalView(frame: CGRect(x: 0, y: 0, width: 320, height: 120),
+                                        font: .monospacedSystemFont(ofSize: 15, weight: .regular))
+        termView.layoutIfNeeded()
+        termView.applyTerminalColors(
+            background: solarized.backgroundColor,
+            foreground: solarized.effectiveForegroundColor(preserveNativeCLIColors: true),
+            palette: solarized.effectiveSwiftTermPalette(preserveNativeCLIColors: true),
+            caret: solarized.accentColor,
+            selectionBackground: solarized.selectionColor,
+            isLight: solarized.isLight
+        )
+        XCTAssertEqual(termView.layer.backgroundColor, solarized.backgroundColor.cgColor, "layer background must match terminal theme")
+        XCTAssertEqual(termView.nativeForegroundColor, solarized.effectiveForegroundColor(preserveNativeCLIColors: true))
+        XCTAssertEqual(termView.selectedTextForegroundColor, solarized.effectiveForegroundColor(preserveNativeCLIColors: true))
+
+        // Full terminal reset + reapply keeps theme foreground/background intact (never falls back to SwiftTerm's #8A8A8A default gray).
+        termView.feed(text: "\u{1B}c")
+        termView.reapplyTerminalColorsIfNeeded()
+        var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
+        termView.nativeForegroundColor.getRed(&r, green: &g, blue: &b, alpha: &a)
+        XCTAssertLessThan(r, 0.2, "light theme foreground stays crisp dark ink after reset, not gray")
     }
 
     func testRemoteDesktopModelKeepsStreamWarmAndCachedFrameAcrossTabSwitchesWithZeroReconnectOverlay() async throws {

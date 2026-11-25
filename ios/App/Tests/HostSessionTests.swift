@@ -844,4 +844,106 @@ final class HostSessionTests: XCTestCase {
             XCTAssertEqual(observedStates.last, false)
         }
     }
+
+    func testDuplicateBindForSamePaneAndSinkDoesNotSendSecondJoinSession() async throws {
+        let world = World()
+        let (s, _) = make(world)
+        let p = s.pane(UUID())
+        let sink = Sink()
+        await s.connect()
+        await p.bind(sink: sink, cols: 80, rows: 24)
+        await p.bind(sink: sink, cols: 80, rows: 24)
+        XCTAssertEqual(world.wires[0].emitted("joinSession").count, 1, "re-binding same pane/sink must not trigger duplicate replay")
+    }
+
+    func testTerminalSnapshotCacheRoundTripsTrimsCleanlyAndPersistsResolvedURL() throws {
+        let computerID = UUID()
+        defer { TerminalSnapshotCache.removeAll(computerID: computerID) }
+
+        let payload = Data("hello \u{1B}[32mclaude\u{1B}[0m\r\nline 2\r\n".utf8)
+        TerminalSnapshotCache.save(payload, computerID: computerID, terminalID: "session-cache-1")
+        XCTAssertTrue(TerminalSnapshotCache.exists(computerID: computerID, terminalID: "session-cache-1"))
+        XCTAssertEqual(TerminalSnapshotCache.load(computerID: computerID, terminalID: "session-cache-1"), payload)
+
+        // Trimming a buffer larger than maxBytes skips leading UTF-8 continuation bytes and partial ANSI fragments.
+        var broken = Data(repeating: 0x41, count: 600)
+        broken.append(contentsOf: [0x80, 0x81]) // broken UTF-8 tail
+        broken.append(Data("38;2;10;20;30m\u{1B}[32mCLEAN\u{1B}[0m".utf8))
+        let trimmed = TerminalSnapshotCache.trimmedTail(broken, maxBytes: 40)
+        XCTAssertTrue(String(decoding: trimmed, as: UTF8.self).hasPrefix("\u{1B}[32mCLEAN"), "trimmed tail must start on clean ESC boundary")
+
+        // Prune removes closed sessions while keeping live ones.
+        TerminalSnapshotCache.save(payload, computerID: computerID, terminalID: "session-stale")
+        TerminalSnapshotCache.prune(keeping: ["session-cache-1"], computerID: computerID)
+        XCTAssertTrue(TerminalSnapshotCache.exists(computerID: computerID, terminalID: "session-cache-1"))
+        XCTAssertFalse(TerminalSnapshotCache.exists(computerID: computerID, terminalID: "session-stale"))
+
+        // HostSessionSnapshotCache persists lastResolvedURL for instant cold-start direct dial.
+        let url = try XCTUnwrap(URL(string: "https://fast-tunnel.example.trycloudflare.com"))
+        HostSessionSnapshotCache.save(
+            terminals: [.init(id: "session-cache-1", name: "Work", workspaceId: "ws-1")],
+            workspaces: [.init(id: "ws-1", name: "Repo", path: "/tmp/repo")],
+            lastResolvedURL: url,
+            for: computerID
+        )
+        let loaded = try XCTUnwrap(HostSessionSnapshotCache.load(for: computerID))
+        XCTAssertEqual(loaded.lastResolvedURL, url)
+        XCTAssertEqual(loaded.terminals.map(\.id), ["session-cache-1"])
+    }
+
+    func testHostTerminalViewStaysAnchoredAcrossLiveOutputKeyboardOverlapAndSwiftTermInternalScrolls() {
+        let terminalView = HostTerminalView(frame: CGRect(x: 0, y: 0, width: 320, height: 320))
+        terminalView.layoutIfNeeded()
+        // 1. Short session (only 4 lines): opening keyboard MUST NOT move contentOffset at all!
+        terminalView.feed(text: "line 1\r\nline 2\r\nline 3\r\nline 4\r\n")
+        terminalView.layoutIfNeeded()
+        XCTAssertEqual(terminalView.contentOffset.y, 0, accuracy: 1.0)
+        terminalView.setKeyboardOverlap(150, duration: 0, animationOptions: [])
+        XCTAssertEqual(terminalView.contentOffset.y, 0, accuracy: 1.0, "short session must stay at y=0 when keyboard opens")
+        XCTAssertFalse(terminalView.isScrolledFromBottom, "opening keyboard on short session must not trigger jump button")
+        terminalView.setKeyboardOverlap(0, duration: 0, animationOptions: [])
+
+        // 2. Long scrollback session: user scrolls up to y=120 -> MUST stay rock-solid at y=120 across live output,
+        //    keyboard open/close, layoutSubviews, and SwiftTerm internal updateScroller/ensureCaretIsVisible calls!
+        let many = (1...140).map { "scrollback line \($0)\r\n" }.joined()
+        terminalView.feed(text: many)
+        terminalView.layoutIfNeeded()
+        XCTAssertGreaterThan(terminalView.maxScrollOffsetY, 200)
+
+        let pinnedY: CGFloat = 120
+        terminalView.setContentOffset(CGPoint(x: 0, y: pinnedY), animated: false)
+        XCTAssertTrue(terminalView.isScrolledFromBottom)
+        XCTAssertEqual(terminalView.contentOffset.y, pinnedY, accuracy: 1.0)
+
+        // Live streaming output arrives while user is reading earlier history -> zero jump!
+        terminalView.feed(text: (141...170).map { "new live output \($0)\r\n" }.joined())
+        terminalView.settleScrollAfterLiveFeed()
+        XCTAssertEqual(terminalView.contentOffset.y, pinnedY, accuracy: 1.0, "live output must NOT jump a pinned viewport")
+
+        // SwiftTerm internal contentOffset overwrite (e.g. ensureCaretIsVisible / updateScroller) -> blocked!
+        terminalView.contentOffset = CGPoint(x: 0, y: terminalView.maxScrollOffsetY)
+        XCTAssertEqual(terminalView.contentOffset.y, pinnedY, accuracy: 1.0, "SwiftTerm internal scroll must NOT yank a pinned viewport")
+
+        // Keyboard opens and closes while user is pinned -> zero jump!
+        terminalView.setKeyboardOverlap(160, duration: 0, animationOptions: [])
+        XCTAssertEqual(terminalView.contentOffset.y, pinnedY, accuracy: 1.0, "opening keyboard must NOT jump a pinned viewport")
+        terminalView.layoutSubviews()
+        XCTAssertEqual(terminalView.contentOffset.y, pinnedY, accuracy: 1.0, "layoutSubviews must NOT jump a pinned viewport")
+        terminalView.setKeyboardOverlap(0, duration: 0, animationOptions: [])
+        XCTAssertEqual(terminalView.contentOffset.y, pinnedY, accuracy: 1.0, "hiding keyboard must NOT jump a pinned viewport")
+
+        // Tapping jump-to-bottom cleanly re-engages bottom follow mode.
+        terminalView.scrollToBottom(animated: false)
+        XCTAssertFalse(terminalView.isScrolledFromBottom)
+        XCTAssertEqual(terminalView.contentOffset.y, terminalView.maxScrollOffsetY, accuracy: 1.5)
+
+        // Synchronized output (CSI ?2026h/l used by Claude Code / Codex) while keyboard is open must stay steady
+        // right above the keyboard without ping-ponging back to rowOffset or falsely triggering scrolled-up state.
+        terminalView.setKeyboardOverlap(160, duration: 0, animationOptions: [])
+        let followWithKeyboardY = terminalView.contentOffset.y
+        XCTAssertEqual(followWithKeyboardY, terminalView.maxScrollOffsetY, accuracy: 1.5)
+        terminalView.feedWithScrollGuard(text: "\u{1B}[?2026h\u{1B}[2Kspinner tick\u{1B}[?2026l")
+        XCTAssertFalse(terminalView.isScrolledFromBottom, "synchronized output with keyboard open must stay in follow mode")
+        XCTAssertEqual(terminalView.contentOffset.y, followWithKeyboardY, accuracy: 1.5, "synchronized output must not ping-pong offset")
+    }
 }

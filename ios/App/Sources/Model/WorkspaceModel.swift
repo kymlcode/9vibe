@@ -81,6 +81,9 @@ final class WorkspaceModel {
         workspace = loaded
         lastRecordedWorkspace = loaded
         syncState = store?.loadSyncState(for: session.profile.id) ?? WorkspaceSyncState()
+        if store != nil, let restoredScope = Self.loadSavedFolderScope(for: session.profile.id) {
+            folderScope = restoredScope
+        }
         observeSession(session, isPrimary: true)
         if session.phase == .connected {
             pruneDeadPrimaryTerminalsBeforeAttach()
@@ -218,7 +221,11 @@ final class WorkspaceModel {
     /// (Files, Desktop, Ports, Notes) and secondary-computer blocks intact.
     func setFolderScope(_ scope: FolderScope, preservingFocusOn preferredTerminalID: String? = nil) {
         folderScope = scope
-        let scopedTerminals = session.terminals.filter { matchesScope($0) }
+        if store != nil { Self.saveFolderScope(scope, for: computer) }
+        let sourceTerminals = (session.phase == .connected || session.cachedTerminals.isEmpty)
+            ? session.terminals
+            : session.cachedTerminals
+        let scopedTerminals = sourceTerminals.filter { matchesScope($0) }
         var allowedIDs = Set(scopedTerminals.map(\.id))
         if let preferredTerminalID { allowedIDs.insert(preferredTerminalID) }
 
@@ -733,6 +740,35 @@ final class WorkspaceModel {
     private func saveSyncStateQuietly() {
         guard let store else { return }
         try? store.saveSyncState(syncState, for: computer)
+    }
+
+    /// Persists recent output snapshots for every open terminal pane in this workspace so cold starts render at 0ms.
+    func flushTerminalSnapshots() {
+        for block in workspace.blocks {
+            if case .terminal = block.kind {
+                pane(for: block.id)?.flushSnapshotNow()
+            }
+        }
+    }
+
+    private static func folderScopeDefaultsKey(for computerID: UUID) -> String {
+        "workspaceFolderScope.\(computerID.uuidString.lowercased())"
+    }
+
+    private static func saveFolderScope(_ scope: FolderScope, for computerID: UUID) {
+        let encoded: String = switch scope {
+        case .all: "__all__"
+        case .folder(let id): id.map { "folder:\($0)" } ?? "__other__"
+        }
+        UserDefaults.standard.set(encoded, forKey: folderScopeDefaultsKey(for: computerID))
+    }
+
+    private static func loadSavedFolderScope(for computerID: UUID) -> FolderScope? {
+        guard let raw = UserDefaults.standard.string(forKey: folderScopeDefaultsKey(for: computerID)) else { return nil }
+        if raw == "__all__" { return .all }
+        if raw == "__other__" { return .folder(id: nil) }
+        if raw.hasPrefix("folder:") { return .folder(id: String(raw.dropFirst("folder:".count))) }
+        return nil
     }
 
     private func attach(_ block: Block) {
