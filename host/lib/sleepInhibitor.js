@@ -21,13 +21,20 @@ const PLATFORM_CMD = {
 let proc = null;
 let mode = REMOTE_CONFIG.sleepInhibit?.defaultMode || "never";
 let idleTimer = null;
+let respawnTimer = null;
+let shouldRun = false;
+let exiting = false;
 let connectionCount = 0;
 
 let exitHookRegistered = false;
 function registerExitHook() {
   if (exitHookRegistered) return;
   exitHookRegistered = true;
-  process.on("exit", () => { if (proc) { try { proc.kill(); } catch {} proc = null; } });
+  process.on("exit", () => {
+    exiting = true;
+    if (respawnTimer) { clearTimeout(respawnTimer); respawnTimer = null; }
+    if (proc) { try { proc.kill(); } catch {} proc = null; }
+  });
 }
 
 // Kill leaked caffeinate from crashed older versions (orphaned → reparented to launchd)
@@ -45,25 +52,51 @@ function reapOrphans() {
   } catch {}
 }
 
+function scheduleRespawn() {
+  if (!shouldRun || exiting || respawnTimer) return;
+  respawnTimer = setTimeout(() => {
+    respawnTimer = null;
+    if (shouldRun && !exiting && !proc) spawnProc();
+  }, 2000);
+  respawnTimer.unref?.();
+}
+
 function spawnProc() {
+  shouldRun = true;
+  if (respawnTimer) { clearTimeout(respawnTimer); respawnTimer = null; }
   if (proc) return;
   const c = PLATFORM_CMD[process.platform];
   if (!c) return;
   try {
-    proc = spawn(c.cmd, c.args, { stdio: "ignore", windowsHide: true });
-    proc.on("error", (err) => { logger.warn(`inhibitor error: ${err.message}`); proc = null; });
-    proc.on("exit", () => { proc = null; });
+    const child = spawn(c.cmd, c.args, { stdio: "ignore", windowsHide: true });
+    proc = child;
+    child.on("error", (err) => {
+      logger.warn(`inhibitor error: ${err.message}`);
+      if (proc === child) proc = null;
+      scheduleRespawn();
+    });
+    child.on("exit", () => {
+      if (proc === child) proc = null;
+      if (shouldRun && !exiting) {
+        logger.debug("sleep inhibitor exited unexpectedly; respawning");
+        scheduleRespawn();
+      }
+    });
     registerExitHook();
   } catch (err) {
     logger.warn(`Failed to start sleep inhibitor: ${err.message}`);
     proc = null;
+    scheduleRespawn();
   }
 }
 
 function killProc() {
+  shouldRun = false;
+  if (respawnTimer) { clearTimeout(respawnTimer); respawnTimer = null; }
   if (!proc) return;
-  try { proc.kill(); } catch {}
+  const child = proc;
   proc = null;
+  try { child.kill(); } catch {}
 }
 
 function clearIdleTimer() {

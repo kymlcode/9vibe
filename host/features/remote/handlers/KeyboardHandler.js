@@ -59,6 +59,7 @@ export class KeyboardHandler {
       const modifier = Array.isArray(data.modifier)
         ? [...new Set(data.modifier.filter((m) => typeof m === "string" && MODIFIERS.has(m)))]
         : [];
+      const raw = data.raw === true;
 
       const now = Date.now();
       // Drop only true duplicates (same key re-emitted within 10ms by a client
@@ -73,11 +74,11 @@ export class KeyboardHandler {
           const clientData = this.resourceManager.getClient(socket.id);
 
           if (key.length === 1) {
-            // ctrl/alt/cmd combos (not shift) → keyTap. robotjs keyTap can't produce
-            // uppercase or shifted symbols on its own (throws on "A"/"!"), so a plain
-            // char — even with shift — goes through typeString which types it verbatim.
+            // ctrl/alt/cmd combos (not shift) → keyTap. When raw=true on a plain
+            // ASCII letter/digit, also route through keyTap so the host OS's active
+            // input method (Chinese/Japanese/Korean IME) receives physical keystrokes.
             const hard = modifier.filter((m) => m !== "shift");
-            if (hard.length > 0) {
+            if (hard.length > 0 || (raw && /^[a-zA-Z0-9]$/.test(key))) {
               robot.keyTap(key.toLowerCase(), modifier);
               for (const m of modifier) robot.keyToggle(m, "up");
             } else {

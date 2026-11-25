@@ -100,6 +100,17 @@
         }
       }
     },
+    "Keep host running & awake automatically": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "保持主机常驻并自动防休眠（锁屏/熄屏后自动恢复）"
+          }
+        }
+      }
+    },
     "Start the host when 9Vibe opens": {
       "extractionState": "manual",
       "localizations": {

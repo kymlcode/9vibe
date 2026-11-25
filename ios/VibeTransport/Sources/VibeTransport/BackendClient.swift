@@ -54,7 +54,19 @@ public struct BackendClient: Sendable {
     public let baseURL: URL
     private let session: URLSession
 
-    public init(baseURL: URL, session: URLSession = .shared) {
+    /// Shared low-latency HTTP/2 keep-alive session (no disk cache, fast failure on offline networks).
+    public static let fastSession: URLSession = {
+        let cfg = URLSessionConfiguration.ephemeral
+        cfg.requestCachePolicy = .reloadIgnoringLocalCacheData
+        cfg.urlCache = nil
+        cfg.httpMaximumConnectionsPerHost = 6
+        cfg.waitsForConnectivity = false
+        cfg.timeoutIntervalForRequest = 10
+        cfg.timeoutIntervalForResource = 15
+        return URLSession(configuration: cfg)
+    }()
+
+    public init(baseURL: URL, session: URLSession = BackendClient.fastSession) {
         self.baseURL = baseURL
         self.session = session
     }

@@ -49,7 +49,10 @@ struct SessionView: View {
                            code: (label: "Your computer shows this device as", value: session.deviceCode))
             case .failed(let failure):
                 StatusView(symbol: "exclamationmark.triangle", title: "Could not connect",
-                           detail: Self.message(for: failure), retry: { Task { await session.retry() } })
+                           detail: Self.message(for: failure),
+                           retrying: session.isRetrying,
+                           autoChecking: session.isReconnecting,
+                           retry: { Task { await session.retry() } })
             }
         }
     }
@@ -78,6 +81,8 @@ private struct StatusView: View {
     let symbol: String?
     let title: LocalizedStringKey
     let detail: LocalizedStringKey?
+    var retrying: Bool = false
+    var autoChecking: Bool = false
     let retry: (() -> Void)?
     /// A value the person compares with what the computer shows (the device code on the approval prompt).
     var code: (label: LocalizedStringKey, value: String)? = nil
@@ -98,7 +103,26 @@ private struct StatusView: View {
             }
             .accessibilityElement(children: .combine)
             .accessibilityIdentifier("status")
-            if let retry { Button("Retry", action: retry).buttonStyle(.borderedProminent).accessibilityIdentifier("retry") }
+            if let retry {
+                Button(action: retry) {
+                    HStack(spacing: 8) {
+                        if retrying { ProgressView().controlSize(.small).tint(.white) }
+                        Text(retrying ? "Retrying…" : "Retry")
+                    }
+                    .frame(minWidth: 96)
+                }
+                .buttonStyle(.borderedProminent)
+                .disabled(retrying)
+                .accessibilityIdentifier("retry")
+                if autoChecking && !retrying {
+                    HStack(spacing: 6) {
+                        ProgressView().controlSize(.mini)
+                        Text("Automatically checking in background…")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+            }
         }
         .padding(28)
         .frame(maxWidth: .infinity, maxHeight: .infinity)

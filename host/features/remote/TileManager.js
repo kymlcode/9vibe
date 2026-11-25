@@ -277,6 +277,17 @@ export class TileManager {
       const screenData = await this.getCaptureForStreaming();
       tCaptureEnd = this.metrics.now();
 
+      let dimensionsChanged = false;
+      if (screenData.width > 0 && screenData.height > 0 && (screenData.width !== this.scaledWidth || screenData.height !== this.scaledHeight)) {
+        this.scaledWidth = screenData.width;
+        this.scaledHeight = screenData.height;
+        this.tilesPerRow = Math.ceil(screenData.width / this.tileSize);
+        this.tilesPerColumn = Math.ceil(screenData.height / this.tileSize);
+        this.totalTiles = this.tilesPerRow * this.tilesPerColumn;
+        this.lastTileChecksums.clear();
+        dimensionsChanged = true;
+      }
+
       const changedTiles = [];
       const changedTileIndices = [];
       const currentTileHashes = new Map();
@@ -302,7 +313,7 @@ export class TileManager {
         const results = await this._runTiles(screenData, indices, currentTileHashes);
         changedTiles.push(...results);
         this._recordFrame(tStart, tCaptureEnd, tChecksumEnd, changedTiles, screenData);
-        return { tiles: changedTiles, currentHashes };
+        return { tiles: changedTiles, currentHashes, dimensionsChanged };
       }
 
       for (let i = 0; i < this.totalTiles; i++) {
@@ -331,7 +342,7 @@ export class TileManager {
 
       this._recordFrame(tStart, tCaptureEnd, tChecksumEnd, changedTiles, screenData);
 
-      return { tiles: changedTiles, currentHashes };
+      return { tiles: changedTiles, currentHashes, dimensionsChanged };
     } finally {
       this.isProcessing = false;
     }
@@ -696,19 +707,25 @@ export class TileManager {
     this.focusStats = { frames: 0, scanned: 0, changed: 0, bytes: 0 };
   }
 
-  async getScreenDimensions() {
-    try {
-      const screenData = await this.captureFullScreen();
-      this.scaledWidth = screenData.width;
-      this.scaledHeight = screenData.height;
-      this.tilesPerRow = Math.ceil(screenData.width / this.tileSize);
-      this.tilesPerColumn = Math.ceil(screenData.height / this.tileSize);
-      this.totalTiles = this.tilesPerRow * this.tilesPerColumn;
-    } catch (error) {
-      const now = Date.now();
-      if (!this.lastDimErrorAt || now - this.lastDimErrorAt > 10000) {
-        remoteLog.error("Error getting dimensions:", error);
-        this.lastDimErrorAt = now;
+  async getScreenDimensions({ forceCapture = false } = {}) {
+    // Fast path: dimensions are already computed from monitor metadata (_initFromMonitor /
+    // initializeScreenDimensions). Skipping the redundant capture here removes 2 full-screen
+    // captures from the cold remote-desktop connect path; if the first real stream capture
+    // ever returns a different pixel size, detectChangedTilesWithHashes updates & re-emits it.
+    if (forceCapture || this.scaledWidth <= 0 || this.scaledHeight <= 0) {
+      try {
+        const screenData = await this.captureFullScreen();
+        this.scaledWidth = screenData.width;
+        this.scaledHeight = screenData.height;
+        this.tilesPerRow = Math.ceil(screenData.width / this.tileSize);
+        this.tilesPerColumn = Math.ceil(screenData.height / this.tileSize);
+        this.totalTiles = this.tilesPerRow * this.tilesPerColumn;
+      } catch (error) {
+        const now = Date.now();
+        if (!this.lastDimErrorAt || now - this.lastDimErrorAt > 10000) {
+          remoteLog.error("Error getting dimensions:", error);
+          this.lastDimErrorAt = now;
+        }
       }
     }
 

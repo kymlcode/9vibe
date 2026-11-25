@@ -1383,6 +1383,20 @@ final class RemoteDesktopTests: XCTestCase {
         XCTAssertEqual(reported.count, 1)
         XCTAssertEqual(reported.first, RemoteDesktopSession.StreamQuality(mode: .auto, tier: .high, outputScale: 0.82, jpegQuality: 78, rttMs: 320))
     }
+
+    func testFastStartAndRawKeyPayloads() async throws {
+        let r = try await admitted()
+        try r.session.start(viewerWidth: 400, dpr: 3, quality: .auto, fastStart: true)
+        XCTAssertEqual(payload(r.wire, "set-focus", 0)["fastStart"] as? Bool, true)
+        XCTAssertEqual(payload(r.wire, "start-streaming", 0)["fastStart"] as? Bool, true)
+        r.wire.deliver("screen-dimensions", dims())
+        r.wire.deliver("tiles-bin-v2", [frame(1, tiles: [tile()])])
+
+        try r.session.press(key: "n", modifiers: [], raw: true)
+        let kp = payload(r.wire, "key-press", 0)
+        XCTAssertEqual(kp["key"] as? String, "n")
+        XCTAssertEqual(kp["raw"] as? Bool, true)
+    }
 }
 
 /// Time that moves only when a test says so. `sleep` suspends until `advance` reaches its deadline; deadlines are reached in

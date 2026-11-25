@@ -424,10 +424,11 @@ const HISTORY_SOURCES = [
   // Same session format v3 as omp — pi is the wire omp was built on.
   { id: "pi", layout: "scan", root: () => path.join(home(), ".pi", "agent", "sessions"), ext: ".jsonl", parse: parseOmp },
   { id: "devin", layout: "devin", root: () => path.join(home(), ".local", "share", "devin", "cli") },
-  { id: "hermes", layout: "hermes", root: () => path.join(home(), ".hermes") }
+  { id: "hermes", layout: "hermes", root: () => path.join(home(), ".hermes") },
+  { id: "tmux", layout: "tmux", root: () => "" }
 ];
 
-const COLLECTORS = { cwdDir: collectCwdDir, scan: collectScan, opencode: collectOpencode, antigravity: collectAntigravity, devin: collectDevin, hermes: collectHermes };
+const COLLECTORS = { cwdDir: collectCwdDir, scan: collectScan, opencode: collectOpencode, antigravity: collectAntigravity, devin: collectDevin, hermes: collectHermes, tmux: collectTmux };
 
 const SOURCE_BY_ID = new Map(HISTORY_SOURCES.map((s) => [s.id, s]));
 const SOURCE_RANK = new Map(HISTORY_SOURCES.map((s, i) => [s.id, i]));
@@ -622,6 +623,70 @@ function collectAntigravity(source, cwd, limit) {
   return byNewest(rows, source, cwd).slice(0, limit);
 }
 
+// Live external tmux sessions/panes whose current working directory matches the workspace folder.
+// Read-only discovery: lets users see & attach to terminals created outside 9Vibe (e.g. local Terminal,
+// iTerm2, or other remote apps running tmux) in one tap.
+let tmuxCache = { at: 0, panes: [] };
+const TMUX_CACHE_TTL_MS = 3000;
+
+function safeRealpath(p) {
+  try { return fs.realpathSync(p); } catch { return path.resolve(p); }
+}
+
+function readTmuxPanes() {
+  if (process.platform === "win32" || process.env.VIBE9_DISABLE_TMUX_SCAN === "1") return [];
+  const now = Date.now();
+  if (now - tmuxCache.at < TMUX_CACHE_TTL_MS) return tmuxCache.panes;
+  try {
+    const out = execFileSync(
+      "tmux",
+      ["list-panes", "-a", "-F", "#{session_name}\t#{window_index}\t#{window_name}\t#{pane_current_path}\t#{pane_current_command}\t#{session_activity}"],
+      { timeout: 1500, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }
+    );
+    const panes = out.split("\n").filter(Boolean).map((line) => {
+      const [sessionName, winIdx, winName, panePath, paneCmd, activity] = line.split("\t");
+      return {
+        sessionName: (sessionName || "").trim(),
+        winIdx: (winIdx || "0").trim(),
+        winName: (winName || "").trim(),
+        panePath: (panePath || "").trim(),
+        paneCmd: (paneCmd || "").trim(),
+        updatedAt: (Number(activity) || 0) * 1000 || now
+      };
+    }).filter((p) => p.sessionName && p.panePath);
+    tmuxCache = { at: now, panes };
+    return panes;
+  } catch {
+    tmuxCache = { at: now, panes: [] };
+    return [];
+  }
+}
+
+function collectTmux(source, cwd, limit) {
+  const target = safeRealpath(cwd);
+  const panes = readTmuxPanes();
+  const seenSessions = new Set();
+  const rows = [];
+  for (const pane of panes) {
+    const resolved = safeRealpath(pane.panePath);
+    if (resolved !== target && !resolved.startsWith(target + path.sep)) continue;
+    if (seenSessions.has(pane.sessionName)) continue;
+    seenSessions.add(pane.sessionName);
+    const arg = SHELL_SAFE_RE.test(pane.sessionName) ? pane.sessionName : `'${pane.sessionName.replace(/'/g, "'\\''")}'`;
+    const detail = pane.paneCmd || pane.winName;
+    rows.push({
+      sessionId: pane.sessionName,
+      title: cleanTitle(detail ? `tmux: ${pane.sessionName} · ${detail}` : `tmux: ${pane.sessionName}`),
+      cwd: pane.panePath,
+      updatedAt: pane.updatedAt,
+      size: 0,
+      live: true,
+      resume: `tmux attach-session -t ${arg}`
+    });
+  }
+  return byNewest(rows, source, cwd).slice(0, limit);
+}
+
 function collectScan(source, cwd, limit) {
   const files = filesUnder(source.root(), HISTORY.SCAN_DEPTH, source.ext, source.file)
     .map((filePath) => ({ filePath, mtime: mtimeMs(filePath) }))
@@ -647,8 +712,9 @@ function byNewest(rows, source, cwd) {
       cwd: row.cwd || cwd,
       updatedAt: row.updatedAt || mtimeMs(row.filePath),
       size: row.size ?? (row.filePath ? fileSizeBytes(row.filePath) : 0),
-      resume: resumeCommand(source.id, row.sessionId),
-      filePath: row.filePath
+      resume: row.resume || resumeCommand(source.id, row.sessionId),
+      filePath: row.filePath,
+      ...(row.live ? { live: true } : {})
     }))
     .sort((a, b) => b.updatedAt - a.updatedAt);
 }
@@ -912,7 +978,7 @@ export async function searchAgentSessions({ query, limit = HISTORY.SEARCH_LIMIT 
 }
 
 export async function deleteAgentSession({ agent, sessionId, cwd } = {}) {
-  if (!agent || !sessionId) return false;
+  if (!agent || !sessionId || agent === "tmux") return false;
   const source = SOURCE_BY_ID.get(agent);
   if (!source) return false;
 

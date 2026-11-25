@@ -245,6 +245,28 @@ final class HostSessionTests: XCTestCase {
         XCTAssertEqual(s.phase, .connected)
     }
 
+    func testOfflineRetryKeepsFailedPhaseSteadyWithoutFlashingToConnecting() async throws {
+        let world = World()
+        world.failConnect = true
+        let store = InMemorySecretStore(); try store.set("mnpqrstu", for: profile.secretAccount)
+        let quick = HostSession.Timing(openTimeout: 0.15, probeTimeout: 0.1, reconnectDelays: [], minManualRetryDisplaySeconds: 0.05)
+        let s = HostSession(profile: profile, deviceId: "d", secrets: store, makeWire: { _ in world.make() }, timing: quick)
+        await s.connect()
+        XCTAssertEqual(s.phase, .failed(.unreachable))
+
+        // Poll phase during manual retry: it must stay .failed (never flash .idle or .connecting!).
+        var sawConnectingOrIdle = false
+        let retryTask = Task { await s.retry() }
+        for _ in 0..<20 {
+            if s.phase == .connecting || s.phase == .idle { sawConnectingOrIdle = true }
+            try? await Task.sleep(nanoseconds: 5_000_000)
+        }
+        await retryTask.value
+        XCTAssertFalse(sawConnectingOrIdle, "offline retry must stay in-place on .failed instead of flashing .connecting")
+        XCTAssertEqual(s.phase, .failed(.unreachable))
+        XCTAssertFalse(s.isRetrying)
+    }
+
     func testOnlyOneReconnectLoopRunsEvenWhenAttemptsKeepFailing() async throws {
         let world = World()
         let (s, _) = make(world)

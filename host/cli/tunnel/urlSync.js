@@ -70,6 +70,8 @@ export async function updateTunnelUrl(selectedKey, tunnelUrl) {
 // goodbye on shutdown marks agentOnline=0, so /api/connect can answer "agent
 // is offline" at login instead of handing out a dead tunnel.
 let heartbeatTimer = null;
+let wakeWatchTimer = null;
+let lastWakeTickAt = 0;
 let heartbeatKey = null;
 let heartbeatBusy = false;
 let lastBeatAt = 0;
@@ -116,6 +118,18 @@ export function startSessionHeartbeat(selectedKey) {
   beat(); // first beat lands now so a just-started host reads online at once
   heartbeatTimer = setInterval(beat, SESSION_HEARTBEAT_INTERVAL_MS);
   heartbeatTimer.unref?.();
+  // Detect OS wake-from-sleep clock jumps so the Worker marks the host online immediately on wake.
+  lastWakeTickAt = Date.now();
+  wakeWatchTimer = setInterval(() => {
+    const now = Date.now();
+    const gap = now - lastWakeTickAt;
+    lastWakeTickAt = now;
+    if (gap > 15_000 && heartbeatKey) {
+      logger.debug(`wake jump (${Math.round(gap / 1000)}s); sending immediate heartbeat`);
+      beat();
+    }
+  }, 5000);
+  wakeWatchTimer.unref?.();
 }
 
 /** Stop the beat and, on shutdown, tell the Worker we are gone on purpose —
@@ -123,6 +137,7 @@ export function startSessionHeartbeat(selectedKey) {
  *  Returns the in-flight goodbye promise (caller bounds it), or null. */
 export function stopSessionHeartbeat({ offline = false } = {}) {
   if (heartbeatTimer) { clearInterval(heartbeatTimer); heartbeatTimer = null; }
+  if (wakeWatchTimer) { clearInterval(wakeWatchTimer); wakeWatchTimer = null; }
   const key = heartbeatKey;
   heartbeatKey = null;
   lastBeatAt = 0;

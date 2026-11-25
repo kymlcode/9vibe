@@ -986,33 +986,68 @@ extension AppUITests {
         XCTAssertFalse(app.keyboards.firstMatch.waitForExistence(timeout: 1.5),
                        "tapping landscape input box must NEVER open the bottom iOS system keyboard")
 
-        // Verify no confusing Compose toggle, visible text Clear button, IME switches, pinned Arrow keys, and UNCRAMPED wide letter keys!
+        // Verify text Clear button, stateful IME switches, pinned Arrow keys, and UNCRAMPED wide letter keys!
         XCTAssertFalse(app.buttons["landscape-kb-compose-toggle"].exists, "confusing Compose toggle removed")
         XCTAssertTrue(app.buttons["landscape-kb-clear"].exists, "text Clear button visible")
         XCTAssertTrue(app.buttons["landscape-kb-ime-switch"].exists, "Globe IME switch key visible on bottom row")
         XCTAssertTrue(app.buttons["landscape-kb-system-ime"].exists, "Header Switch IME button visible")
-        XCTAssertTrue(app.buttons["landscape-kb-mac-ime"].exists, "Header computer IME toggle visible")
+        XCTAssertTrue(app.buttons["landscape-kb-mac-ime"].exists, "Header Chinese/English toggle visible")
         XCTAssertTrue(app.buttons["landscape-kb-arrow-up"].exists, "pinned arrow keys visible")
         XCTAssertTrue(app.buttons["landscape-kb-arrow-down"].exists)
         XCTAssertTrue(app.buttons["landscape-kb-arrow-left"].exists)
         XCTAssertTrue(app.buttons["landscape-kb-arrow-right"].exists)
 
-        // Type 'hi' using the right-side QWERTY keys -> verify wide comfortable letter keys (>= 30pt wide!), backspace & Clear!
-        let keyH = app.buttons["landscape-kb-key-h"]
+        // 1. Tap Header Switch IME -> opens inline mode picker inside right keyboard and NEVER pops bottom iOS keyboard!
+        app.buttons["landscape-kb-system-ime"].tap()
+        XCTAssertTrue(app.descendants(matching: .any)["landscape-kb-mode-picker"].waitForExistence(timeout: 3),
+                      "inline multi-language picker appears inside right keyboard")
+        XCTAssertFalse(app.keyboards.firstMatch.waitForExistence(timeout: 0.8),
+                       "Switch IME in landscape must NEVER open the bottom iOS system keyboard")
+
+        // Select Chinese Pinyin mode and type 'nihao' -> verify live Pinyin candidate bar commits '你好'!
+        app.buttons["landscape-kb-mode-pinyin"].tap()
+        let keyN = app.buttons["landscape-kb-key-n"]
         let keyI = app.buttons["landscape-kb-key-i"]
-        let keyX = app.buttons["landscape-kb-key-x"]
+        let keyH = app.buttons["landscape-kb-key-h"]
+        let keyA = app.buttons["landscape-kb-key-a"]
+        let keyO = app.buttons["landscape-kb-key-o"]
         XCTAssertGreaterThanOrEqual(keyH.frame.width, 30, "QWERTY keys must stay comfortably wide (got \(keyH.frame.width))")
+        keyN.tap(); keyI.tap(); keyH.tap(); keyA.tap(); keyO.tap()
+        XCTAssertTrue(app.descendants(matching: .any)["landscape-kb-candidates"].waitForExistence(timeout: 3),
+                      "Chinese Pinyin candidate bar appears")
+        let cand0 = app.buttons["landscape-kb-cand-0"]
+        XCTAssertTrue(cand0.waitForExistence(timeout: 3))
+        shot("103-desktop-landscape-right-keyboard-pinyin")
+        cand0.tap()
+        Thread.sleep(forTimeInterval: 0.2)
+        XCTAssertEqual(inputBox.value as? String, "你好", "built-in Pinyin IME committed Chinese into input box")
+        app.buttons["landscape-kb-clear"].tap()
+
+        // 2. Toggle 中文 -> EN with unmistakable visual state change, then type 'hi' + delete + clear!
+        app.buttons["landscape-kb-mac-ime"].tap()
+        XCTAssertEqual(app.buttons["landscape-kb-mac-ime"].value as? String, "EN",
+                       "Chinese/English toggle clearly updates state label")
+        let keyX = app.buttons["landscape-kb-key-x"]
         keyH.tap()
         keyI.tap()
         keyX.tap()
         app.buttons["landscape-kb-backspace"].tap()
-        Thread.sleep(forTimeInterval: 0.3)
+        Thread.sleep(forTimeInterval: 0.25)
         shot("103-desktop-landscape-right-keyboard")
         XCTAssertEqual(inputBox.value as? String, "hi",
                        "right-side keyboard typed & deleted cleanly (sideKb=\(sideKb.frame), h=\(keyH.frame), i=\(keyI.frame))")
         app.buttons["landscape-kb-clear"].tap()
         Thread.sleep(forTimeInterval: 0.2)
         XCTAssertEqual((inputBox.value as? String) ?? "", "", "Clear button emptied input box")
+        XCTAssertFalse(app.keyboards.firstMatch.exists, "bottom iOS system keyboard stayed completely hidden")
+
+        // 3. Close keyboard and verify More menu has "Select all & copy" (replacing "Use Ctrl for Copy and Paste").
+        app.buttons["landscape-kb-close"].tap()
+        XCTAssertTrue(app.buttons["desktop-more"].waitForExistence(timeout: 5))
+        app.buttons["desktop-more"].tap()
+        XCTAssertTrue(app.buttons["desktop-select-all-copy"].waitForExistence(timeout: 3),
+                      "Select all & copy button replaces Use Ctrl for Copy and Paste")
+        app.buttons["desktop-select-all-copy"].tap()
         XCUIDevice.shared.orientation = .portrait
     }
 

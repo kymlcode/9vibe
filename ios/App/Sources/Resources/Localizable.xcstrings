@@ -1074,7 +1074,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "直输"
+            "value": "直触"
           }
         }
       }
@@ -4199,6 +4199,193 @@
           "stringUnit": {
             "state": "translated",
             "value": "流畅"
+          }
+        }
+      }
+    },
+    "Select all & copy": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "全选并复制"
+          }
+        }
+      }
+    },
+    "All+C": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "全选复制"
+          }
+        }
+      }
+    },
+    "Retrying…": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在重试…"
+          }
+        }
+      }
+    },
+    "Waiting for computer…": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在等待电脑上线…"
+          }
+        }
+      }
+    },
+    "Automatically checking in background…": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在后台自动重连…"
+          }
+        }
+      }
+    },
+    "External & past sessions": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "外部与历史会话"
+          }
+        }
+      }
+    },
+    "Live": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "运行中"
+          }
+        }
+      }
+    },
+    "Attach": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "接入"
+          }
+        }
+      }
+    },
+    "Resume": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "恢复"
+          }
+        }
+      }
+    },
+    "Show all": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "展开全部"
+          }
+        }
+      }
+    },
+    "Less": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "收起"
+          }
+        }
+      }
+    },
+    "Chinese or English": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "切换中英文"
+          }
+        }
+      }
+    },
+    "Switch Mac language": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "切换电脑输入法"
+          }
+        }
+      }
+    },
+    "Chinese Pinyin active — type pinyin below or paste…": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "中文拼音已开启：下方键入拼音选字，或直接粘贴…"
+          }
+        }
+      }
+    },
+    "English active — tap here to edit/paste, or type directly…": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "英文模式：点此编辑或粘贴，未聚焦时直接发送到电脑…"
+          }
+        }
+      }
+    },
+    "Japanese Romaji active — type romaji (e.g. konnichiwa)…": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "日语罗马音已开启：输入罗马音（如 konnichiwa）…"
+          }
+        }
+      }
+    },
+    "Computer IME active — keys go straight to Mac's active language…": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "电脑输入法模式：按键直达 Mac 当前语言（点下方可切 Mac 语言）"
           }
         }
       }

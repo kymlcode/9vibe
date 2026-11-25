@@ -173,14 +173,49 @@ export function createRelayClient({ relayUrl, localPort, getHead, sign, timing =
     local.on("error", () => local.terminate());
   }
 
-  // Follow the key: a regenerated key has a new HEAD, and the backend routes by the HEAD the control leg proved. The old leg is
-  // cut and the next attempt signs for the new one. Live bridges are left alone; their clients hold the retired key anyway.
+  // Follow the key AND detect OS sleep/wake clock jumps:
+  // 1) A regenerated key has a new HEAD → cut old leg and sign for the new one.
+  // 2) After macOS DarkWake/sleep, half-open TCP sockets hang silently until ping timeout + backoff.
+  //    Detecting a wall-clock jump lets us probe/reconnect within seconds instead of waiting 50s+.
+  const keyWatchMs = reconnect.keyWatchMs ?? RELAY_KEY_WATCH_MS;
+  let lastWatchAt = Date.now();
+  let wakeProbeTimer = null;
   const keyWatch = setInterval(() => {
+    const nowMs = Date.now();
+    const gap = nowMs - lastWatchAt;
+    lastWatchAt = nowMs;
+    if (gap > Math.max(15_000, keyWatchMs * 3) && !stopped) {
+      logger.info(`clock jump detected (${Math.round(gap / 1000)}s, likely woke from sleep); verifying relay leg`);
+      attempt = 0;
+      if (retryTimer) {
+        clearTimeout(retryTimer);
+        retryTimer = null;
+        connect();
+        return;
+      }
+      if (control && control.readyState === WebSocket.OPEN) {
+        const ws = control;
+        let answered = false;
+        const onWakePong = () => { answered = true; };
+        ws.once("pong", onWakePong);
+        try { ws.ping(); } catch { ws.terminate(); return; }
+        clearTimeout(wakeProbeTimer);
+        wakeProbeTimer = setTimeout(() => {
+          ws.off("pong", onWakePong);
+          if (!answered && control === ws && !stopped) {
+            logger.warn("relay leg unresponsive after wake; reconnecting immediately");
+            ws.terminate();
+          }
+        }, 3000);
+        wakeProbeTimer.unref?.();
+        return;
+      }
+    }
     const now = getHead();
     if (!now || !control || now === connectedHead) return;
     logger.info("the key changed; re-registering the relay under the new key");
     control.terminate();
-  }, reconnect.keyWatchMs ?? RELAY_KEY_WATCH_MS);
+  }, keyWatchMs);
   keyWatch.unref?.();
 
   connect();
@@ -203,6 +238,7 @@ export function createRelayClient({ relayUrl, localPort, getHead, sign, timing =
       stopped = true;
       up = false;
       clearTimeout(retryTimer);
+      clearTimeout(wakeProbeTimer);
       clearInterval(pingTimer);
       clearInterval(keyWatch);
       for (const w of readyWaiters) w.reject(new Error("relay stopped"));

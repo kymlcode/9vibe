@@ -140,12 +140,6 @@ struct RemoteDesktopView: View {
                     if sideKeyboardVisible {
                         LandscapeDesktopKeyboardView(
                             model: model,
-                            onSwitchToSystemKeyboard: {
-                                withAnimation(.spring(response: 0.30, dampingFraction: 0.86)) {
-                                    sideKeyboardVisible = false
-                                }
-                                model.keyboardVisible = true
-                            },
                             onClose: {
                                 withAnimation(.spring(response: 0.30, dampingFraction: 0.86)) {
                                     sideKeyboardVisible = false
@@ -179,11 +173,17 @@ struct RemoteDesktopView: View {
                     topBar(landscape: false)
                 }
             }
-            .safeAreaInset(edge: .bottom, spacing: 0) { if model.keyboardVisible && !isImmersive { keyRow } }
-            .onAppear { isLandscapeViewport = landscape }
+            .safeAreaInset(edge: .bottom, spacing: 0) { if model.keyboardVisible && !landscape && !isImmersive { keyRow } }
+            .onAppear {
+                isLandscapeViewport = landscape
+                if landscape && model.keyboardVisible { model.keyboardVisible = false }
+            }
             .onChange(of: landscape) { _, now in
                 isLandscapeViewport = now
                 restoreOffset = .zero
+                if now && model.keyboardVisible {
+                    model.keyboardVisible = false
+                }
                 if !now && sideKeyboardVisible {
                     sideKeyboardVisible = false
                 }
@@ -291,16 +291,17 @@ struct RemoteDesktopView: View {
                 .accessibilityIdentifier("desktop-computer-picker")
             }
 
-            // Compact Touchpad <-> Direct mode toggle
+            // Compact Touchpad <-> Direct mode toggle (uses unified "Direct" terminology with portrait!)
             Button {
                 model.mode = (model.mode == .touchpad) ? .direct : .touchpad
             } label: {
                 VStack(spacing: 1) {
                     Image(systemName: model.mode == .touchpad ? "cursorarrow.motionlines" : "hand.tap")
                         .font(.system(size: 14, weight: .semibold))
-                    Text(model.mode == .touchpad ? "Pad" : "Tap")
+                    Text(model.mode == .touchpad ? "Pad" : "Direct")
                         .font(.system(size: 8.5, weight: .semibold))
                         .lineLimit(1)
+                        .minimumScaleFactor(0.75)
                 }
                 .foregroundStyle(theme.swiftUIForeground)
                 .frame(width: 36, height: 36)
@@ -592,7 +593,10 @@ struct RemoteDesktopView: View {
             Button { model.fit() } label: {
                 Label("Fit to window", systemImage: "viewfinder")
             }
-            Toggle("Use Ctrl for Copy and Paste", isOn: $model.controlShortcuts)
+            Button { model.selectAllAndCopy() } label: {
+                Label("Select all & copy", systemImage: "doc.on.doc")
+            }
+            .accessibilityIdentifier("desktop-select-all-copy")
         } label: {
             Image(systemName: model.monitors.count > 1 ? "display.2" : "ellipsis.circle")
                 .font(.system(size: 16, weight: .medium))

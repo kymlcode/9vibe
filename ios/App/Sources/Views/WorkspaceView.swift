@@ -651,8 +651,29 @@ struct WorkspaceView: View {
                         }
                     }
                 }
+                .onAppear {
+                    if let id = activeID {
+                        Task { @MainActor in
+                            proxy.scrollTo(id, anchor: .center)
+                        }
+                    }
+                }
                 .onChange(of: activeID) { _, id in
                     if let id { withAnimation(.easeOut(duration: 0.2)) { proxy.scrollTo(id, anchor: .center) } }
+                }
+                .onChange(of: workspace.blocks.map(\.id)) { _, _ in
+                    if let id = workspace.activeTabID {
+                        Task { @MainActor in
+                            withAnimation(.easeOut(duration: 0.2)) { proxy.scrollTo(id, anchor: .center) }
+                        }
+                    }
+                }
+                .onChange(of: workspace.mode) { _, _ in
+                    if let id = workspace.activeTabID {
+                        Task { @MainActor in
+                            withAnimation(.easeOut(duration: 0.2)) { proxy.scrollTo(id, anchor: .center) }
+                        }
+                    }
                 }
             }
             .accessibilityIdentifier("workspace-tab-bar")

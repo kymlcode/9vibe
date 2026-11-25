@@ -347,8 +347,23 @@ final class AppModel {
         showCanvas = false
     }
 
+    /// Pre-connects all pinned computers concurrently on launch so switching computers or opening Remote Desktop is instant.
+    func preconnectPinnedProfiles() {
+        let pinned = profiles.filter(\.isPinned)
+        guard let first = pinned.first else { return }
+        if session == nil {
+            activate(first, connect: true)
+        }
+        for profile in pinned {
+            _ = session(for: profile.id, connect: true)
+        }
+    }
+
     /// Probes & catches up every connected computer concurrently when returning from background.
     func resumeAllSessionsIfNeeded() async {
+        for profile in profiles where profile.isPinned && sessions[profile.id] == nil {
+            _ = session(for: profile.id, connect: false)
+        }
         let live = Array(sessions.values)
         await withTaskGroup(of: Void.self) { group in
             for s in live {

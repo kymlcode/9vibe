@@ -207,6 +207,7 @@ public final class RemoteDesktopSession {
     private var awaitingScreen = false
     private var noFrameTask: Task<Void, Never>?
     private var focus: (zoom: Double, viewerWidth: Double, dpr: Double, quality: QualityMode?) = (1, 0, 1, nil)
+    private var fastStartEnabled = false
     private weak var owner: AnyObject?
 
     private var pendingAck: Double?
@@ -231,7 +232,7 @@ public final class RemoteDesktopSession {
     /// its button) after ping interval 12 s + ping timeout 30 s, so a later repeat could not change anything.
     public nonisolated static let releaseRecheckWindow: TimeInterval = 60
 
-    private enum KeyAction { case text(String), key(String, [Modifier]), pointer(String, [String: Any]), move(Double, Double) }
+    private enum KeyAction { case text(String), key(String, [Modifier], Bool), pointer(String, [String: Any]), move(Double, Double) }
     private var keyQueue: [KeyAction] = []
     private var keyTask: Task<Void, Never>?
     private var lastKeySent: TimeInterval = -.infinity
@@ -267,19 +268,24 @@ public final class RemoteDesktopSession {
     /// Ask the host to stream. `viewerWidth` is the view's width in points and `dpr` the screen scale: the host picks
     /// how sharp to encode from them (`set-focus`). Safe to call again (after a reconnect, or coming back to the
     /// foreground): the host restarts with a full frame. A mouse button still owed a release goes first.
-    public func start(viewerWidth: Double, dpr: Double, quality: QualityMode? = nil) throws {
+    public func start(viewerWidth: Double, dpr: Double, quality: QualityMode? = nil, fastStart: Bool = false) throws {
         let conn = try current()
         bind(to: conn)
         started = true
         sawFrame = false
         awaitingScreen = true
+        fastStartEnabled = fastStart
         focus = (1, viewerWidth, dpr, quality)
         state = .waitingForHost
         releaseOwed()
         // Order matters: the size first (the host also re-sends the monitor list with it), then the quality profile, then frames.
         try conn.send("get-screen-dimensions")
-        try conn.send("set-focus", Self.focusPayload(zoom: 1, viewerWidth: viewerWidth, dpr: dpr, quality: quality))
-        try conn.send("start-streaming")
+        try conn.send("set-focus", Self.focusPayload(zoom: 1, viewerWidth: viewerWidth, dpr: dpr, quality: quality, fastStart: fastStart))
+        if fastStart {
+            try conn.send("start-streaming", ["fastStart": true])
+        } else {
+            try conn.send("start-streaming")
+        }
         armNoFrameTimer()
     }
 
@@ -508,10 +514,11 @@ public final class RemoteDesktopSession {
 
     /// A key by its robotjs name (`enter`, `escape`, `tab`, `backspace`, `delete`, `up`, `down`, `left`, `right`, `home`,
     /// `end`, `pageup`, `pagedown`, `f1`..`f12`, `space`) or a single character. With a modifier other than shift a
-    /// single character is a shortcut (`c` + `command`); without one the host types it as text.
-    public func press(key: String, modifiers: [Modifier] = []) throws {
+    /// single character is a shortcut (`c` + `command`); without one the host types it as text unless `raw` is true,
+    /// in which case a single ASCII letter/digit is sent via physical `keyTap` so the host OS's active IME receives it.
+    public func press(key: String, modifiers: [Modifier] = [], raw: Bool = false) throws {
         guard !key.isEmpty, try inputConnection() != nil else { return }
-        try enqueue(.key(key, modifiers))
+        try enqueue(.key(key, modifiers, raw))
     }
 
     /// Typed text. A line break is sent as an Enter key press and a tab as a Tab key press (`KeyText`); other control
@@ -521,7 +528,7 @@ public final class RemoteDesktopSession {
         guard !text.isEmpty, try inputConnection() != nil else { return }
         for piece in KeyText.pieces(from: text) {
             switch piece {
-            case .key(let name): try enqueue(.key(name, []))
+            case .key(let name): try enqueue(.key(name, [], false))
             case .text(let string): for chunk in Self.chunks(of: string) { try enqueue(.text(chunk)) }
             }
         }
@@ -583,9 +590,11 @@ public final class RemoteDesktopSession {
             case .text(let text):
                 lastKeyGap = timing.typeTextInterval
                 try? send("type-text", ["text": text])
-            case .key(let key, let modifiers):
+            case .key(let key, let modifiers, let raw):
                 lastKeyGap = timing.keyInterval
-                try? send("key-press", ["key": key, "modifier": modifiers.map(\.rawValue)])
+                var payload: [String: Any] = ["key": key, "modifier": modifiers.map(\.rawValue)]
+                if raw { payload["raw"] = true }
+                try? send("key-press", payload)
             case .pointer(let event, let payload):
                 lastKeyGap = 0                      // the host orders them itself; no pacing needed
                 do {
@@ -718,8 +727,12 @@ public final class RemoteDesktopSession {
         guard started, !sawFrame, let conn = bound, conn === connection() else { return }
         awaitingScreen = true
         try? conn.send("get-screen-dimensions")
-        try? conn.send("set-focus", Self.focusPayload(zoom: focus.zoom, viewerWidth: focus.viewerWidth, dpr: focus.dpr, quality: focus.quality))
-        try? conn.send("start-streaming")
+        try? conn.send("set-focus", Self.focusPayload(zoom: focus.zoom, viewerWidth: focus.viewerWidth, dpr: focus.dpr, quality: focus.quality, fastStart: fastStartEnabled))
+        if fastStartEnabled {
+            try? conn.send("start-streaming", ["fastStart": true])
+        } else {
+            try? conn.send("start-streaming")
+        }
     }
 
     private func handleStreamQuality(_ items: [Any]) {
@@ -823,9 +836,11 @@ public final class RemoteDesktopSession {
         return payload
     }
 
-    nonisolated static func focusPayload(zoom: Double, viewerWidth: Double, dpr: Double, quality: QualityMode? = nil) -> [String: Any] {
+    nonisolated static func focusPayload(zoom: Double, viewerWidth: Double, dpr: Double, quality: QualityMode? = nil, fastStart: Bool = false) -> [String: Any] {
         guard let quality else {
-            return ["rect": NSNull(), "zoom": zoom, "viewerWidth": viewerWidth, "dpr": dpr]
+            var base: [String: Any] = ["rect": NSNull(), "zoom": zoom, "viewerWidth": viewerWidth, "dpr": dpr]
+            if fastStart { base["fastStart"] = true }
+            return base
         }
         let tier = quality.fixedTier ?? .ultra
         // Backward-compatible effective width hint so even an older host without `quality` support adjusts sharpness.
@@ -841,7 +856,7 @@ public final class RemoteDesktopSession {
         case .standard: 0.72
         case .smooth: 0.50
         }
-        return [
+        var payload: [String: Any] = [
             "rect": NSNull(),
             "zoom": compatZoom,
             "viewerWidth": compatWidth,
@@ -851,5 +866,7 @@ public final class RemoteDesktopSession {
             "targetQuality": tier.targetQuality,
             "adaptive": quality == .auto,
         ]
+        if fastStart { payload["fastStart"] = true }
+        return payload
     }
 }

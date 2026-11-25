@@ -117,7 +117,7 @@ export class ScreenHandler {
       }
     }));
 
-    socket.on("start-streaming", requireAuth(async () => {
+    socket.on("start-streaming", requireAuth(async (data) => {
       const clientData = this.resourceManager.getClient(socket.id);
       if (!clientData) return;
 
@@ -132,9 +132,29 @@ export class ScreenHandler {
       pushUiLog(`🖼️ Remote stream codec: ${tileFormat.toUpperCase()}${tileFormat === "webp" ? ` (effort=${webpEffort})` : ""} q=${jpegQuality}`);
       clientData.idleFrameCount = 0;
       clientData.isStreaming = true;
+      clientData._protocol = protocol;
       // Bump generation so any leftover loop self-exits (prevents 2 loops sharing isProcessing)
       clientData.streamGen = (clientData.streamGen || 0) + 1;
       const myGen = clientData.streamGen;
+
+      // Fast-start first frame: encode Frame 1 at lightweight smooth preview so the user sees
+      // the live desktop immediately, then promote on Frame 1 tile-ack with zero cooldown.
+      if (data?.fastStart === true) {
+        const presets = REMOTE_CONFIG.pipeline.qualityPresets || {};
+        if (!clientData.baseProfile && !clientData.manualQuality) {
+          clientData.qualityMode = "auto";
+          const ultra = presets.ultra || { outputScale: 1.0, jpegQuality: 92 };
+          clientData.baseProfile = { outputScale: ultra.outputScale, jpegQuality: ultra.jpegQuality };
+        }
+        clientData.fastStartActive = true;
+        clientData.fastStartDelivered = false;
+        clientData.fastStartFrameTs = null;
+        this._applyLinkLevel(clientData);
+      } else {
+        clientData.fastStartActive = false;
+        clientData.fastStartDelivered = false;
+        clientData.fastStartFrameTs = null;
+      }
 
       try {
         // Reset tile hashes so server sends a full frame on restart
@@ -167,6 +187,20 @@ export class ScreenHandler {
           const frameTs = Date.now();
           const result = await clientData.tileManager.detectChangedTilesWithHashes();
 
+            if (result.dimensionsChanged && socket.connected) {
+              const tm = clientData.tileManager;
+              protocol.emit("screen-dimensions", {
+                width: tm.scaledWidth,
+                height: tm.scaledHeight,
+                tileWidth: tm.tileSize,
+                tileHeight: tm.tileSize,
+                tileCount: tm.totalTiles,
+                scaleFactor: tm.scaleFactor,
+                originalWidth: tm.screenWidth,
+                originalHeight: tm.screenHeight
+              });
+            }
+
             if (result.tiles.length > 0 && socket.connected) {
               const sent = protocol.sendTiles({ tiles: result.tiles, timestamp: frameTs, currentHashes: result.currentHashes }, encodeTilesBatch);
               clientData.tileManager.commitHashes(sent || []);
@@ -175,6 +209,9 @@ export class ScreenHandler {
               clientData.captureErrorCount = 0;
               // Mark frame in-flight; cleared by "tile-ack" (browser) or per-frame timeout.
               if (sent?.length) {
+                if (clientData.fastStartActive && clientData.fastStartFrameTs == null) {
+                  clientData.fastStartFrameTs = frameTs;
+                }
                 clientData.inFlight.add(frameTs);
                 clientData.inFlightBytes.set(frameTs, sent.reduce((n, t) => n + (t.imageBuffer?.length || 0), 0));
                 clientData.ackTimers ??= new Map();
@@ -214,6 +251,9 @@ export class ScreenHandler {
       const clientData = this.resourceManager.getClient(socket.id);
       if (!clientData) return;
       clientData.isStreaming = false;
+      clientData.fastStartActive = false;
+      clientData.fastStartDelivered = false;
+      clientData.fastStartFrameTs = null;
       if (clientData.streamingTimeout) {
         clearTimeout(clientData.streamingTimeout);
         clientData.streamingTimeout = null;
@@ -333,6 +373,9 @@ export class ScreenHandler {
         clientData.manualQuality = null;
         clientData.baseProfile = clientData.tileManager.pickProfile({ zoom, viewerWidth, dpr });
       }
+      if (data?.fastStart === true && !clientData.fastStartDelivered) {
+        clientData.fastStartActive = true;
+      }
       clientData._protocol = protocol;
       this._applyLinkLevel(clientData);
       clientData.tileManager.setFocusRect(rect);
@@ -348,14 +391,20 @@ export class ScreenHandler {
   }
   // The picture the viewer asked for, stepped down by the link level. Nothing changes while the level is 0 (a fast link).
   _applyLinkLevel(clientData) {
+    if (clientData.fastStartActive) {
+      const preview = { outputScale: 0.45, jpegQuality: 45 };
+      clientData.tileManager.setProfile?.(preview);
+      this._emitStreamQuality(clientData, "smooth", preview);
+      return;
+    }
     if (clientData.manualQuality) {
-      clientData.tileManager.setProfile(clientData.manualQuality);
+      clientData.tileManager.setProfile?.(clientData.manualQuality);
       this._emitStreamQuality(clientData, clientData.qualityMode || "ultra", clientData.manualQuality);
       return;
     }
     const base = clientData.baseProfile;
     const cfg = REMOTE_CONFIG.pipeline.adaptive;
-    if (!base || !cfg?.enabled) { clientData.tileManager.setProfile(base); return; }
+    if (!base || !cfg?.enabled) { clientData.tileManager.setProfile?.(base); return; }
     const levels = clientData.qualityMode === "auto" && cfg.autoLevels?.length ? cfg.autoLevels : cfg.levels;
     const level = levels[Math.min(clientData.linkLevel || 0, levels.length - 1)];
     const minScale = REMOTE_CONFIG.pipeline.minOutputScale ?? 0.25;
@@ -364,7 +413,7 @@ export class ScreenHandler {
       outputScale: Math.max(minScale, (base.outputScale ?? 1) * level.scale),
       jpegQuality: Math.min(base.jpegQuality ?? level.quality, level.quality)
     };
-    clientData.tileManager.setProfile(nextProfile);
+    clientData.tileManager.setProfile?.(nextProfile);
     if (clientData.qualityMode === "auto") {
       this._emitStreamQuality(clientData, level.tier || "ultra", nextProfile);
     }
@@ -387,6 +436,23 @@ export class ScreenHandler {
   // `ts` is when the frame was cut; now is when the viewer says it drew it. Slow means the link cannot carry this picture.
   _observeAck(clientData, ts) {
     const cfg = REMOTE_CONFIG.pipeline.adaptive;
+    // Fast-start promotion: as soon as Frame 1 is rendered & acknowledged, immediately upgrade
+    // to full target clarity (Ultra HD on good links, or manual preset) with zero cooldown.
+    if (clientData.fastStartActive && (clientData.fastStartFrameTs == null || ts >= clientData.fastStartFrameTs)) {
+      clientData.fastStartActive = false;
+      clientData.fastStartDelivered = true;
+      clientData.fastStartFrameTs = null;
+      clientData.linkLevel = 0;
+      clientData.fastRun = 0;
+      clientData.linkLevelAt = 0;
+      const latency = Date.now() - ts;
+      if (!clientData.manualQuality && cfg?.enabled && Number.isFinite(latency) && latency > cfg.slowAckMs) {
+        clientData.linkLevel = 1;
+      }
+      this._applyLinkLevel(clientData);
+      clientData.idleFrameCount = 0;
+      return;
+    }
     if (!cfg?.enabled || !clientData.baseProfile || clientData.manualQuality) return;
     const now = Date.now();
     const latency = now - ts;

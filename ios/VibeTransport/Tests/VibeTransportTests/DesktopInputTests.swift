@@ -174,6 +174,35 @@ final class DesktopInputTests: XCTestCase {
         XCTAssertFalse(TouchPolicy.isTap(movement: 1, duration: -1))
     }
 
+    func testTwoFingerTapRequiresSimultaneousCloseNonEdgeTouches() {
+        // Genuine simultaneous two-finger tap -> right click allowed.
+        XCTAssertTrue(TouchPolicy.isTwoFingerTap(
+            touchDownDelta: 0.03, liftOffDelta: 0.04, fingerDistance: 48, maxMovement: 3, duration: 0.12, nearEdge: false
+        ))
+        // Resting finger/palm + single tap -> staggered touchdown or liftoff rejected.
+        XCTAssertFalse(TouchPolicy.isTwoFingerTap(
+            touchDownDelta: 0.20, liftOffDelta: 0.02, fingerDistance: 48, maxMovement: 2, duration: 0.22, nearEdge: false
+        ))
+        XCTAssertFalse(TouchPolicy.isTwoFingerTap(
+            touchDownDelta: 0.02, liftOffDelta: 0.20, fingerDistance: 48, maxMovement: 2, duration: 0.22, nearEdge: false
+        ))
+        // Bezel grip + tap -> edge inset rejects it.
+        XCTAssertFalse(TouchPolicy.isTwoFingerTap(
+            touchDownDelta: 0.02, liftOffDelta: 0.02, fingerDistance: 48, maxMovement: 2, duration: 0.10, nearEdge: true
+        ))
+        // Opposite ends of landscape screen -> distance cap rejects it.
+        XCTAssertFalse(TouchPolicy.isTwoFingerTap(
+            touchDownDelta: 0.02, liftOffDelta: 0.02, fingerDistance: 320, maxMovement: 2, duration: 0.10, nearEdge: false
+        ))
+        // Dragging or long hold -> rejected.
+        XCTAssertFalse(TouchPolicy.isTwoFingerTap(
+            touchDownDelta: 0.02, liftOffDelta: 0.02, fingerDistance: 48, maxMovement: 14, duration: 0.10, nearEdge: false
+        ))
+        XCTAssertFalse(TouchPolicy.isTwoFingerTap(
+            touchDownDelta: 0.02, liftOffDelta: 0.02, fingerDistance: 48, maxMovement: 2, duration: 0.35, nearEdge: false
+        ))
+    }
+
     func testTwoTapsCloseTogetherAreADoubleClickAndNeverAlsoASingleOne() {
         var seq = TapSequencer()
         guard case .deferSingle(let token) = seq.tap(x: 100, y: 100, time: 10) else { return XCTFail("first tap waits") }

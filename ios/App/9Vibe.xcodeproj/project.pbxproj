@@ -20,6 +20,7 @@
 		3400EF5DA5DDC744AFEFB257 /* HostSessionTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0A4AA7BB14307A88244DA0AA /* HostSessionTests.swift */; };
 		34E42F6E90BFC49353822859 /* LandscapeDesktopKeyboardView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 52D10A93D14FDACB3E3F9283 /* LandscapeDesktopKeyboardView.swift */; };
 		38B650FF97FDE3813CD71B43 /* HomeHubView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 125CB004477A12AED1C58B81 /* HomeHubView.swift */; };
+		3AE6BB5F95FEBDE1B9DCDF05 /* PinyinIMEEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = 025EC499712B0A801BDC8460 /* PinyinIMEEngine.swift */; };
 		3DE09F88DCBD2C36249E409B /* PairingTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 006F4820C84796985415B794 /* PairingTests.swift */; };
 		4888FB2C6DB487D6331AEDDA /* WorkspaceModelTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = DDEB9797AF9AD189B5D7D303 /* WorkspaceModelTests.swift */; };
 		4C1C7602E9F130285A357CE8 /* HostProfile.swift in Sources */ = {isa = PBXBuildFile; fileRef = DD57C2F5FC5C8D21890320DA /* HostProfile.swift */; };
@@ -80,6 +81,7 @@
 
 /* Begin PBXFileReference section */
 		006F4820C84796985415B794 /* PairingTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PairingTests.swift; sourceTree = "<group>"; };
+		025EC499712B0A801BDC8460 /* PinyinIMEEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PinyinIMEEngine.swift; sourceTree = "<group>"; };
 		032DA4346BAF8195CC496289 /* DesktopKeyInputView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DesktopKeyInputView.swift; sourceTree = "<group>"; };
 		04378DFBE60978C90BE624E1 /* TerminalSettings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TerminalSettings.swift; sourceTree = "<group>"; };
 		0A4AA7BB14307A88244DA0AA /* HostSessionTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HostSessionTests.swift; sourceTree = "<group>"; };
@@ -130,7 +132,7 @@
 		F231A68FF513B632B8D29B96 /* VibeWorkspace */ = {isa = PBXFileReference; lastKnownFileType = folder; name = VibeWorkspace; path = ../VibeWorkspace; sourceTree = SOURCE_ROOT; };
 		F53274D9E267E5EF20522A3A /* PatientLoadingView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PatientLoadingView.swift; sourceTree = "<group>"; };
 		FE0D887FBC5F7E5C5D382881 /* WorkspaceView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkspaceView.swift; sourceTree = "<group>"; };
-		"TEMP_59679B3F-E85E-4213-9240-B55F6D3BB28D" /* VibeTransport */ = {isa = PBXFileReference; lastKnownFileType = folder; name = VibeTransport; path = ../VibeTransport; sourceTree = SOURCE_ROOT; };
+		"TEMP_4187ACA2-3CA7-4D68-B9DF-67C8D5C43121" /* VibeTransport */ = {isa = PBXFileReference; lastKnownFileType = folder; name = VibeTransport; path = ../VibeTransport; sourceTree = SOURCE_ROOT; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -249,6 +251,7 @@
 				28942099B38B33A3D078A1ED /* FilesModel.swift */,
 				DD57C2F5FC5C8D21890320DA /* HostProfile.swift */,
 				33338F280319BD9C4954FB9D /* HostSession.swift */,
+				025EC499712B0A801BDC8460 /* PinyinIMEEngine.swift */,
 				D38A525C48CAE41E28D7A4C7 /* ProfileStore.swift */,
 				4BE8104438FBCB88DB1B56F1 /* RemoteDesktopModel.swift */,
 				9F66959AA6A7944B393F4DE0 /* SecretStore.swift */,
@@ -440,6 +443,7 @@
 				34E42F6E90BFC49353822859 /* LandscapeDesktopKeyboardView.swift in Sources */,
 				9AA543FD5C2BAD716DFA6CD9 /* NoteBlockView.swift in Sources */,
 				9604CAB2C48A0D322930ECCD /* PatientLoadingView.swift in Sources */,
+				3AE6BB5F95FEBDE1B9DCDF05 /* PinyinIMEEngine.swift in Sources */,
 				9440168440D1ECD8F477CDE5 /* PortPageView.swift in Sources */,
 				DE72D9C472279C9AB34553A7 /* ProfileStore.swift in Sources */,
 				9D33FD403B583D888C7B9471 /* QRScannerView.swift in Sources */,
@@ -604,7 +608,7 @@
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
-				MARKETING_VERSION = 0.1.23;
+				MARKETING_VERSION = 0.1.24;
 				MTL_ENABLE_DEBUG_INFO = NO;
 				MTL_FAST_MATH = YES;
 				PRODUCT_NAME = "$(TARGET_NAME)";
@@ -729,7 +733,7 @@
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
-				MARKETING_VERSION = 0.1.23;
+				MARKETING_VERSION = 0.1.24;
 				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
 				MTL_FAST_MATH = YES;
 				ONLY_ACTIVE_ARCH = YES;

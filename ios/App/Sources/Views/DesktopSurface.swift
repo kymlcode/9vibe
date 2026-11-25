@@ -18,6 +18,10 @@ final class DesktopTapRecognizer: UIGestureRecognizer {
     private var mostFingers = 0
     private var farthest = 0.0
     private var lastLocation = CGPoint.zero
+    private var touchDownTimes: [TimeInterval] = []
+    private var liftOffTimes: [TimeInterval] = []
+    private var startWindowPoints: [CGPoint] = []
+    private var anyNearEdge = false
 
     init(fingers: Int, target: Any?, action: Selector?) {
         self.fingers = fingers
@@ -31,13 +35,39 @@ final class DesktopTapRecognizer: UIGestureRecognizer {
             beganAt = event.timestamp
             mostFingers = 0
             farthest = 0
+            touchDownTimes.removeAll(keepingCapacity: true)
+            liftOffTimes.removeAll(keepingCapacity: true)
+            startWindowPoints.removeAll(keepingCapacity: true)
+            anyNearEdge = false
             if let first = touches.first {
                 beganContentLocation = first.location(in: contentView)
             }
         }
-        for t in touches { down[t] = t.location(in: nil) }
+        let bounds = view?.window?.bounds ?? view?.bounds ?? .zero
+        let edgeInset = CGFloat(TouchPolicy.twoFingerEdgeInset)
+        for t in touches {
+            let pt = t.location(in: nil)
+            down[t] = pt
+            touchDownTimes.append(event.timestamp)
+            startWindowPoints.append(pt)
+            if bounds.width > 0 && bounds.height > 0 {
+                if pt.x < bounds.minX + edgeInset || pt.x > bounds.maxX - edgeInset ||
+                   pt.y < bounds.minY + edgeInset || pt.y > bounds.maxY - edgeInset {
+                    anyNearEdge = true
+                }
+            }
+        }
         mostFingers = max(mostFingers, down.count)
-        if mostFingers > fingers { state = .failed }
+        if mostFingers > fingers || touchDownTimes.count > fingers {
+            state = .failed
+            return
+        }
+        if fingers == 2 && touchDownTimes.count == 2 {
+            let dt = abs(touchDownTimes[1] - touchDownTimes[0])
+            if dt > TouchPolicy.twoFingerTouchDownWindow || anyNearEdge {
+                state = .failed
+            }
+        }
     }
 
     override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent) {
@@ -54,13 +84,37 @@ final class DesktopTapRecognizer: UIGestureRecognizer {
         for t in touches {
             let w = t.location(in: nil), c = t.location(in: contentView)
             sumWindow.x += w.x; sumWindow.y += w.y; sumContent.x += c.x; sumContent.y += c.y
+            liftOffTimes.append(event.timestamp)
         }
         let n = CGFloat(max(touches.count, 1))
         lastLocation = CGPoint(x: sumWindow.x / n, y: sumWindow.y / n)
         let c = CGPoint(x: sumContent.x / n, y: sumContent.y / n)
         for t in touches { down[t] = nil }
         guard down.isEmpty else { return }                                   // wait for the last finger
-        if mostFingers == fingers, TouchPolicy.isTap(movement: farthest, duration: event.timestamp - beganAt) {
+        let duration = event.timestamp - beganAt
+        let valid: Bool
+        if fingers == 2 {
+            if mostFingers == 2 && touchDownTimes.count == 2 && liftOffTimes.count == 2 && startWindowPoints.count == 2 {
+                let tdDelta = abs(touchDownTimes[1] - touchDownTimes[0])
+                let loDelta = abs(liftOffTimes[1] - liftOffTimes[0])
+                let dist = Double(hypot(startWindowPoints[1].x - startWindowPoints[0].x,
+                                        startWindowPoints[1].y - startWindowPoints[0].y))
+                valid = TouchPolicy.isTwoFingerTap(
+                    touchDownDelta: tdDelta,
+                    liftOffDelta: loDelta,
+                    fingerDistance: dist,
+                    maxMovement: farthest,
+                    duration: duration,
+                    nearEdge: anyNearEdge
+                )
+            } else {
+                valid = false
+            }
+        } else {
+            valid = mostFingers == 1 && touchDownTimes.count == 1
+                && TouchPolicy.isTap(movement: farthest, duration: duration)
+        }
+        if valid {
             windowLocation = lastLocation
             // Single-finger Direct taps aim at the initial touchdown spot, avoiding slight thumb roll during lift-off.
             contentLocation = (fingers == 1) ? beganContentLocation : c
@@ -72,7 +126,15 @@ final class DesktopTapRecognizer: UIGestureRecognizer {
 
     override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent) { state = .cancelled }
 
-    override func reset() { down = [:]; mostFingers = 0; farthest = 0 }
+    override func reset() {
+        down = [:]
+        mostFingers = 0
+        farthest = 0
+        touchDownTimes.removeAll(keepingCapacity: true)
+        liftOffTimes.removeAll(keepingCapacity: true)
+        startWindowPoints.removeAll(keepingCapacity: true)
+        anyNearEdge = false
+    }
 }
 
 /// The remote screen with touch control. Two modes (`RemoteDesktopModel.Mode`):
@@ -128,6 +190,9 @@ struct DesktopSurface: UIViewRepresentable {
         private var scrollY = ScrollAccumulator()
         private var scrollTotal = CGPoint.zero
         private var scrollStarted = false
+        private var scrollStartOffset: CGPoint?
+        private var scrollStartZoomScale: CGFloat?
+        private var scrollLockedViewport = false
         private var appliedMode: RemoteDesktopModel.Mode?
         private var appliedFit = 0
         private var appliedFill = 0
@@ -222,6 +287,21 @@ struct DesktopSurface: UIViewRepresentable {
         private func cancelPending() {
             doubleTapTask?.cancel(); doubleTapTask = nil
             sequencer.cancel()
+            unlockViewportIfNeeded()
+        }
+
+        private func unlockViewportIfNeeded() {
+            guard scrollLockedViewport, let view else {
+                scrollLockedViewport = false
+                scrollStartOffset = nil
+                scrollStartZoomScale = nil
+                return
+            }
+            scrollLockedViewport = false
+            scrollStartOffset = nil
+            scrollStartZoomScale = nil
+            view.isScrollEnabled = true
+            view.pinchGestureRecognizer?.isEnabled = true
         }
 
         // MARK: UIScrollViewDelegate
@@ -302,6 +382,7 @@ struct DesktopSurface: UIViewRepresentable {
             let direct = model.mode == .direct
             let target: CGPoint? = direct ? view.percent(of: g.contentLocation) : nil
             if direct, target == nil { return }
+            cancelPending()
             model.click(button: .right, at: target)
             view.placeCursor(percent: model.cursor, follow: false)
             view.showClickPulse(percent: model.cursor)
@@ -371,6 +452,14 @@ struct DesktopSurface: UIViewRepresentable {
                 twoFinger = TwoFingerGesture(distance: Double(hypot(a.x - b.x, a.y - b.y)), centroidX: Double((a.x + b.x) / 2),
                                              centroidY: Double((a.y + b.y) / 2), time: now)
                 scrollStarted = false
+                scrollStartOffset = view.contentOffset
+                scrollStartZoomScale = view.zoomScale
+                // In Direct mode, Finger 1 landing milliseconds before Finger 2 can briefly engage UIScrollView's
+                // 1-finger pan; cancel it right away so two-finger scrolling never drags the remote screen!
+                if view.panGestureRecognizer.state == .began || view.panGestureRecognizer.state == .changed {
+                    view.panGestureRecognizer.isEnabled = false
+                    view.panGestureRecognizer.isEnabled = true
+                }
                 scrollX.reset(); scrollY.reset()
                 scrollTotal = .zero
                 g.setTranslation(.zero, in: nil)
@@ -384,6 +473,17 @@ struct DesktopSurface: UIViewRepresentable {
                 guard intent == .scroll, model.isStreaming else { g.setTranslation(.zero, in: nil); return }
                 if !scrollStarted {
                     scrollStarted = true
+                    // Lock UIScrollView pan & pinch for the duration of this two-finger scroll and restore any tiny
+                    // pre-decision offset drift so scrolling a remote webpage NEVER moves the remote desktop canvas.
+                    scrollLockedViewport = true
+                    view.pinchGestureRecognizer?.isEnabled = false
+                    view.isScrollEnabled = false
+                    if let startZoom = scrollStartZoomScale, abs(view.zoomScale - startZoom) > 0.001 {
+                        view.setZoomScale(startZoom, animated: false)
+                    }
+                    if let startOffset = scrollStartOffset {
+                        view.setContentOffset(startOffset, animated: false)
+                    }
                     let direct = model.mode == .direct
                     let centre = view.percent(of: g.location(in: view.contentView), clamped: true)
                     model.prepareScroll(at: direct ? centre : nil)
@@ -403,6 +503,7 @@ struct DesktopSurface: UIViewRepresentable {
                 }
             default:
                 twoFinger = nil
+                unlockViewportIfNeeded()
             }
         }
     }

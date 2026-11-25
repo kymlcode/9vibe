@@ -262,8 +262,8 @@ final class RemoteDesktopModel {
         guard visible, !obscured, foreground, host.phase == .connected, let viewer, desktop.isOwner(self) else { return }
         hostReportedQuality = false
         activeQualityTier = qualityMode.fixedTier ?? (isNetworkConstrained ? .standard : .ultra)
-        // A connection that is not admitted yet throws; the next phase change tries again.
-        try? desktop.start(viewerWidth: viewer.width, dpr: viewer.dpr, quality: effectiveWireQuality)
+        // Fast-start delivers Frame 1 immediately at lightweight preview then upgrades automatically on Frame 1 ack.
+        try? desktop.start(viewerWidth: viewer.width, dpr: viewer.dpr, quality: effectiveWireQuality, fastStart: true)
     }
 
     private func screenChanged(_ info: RemoteDesktopSession.ScreenInfo) {
@@ -403,6 +403,21 @@ final class RemoteDesktopModel {
 
     /// A shortcut with its own modifiers (Copy, Paste); armed modifiers are added.
     func shortcut(_ key: String, _ modifiers: [RemoteDesktopSession.Modifier]) { send(key: key, extra: modifiers) }
+
+    /// Sends Select All followed by Copy in order on the remote computer (⌘A + ⌘C, or ⌃A + ⌃C when controlShortcuts is on).
+    func selectAllAndCopy() {
+        guard isStreaming else { return }
+        let mod: RemoteDesktopSession.Modifier = controlShortcuts ? .control : .command
+        shortcut("a", [mod])
+        shortcut("c", [mod])
+    }
+
+    /// Sends a physical key event (`raw: true`) so the remote computer's active IME (Chinese, Japanese, Korean, etc.)
+    /// receives keystrokes directly instead of bypassing IME via `typeString`.
+    func rawKey(_ key: String, modifiers: [RemoteDesktopSession.Modifier] = []) {
+        guard isStreaming, !key.isEmpty else { return }
+        try? desktop.press(key: key, modifiers: modifiers, raw: true)
+    }
 
     /// Text the keyboard committed (see `DesktopControls.steps`): line breaks and tabs become key presses, and with a
     /// modifier armed the first character is a shortcut.

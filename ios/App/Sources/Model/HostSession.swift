@@ -54,12 +54,16 @@ final class HostSession {
         var probeTimeout: TimeInterval = 3
         /// Pauses before each automatic reconnect attempt; when they run out the user gets a Retry button.
         var reconnectDelays: [TimeInterval] = [1, 2, 4, 8, 15]
+        /// Minimum duration to hold the calm inline spinner on a manual Retry that still fails (prevents 40ms jitter/flashing).
+        var minManualRetryDisplaySeconds: TimeInterval = 0.45
     }
 
     private(set) var profile: HostProfile
     private(set) var phase: Phase = .idle
     private(set) var terminals: [TerminalSession.Summary] = []
     private(set) var workspaces: [TerminalSession.HostWorkspace] = []
+    /// Auto-discovered external live sessions (tmux) & AI CLI session history per workspace id (`ws.id` or `"__other__"`).
+    private(set) var agentHistoryByWorkspace: [String: [TerminalSession.AgentHistoryItem]] = [:]
     /// Last-known sessions & workspaces loaded synchronously from local cache on cold start (0ms preview while connecting).
     private(set) var cachedTerminals: [TerminalSession.Summary] = []
     private(set) var cachedWorkspaces: [TerminalSession.HostWorkspace] = []
@@ -68,6 +72,8 @@ final class HostSession {
     /// True while automatic reconnects are scheduled or running. When it turns false with the phase still failed,
     /// the app has given up and the user gets a Retry button.
     private(set) var isReconnecting = false
+    /// True while an in-place retry/reconnect probe is actively running from a `.failed` state (keeps UI steady without flashing).
+    private(set) var isRetrying = false
     /// Runs when a first pairing is complete (the computer handed over its key), with the updated profile, so the app can save it.
     var onProfileChanged: ((HostProfile) -> Void)?
     /// Runs once after the first terminal has been joined, with its pane. Used by the debug auto-connect to type a command.
@@ -135,12 +141,23 @@ final class HostSession {
 
     /// Connect and, once admitted, make sure there is a terminal to show. Safe to call from a button: it does
     /// nothing while a connection attempt is running or established.
-    func connect() async {
+    /// When `preserveFailure` is true and `phase` is already `.failed`, keeps the failed card steady in-place
+    /// (showing `isRetrying`) instead of flipping to `.connecting` and back — eliminating screen flash when offline.
+    func connect(preserveFailure: Bool = false) async {
+        if isRetrying { return }
         switch phase {
         case .idle, .failed: break
         case .connecting, .awaitingApproval, .connected: return
         }
-        phase = .connecting
+        let keepFailureVisible: Bool
+        if preserveFailure, case .failed = phase {
+            keepFailureVisible = true
+            isRetrying = true
+        } else {
+            keepFailureVisible = false
+            phase = .connecting
+        }
+        defer { if keepFailureVisible { isRetrying = false } }
 
         let tail: String
         do {
@@ -158,12 +175,12 @@ final class HostSession {
             switch await resolveAddress(via: backendURL) {
             case .success(let url): address = url
             case .failure(let failure):
-                guard mine == attempt, phase == .connecting else { return }
+                guard mine == attempt, (keepFailureVisible || phase == .connecting) else { return }
                 phase = .failed(failure)
                 if !inReconnectLoop { scheduleReconnect() }
                 return
             }
-            guard mine == attempt, phase == .connecting else { return }     // the user left while the backend was answering
+            guard mine == attempt, (keepFailureVisible || phase == .connecting) else { return }     // the user left while the backend was answering
         }
 
         let endpoint = HostEndpoint.resolved(address: address, backend: profile.backendURL, apiKeyHead: profile.apiKeyHead)
@@ -186,6 +203,7 @@ final class HostSession {
             try await conn.open(timeout: timing.openTimeout)
             guard connection === conn else { return }                  // the user left or a newer attempt took over
             phase = .connected
+            isRetrying = false
             reconnectAttempt = 0
             subscribeToHostChanges(on: conn)
             remoteDesktop.releaseOwed()                                // a mouse button the old connection left down on the computer
@@ -240,23 +258,42 @@ final class HostSession {
         reconnectTask = nil
         inReconnectLoop = false
         isReconnecting = false
+        isRetrying = false
         reconnectAttempt = 0
         tearDown()
         phase = .idle
         terminals = []
         workspaces = []
+        agentHistoryByWorkspace = [:]
     }
 
-    /// Retry button.
+    /// Retry button. Keeps the failure card steady in-place (no screen flash!) while probing,
+    /// and holds a brief calm indicator if the host is still offline so rapid failures don't jitter.
     func retry() async {
+        guard !isRetrying else { return }
+        let wasFailed: Bool
+        if case .failed = phase { wasFailed = true } else { wasFailed = false }
         reconnectTask?.cancel()
         reconnectTask = nil
         inReconnectLoop = false
         isReconnecting = false
         reconnectAttempt = 0
         tearDown()
-        phase = .idle
-        await connect()
+        if wasFailed {
+            let startedAt = Date()
+            await connect(preserveFailure: true)
+            if case .failed = phase {
+                let remaining = timing.minManualRetryDisplaySeconds - Date().timeIntervalSince(startedAt)
+                if remaining > 0 {
+                    isRetrying = true
+                    try? await Task.sleep(nanoseconds: UInt64(remaining * 1_000_000_000))
+                    isRetrying = false
+                }
+            }
+        } else {
+            phase = .idle
+            await connect()
+        }
     }
 
     private func tearDown() {
@@ -289,7 +326,7 @@ final class HostSession {
         guard conn === connection else { return }
         switch state {
         case .awaitingHostApproval:
-            if phase == .connecting { phase = .awaitingApproval }
+            if phase == .connecting || isRetrying { phase = .awaitingApproval }
         case .closed:
             if phase == .connected { connectionLost() }
         default:
@@ -344,7 +381,7 @@ final class HostSession {
                 try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
                 guard !Task.isCancelled, let self, self.shouldKeepRetrying else { return }
                 self.reconnectAttempt = index + 1
-                await self.connect()                 // accepts a failed phase; success resets reconnectAttempt
+                await self.connect(preserveFailure: true)    // keeps offline card steady without flashing
                 if Task.isCancelled { return }
                 if !self.shouldKeepRetrying { return }   // connected, or refused: stop either way
             }
@@ -412,7 +449,55 @@ final class HostSession {
         if let ws { cachedWorkspaces = ws }
         HostSessionSnapshotCache.save(terminals: list, workspaces: workspaces, for: profile.id)
         onTerminalsUpdated?(list)
+        Task { [weak self] in await self?.refreshAllWorkspaceHistory() }
         await assignTerminals()
+    }
+
+    /// Auto-discovers external live sessions (tmux) & AI CLI session history in every workspace folder on this computer.
+    func refreshAllWorkspaceHistory() async {
+        guard phase == .connected, let conn = connection else { return }
+        var targets: [(key: String, cwd: String)] = []
+        for ws in workspaces {
+            if let path = ws.path, !path.isEmpty {
+                targets.append((key: ws.id, cwd: path))
+            }
+        }
+        if targets.isEmpty, let fallbackCwd = terminals.compactMap(\.cwd).first(where: { !$0.isEmpty }) {
+            targets.append((key: "__other__", cwd: fallbackCwd))
+        }
+        guard !targets.isEmpty else {
+            if !agentHistoryByWorkspace.isEmpty { agentHistoryByWorkspace = [:] }
+            return
+        }
+        var next: [String: [TerminalSession.AgentHistoryItem]] = [:]
+        await withTaskGroup(of: (String, [TerminalSession.AgentHistoryItem]).self) { group in
+            for target in targets {
+                group.addTask { @MainActor in
+                    let items = (try? await TerminalSession.listAgentSessions(on: conn, cwd: target.cwd, limit: 20)) ?? []
+                    return (target.key, items)
+                }
+            }
+            for await (key, items) in group {
+                next[key] = items
+            }
+        }
+        guard phase == .connected, connection === conn else { return }
+        agentHistoryByWorkspace = next
+    }
+
+    /// Creates a terminal inside the workspace and immediately resumes an external/historical session (or attaches to a live tmux session).
+    func resumeHistoryItem(_ item: TerminalSession.AgentHistoryItem, workspaceId: String?, cwd: String?) async -> String? {
+        guard let cmd = item.resume, !cmd.isEmpty else { return nil }
+        let agentTag: String? = item.agent == "tmux" ? nil : item.agent
+        let cleanName = item.title.trimmingCharacters(in: .whitespacesAndNewlines)
+        let title = cleanName.isEmpty ? item.agent.capitalized : String(cleanName.prefix(40))
+        return await createTerminal(
+            name: title,
+            workspaceId: workspaceId,
+            cwd: item.cwd ?? cwd,
+            agent: agentTag,
+            launchCommand: cmd
+        )
     }
 
     func summary(for terminalID: String?) -> TerminalSession.Summary? {

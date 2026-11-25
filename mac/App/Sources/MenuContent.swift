@@ -66,6 +66,7 @@ struct MenuContent: View {
                 Button("Open window") { MainWindow.show() }.buttonStyle(.link)
                 Button("Open log") { NSWorkspace.shared.open(model.logURL) }.buttonStyle(.link)
             }
+            Toggle("Keep host running & awake automatically", isOn: Binding(get: { model.keepAlwaysRunning }, set: { model.keepAlwaysRunning = $0 })).toggleStyle(.checkbox)
             Toggle("Start the host when 9Vibe opens", isOn: Binding(get: { model.startAtOpen }, set: { model.startAtOpen = $0 })).toggleStyle(.checkbox)
             Toggle("Open 9Vibe when I log in", isOn: Binding(get: { model.launchAtLogin }, set: { model.setLaunchAtLogin($0) })).toggleStyle(.checkbox)
             HStack {

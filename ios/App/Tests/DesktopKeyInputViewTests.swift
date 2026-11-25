@@ -81,4 +81,41 @@ final class DesktopKeyInputViewTests: XCTestCase {
         view.insertText("line one\nline two")
         XCTAssertEqual(sent, ["🙂", "line one\nline two"])
     }
+
+    // MARK: - Built-in Pinyin & Japanese Romaji IME Engine
+
+    func testPinyinEngineMultiSyllablePhrasesAndAbbreviations() {
+        XCTAssertEqual(PinyinIMEEngine.formattedPreedit("nihao"), "ni'hao")
+        let nihao = PinyinIMEEngine.candidates(for: "nihao")
+        XCTAssertEqual(nihao.first?.text, "你好")
+        XCTAssertEqual(nihao.first?.consumedChars, 5)
+
+        let remoteDesktop = PinyinIMEEngine.candidates(for: "yuanchengzhuomian")
+        XCTAssertEqual(remoteDesktop.first?.text, "远程桌面")
+        XCTAssertEqual(remoteDesktop.first?.consumedChars, 17)
+        // Prefix phrase "远程" should also be offered consuming only its 9 chars
+        XCTAssertTrue(remoteDesktop.contains { $0.text == "远程" && $0.consumedChars == 9 })
+
+        // First-letter abbreviation
+        let abbr = PinyinIMEEngine.candidates(for: "nh")
+        XCTAssertTrue(abbr.contains { $0.text == "你好" })
+
+        // Partial initial syllable still surfaces common characters
+        let partial = PinyinIMEEngine.candidates(for: "zh")
+        XCTAssertFalse(partial.isEmpty)
+
+        // Full-width Chinese punctuation mapping
+        XCTAssertEqual(PinyinIMEEngine.chinesePunctuation(for: ","), "，")
+        XCTAssertEqual(PinyinIMEEngine.chinesePunctuation(for: "."), "。")
+        XCTAssertEqual(PinyinIMEEngine.chinesePunctuation(for: "?"), "？")
+    }
+
+    func testJapaneseRomajiEngineProducesHiraganaAndKatakana() {
+        let kon = PinyinIMEEngine.japaneseCandidates(for: "konnichiwa")
+        XCTAssertEqual(kon.first?.text, "こんにちは")
+        XCTAssertTrue(kon.contains { $0.text == "コンニチワ" })
+
+        let hai = PinyinIMEEngine.japaneseCandidates(for: "hai")
+        XCTAssertEqual(hai.first?.text, "はい")
+    }
 }

@@ -43,13 +43,29 @@ final class HostModel {
         set { UserDefaults.standard.set(newValue, forKey: "startAtOpen") }
     }
 
+    var keepAlwaysRunning: Bool {
+        get { UserDefaults.standard.object(forKey: "keepAlwaysRunning") as? Bool ?? true }
+        set {
+            UserDefaults.standard.set(newValue, forKey: "keepAlwaysRunning")
+            updateSleepAssertion()
+        }
+    }
+
     private let home = NSHomeDirectory()
     private let api = HostAPI()
     private let process: HostProcess
     private var poller: Task<Void, Never>?
+    private var restartTask: Task<Void, Never>?
     private var approvalOpen = false
     private var exitedBy: Int32?
     private var started = false
+    /// True whenever the user (or startAtOpen) wants the host running; cleared only on explicit Stop or Quit.
+    private var desiredRunning = false
+    private var consecutiveFailures = 0
+    private var sleepActivity: NSObjectProtocol?
+    private var workspaceObservers: [NSObjectProtocol] = []
+    private var distributedObservers: [NSObjectProtocol] = []
+    private var lastTickDate = Date()
 
     var logURL: URL { process.logURL }
 
@@ -66,11 +82,20 @@ final class HostModel {
         guard !started else { return }
         started = true
         refreshPermissions()
+        installWakeObservers()
         node = NodeLocator.find(home: home, pathEnv: ProcessInfo.processInfo.environment["PATH"] ?? "")
+        lastTickDate = Date()
         poller = Task { [weak self] in
             var first = true
             while !Task.isCancelled {
                 guard let self else { return }
+                let now = Date()
+                let elapsed = now.timeIntervalSince(self.lastTickDate)
+                self.lastTickDate = now
+                if !first && elapsed > 10 {
+                    // System woke from sleep/DarkWake: recover immediately without waiting for backoff.
+                    self.handleSystemWake()
+                }
                 await self.tick(first: first)
                 first = false
                 try? await Task.sleep(nanoseconds: 1_000_000_000)
@@ -80,8 +105,98 @@ final class HostModel {
 
     /// Called when the app quits: the host this app started goes with it (the terminal daemon, a separate process, stays).
     func shutdown() {
+        desiredRunning = false
+        restartTask?.cancel()
+        restartTask = nil
         poller?.cancel()
+        poller = nil
+        removeWakeObservers()
+        releaseSleepAssertion()
         if process.isRunning { process.stop() }
+    }
+
+    private func installWakeObservers() {
+        let wsCenter = NSWorkspace.shared.notificationCenter
+        let names: [Notification.Name] = [
+            NSWorkspace.didWakeNotification,
+            NSWorkspace.screensDidWakeNotification,
+            NSWorkspace.sessionDidBecomeActiveNotification
+        ]
+        for name in names {
+            let token = wsCenter.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                Task { @MainActor in self?.handleSystemWake() }
+            }
+            workspaceObservers.append(token)
+        }
+        let distCenter = DistributedNotificationCenter.default()
+        let unlockToken = distCenter.addObserver(
+            forName: Notification.Name("com.apple.screenIsUnlocked"),
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor in self?.handleSystemWake() }
+        }
+        distributedObservers.append(unlockToken)
+    }
+
+    private func removeWakeObservers() {
+        let wsCenter = NSWorkspace.shared.notificationCenter
+        for token in workspaceObservers { wsCenter.removeObserver(token) }
+        workspaceObservers.removeAll()
+        let distCenter = DistributedNotificationCenter.default()
+        for token in distributedObservers { distCenter.removeObserver(token) }
+        distributedObservers.removeAll()
+    }
+
+    private func updateSleepAssertion() {
+        let shouldHold = desiredRunning && keepAlwaysRunning
+        if shouldHold && sleepActivity == nil {
+            sleepActivity = ProcessInfo.processInfo.beginActivity(
+                options: [.idleSystemSleepDisabled, .suddenTerminationDisabled, .automaticTerminationDisabled],
+                reason: "Keep 9Vibe host permanently reachable from paired phones"
+            )
+        } else if !shouldHold {
+            releaseSleepAssertion()
+        }
+    }
+
+    private func releaseSleepAssertion() {
+        if let activity = sleepActivity {
+            ProcessInfo.processInfo.endActivity(activity)
+            sleepActivity = nil
+        }
+    }
+
+    private func handleSystemWake() {
+        guard desiredRunning, keepAlwaysRunning else { return }
+        consecutiveFailures = 0
+        restartTask?.cancel()
+        restartTask = nil
+        updateSleepAssertion()
+        Task { @MainActor [weak self] in
+            guard let self, self.desiredRunning else { return }
+            if await self.api.isHealthy() { return }
+            if !self.process.isRunning { self.start() }
+        }
+    }
+
+    private func scheduleAutoRestart(exitStatus: Int32?) {
+        guard desiredRunning, keepAlwaysRunning else { return }
+        restartTask?.cancel()
+        let delays: [UInt64] = [2, 5, 10, 20, 30]
+        let idx = min(consecutiveFailures, delays.count - 1)
+        let waitSec = delays[idx]
+        consecutiveFailures += 1
+        if let status = exitStatus, status != 0 && status != 15 {
+            phase = .starting
+        }
+        restartTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: waitSec * 1_000_000_000)
+            guard let self, !Task.isCancelled, self.desiredRunning, self.keepAlwaysRunning else { return }
+            self.restartTask = nil
+            if await self.api.isHealthy() { return }
+            if !self.process.isRunning { self.start() }
+        }
     }
 
     // MARK: polling
@@ -91,6 +206,11 @@ final class HostModel {
         let healthy = await api.isHealthy()
         if healthy {
             let attached = !process.isRunning
+            if !attached { desiredRunning = true }
+            consecutiveFailures = 0
+            restartTask?.cancel()
+            restartTask = nil
+            updateSleepAssertion()
             if case .running(let a) = phase, a == attached {} else { phase = .running(attached: attached); refusal = nil }
             await refreshHostData()
             await offerApproval()
@@ -98,6 +218,11 @@ final class HostModel {
         }
         state = nil; pending = []; approved = []
         if process.isRunning { phase = .starting; return }
+        if desiredRunning && keepAlwaysRunning && refusal == nil {
+            if restartTask == nil { scheduleAutoRestart(exitStatus: nil) }
+            phase = .starting
+            return
+        }
         if case .problem = phase, !first { return }       // keep a failure on screen until the person acts
         phase = .stopped
         if first && startAtOpen { start() }
@@ -118,12 +243,18 @@ final class HostModel {
     // MARK: start / stop
 
     func start() {
+        desiredRunning = true
+        restartTask?.cancel()
+        restartTask = nil
+        updateSleepAssertion()
         node = NodeLocator.find(home: home, pathEnv: ProcessInfo.processInfo.environment["PATH"] ?? "")
         let listening = PortProbe.isListening(port: HostEnvironment.port)
         Task {
             let healthy = listening ? await api.isHealthy() : false
             if let why = HostPreflight.check(node: node, root: hostRoot, home: home, portListening: listening, hostHealthy: healthy) {
                 refusal = why
+                desiredRunning = false
+                releaseSleepAssertion()
                 phase = .stopped
                 return
             }
@@ -138,18 +269,31 @@ final class HostModel {
                 }
             } catch {
                 phase = .problem("Could not start the host: \(error)")
+                scheduleAutoRestart(exitStatus: nil)
             }
         }
     }
 
     private func hostExited(_ status: Int32) {
         exitedBy = status
+        if !desiredRunning {
+            phase = .stopped
+            return
+        }
+        if keepAlwaysRunning {
+            scheduleAutoRestart(exitStatus: status)
+            return
+        }
         if case .stopped = phase { return }
         if status != 0 && status != 15 { phase = .problem("The host stopped (exit code \(status)). See the log.") } else { phase = .stopped }
     }
 
     func stop() {
-        guard case .running(let attached) = phase, !attached else { return }
+        desiredRunning = false
+        restartTask?.cancel()
+        restartTask = nil
+        releaseSleepAssertion()
+        if case .running(let attached) = phase, attached { return }
         phase = .stopped
         Task.detached { [process] in process.stop() }
     }

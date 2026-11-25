@@ -244,5 +244,40 @@ await test("explicit Auto quality starts at Ultra HD on a good link, steps down 
   });
 });
 
+await test("fastStart sends Frame 1 at lightweight preview then immediately promotes to Ultra HD on first ack", async () => {
+  const emitted = [];
+  const profiles = [];
+  const sentFrames = [];
+  let n = 0;
+  const tileManager = {
+    lastTileChecksums: new Map(),
+    commitHashes() {},
+    getScreenDimensions: async () => ({ width: 100, height: 100 }),
+    setProfile: (p) => profiles.push(p),
+    setFocusRect() {},
+    detectChangedTilesWithHashes: async () => ({ tiles: [{ tileIndex: n++, imageBuffer: Buffer.alloc(1000) }], currentHashes: [] }),
+  };
+  const client = { tileManager };
+  const resources = { getClient: () => client, updateClientActivity() {}, getStreamingConfig: () => ({ activeInterval: 5, idleInterval: 5, idleThreshold: 5 }) };
+  const handler = new ScreenHandler(resources, {});
+  const socket = mkSocket();
+  handler.setupScreenHandlers(socket, (fn) => fn, {
+    emit: (ev, data) => emitted.push({ ev, data }),
+    sendTiles: ({ tiles, timestamp }) => { sentFrames.push({ ts: timestamp, profile: profiles.at(-1) }); return tiles; },
+  });
+
+  socket.fire("set-focus", { rect: null, zoom: 1, viewerWidth: 400, dpr: 3, quality: "auto", fastStart: true });
+  await socket.fire("start-streaming", { fastStart: true });
+  await sleep(30);
+  assert(sentFrames.length >= 1, "first fast-start frame sent");
+  assert(sentFrames[0].profile.outputScale === 0.45 && sentFrames[0].profile.jpegQuality === 45, `frame 1 should be fast preview: ${JSON.stringify(sentFrames[0].profile)}`);
+
+  // First ack arrives fast -> immediate promotion to Ultra HD with zero cooldown!
+  socket.fire("tile-ack", { ts: sentFrames[0].ts });
+  assert(profiles.at(-1).outputScale === 1.0 && profiles.at(-1).jpegQuality === 92, `expected immediate Ultra HD promotion, got ${JSON.stringify(profiles.at(-1))}`);
+  assert(emitted.at(-1)?.ev === "stream-quality" && emitted.at(-1).data.tier === "ultra", JSON.stringify(emitted.at(-1)));
+  socket.fire("stop-streaming");
+});
+
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

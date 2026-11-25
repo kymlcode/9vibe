@@ -286,9 +286,35 @@ public enum TouchPolicy {
     public static let scrollThreshold = 10.0
     /// A scroll only begins after two fingers have been down this long, so a third finger that lands a moment later makes it a pan.
     public static let scrollMinHold = 0.12
+    /// Two fingers must land within this window to count as a simultaneous two-finger tap (right-click).
+    public static let twoFingerTouchDownWindow = 0.14
+    /// Two fingers must also lift within this window (prevents a resting thumb/palm + single tap from right-clicking).
+    public static let twoFingerLiftOffWindow = 0.16
+    /// Maximum separation between the two fingers in points (rejects opposite-edge grip + tap).
+    public static let twoFingerMaxDistance = 260.0
+    /// Minimum distance from any viewport edge in points (rejects bezel/palm brushes).
+    public static let twoFingerEdgeInset = 12.0
 
     public static func isTap(movement: Double, duration: Double) -> Bool {
         movement.isFinite && duration.isFinite && movement < tapSlop && duration >= 0 && duration < tapMaxDuration
+    }
+
+    public static func isTwoFingerTap(
+        touchDownDelta: Double,
+        liftOffDelta: Double,
+        fingerDistance: Double,
+        maxMovement: Double,
+        duration: Double,
+        nearEdge: Bool
+    ) -> Bool {
+        guard !nearEdge,
+              touchDownDelta.isFinite, liftOffDelta.isFinite, fingerDistance.isFinite,
+              maxMovement.isFinite, duration.isFinite else { return false }
+        return touchDownDelta >= 0 && touchDownDelta <= twoFingerTouchDownWindow
+            && liftOffDelta >= 0 && liftOffDelta <= twoFingerLiftOffWindow
+            && fingerDistance > 0 && fingerDistance <= twoFingerMaxDistance
+            && maxMovement < tapSlop
+            && duration >= 0 && duration < tapMaxDuration
     }
 }
 

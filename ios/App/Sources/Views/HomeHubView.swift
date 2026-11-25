@@ -38,6 +38,8 @@ struct HomeHubView: View {
     @State private var adding = false
     @State private var collapsedComputers: Set<UUID> = []
     @State private var collapsedWorkspaces: Set<String> = []
+    @State private var expandedHistoryWorkspaces: Set<String> = []
+    @State private var resumingHistoryID: String?
     @State private var didAutoActivate = false
 
     @State private var newTerminalTarget: TerminalTarget?
@@ -207,9 +209,7 @@ struct HomeHubView: View {
         .task {
             guard !didAutoActivate else { return }
             didAutoActivate = true
-            if app.session == nil, let first = app.profiles.first, first.isPinned {
-                app.activate(first, connect: true)
-            }
+            app.preconnectPinnedProfiles()
             if app.isCloudSyncEnabled {
                 await app.syncCloudNow(silent: true)
             }
@@ -566,17 +566,54 @@ struct HomeHubView: View {
             .listRowSeparator(.hidden)
 
         case .failed(let failure):
-            VStack(alignment: .leading, spacing: 8) {
-                Text(SessionView.message(for: failure))
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                Button("Retry") { Task { await session.retry() } }
-                    .font(.caption.weight(.semibold))
-                    .buttonStyle(.bordered)
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(alignment: .top, spacing: 8) {
+                    Image(systemName: failure == .hostOffline ? "wifi.slash" : "exclamationmark.triangle.fill")
+                        .font(.subheadline)
+                        .foregroundStyle(failure == .hostOffline ? .orange : .red)
+                        .padding(.top, 1)
+                    Text(SessionView.message(for: failure))
+                        .font(.caption)
+                        .foregroundStyle(theme.swiftUIForeground.opacity(0.85))
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                HStack(spacing: 10) {
+                    Button { Task { await session.retry() } } label: {
+                        HStack(spacing: 6) {
+                            if session.isRetrying {
+                                ProgressView().controlSize(.mini).tint(theme.swiftUIAccent)
+                            } else {
+                                Image(systemName: "arrow.clockwise")
+                                    .font(.caption2.weight(.semibold))
+                            }
+                            Text(session.isRetrying ? "Retrying…" : "Retry")
+                                .font(.caption.weight(.semibold))
+                        }
+                        .foregroundStyle(theme.swiftUIAccent)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 6)
+                        .background(theme.swiftUIAccent.opacity(0.14), in: Capsule())
+                        .overlay(Capsule().strokeBorder(theme.swiftUIAccent.opacity(0.32), lineWidth: 0.8))
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(session.isRetrying)
+                    .accessibilityIdentifier("hub-retry-button")
+
+                    if session.isReconnecting && !session.isRetrying {
+                        HStack(spacing: 5) {
+                            ProgressView().controlSize(.mini)
+                            Text("Waiting for computer…")
+                                .font(.caption2)
+                                .foregroundStyle(theme.swiftUIMuted)
+                        }
+                    }
+                    Spacer()
+                }
             }
             .padding(12)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 10))
+            .background(theme.swiftUISurfaceElevated, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(theme.swiftUIBorder, lineWidth: 1))
             .padding(.leading, 28)
             .padding(.trailing, 8)
             .listRowBackground(Color.clear)
@@ -695,11 +732,18 @@ struct HomeHubView: View {
         .listRowInsets(EdgeInsets(top: 6, leading: 12, bottom: 2, trailing: 10))
 
         if expanded {
+            let discovered = discoveredHistory(for: group, session: session)
             if viewMode == .grid {
                 gridGroupContent(group, profile: profile, session: session)
+                if !discovered.isEmpty {
+                    workspaceHistoryRows(discovered, group: group, key: key, profile: profile, session: session)
+                }
             } else {
                 ForEach(group.sessions, id: \.id) { item in
                     sessionRow(item, profile: profile, session: session)
+                }
+                if !discovered.isEmpty {
+                    workspaceHistoryRows(discovered, group: group, key: key, profile: profile, session: session)
                 }
                 Button {
                     newTerminalTarget = TerminalTarget(
@@ -725,6 +769,140 @@ struct HomeHubView: View {
                 .listRowInsets(EdgeInsets(top: 2, leading: 12, bottom: 4, trailing: 12))
             }
         }
+    }
+
+    private func discoveredHistory(for group: SessionGroup, session: HostSession) -> [TerminalSession.AgentHistoryItem] {
+        guard session.phase == .connected else { return [] }
+        return session.agentHistoryByWorkspace[group.id] ?? []
+    }
+
+    @ViewBuilder
+    private func workspaceHistoryRows(
+        _ items: [TerminalSession.AgentHistoryItem],
+        group: SessionGroup,
+        key: String,
+        profile: HostProfile,
+        session: HostSession
+    ) -> some View {
+        let showAll = expandedHistoryWorkspaces.contains(key)
+        let visible = showAll ? items : Array(items.prefix(5))
+
+        HStack(spacing: 6) {
+            Image(systemName: "clock.arrow.circlepath")
+                .font(.system(size: 10.5, weight: .semibold))
+                .foregroundStyle(theme.swiftUIMuted)
+            Text("External & past sessions")
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(theme.swiftUIMuted)
+            Text(verbatim: "(\(items.count))")
+                .font(.system(size: 10.5, design: .monospaced))
+                .foregroundStyle(theme.swiftUIMuted.opacity(0.8))
+            Spacer()
+            if items.count > 5 {
+                Button(showAll ? "Less" : "Show all") {
+                    if showAll { expandedHistoryWorkspaces.remove(key) } else { expandedHistoryWorkspaces.insert(key) }
+                }
+                .font(.caption2.weight(.semibold))
+                .foregroundStyle(theme.swiftUIAccent)
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(.leading, viewMode == .grid ? 14 : 44)
+        .padding(.trailing, 14)
+        .padding(.top, 6)
+        .padding(.bottom, 2)
+        .listRowBackground(Color.clear)
+        .listRowSeparator(.hidden)
+        .listRowInsets(EdgeInsets(top: 2, leading: 12, bottom: 2, trailing: 10))
+
+        ForEach(visible) { item in
+            workspaceHistoryRow(item, group: group, profile: profile, session: session)
+        }
+    }
+
+    private func workspaceHistoryRow(
+        _ item: TerminalSession.AgentHistoryItem,
+        group: SessionGroup,
+        profile: HostProfile,
+        session: HostSession
+    ) -> some View {
+        let kind = AgentKind.from(agent: item.agent, title: item.title)
+        let timeText = Self.relativeTime(from: item.updatedAt)
+        let isBusy = resumingHistoryID == item.id
+        let isTmux = item.agent == "tmux"
+
+        return Button {
+            guard !isBusy else { return }
+            resumingHistoryID = item.id
+            Task {
+                defer { resumingHistoryID = nil }
+                if let created = await session.resumeHistoryItem(item, workspaceId: group.workspaceId, cwd: group.path) {
+                    app.openTerminal(created, on: profile)
+                }
+            }
+        } label: {
+            HStack(spacing: 9) {
+                if item.isLive {
+                    Circle()
+                        .fill(Color.cyan)
+                        .frame(width: 7, height: 7)
+                } else {
+                    Image(systemName: "clock")
+                        .font(.system(size: 10))
+                        .foregroundStyle(theme.swiftUIMuted)
+                        .frame(width: 7)
+                }
+                AgentIconView(kind: kind, size: 15)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(verbatim: item.title)
+                        .font(.subheadline)
+                        .foregroundStyle(theme.swiftUIForeground.opacity(0.92))
+                        .lineLimit(1)
+                    HStack(spacing: 5) {
+                        Text(verbatim: isTmux ? "tmux" : item.agent)
+                            .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                            .foregroundStyle(item.isLive ? Color.cyan : theme.swiftUIAccent)
+                        if item.isLive {
+                            Text("Live")
+                                .font(.system(size: 9.5, weight: .semibold))
+                                .foregroundStyle(.cyan)
+                                .padding(.horizontal, 5)
+                                .padding(.vertical, 1)
+                                .background(Color.cyan.opacity(0.14), in: Capsule())
+                        }
+                        if let timeText {
+                            Text(verbatim: "· \(timeText)")
+                                .font(.system(size: 10))
+                                .foregroundStyle(theme.swiftUIMuted)
+                        }
+                    }
+                }
+                Spacer(minLength: 4)
+                if isBusy {
+                    ProgressView().controlSize(.mini)
+                } else {
+                    Text(isTmux ? "Attach" : "Resume")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(theme.swiftUIAccent)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3)
+                        .background(theme.swiftUIAccent.opacity(0.12), in: Capsule())
+                }
+            }
+            .padding(.vertical, 5)
+            .padding(.horizontal, 10)
+            .background(theme.swiftUISurfaceElevated.opacity(0.65), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(theme.swiftUIBorder.opacity(0.75), lineWidth: 0.7))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(item.resume == nil || isBusy)
+        .padding(.leading, viewMode == .grid ? 12 : 40)
+        .padding(.trailing, 10)
+        .listRowBackground(Color.clear)
+        .listRowSeparator(.hidden)
+        .listRowInsets(EdgeInsets(top: 2, leading: 12, bottom: 2, trailing: 10))
+        .accessibilityIdentifier("hub-workspace-history-row")
     }
 
     // MARK: grid view (2-column terminal preview cards)
@@ -962,8 +1140,30 @@ struct HomeHubView: View {
                     } else {
                         Image(systemName: "display").font(.system(size: 40)).foregroundStyle(.secondary)
                         Text(verbatim: session.profile.name).font(.headline)
-                        Text("Not connected").font(.subheadline).foregroundStyle(.secondary)
-                        Button("Connect") { Task { await session.retry() } }.buttonStyle(.borderedProminent)
+                        if case .failed(let failure) = session.phase {
+                            Text(SessionView.message(for: failure))
+                                .font(.subheadline)
+                                .foregroundStyle(.secondary)
+                                .multilineTextAlignment(.center)
+                                .padding(.horizontal, 28)
+                        } else {
+                            Text("Not connected").font(.subheadline).foregroundStyle(.secondary)
+                        }
+                        Button { Task { await session.retry() } } label: {
+                            HStack(spacing: 8) {
+                                if session.isRetrying { ProgressView().controlSize(.small).tint(.white) }
+                                Text(session.isRetrying ? "Retrying…" : "Connect")
+                            }
+                            .frame(minWidth: 104)
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .disabled(session.isRetrying)
+                        if session.isReconnecting && !session.isRetrying {
+                            HStack(spacing: 6) {
+                                ProgressView().controlSize(.mini)
+                                Text("Waiting for computer…").font(.caption2).foregroundStyle(.secondary)
+                            }
+                        }
                     }
                     Spacer()
                 }
@@ -1849,7 +2049,7 @@ struct HomeHubView: View {
                 HStack {
                     Text("Version").foregroundStyle(theme.swiftUIForeground)
                     Spacer()
-                    Text(verbatim: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.1.23")
+                    Text(verbatim: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.1.24")
                         .foregroundStyle(theme.swiftUIMuted)
                 }
                 HStack {
