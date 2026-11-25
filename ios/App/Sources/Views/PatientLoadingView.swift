@@ -1,6 +1,81 @@
 import SwiftUI
 
-/// Minimalist, refined text + hairline progress bar for connection and screen-capture startup waits.
+/// Maps a session's `CalmStatusTone` to gentle, low-anxiety status colors (never alarming red while connecting or reconnecting).
+@MainActor
+enum CalmStatusColor {
+    static func color(for tone: HostSession.CalmStatusTone, theme: AppTheme) -> Color {
+        switch tone {
+        case .connected:
+            return Color(red: 0.22, green: 0.78, blue: 0.45)
+        case .connecting:
+            return theme.swiftUIAccent
+        case .offline:
+            return Color.orange.opacity(0.72)
+        case .attention:
+            return Color(red: 0.88, green: 0.40, blue: 0.36)
+        case .idle:
+            return theme.swiftUIMuted.opacity(0.6)
+        }
+    }
+
+    static func color(for session: HostSession?, theme: AppTheme) -> Color {
+        color(for: session?.calmStatusTone ?? .idle, theme: theme)
+    }
+}
+
+/// Silky 60fps gliding progress bar that replaces anxious spinners and red dots during brief connection waits.
+struct CalmProgressTrack: View {
+    var height: CGFloat = 3
+    var accent: Color = TerminalSettings.shared.appTheme.swiftUIAccent
+    var trackOpacity: Double = 0.14
+    /// Optional determinate floor (0...1) blended softly behind the gliding highlight.
+    var baselineFraction: Double? = nil
+
+    var body: some View {
+        TimelineView(.animation(minimumInterval: 1.0 / 60.0)) { context in
+            let period = 1.85
+            let raw = context.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: period) / period
+            // Smooth cubic ease-in-out glide across [-0.38, 1.05] so the luminous highlight breathes calmly.
+            let eased = raw < 0.5 ? 4 * raw * raw * raw : 1 - pow(-2 * raw + 2, 3) / 2
+            GeometryReader { geo in
+                let w = max(geo.size.width, 1)
+                let segW = max(36, w * 0.40)
+                let startX = -segW + (w + segW) * eased
+                ZStack(alignment: .leading) {
+                    Capsule()
+                        .fill(accent.opacity(trackOpacity))
+                    if let baseline = baselineFraction, baseline > 0 {
+                        Capsule()
+                            .fill(accent.opacity(0.28))
+                            .frame(width: max(height * 2, w * min(max(baseline, 0), 1)))
+                    }
+                    Capsule()
+                        .fill(
+                            LinearGradient(
+                                colors: [
+                                    accent.opacity(0.05),
+                                    accent.opacity(0.75),
+                                    accent,
+                                    accent.opacity(0.75),
+                                    accent.opacity(0.05)
+                                ],
+                                startPoint: .leading,
+                                endPoint: .trailing
+                            )
+                        )
+                        .frame(width: segW)
+                        .offset(x: startX)
+                }
+                .clipShape(Capsule())
+            }
+        }
+        .frame(height: height)
+        .accessibilityHidden(true)
+    }
+}
+
+/// Calm, soothing progress-bar waiting view for connection, reconnect, and screen-capture startup waits.
+/// Intentionally omits red indicators, spinning wheels, and ticking second counters to keep brief waits effortless.
 struct PatientLoadingView: View {
     enum Kind {
         case computer(name: String)
@@ -20,34 +95,42 @@ struct PatientLoadingView: View {
         switch kind {
         case .computer(let name): "Connecting to \(name)…"
         case .screen: "Connecting to the screen…"
-        case .reconnecting: "Reconnecting…"
+        case .reconnecting: "Reconnecting smoothly…"
         }
     }
 
-    private func stageText(elapsed: Int) -> LocalizedStringKey {
+    private var symbolName: String {
+        switch kind {
+        case .computer: "bolt.horizontal.circle"
+        case .screen: "display"
+        case .reconnecting: "wave.3.right"
+        }
+    }
+
+    private func stageText(elapsed: TimeInterval) -> LocalizedStringKey {
         switch kind {
         case .computer:
-            if elapsed < 2 { return "Locating your computer…" }
-            if elapsed < 5 { return "Establishing encrypted tunnel…" }
-            return "Syncing workspaces and sessions…"
+            if elapsed < 1.8 { return "Establishing encrypted direct link…" }
+            if elapsed < 5.0 { return "Syncing workspaces and sessions…" }
+            return "Almost ready — waiting for your computer…"
         case .screen:
-            if elapsed < 3 { return "Waking remote display…" }
-            if elapsed < 8 { return "Capturing and encoding first frame…" }
-            return "Still preparing screen capture — first frame can take a few seconds…"
+            if elapsed < 2.5 { return "Waking remote display…" }
+            if elapsed < 7.0 { return "Capturing and encoding first frame…" }
+            return "Still preparing screen capture — first frame can take a moment…"
         case .reconnecting:
-            if elapsed < 3 { return "Restoring encrypted connection…" }
-            return "Waiting for your computer to respond…"
+            if elapsed < 2.5 { return "Restoring encrypted connection…" }
+            return "Automatically reconnecting in the background…"
         }
     }
 
-    private func progressFraction(elapsed: Int) -> Double {
-        let t = Double(max(elapsed, 0))
-        return min(0.92, 0.16 + 0.76 * (1 - exp(-t / 6.0)))
+    private func baselineFraction(elapsed: TimeInterval) -> Double {
+        let t = max(elapsed, 0)
+        return min(0.88, 0.22 + 0.66 * (1 - exp(-t / 4.5)))
     }
 
     var body: some View {
-        TimelineView(.periodic(from: startedAt, by: 1.0)) { context in
-            let elapsed = max(0, Int(context.date.timeIntervalSince(startedAt)))
+        TimelineView(.periodic(from: startedAt, by: 0.6)) { context in
+            let elapsed = max(0, context.date.timeIntervalSince(startedAt))
             if compact {
                 compactBody(elapsed: elapsed)
             } else {
@@ -57,20 +140,20 @@ struct PatientLoadingView: View {
         .onAppear { startedAt = Date() }
     }
 
-    private func compactBody(elapsed: Int) -> some View {
-        VStack(alignment: .leading, spacing: 7) {
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
+    private func compactBody(elapsed: TimeInterval) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 7) {
+                Image(systemName: symbolName)
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(theme.swiftUIAccent)
                 Text(titleText)
-                    .font(.caption.weight(.medium))
+                    .font(.caption.weight(.semibold))
                     .foregroundStyle(theme.swiftUIForeground)
                     .lineLimit(1)
                 Spacer(minLength: 4)
-                Text(verbatim: String(format: "%02ds", elapsed))
-                    .font(.system(size: 11, weight: .medium, design: .monospaced))
-                    .foregroundStyle(theme.swiftUIMuted)
             }
 
-            progressTrack(fraction: progressFraction(elapsed: elapsed), height: 2)
+            CalmProgressTrack(height: 3, accent: theme.swiftUIAccent, baselineFraction: baselineFraction(elapsed: elapsed))
 
             Text(detailOverride ?? stageText(elapsed: elapsed))
                 .font(.system(size: 11))
@@ -78,49 +161,33 @@ struct PatientLoadingView: View {
                 .lineLimit(1)
         }
         .padding(.horizontal, 12)
-        .padding(.vertical, 9)
-        .background(theme.swiftUISurfaceElevated, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(theme.swiftUIBorder, lineWidth: 0.7))
+        .padding(.vertical, 10)
+        .background(theme.swiftUISurfaceElevated, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 11, style: .continuous).strokeBorder(theme.swiftUIBorder, lineWidth: 0.7))
     }
 
-    private func fullBody(elapsed: Int) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(alignment: .firstTextBaseline, spacing: 10) {
+    private func fullBody(elapsed: TimeInterval) -> some View {
+        VStack(alignment: .leading, spacing: 11) {
+            HStack(spacing: 8) {
+                Image(systemName: symbolName)
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(theme.swiftUIAccent)
                 Text(titleText)
                     .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(.primary)
-                Spacer(minLength: 8)
-                Text(verbatim: String(format: "%02ds", elapsed))
-                    .font(.system(size: 12, weight: .medium, design: .monospaced))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(theme.swiftUIForeground)
+                Spacer(minLength: 4)
             }
 
-            progressTrack(fraction: progressFraction(elapsed: elapsed), height: 2.5)
+            CalmProgressTrack(height: 3.5, accent: theme.swiftUIAccent, baselineFraction: baselineFraction(elapsed: elapsed))
 
             Text(detailOverride ?? stageText(elapsed: elapsed))
                 .font(.caption)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(theme.swiftUIMuted)
                 .fixedSize(horizontal: false, vertical: true)
         }
-        .frame(maxWidth: 268, alignment: .leading)
-    }
-
-    private func progressTrack(fraction: Double, height: CGFloat) -> some View {
-        GeometryReader { geo in
-            ZStack(alignment: .leading) {
-                Capsule()
-                    .fill(Color.primary.opacity(0.12))
-                Capsule()
-                    .fill(
-                        LinearGradient(
-                            colors: [theme.swiftUIAccent.opacity(0.72), theme.swiftUIAccent],
-                            startPoint: .leading, endPoint: .trailing
-                        )
-                    )
-                    .frame(width: max(22, geo.size.width * fraction))
-                    .animation(.easeOut(duration: 0.8), value: fraction)
-            }
-        }
-        .frame(height: height)
+        .padding(16)
+        .frame(maxWidth: 288, alignment: .leading)
+        .background(theme.swiftUISurfaceElevated, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(theme.swiftUIBorder, lineWidth: 0.9))
     }
 }

@@ -235,6 +235,12 @@ final class AppModel {
     /// Connects to a computer and opens its multi-block canvas immediately (also used by DevLaunch and tests).
     func open(_ profile: HostProfile) {
         activate(profile, connect: false)
+        if let workspace, let hostSession = sessions[profile.id], !hostSession.workspaces.isEmpty, workspace.folderScope == .all {
+            // Keep Canvas scoped to a single workspace folder instead of dumping every folder's sessions together.
+            let focusedSid = workspace.workspace.activeTabID.flatMap { workspace.workspace.block($0)?.kind.terminalSessionID }
+            let targetFolderID = hostSession.summary(for: focusedSid)?.workspaceId ?? hostSession.workspaces.first?.id
+            workspace.setFolderScope(.folder(id: targetFolderID), preservingFocusOn: focusedSid)
+        }
         showCanvas = true
     }
 
@@ -283,16 +289,40 @@ final class AppModel {
         return profiles.first
     }
 
-    func openTerminal(_ terminalID: String, on profile: HostProfile) {
+    func openTerminal(_ terminalID: String, on profile: HostProfile, workspaceFolderID: String?? = nil) {
+        let hostSession = session(for: profile.id, connect: true)
         if let workspace, workspace.usesComputer(profile.id) {
-            _ = session(for: profile.id, connect: true)
+            if workspace.computer == profile.id, let hostSession {
+                applyFolderScopeIfNeeded(on: workspace, session: hostSession, terminalID: terminalID, explicitFolderID: workspaceFolderID)
+            }
             workspace.openTerminal(terminalID, on: profile.id)
             showCanvas = true
             return
         }
         activate(profile, connect: true)
+        if let workspace, let hostSession = sessions[profile.id] {
+            applyFolderScopeIfNeeded(on: workspace, session: hostSession, terminalID: terminalID, explicitFolderID: workspaceFolderID)
+        }
         workspace?.openTerminal(terminalID, on: profile.id)
         showCanvas = true
+    }
+
+    private func applyFolderScopeIfNeeded(
+        on workspace: WorkspaceModel,
+        session hostSession: HostSession,
+        terminalID: String,
+        explicitFolderID: String??
+    ) {
+        if let explicit = explicitFolderID {
+            if !hostSession.workspaces.isEmpty || explicit != nil {
+                workspace.setFolderScope(.folder(id: explicit), preservingFocusOn: terminalID)
+            }
+            return
+        }
+        if !hostSession.workspaces.isEmpty {
+            let inferred = hostSession.summary(for: terminalID)?.workspaceId
+            workspace.setFolderScope(.folder(id: inferred), preservingFocusOn: terminalID)
+        }
     }
 
     /// Adds a terminal from any computer right into the currently open workspace (creating a multi-computer canvas

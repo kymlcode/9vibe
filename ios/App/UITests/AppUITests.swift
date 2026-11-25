@@ -1449,4 +1449,84 @@ extension AppUITests {
         app.buttons["file-done"].tap()
         XCTAssertTrue(noteRow.waitForExistence(timeout: 5))
     }
+
+    /// End-to-end 0.1.25 live UI verification against a real sandboxed host:
+    /// 1) Creates a workspace folder while an ungrouped terminal exists in "Other terminals".
+    /// 2) Verifies External & Past Sessions are HIDDEN by default, then revealed via the right-side "History" button
+    ///    on the workspace folder header, and hidden completely (title + rows) via the "Hide" button.
+    /// 3) Opens a terminal inside the workspace folder and verifies Canvas displays the active workspace folder pill
+    ///    and ONLY that folder's session tab (excluding ungrouped terminals from "Other terminals").
+    /// 4) Returns to Workspaces Hub and taps the one-tap "Close all" button on "Other terminals" to close all
+    ///    ungrouped terminals cleanly while keeping the workspace folder's terminal intact.
+    func testWorkspaceHistoryToggleCloseAllOtherAndFolderScopedCanvasUI() throws {
+        XCUIDevice.shared.orientation = .portrait
+        let app = launch(try devEnvironment())
+        XCTAssertTrue(waitForStatus(app, containing: "Waiting for approval"))
+        XCTAssertTrue(try approvePendingDevice())
+        XCTAssertTrue(app.descendants(matching: .any)["terminal"].firstMatch.waitForExistence(timeout: 20))
+
+        // Return to Workspaces Hub.
+        app.buttons["canvas-back"].tap()
+        let newWsBtn = app.buttons["hub-new-workspace"]
+        XCTAssertTrue(newWsBtn.waitForExistence(timeout: 10), "New workspace folder button appears on Hub")
+
+        // Create a workspace folder from the real host's directory picker.
+        newWsBtn.tap()
+        let confirmWs = app.buttons["new-workspace-confirm"]
+        XCTAssertTrue(confirmWs.waitForExistence(timeout: 10))
+        Thread.sleep(forTimeInterval: 0.6)
+        confirmWs.tap()
+
+        // Both the new workspace folder (with right-side History toggle) AND "Other terminals" (with Close all button) appear!
+        let historyToggle = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "hub-toggle-history-")).firstMatch
+        XCTAssertTrue(historyToggle.waitForExistence(timeout: 10), "Right-side History toggle appears on workspace folder header")
+        let closeAllBtn = app.buttons["hub-close-all-other-terminals"]
+        XCTAssertTrue(closeAllBtn.waitForExistence(timeout: 8), "One-tap Close all button appears on Other terminals header")
+
+        // External & past sessions header MUST be hidden by default!
+        let historyHeader = app.staticTexts["External & past sessions"]
+        XCTAssertFalse(historyHeader.exists, "External & past sessions must be hidden by default")
+        shot("120-hub-history-hidden-and-close-all")
+
+        // Tap right-side History button -> reveals "External & past sessions" header AND dedicated "Hide" button!
+        historyToggle.tap()
+        XCTAssertTrue(historyHeader.waitForExistence(timeout: 5), "Tapping History button reveals External & past sessions section")
+        let hideBtn = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "hub-hide-history-")).firstMatch
+        XCTAssertTrue(hideBtn.waitForExistence(timeout: 5), "Hide button appears inside External & past sessions header")
+        shot("121-hub-history-revealed")
+
+        // Tap Hide -> hides BOTH title and rows completely until toggled again!
+        hideBtn.tap()
+        Thread.sleep(forTimeInterval: 0.4)
+        XCTAssertFalse(historyHeader.exists, "Hide button must hide External & past sessions title and rows completely")
+        shot("122-hub-history-hidden-again")
+
+        // Create a terminal inside the new workspace folder -> opens Canvas scoped strictly to that workspace folder!
+        let folderPlus = app.buttons["New terminal"].firstMatch
+        XCTAssertTrue(folderPlus.waitForExistence(timeout: 5))
+        folderPlus.tap()
+        let createTermBtn = app.buttons["new-terminal-confirm"]
+        XCTAssertTrue(createTermBtn.waitForExistence(timeout: 6))
+        createTermBtn.tap()
+
+        let folderPicker = app.buttons["active-folder-picker"]
+        XCTAssertTrue(folderPicker.waitForExistence(timeout: 12), "Canvas shows active workspace folder pill")
+        XCTAssertEqual(app.buttons.matching(identifier: "workspace-tab").count, 1,
+                       "Canvas tab bar shows ONLY the current workspace folder's session, NOT Other terminals")
+        shot("123-canvas-folder-scoped")
+
+        // Return to Hub and tap one-tap "Close all" on Other terminals -> closes ungrouped terminal cleanly!
+        app.buttons["canvas-back"].tap()
+        XCTAssertTrue(closeAllBtn.waitForExistence(timeout: 8))
+        closeAllBtn.tap()
+        let confirmCloseAll = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Close all")).element(boundBy: 0)
+        let sheetConfirm = app.sheets.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Close all")).firstMatch
+        let dialogConfirm = sheetConfirm.waitForExistence(timeout: 4) ? sheetConfirm : confirmCloseAll
+        XCTAssertTrue(dialogConfirm.exists)
+        shot("124-hub-close-all-confirm")
+        dialogConfirm.tap()
+        Thread.sleep(forTimeInterval: 1.0)
+        XCTAssertFalse(closeAllBtn.exists, "All ungrouped terminals outside workspace folders were closed")
+        shot("125-hub-after-close-all")
+    }
 }

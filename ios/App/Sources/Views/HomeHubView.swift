@@ -38,8 +38,11 @@ struct HomeHubView: View {
     @State private var adding = false
     @State private var collapsedComputers: Set<UUID> = []
     @State private var collapsedWorkspaces: Set<String> = []
+    /// Workspace keys (`"<profileID>:<groupID>"`) whose "External & past sessions" section is currently visible (hidden by default).
+    @State private var visibleHistoryWorkspaces: Set<String> = []
     @State private var expandedHistoryWorkspaces: Set<String> = []
     @State private var resumingHistoryID: String?
+    @State private var closingOtherTerminals: (session: HostSession, ids: [String])?
     @State private var didAutoActivate = false
 
     @State private var newTerminalTarget: TerminalTarget?
@@ -116,7 +119,7 @@ struct HomeHubView: View {
                     name: name, workspaceId: target.workspaceId, cwd: target.cwd,
                     agent: agentTag, launchCommand: launchCmd
                 ) {
-                    app.openTerminal(created, on: target.profile)
+                    app.openTerminal(created, on: target.profile, workspaceFolderID: target.workspaceId)
                 }
             }
         }
@@ -201,6 +204,26 @@ struct HomeHubView: View {
             Button("Cancel", role: .cancel) { deletingSyncedComputer = nil }
         } message: {
             Text("Cloud Sync is active. Deleting from all synced devices also removes this computer from your other synced phones and iPads.")
+        }
+        .confirmationDialog(
+            "Close all terminals outside workspaces?",
+            isPresented: Binding(
+                get: { closingOtherTerminals != nil },
+                set: { if !$0 { closingOtherTerminals = nil } }
+            ),
+            titleVisibility: .visible
+        ) {
+            if let target = closingOtherTerminals {
+                Button("Close all (\(target.ids.count))", role: .destructive) {
+                    let s = target.session
+                    let ids = target.ids
+                    closingOtherTerminals = nil
+                    Task { await s.destroyTerminals(ids) }
+                }
+            }
+            Button("Cancel", role: .cancel) { closingOtherTerminals = nil }
+        } message: {
+            Text("Ends all terminal sessions not belonging to any workspace folder. Sessions inside workspace folders stay untouched.")
         }
     }
 
@@ -304,19 +327,23 @@ struct HomeHubView: View {
 
     private var statusDotColor: Color {
         let all = Array(app.sessions.values)
-        if all.contains(where: { $0.phase == .connected }) { return .green }
-        if all.contains(where: { $0.phase == .connecting || $0.phase == .awaitingApproval }) { return .orange }
-        if all.contains(where: { if case .failed = $0.phase { return true } else { return false } }) { return .red }
-        return .gray.opacity(0.6)
+        if all.contains(where: { $0.calmStatusTone == .connected }) {
+            return CalmStatusColor.color(for: .connected, theme: theme)
+        }
+        if all.contains(where: { $0.calmStatusTone == .connecting }) {
+            return CalmStatusColor.color(for: .connecting, theme: theme)
+        }
+        if all.contains(where: { $0.calmStatusTone == .offline }) {
+            return CalmStatusColor.color(for: .offline, theme: theme)
+        }
+        if all.contains(where: { $0.calmStatusTone == .attention }) {
+            return CalmStatusColor.color(for: .attention, theme: theme)
+        }
+        return CalmStatusColor.color(for: .idle, theme: theme)
     }
 
-    private func phaseDotColor(_ phase: HostSession.Phase?) -> Color {
-        switch phase {
-        case .connected: .green
-        case .connecting, .awaitingApproval: .orange
-        case .failed: .red
-        default: .gray.opacity(0.6)
-        }
+    private func sessionDotColor(_ hostSession: HostSession?) -> Color {
+        CalmStatusColor.color(for: hostSession, theme: theme)
     }
 
     // MARK: tabs
@@ -402,7 +429,7 @@ struct HomeHubView: View {
                             .foregroundStyle(theme.swiftUIForeground.opacity(0.9))
                         if let s = activeSession {
                             Circle()
-                                .fill(phaseDotColor(s.phase))
+                                .fill(sessionDotColor(s))
                                 .frame(width: 7, height: 7)
                                 .offset(x: 2, y: 2)
                         }
@@ -467,6 +494,14 @@ struct HomeHubView: View {
                         newTerminalTarget = TerminalTarget(profile: profile, session: session, workspaceId: nil, workspaceName: nil, cwd: nil)
                     } label: {
                         Label("New terminal", systemImage: "plus")
+                    }
+                    let ungroupedIDs = ungroupedTerminalIDs(for: session)
+                    if !ungroupedIDs.isEmpty {
+                        Button(role: .destructive) {
+                            closingOtherTerminals = (session, ungroupedIDs)
+                        } label: {
+                            Label("Close all other terminals", systemImage: "xmark.circle")
+                        }
                     }
                 }
                 Divider()
@@ -566,54 +601,75 @@ struct HomeHubView: View {
             .listRowSeparator(.hidden)
 
         case .failed(let failure):
+            let waiting = session.isReconnecting || session.isRetrying
             VStack(alignment: .leading, spacing: 10) {
-                HStack(alignment: .top, spacing: 8) {
-                    Image(systemName: failure == .hostOffline ? "wifi.slash" : "exclamationmark.triangle.fill")
-                        .font(.subheadline)
-                        .foregroundStyle(failure == .hostOffline ? .orange : .red)
-                        .padding(.top, 1)
-                    Text(SessionView.message(for: failure))
-                        .font(.caption)
-                        .foregroundStyle(theme.swiftUIForeground.opacity(0.85))
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                HStack(spacing: 10) {
-                    Button { Task { await session.retry() } } label: {
-                        HStack(spacing: 6) {
-                            if session.isRetrying {
-                                ProgressView().controlSize(.mini).tint(theme.swiftUIAccent)
-                            } else {
+                if waiting {
+                    HStack(spacing: 8) {
+                        Image(systemName: "wave.3.right")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(theme.swiftUIAccent)
+                        Text("Reconnecting smoothly…")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(theme.swiftUIForeground)
+                        Spacer(minLength: 4)
+                    }
+
+                    CalmProgressTrack(height: 3.5, accent: theme.swiftUIAccent)
+
+                    HStack(spacing: 10) {
+                        Text("Automatically reconnecting in the background…")
+                            .font(.system(size: 11))
+                            .foregroundStyle(theme.swiftUIMuted)
+                            .lineLimit(1)
+                        Spacer(minLength: 4)
+                        if !session.isRetrying {
+                            Button { Task { await session.retry() } } label: {
+                                Text("Reconnect now")
+                                    .font(.caption2.weight(.semibold))
+                                    .foregroundStyle(theme.swiftUIAccent)
+                                    .padding(.horizontal, 10)
+                                    .padding(.vertical, 4)
+                                    .background(theme.swiftUIAccent.opacity(0.12), in: Capsule())
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityIdentifier("hub-retry-button")
+                        }
+                    }
+                } else {
+                    HStack(alignment: .top, spacing: 8) {
+                        Image(systemName: failure == .hostOffline || failure == .unreachable || failure == .lost ? "desktopcomputer" : "exclamationmark.circle")
+                            .font(.subheadline)
+                            .foregroundStyle(CalmStatusColor.color(for: session, theme: theme))
+                            .padding(.top, 1)
+                        Text(SessionView.message(for: failure))
+                            .font(.caption)
+                            .foregroundStyle(theme.swiftUIForeground.opacity(0.85))
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    HStack(spacing: 10) {
+                        Button { Task { await session.retry() } } label: {
+                            HStack(spacing: 6) {
                                 Image(systemName: "arrow.clockwise")
                                     .font(.caption2.weight(.semibold))
+                                Text("Reconnect")
+                                    .font(.caption.weight(.semibold))
                             }
-                            Text(session.isRetrying ? "Retrying…" : "Retry")
-                                .font(.caption.weight(.semibold))
+                            .foregroundStyle(theme.swiftUIAccent)
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 6)
+                            .background(theme.swiftUIAccent.opacity(0.14), in: Capsule())
+                            .overlay(Capsule().strokeBorder(theme.swiftUIAccent.opacity(0.32), lineWidth: 0.8))
                         }
-                        .foregroundStyle(theme.swiftUIAccent)
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 6)
-                        .background(theme.swiftUIAccent.opacity(0.14), in: Capsule())
-                        .overlay(Capsule().strokeBorder(theme.swiftUIAccent.opacity(0.32), lineWidth: 0.8))
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier("hub-retry-button")
+                        Spacer()
                     }
-                    .buttonStyle(.plain)
-                    .disabled(session.isRetrying)
-                    .accessibilityIdentifier("hub-retry-button")
-
-                    if session.isReconnecting && !session.isRetrying {
-                        HStack(spacing: 5) {
-                            ProgressView().controlSize(.mini)
-                            Text("Waiting for computer…")
-                                .font(.caption2)
-                                .foregroundStyle(theme.swiftUIMuted)
-                        }
-                    }
-                    Spacer()
                 }
             }
             .padding(12)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(theme.swiftUISurfaceElevated, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(theme.swiftUIBorder, lineWidth: 1))
+            .background(theme.swiftUISurfaceElevated, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 11, style: .continuous).strokeBorder(theme.swiftUIBorder, lineWidth: 0.9))
             .padding(.leading, 28)
             .padding(.trailing, 8)
             .listRowBackground(Color.clear)
@@ -655,21 +711,33 @@ struct HomeHubView: View {
         return result
     }
 
+    private func ungroupedTerminalIDs(for session: HostSession) -> [String] {
+        let knownWorkspaceIDs = Set(session.workspaces.map(\.id))
+        return session.terminals.filter { t in
+            guard let wsId = t.workspaceId else { return true }
+            return !knownWorkspaceIDs.contains(wsId)
+        }.map(\.id)
+    }
+
     @ViewBuilder
     private func workspaceGroupRows(_ group: SessionGroup, profile: HostProfile, session: HostSession) -> some View {
         let key = "\(profile.id.uuidString):\(group.id)"
         let expanded = !collapsedWorkspaces.contains(key)
+        let discovered = discoveredHistory(for: group, session: session)
+        let isHistoryVisible = visibleHistoryWorkspaces.contains(key)
+        let canToggleHistory = session.phase == .connected && (group.workspaceId != nil || !discovered.isEmpty)
+        let isOtherGroupWithSessions = session.phase == .connected && group.workspaceId == nil && !group.sessions.isEmpty
 
         // Folder workspace header
-        HStack(spacing: 8) {
+        HStack(spacing: 6) {
             Button { toggleWorkspace(key) } label: {
                 HStack(spacing: 6) {
                     Image(systemName: expanded ? "chevron.down" : "chevron.right")
                         .font(.system(size: 10, weight: .semibold))
                         .foregroundStyle(.secondary)
                         .frame(width: 12)
-                    Image(systemName: "folder")
-                        .font(.system(size: 14))
+                    Image(systemName: group.workspaceId == nil ? "terminal" : "folder")
+                        .font(.system(size: 13.5))
                         .foregroundStyle(.secondary)
                     Text(verbatim: group.title.uppercased())
                         .font(.caption.weight(.semibold))
@@ -684,6 +752,72 @@ struct HomeHubView: View {
             }
             .buttonStyle(.plain)
 
+            if isOtherGroupWithSessions {
+                Button {
+                    closingOtherTerminals = (session, group.sessions.map(\.id))
+                } label: {
+                    HStack(spacing: 3) {
+                        Image(systemName: "xmark.circle")
+                            .font(.system(size: 11, weight: .semibold))
+                        Text("Close all")
+                            .font(.system(size: 10.5, weight: .semibold))
+                    }
+                    .foregroundStyle(theme.swiftUIMuted)
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 3.5)
+                    .background(theme.swiftUISurfaceElevated, in: Capsule())
+                    .overlay(Capsule().strokeBorder(theme.swiftUIBorder, lineWidth: 0.7))
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Close all other terminals")
+                .accessibilityIdentifier("hub-close-all-other-terminals")
+            }
+
+            if canToggleHistory {
+                Button {
+                    withAnimation(.easeInOut(duration: 0.18)) {
+                        if isHistoryVisible {
+                            visibleHistoryWorkspaces.remove(key)
+                            expandedHistoryWorkspaces.remove(key)
+                        } else {
+                            collapsedWorkspaces.remove(key)
+                            visibleHistoryWorkspaces.insert(key)
+                            if discovered.isEmpty {
+                                Task { await session.refreshHistory(forWorkspaceKey: group.id, cwd: group.path) }
+                            }
+                        }
+                    }
+                } label: {
+                    HStack(spacing: 3) {
+                        Image(systemName: "clock.arrow.circlepath")
+                            .font(.system(size: 10.5, weight: .semibold))
+                        Text("History")
+                            .font(.system(size: 10.5, weight: .semibold))
+                        if !discovered.isEmpty {
+                            Text(verbatim: "\(discovered.count)")
+                                .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                        }
+                    }
+                    .fixedSize()
+                    .foregroundStyle(isHistoryVisible ? theme.swiftUIAccent : theme.swiftUIMuted)
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 3.5)
+                    .background(
+                        isHistoryVisible ? theme.swiftUIAccent.opacity(0.14) : theme.swiftUISurfaceElevated,
+                        in: Capsule()
+                    )
+                    .overlay(
+                        Capsule().strokeBorder(
+                            isHistoryVisible ? theme.swiftUIAccent.opacity(0.45) : theme.swiftUIBorder,
+                            lineWidth: 0.7
+                        )
+                    )
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(isHistoryVisible ? "Hide external & past sessions" : "Show external & past sessions")
+                .accessibilityIdentifier("hub-toggle-history-\(group.id)")
+            }
+
             Button {
                 newTerminalTarget = TerminalTarget(
                     profile: profile, session: session,
@@ -693,7 +827,7 @@ struct HomeHubView: View {
                 Image(systemName: "plus")
                     .font(.system(size: 15, weight: .medium))
                     .foregroundStyle(.secondary)
-                    .frame(width: 28, height: 28)
+                    .frame(width: 26, height: 28)
             }
             .buttonStyle(.plain)
             .accessibilityLabel("New terminal")
@@ -705,6 +839,34 @@ struct HomeHubView: View {
                         workspaceId: group.workspaceId, workspaceName: group.title, cwd: group.path
                     )
                 } label: { Label("New terminal", systemImage: "plus") }
+                if canToggleHistory {
+                    Button {
+                        withAnimation(.easeInOut(duration: 0.18)) {
+                            if isHistoryVisible {
+                                visibleHistoryWorkspaces.remove(key)
+                                expandedHistoryWorkspaces.remove(key)
+                            } else {
+                                collapsedWorkspaces.remove(key)
+                                visibleHistoryWorkspaces.insert(key)
+                                if discovered.isEmpty {
+                                    Task { await session.refreshHistory(forWorkspaceKey: group.id, cwd: group.path) }
+                                }
+                            }
+                        }
+                    } label: {
+                        Label(
+                            isHistoryVisible ? "Hide external & past sessions" : "Show external & past sessions",
+                            systemImage: "clock.arrow.circlepath"
+                        )
+                    }
+                }
+                if isOtherGroupWithSessions {
+                    Button(role: .destructive) {
+                        closingOtherTerminals = (session, group.sessions.map(\.id))
+                    } label: {
+                        Label("Close all other terminals", systemImage: "xmark.circle")
+                    }
+                }
                 if let path = group.path {
                     Button { app.openFiles(path: path, on: profile) } label: { Label("Open folder", systemImage: "folder") }
                 }
@@ -722,7 +884,7 @@ struct HomeHubView: View {
                 Image(systemName: "ellipsis")
                     .font(.system(size: 13))
                     .foregroundStyle(.secondary)
-                    .frame(width: 28, height: 28)
+                    .frame(width: 26, height: 28)
             }
             .buttonStyle(.plain)
         }
@@ -732,17 +894,16 @@ struct HomeHubView: View {
         .listRowInsets(EdgeInsets(top: 6, leading: 12, bottom: 2, trailing: 10))
 
         if expanded {
-            let discovered = discoveredHistory(for: group, session: session)
             if viewMode == .grid {
                 gridGroupContent(group, profile: profile, session: session)
-                if !discovered.isEmpty {
+                if isHistoryVisible {
                     workspaceHistoryRows(discovered, group: group, key: key, profile: profile, session: session)
                 }
             } else {
                 ForEach(group.sessions, id: \.id) { item in
-                    sessionRow(item, profile: profile, session: session)
+                    sessionRow(item, group: group, profile: profile, session: session)
                 }
-                if !discovered.isEmpty {
+                if isHistoryVisible {
                     workspaceHistoryRows(discovered, group: group, key: key, profile: profile, session: session)
                 }
                 Button {
@@ -787,25 +948,44 @@ struct HomeHubView: View {
         let showAll = expandedHistoryWorkspaces.contains(key)
         let visible = showAll ? items : Array(items.prefix(5))
 
-        HStack(spacing: 6) {
-            Image(systemName: "clock.arrow.circlepath")
-                .font(.system(size: 10.5, weight: .semibold))
-                .foregroundStyle(theme.swiftUIMuted)
-            Text("External & past sessions")
-                .font(.system(size: 11, weight: .semibold))
-                .foregroundStyle(theme.swiftUIMuted)
-            Text(verbatim: "(\(items.count))")
-                .font(.system(size: 10.5, design: .monospaced))
-                .foregroundStyle(theme.swiftUIMuted.opacity(0.8))
+        HStack(spacing: 8) {
+            HStack(spacing: 5) {
+                Image(systemName: "clock.arrow.circlepath")
+                    .font(.system(size: 10.5, weight: .semibold))
+                    .foregroundStyle(theme.swiftUIMuted)
+                Text("External & past sessions")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(theme.swiftUIMuted)
+                Text(verbatim: "(\(items.count))")
+                    .font(.system(size: 10.5, design: .monospaced))
+                    .foregroundStyle(theme.swiftUIMuted.opacity(0.8))
+            }
             Spacer()
             if items.count > 5 {
                 Button(showAll ? "Less" : "Show all") {
-                    if showAll { expandedHistoryWorkspaces.remove(key) } else { expandedHistoryWorkspaces.insert(key) }
+                    withAnimation(.easeInOut(duration: 0.16)) {
+                        if showAll { expandedHistoryWorkspaces.remove(key) } else { expandedHistoryWorkspaces.insert(key) }
+                    }
                 }
                 .font(.caption2.weight(.semibold))
                 .foregroundStyle(theme.swiftUIAccent)
                 .buttonStyle(.plain)
+                .accessibilityIdentifier("hub-expand-history-\(group.id)")
             }
+            Button("Hide") {
+                withAnimation(.easeInOut(duration: 0.16)) {
+                    visibleHistoryWorkspaces.remove(key)
+                    expandedHistoryWorkspaces.remove(key)
+                }
+            }
+            .font(.caption2.weight(.semibold))
+            .foregroundStyle(theme.swiftUIMuted)
+            .padding(.horizontal, 7)
+            .padding(.vertical, 2.5)
+            .background(theme.swiftUISurfaceElevated, in: Capsule())
+            .overlay(Capsule().strokeBorder(theme.swiftUIBorder, lineWidth: 0.6))
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("hub-hide-history-\(group.id)")
         }
         .padding(.leading, viewMode == .grid ? 14 : 44)
         .padding(.trailing, 14)
@@ -815,8 +995,19 @@ struct HomeHubView: View {
         .listRowSeparator(.hidden)
         .listRowInsets(EdgeInsets(top: 2, leading: 12, bottom: 2, trailing: 10))
 
-        ForEach(visible) { item in
-            workspaceHistoryRow(item, group: group, profile: profile, session: session)
+        if items.isEmpty {
+            Text("No external or past sessions in this folder yet")
+                .font(.caption2)
+                .foregroundStyle(theme.swiftUIMuted)
+                .padding(.leading, viewMode == .grid ? 14 : 44)
+                .padding(.vertical, 4)
+                .listRowBackground(Color.clear)
+                .listRowSeparator(.hidden)
+                .listRowInsets(EdgeInsets(top: 1, leading: 12, bottom: 4, trailing: 10))
+        } else {
+            ForEach(visible) { item in
+                workspaceHistoryRow(item, group: group, profile: profile, session: session)
+            }
         }
     }
 
@@ -837,7 +1028,7 @@ struct HomeHubView: View {
             Task {
                 defer { resumingHistoryID = nil }
                 if let created = await session.resumeHistoryItem(item, workspaceId: group.workspaceId, cwd: group.path) {
-                    app.openTerminal(created, on: profile)
+                    app.openTerminal(created, on: profile, workspaceFolderID: group.workspaceId)
                 }
             }
         } label: {
@@ -911,7 +1102,7 @@ struct HomeHubView: View {
         let columns = [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)]
         return LazyVGrid(columns: columns, spacing: 10) {
             ForEach(group.sessions, id: \.id) { item in
-                sessionGridCard(item, profile: profile, session: session)
+                sessionGridCard(item, group: group, profile: profile, session: session)
             }
         }
         .padding(.horizontal, 12)
@@ -921,7 +1112,7 @@ struct HomeHubView: View {
         .listRowInsets(EdgeInsets(top: 2, leading: 0, bottom: 6, trailing: 0))
     }
 
-    private func sessionGridCard(_ item: TerminalSession.Summary, profile: HostProfile, session: HostSession) -> some View {
+    private func sessionGridCard(_ item: TerminalSession.Summary, group: SessionGroup, profile: HostProfile, session: HostSession) -> some View {
         let pane = session.panes.first { $0.terminalID == item.id }
         let rawTitle = (pane?.title?.isEmpty == false ? pane?.title : nil) ?? item.name
         let kind = AgentKind.from(agent: item.agent, title: rawTitle)
@@ -944,7 +1135,7 @@ struct HomeHubView: View {
                     .lineLimit(1)
                 Spacer(minLength: 2)
                 Menu {
-                    Button { app.openTerminal(item.id, on: profile) } label: { Label("Open in canvas", systemImage: "terminal") }
+                    Button { app.openTerminal(item.id, on: profile, workspaceFolderID: group.workspaceId) } label: { Label("Open in canvas", systemImage: "terminal") }
                     Button { app.addTerminalToCanvas(item.id, on: profile) } label: { Label("Add to canvas", systemImage: "plus.rectangle.on.rectangle") }
                     Button {
                         renameSessionText = label
@@ -967,7 +1158,7 @@ struct HomeHubView: View {
             .background(theme.swiftUISurfaceElevated)
 
             // Card interior: live terminal lines or status + timestamp
-            Button { app.openTerminal(item.id, on: profile) } label: {
+            Button { app.openTerminal(item.id, on: profile, workspaceFolderID: group.workspaceId) } label: {
                 VStack(alignment: .leading, spacing: 4) {
                     if !preview.isEmpty {
                         ForEach(Array(preview.enumerated()), id: \.offset) { _, line in
@@ -1046,7 +1237,7 @@ struct HomeHubView: View {
 
     // MARK: tree list row
 
-    private func sessionRow(_ item: TerminalSession.Summary, profile: HostProfile, session: HostSession) -> some View {
+    private func sessionRow(_ item: TerminalSession.Summary, group: SessionGroup, profile: HostProfile, session: HostSession) -> some View {
         let pane = session.panes.first { $0.terminalID == item.id }
         let rawTitle = (pane?.title?.isEmpty == false ? pane?.title : nil) ?? item.name
         let kind = AgentKind.from(agent: item.agent, title: rawTitle)
@@ -1057,7 +1248,7 @@ struct HomeHubView: View {
         }()
 
         return HStack(spacing: 10) {
-            Button { app.openTerminal(item.id, on: profile) } label: {
+            Button { app.openTerminal(item.id, on: profile, workspaceFolderID: group.workspaceId) } label: {
                 HStack(spacing: 9) {
                     Circle()
                         .fill(Color.green)
@@ -1081,7 +1272,7 @@ struct HomeHubView: View {
             .accessibilityIdentifier("hub-session-row")
 
             Menu {
-                Button { app.openTerminal(item.id, on: profile) } label: { Label("Open in canvas", systemImage: "terminal") }
+                Button { app.openTerminal(item.id, on: profile, workspaceFolderID: group.workspaceId) } label: { Label("Open in canvas", systemImage: "terminal") }
                 Button { app.addTerminalToCanvas(item.id, on: profile) } label: { Label("Add to canvas", systemImage: "plus.rectangle.on.rectangle") }
                 Button {
                     renameSessionText = label
@@ -1130,15 +1321,17 @@ struct HomeHubView: View {
                         desktopComputerSwitchStrip(selected: session.profile)
                     }
                     Spacer()
-                    if session.phase == .connecting {
-                        PatientLoadingView(kind: .computer(name: session.profile.name))
+                    if session.phase == .connecting || session.isReconnecting || session.isRetrying {
+                        PatientLoadingView(kind: session.phase == .connecting ? .computer(name: session.profile.name) : .reconnecting)
                             .padding(.horizontal, 24)
                     } else if session.phase == .awaitingApproval {
                         Image(systemName: "lock.shield").font(.system(size: 40)).foregroundStyle(theme.swiftUIAccent)
                         Text("Waiting for approval").font(.headline)
                         Text(verbatim: session.deviceCode).font(.title3.monospaced())
+                        CalmProgressTrack(height: 3.5, accent: theme.swiftUIAccent)
+                            .frame(maxWidth: 200)
                     } else {
-                        Image(systemName: "display").font(.system(size: 40)).foregroundStyle(.secondary)
+                        Image(systemName: "display").font(.system(size: 40)).foregroundStyle(theme.swiftUIMuted)
                         Text(verbatim: session.profile.name).font(.headline)
                         if case .failed(let failure) = session.phase {
                             Text(SessionView.message(for: failure))
@@ -1150,20 +1343,11 @@ struct HomeHubView: View {
                             Text("Not connected").font(.subheadline).foregroundStyle(.secondary)
                         }
                         Button { Task { await session.retry() } } label: {
-                            HStack(spacing: 8) {
-                                if session.isRetrying { ProgressView().controlSize(.small).tint(.white) }
-                                Text(session.isRetrying ? "Retrying…" : "Connect")
-                            }
-                            .frame(minWidth: 104)
+                            Text("Reconnect")
+                                .frame(minWidth: 104)
                         }
                         .buttonStyle(.borderedProminent)
-                        .disabled(session.isRetrying)
-                        if session.isReconnecting && !session.isRetrying {
-                            HStack(spacing: 6) {
-                                ProgressView().controlSize(.mini)
-                                Text("Waiting for computer…").font(.caption2).foregroundStyle(.secondary)
-                            }
-                        }
+                        .tint(theme.swiftUIAccent)
                     }
                     Spacer()
                 }
@@ -1200,7 +1384,7 @@ struct HomeHubView: View {
                     } label: {
                         HStack(spacing: 6) {
                             Circle()
-                                .fill(phaseDotColor(app.sessions[profile.id]?.phase))
+                                .fill(sessionDotColor(app.sessions[profile.id]))
                                 .frame(width: 7, height: 7)
                             Text(verbatim: profile.name)
                                 .font(.caption.weight(active ? .semibold : .medium))
@@ -2049,7 +2233,7 @@ struct HomeHubView: View {
                 HStack {
                     Text("Version").foregroundStyle(theme.swiftUIForeground)
                     Spacer()
-                    Text(verbatim: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.1.24")
+                    Text(verbatim: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.1.25")
                         .foregroundStyle(theme.swiftUIMuted)
                 }
                 HStack {

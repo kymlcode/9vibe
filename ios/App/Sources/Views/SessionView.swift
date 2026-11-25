@@ -48,7 +48,8 @@ struct SessionView: View {
                            detail: "On your computer, allow this device to connect.", retry: nil,
                            code: (label: "Your computer shows this device as", value: session.deviceCode))
             case .failed(let failure):
-                StatusView(symbol: "exclamationmark.triangle", title: "Could not connect",
+                StatusView(symbol: (session.isReconnecting || session.isRetrying) ? "wave.3.right" : "desktopcomputer",
+                           title: (session.isReconnecting || session.isRetrying) ? "Reconnecting smoothly…" : "Could not connect",
                            detail: Self.message(for: failure),
                            retrying: session.isRetrying,
                            autoChecking: session.isReconnecting,
@@ -87,44 +88,68 @@ private struct StatusView: View {
     /// A value the person compares with what the computer shows (the device code on the approval prompt).
     var code: (label: LocalizedStringKey, value: String)? = nil
 
+    private var theme: AppTheme { TerminalSettings.shared.appTheme }
+    private var isActivelyWaiting: Bool { retrying || autoChecking || symbol == "lock.shield" }
+
     var body: some View {
-        VStack(spacing: 14) {
+        VStack(spacing: 16) {
             // Only the message is merged into one element. The Retry button must stay its own control: merged
             // into the group, VoiceOver and UI tests could not activate it.
-            VStack(spacing: 14) {
-                if let symbol { Image(systemName: symbol).font(.system(size: 44)).foregroundStyle(.secondary) } else { ProgressView().controlSize(.large) }
-                Text(title).font(.headline).multilineTextAlignment(.center)
-                if let detail { Text(detail).font(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.center) }
-                if let code {
-                    Text(code.label).font(.footnote).foregroundStyle(.secondary)
-                    Text(verbatim: code.value).font(.system(.title3, design: .monospaced)).textSelection(.enabled)
+            VStack(spacing: 12) {
+                if let symbol {
+                    ZStack {
+                        Circle()
+                            .fill((isActivelyWaiting ? theme.swiftUIAccent : theme.swiftUIMuted).opacity(0.12))
+                        Image(systemName: symbol)
+                            .font(.system(size: 26, weight: .semibold))
+                            .foregroundStyle(isActivelyWaiting ? theme.swiftUIAccent : theme.swiftUIMuted)
+                    }
+                    .frame(width: 58, height: 58)
                 }
-                if symbol == "lock.shield" { ProgressView() }
+                Text(title)
+                    .font(.headline)
+                    .foregroundStyle(theme.swiftUIForeground)
+                    .multilineTextAlignment(.center)
+                if let detail {
+                    Text(detail)
+                        .font(.subheadline)
+                        .foregroundStyle(theme.swiftUIMuted)
+                        .multilineTextAlignment(.center)
+                }
+                if let code {
+                    Text(code.label).font(.footnote).foregroundStyle(theme.swiftUIMuted)
+                    Text(verbatim: code.value)
+                        .font(.system(.title3, design: .monospaced))
+                        .foregroundStyle(theme.swiftUIForeground)
+                        .textSelection(.enabled)
+                }
+                if isActivelyWaiting {
+                    CalmProgressTrack(height: 3.5, accent: theme.swiftUIAccent)
+                        .frame(maxWidth: 220)
+                        .padding(.top, 2)
+                }
             }
             .accessibilityElement(children: .combine)
             .accessibilityIdentifier("status")
             if let retry {
                 Button(action: retry) {
-                    HStack(spacing: 8) {
-                        if retrying { ProgressView().controlSize(.small).tint(.white) }
-                        Text(retrying ? "Retrying…" : "Retry")
-                    }
-                    .frame(minWidth: 96)
+                    Text(retrying ? "Reconnecting…" : "Retry")
+                        .font(.subheadline.weight(.semibold))
+                        .frame(minWidth: 112)
                 }
                 .buttonStyle(.borderedProminent)
+                .tint(theme.swiftUIAccent)
                 .disabled(retrying)
                 .accessibilityIdentifier("retry")
                 if autoChecking && !retrying {
-                    HStack(spacing: 6) {
-                        ProgressView().controlSize(.mini)
-                        Text("Automatically checking in background…")
-                            .font(.caption2)
-                            .foregroundStyle(.secondary)
-                    }
+                    Text("Automatically reconnecting in the background…")
+                        .font(.caption2)
+                        .foregroundStyle(theme.swiftUIMuted)
                 }
             }
         }
         .padding(28)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(theme.swiftUIBackground)
     }
 }

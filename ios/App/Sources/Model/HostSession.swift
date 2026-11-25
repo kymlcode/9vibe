@@ -51,11 +51,13 @@ final class HostSession {
         /// How long to wait for the person at the computer (includes the connect itself).
         var openTimeout: TimeInterval = 180
         /// How long a "are you still there?" probe may take when the app returns to the foreground.
-        var probeTimeout: TimeInterval = 3
-        /// Pauses before each automatic reconnect attempt; when they run out the user gets a Retry button.
-        var reconnectDelays: [TimeInterval] = [1, 2, 4, 8, 15]
-        /// Minimum duration to hold the calm inline spinner on a manual Retry that still fails (prevents 40ms jitter/flashing).
-        var minManualRetryDisplaySeconds: TimeInterval = 0.45
+        var probeTimeout: TimeInterval = 1.2
+        /// Pauses before each automatic reconnect attempt; first retry fires nearly instantaneously (50ms).
+        var reconnectDelays: [TimeInterval] = [0.05, 0.35, 1.0, 2.5, 5.0, 10.0]
+        /// Minimum duration to hold the calm progress bar on a manual Retry that still fails (prevents instant jitter).
+        var minManualRetryDisplaySeconds: TimeInterval = 0.25
+        /// Fast-path dial timeout when trying a cached tunnel URL before falling back to backend resolution.
+        var fastDirectTimeout: TimeInterval = 3.0
     }
 
     private(set) var profile: HostProfile
@@ -121,6 +123,37 @@ final class HostSession {
     /// True while the automatic reconnect loop is running, so a failed attempt inside it does not start a second loop
     /// (which would restart the delays and never run out).
     @ObservationIgnored private var inReconnectLoop = false
+    /// Last tunnel URL verified against our pinned host keys during this session — lets in-session reconnects
+    /// skip the backend `/api/connect` round-trip and re-dial directly in ~50ms, falling back cleanly if stale.
+    @ObservationIgnored private var lastResolvedURL: URL?
+
+    /// Calm status tone used across all UI indicators (avoids alarming red dots while connecting or reconnecting).
+    enum CalmStatusTone: Equatable {
+        case connected
+        case connecting
+        case offline
+        case attention
+        case idle
+    }
+
+    var calmStatusTone: CalmStatusTone {
+        switch phase {
+        case .connected:
+            return .connected
+        case .connecting, .awaitingApproval:
+            return .connecting
+        case .failed(let failure):
+            if isReconnecting || isRetrying { return .connecting }
+            switch failure {
+            case .lost, .unreachable, .hostOffline, .timedOut:
+                return .offline
+            case .noKey, .rejected, .codeRefused, .hostKeyChanged, .computerGone, .other:
+                return .attention
+            }
+        case .idle:
+            return .idle
+        }
+    }
 
     init(profile: HostProfile, deviceId: String, secrets: SecretStore,
          makeWire: @escaping (HostEndpoint) -> WireSocket? = { _ in nil },
@@ -171,18 +204,77 @@ final class HostSession {
         attempt += 1
         let mine = attempt
         var address = profile.serverURL
+        var usedFastCachedURL = false
         if let backendURL = profile.backendURL {
-            switch await resolveAddress(via: backendURL) {
-            case .success(let url): address = url
-            case .failure(let failure):
-                guard mine == attempt, (keepFailureVisible || phase == .connecting) else { return }
-                phase = .failed(failure)
-                if !inReconnectLoop { scheduleReconnect() }
-                return
+            if let cached = lastResolvedURL, profile.pendingTempKey == nil {
+                // Fast-path reconnect: skip backend /api/connect round-trip using the tunnel URL already
+                // verified against pinned host keys in this session (credentials remain sealed to hostX25519).
+                address = cached
+                usedFastCachedURL = true
+            } else {
+                switch await resolveAddress(via: backendURL) {
+                case .success(let url):
+                    lastResolvedURL = url
+                    address = url
+                case .failure(let failure):
+                    guard mine == attempt, (keepFailureVisible || phase == .connecting) else { return }
+                    phase = .failed(failure)
+                    if !inReconnectLoop { scheduleReconnect() }
+                    return
+                }
+                guard mine == attempt, (keepFailureVisible || phase == .connecting) else { return }     // the user left while the backend was answering
             }
-            guard mine == attempt, (keepFailureVisible || phase == .connecting) else { return }     // the user left while the backend was answering
         }
 
+        let dialTimeout = usedFastCachedURL ? min(timing.openTimeout, timing.fastDirectTimeout) : timing.openTimeout
+        do {
+            let conn = try await dialHost(at: address, tail: tail, timeout: dialTimeout)
+            guard connection === conn else { return }                  // the user left or a newer attempt took over
+            await finishConnected(on: conn)
+        } catch {
+            let wasWaitingForPerson = phase == .awaitingApproval
+            let mapped = Self.failure(for: error, wasWaitingForPerson: wasWaitingForPerson, pendingCode: profile.pendingTempKey != nil)
+            // If fast-cached direct dial failed because the computer restarted on a new tunnel URL,
+            // fall back seamlessly to backend resolution inside the SAME connect() attempt.
+            if usedFastCachedURL, !wasWaitingForPerson,
+               mapped == .unreachable || mapped == .lost || mapped == .hostOffline,
+               mine == attempt,
+               let backendURL = profile.backendURL {
+                lastResolvedURL = nil
+                switch await resolveAddress(via: backendURL) {
+                case .success(let freshURL):
+                    guard mine == attempt, (keepFailureVisible || phase == .connecting) else { return }
+                    if freshURL != address {
+                        lastResolvedURL = freshURL
+                        do {
+                            let freshConn = try await dialHost(at: freshURL, tail: tail, timeout: timing.openTimeout)
+                            guard connection === freshConn else { return }
+                            await finishConnected(on: freshConn)
+                            return
+                        } catch {
+                            let stillWaiting = phase == .awaitingApproval
+                            connection?.close()
+                            connection = nil
+                            guard mine == attempt else { return }
+                            phase = .failed(Self.failure(for: error, wasWaitingForPerson: stillWaiting, pendingCode: profile.pendingTempKey != nil))
+                            if !inReconnectLoop { scheduleReconnect() }
+                            return
+                        }
+                    }
+                case .failure(let resolveFailure):
+                    guard mine == attempt, (keepFailureVisible || phase == .connecting) else { return }
+                    phase = .failed(resolveFailure)
+                    if !inReconnectLoop { scheduleReconnect() }
+                    return
+                }
+            }
+            guard mine == attempt else { return }
+            phase = .failed(mapped)
+            if !inReconnectLoop { scheduleReconnect() }
+        }
+    }
+
+    private func dialHost(at address: URL, tail: String, timeout: TimeInterval) async throws -> HostConnection {
         let endpoint = HostEndpoint.resolved(address: address, backend: profile.backendURL, apiKeyHead: profile.apiKeyHead)
         let credentials = Credentials(apiKeyHead: profile.apiKeyHead, tail: tail, pinnedHostX25519: profile.hostX25519,
                                       tempKey: profile.pendingTempKey)
@@ -198,26 +290,27 @@ final class HostSession {
             self?.pairingCompleted()
         }
         connection = conn
-
         do {
-            try await conn.open(timeout: timing.openTimeout)
-            guard connection === conn else { return }                  // the user left or a newer attempt took over
-            phase = .connected
-            isRetrying = false
-            reconnectAttempt = 0
-            subscribeToHostChanges(on: conn)
-            remoteDesktop.releaseOwed()                                // a mouse button the old connection left down on the computer
-            await refreshTerminals()
-            await bindAll()
-            onConnectedForSync?()
+            try await conn.open(timeout: timeout)
+            return conn
         } catch {
-            guard connection === conn else { return }
-            let wasWaitingForPerson = phase == .awaitingApproval
-            conn.close()
-            connection = nil
-            phase = .failed(Self.failure(for: error, wasWaitingForPerson: wasWaitingForPerson, pendingCode: profile.pendingTempKey != nil))
-            if !inReconnectLoop { scheduleReconnect() }
+            if connection === conn {
+                conn.close()
+                connection = nil
+            }
+            throw error
         }
+    }
+
+    private func finishConnected(on conn: HostConnection) async {
+        phase = .connected
+        isRetrying = false
+        reconnectAttempt = 0
+        subscribeToHostChanges(on: conn)
+        remoteDesktop.releaseOwed()                                // a mouse button the old connection left down on the computer
+        await refreshTerminals()
+        await bindAll()
+        onConnectedForSync?()
     }
 
     /// Where the computer is right now, according to the backend, accepted only if the keys it names are the pinned ones.
@@ -260,6 +353,7 @@ final class HostSession {
         isReconnecting = false
         isRetrying = false
         reconnectAttempt = 0
+        lastResolvedURL = nil
         tearDown()
         phase = .idle
         terminals = []
@@ -411,15 +505,16 @@ final class HostSession {
     // MARK: terminals
 
     /// The pane for a block, made on first use. `preferring` is the terminal the block showed last time; it is taken only
-    /// if the computer still has it and no other pane shows it.
-    func pane(_ id: UUID, preferring terminalID: String? = nil) -> TerminalPane {
+    /// if the computer still has it and no other pane shows it. When `autoCreate` is false (e.g. a saved/synced block
+    /// pointing to a specific terminal ID), a missing terminal will never trigger spawning phantom blank terminals.
+    func pane(_ id: UUID, preferring terminalID: String? = nil, autoCreate: Bool = true) -> TerminalPane {
         if let existing = panes.first(where: { $0.id == id }) { return existing }
-        let pane = TerminalPane(id: id, host: self)
+        let pane = TerminalPane(id: id, host: self, autoCreate: autoCreate)
         if let terminalID, !panes.contains(where: { $0.terminalID == terminalID }) { pane.terminalID = terminalID }
         panes.append(pane)
         guard phase == .connected else { return pane }
         assignFreeTerminals()                       // now, so the view built for this pane already knows its terminal
-        if pane.terminalID == nil { Task { await assignTerminals() } }
+        if Self.wantsNewTerminal(pane) { Task { await assignTerminals() } }
         return pane
     }
 
@@ -485,8 +580,26 @@ final class HostSession {
         agentHistoryByWorkspace = next
     }
 
-    /// Creates a terminal inside the workspace and immediately resumes an external/historical session (or attaches to a live tmux session).
+    /// Refreshes external & past AI CLI sessions for a single workspace folder on demand.
+    func refreshHistory(forWorkspaceKey key: String, cwd: String?) async {
+        guard phase == .connected, let conn = connection else { return }
+        let targetCwd: String? = if let cwd, !cwd.isEmpty {
+            cwd
+        } else {
+            terminals.compactMap(\.cwd).first(where: { !$0.isEmpty })
+        }
+        guard let targetCwd else { return }
+        let items = (try? await TerminalSession.listAgentSessions(on: conn, cwd: targetCwd, limit: 20)) ?? []
+        guard phase == .connected, connection === conn else { return }
+        agentHistoryByWorkspace[key] = items
+    }
+
+    /// Resumes an external/historical session inside the workspace (reuses an already-open live terminal if matching,
+    /// otherwise creates one terminal in `workspaceId` and queues the resume/attach command).
     func resumeHistoryItem(_ item: TerminalSession.AgentHistoryItem, workspaceId: String?, cwd: String?) async -> String? {
+        if let openSid = item.openSessionId, terminals.contains(where: { $0.id == openSid }) {
+            return openSid
+        }
         guard let cmd = item.resume, !cmd.isEmpty else { return nil }
         let agentTag: String? = item.agent == "tmux" ? nil : item.agent
         let cleanName = item.title.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -536,7 +649,14 @@ final class HostSession {
         let label = (trimmed?.isEmpty == false ? trimmed! : "Terminal \(terminals.count + 1)")
         guard let created = try? await TerminalSession.create(on: conn, name: label, cwd: cwd, workspaceId: workspaceId, agent: agent) else { return nil }
         if let cmd = launchCommand, !cmd.isEmpty {
-            pendingLaunchCommands[created.id] = cmd
+            if let joinedPane = panes.first(where: { $0.terminalID == created.id && $0.session != nil }) {
+                Task { @MainActor [weak joinedPane] in
+                    try? await Task.sleep(nanoseconds: 350_000_000)
+                    joinedPane?.sendInput(Data((cmd + "\r").utf8))
+                }
+            } else {
+                pendingLaunchCommands[created.id] = cmd
+            }
         }
         await refreshTerminals()
         return created.id
@@ -550,6 +670,33 @@ final class HostSession {
         existing?.session?.detach()
         existing?.session = nil
         try? await session.destroy()
+        await refreshTerminals()
+    }
+
+    /// Ends multiple terminals concurrently (e.g. "Close all terminals outside workspaces") without spawning replacement blank terminals.
+    func destroyTerminals(_ ids: [String]) async {
+        guard !ids.isEmpty, phase == .connected, let conn = connection else { return }
+        let idSet = Set(ids)
+        var targets: [TerminalSession] = []
+        for id in ids {
+            let existing = panes.first { $0.terminalID == id }
+            let session = existing?.session ?? TerminalSession.attach(to: id, on: conn)
+            existing?.session?.detach()
+            existing?.session = nil
+            targets.append(session)
+        }
+        // Release panes whose terminals are being bulk-closed so `assignTerminals()` won't spawn blank replacements.
+        panes.removeAll { pane in
+            guard let tid = pane.terminalID else { return false }
+            return idSet.contains(tid)
+        }
+        await withTaskGroup(of: Void.self) { group in
+            for target in targets {
+                group.addTask { @MainActor in
+                    try? await target.destroy()
+                }
+            }
+        }
         await refreshTerminals()
     }
 
@@ -586,6 +733,10 @@ final class HostSession {
     static let maxFailedJoins = 3
 
     private static func wantsNewTerminal(_ pane: TerminalPane) -> Bool {
+        pane.autoCreate && pane.terminalID == nil && pane.failedJoins < maxFailedJoins
+    }
+
+    private static func canTakeFreeTerminal(_ pane: TerminalPane) -> Bool {
         pane.terminalID == nil && pane.failedJoins < maxFailedJoins
     }
 
@@ -593,16 +744,16 @@ final class HostSession {
         for pane in panes where pane.terminalID.map({ id in !terminals.contains { $0.id == id } }) ?? false {
             pane.show(nil)
         }
-        for pane in panes where Self.wantsNewTerminal(pane) {
+        for pane in panes where Self.canTakeFreeTerminal(pane) {
             guard let free = terminals.first(where: { t in !panes.contains { $0.terminalID == t.id } }) else { break }
             pane.show(free.id)
         }
     }
 
-    func newTerminal(in pane: TerminalPane) async {
+    func newTerminal(in pane: TerminalPane, workspaceId: String? = nil, cwd: String? = nil) async {
         guard phase == .connected, let conn = connection else { return }
         let name = "Terminal \(terminals.count + 1)"
-        guard let created = try? await TerminalSession.create(on: conn, name: name) else { return }
+        guard let created = try? await TerminalSession.create(on: conn, name: name, cwd: cwd, workspaceId: workspaceId) else { return }
         if let list = try? await TerminalSession.list(on: conn) { terminals = list }
         pane.failedJoins = 0
         select(created.id, in: pane)
@@ -717,10 +868,13 @@ final class TerminalPane {
     @ObservationIgnored fileprivate var session: TerminalSession?
     /// Joins in a row that failed because the terminal was gone (`HostSession.maxFailedJoins`).
     @ObservationIgnored fileprivate var failedJoins = 0
+    /// Whether an unassigned pane may automatically spawn a brand-new blank terminal on the host.
+    @ObservationIgnored fileprivate var autoCreate: Bool
 
-    fileprivate init(id: UUID, host: HostSession) {
+    fileprivate init(id: UUID, host: HostSession, autoCreate: Bool = true) {
         self.id = id
         self.host = host
+        self.autoCreate = autoCreate
     }
 
     /// Another terminal (or none): the old one stops feeding this pane. The view is rebuilt for it (keyed on the id) and

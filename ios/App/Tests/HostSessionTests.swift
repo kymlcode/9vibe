@@ -27,6 +27,7 @@ final class HostSessionTests: XCTestCase {
     @MainActor final class World {
         var wires: [FakeWire] = []
         var sessions: [[String: Any]] = [["id": "session-1", "name": "work"]]
+        var workspaces: [[String: Any]] = []
         var peek = 5
         var admit = true
         var failConnect = false
@@ -42,10 +43,15 @@ final class HostSessionTests: XCTestCase {
             w.ackReply = { [self, unowned w] e, items in
                 switch e {
                 case "getSessions": return [sessions]
-                case "getWorkspaces": return [[]]
+                case "getWorkspaces": return [workspaces]
                 case "createSession":
+                    let payload = items.first as? [String: Any]
                     let id = "session-\(sessions.count + 1)"
-                    sessions.append(["id": id, "name": "t"])
+                    var row: [String: Any] = ["id": id, "name": (payload?["name"] as? String) ?? "t"]
+                    if let wsId = payload?["workspaceId"] as? String { row["workspaceId"] = wsId }
+                    if let cwd = payload?["cwd"] as? String { row["cwd"] = cwd }
+                    if let agent = payload?["agent"] as? String { row["agent"] = agent }
+                    sessions.append(row)
                     return [["success": true, "sessionId": id] as [String: Any]]
                 case "joinSession": return [["success": true, "name": "work", "total": 0, "replaySize": 0] as [String: Any]]
                 case "peekSeq": return [["seq": peek] as [String: Any]]
@@ -625,5 +631,41 @@ final class HostSessionTests: XCTestCase {
         XCTAssertEqual(world.wires[0].emitted("joinSession").count, 1)
         await s.refreshTerminals()
         XCTAssertEqual(world.wires[0].emitted("joinSession").count, 1, "still bound, not detached and rejoined")
+    }
+
+    func testDestroyTerminalsClosesAllUngroupedTerminalsWithoutSpawningReplacements() async throws {
+        let world = World()
+        world.workspaces = [["id": "ws-1", "name": "Alpha", "path": "/tmp/alpha"]]
+        world.sessions = [
+            ["id": "ws-term-1", "name": "In Folder", "workspaceId": "ws-1"],
+            ["id": "other-1", "name": "Loose 1"],
+            ["id": "other-2", "name": "Loose 2"],
+            ["id": "other-3", "name": "Loose 3"],
+        ]
+        let (s, _) = make(world)
+        _ = s.pane(UUID(), preferring: "other-1", autoCreate: false)
+        _ = s.pane(UUID(), preferring: "other-2", autoCreate: false)
+        await s.connect()
+        XCTAssertEqual(s.terminals.count, 4)
+
+        await s.destroyTerminals(["other-1", "other-2", "other-3"])
+        XCTAssertEqual(s.terminals.map(\.id), ["ws-term-1"], "only workspace terminal remains")
+        XCTAssertEqual(world.wires[0].emitted("createSession").count, 0, "must NOT spawn replacement blank terminals")
+    }
+
+    func testCalmStatusToneNeverFlagsAttentionWhileConnectingOrReconnecting() async throws {
+        let world = World()
+        world.failConnect = true
+        let store = InMemorySecretStore(); try store.set("mnpqrstu", for: profile.secretAccount)
+        let timing = HostSession.Timing(openTimeout: 0.12, probeTimeout: 0.1, reconnectDelays: [0.2])
+        let s = HostSession(profile: profile, deviceId: "d", secrets: store, makeWire: { _ in world.make() }, timing: timing)
+        XCTAssertEqual(s.calmStatusTone, .idle)
+        await s.connect()
+        // Immediately after failing with reconnect loop active, tone stays calm `.connecting` (never red/attention!).
+        XCTAssertTrue(s.isReconnecting)
+        XCTAssertEqual(s.calmStatusTone, .connecting)
+        _ = await until { !s.isReconnecting }
+        // Even once retries exhaust on transient unreachable, tone is gentle `.offline` (never alarming `.attention`).
+        XCTAssertEqual(s.calmStatusTone, .offline)
     }
 }

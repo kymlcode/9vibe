@@ -4389,6 +4389,193 @@
           }
         }
       }
+    },
+    "Reconnecting smoothly…": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在无缝恢复连接…"
+          }
+        }
+      }
+    },
+    "Establishing encrypted direct link…": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在建立直连加密通道…"
+          }
+        }
+      }
+    },
+    "Almost ready — waiting for your computer…": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "即将就绪，正在等待电脑响应…"
+          }
+        }
+      }
+    },
+    "Still preparing screen capture — first frame can take a moment…": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在准备屏幕画面，首帧只需片刻…"
+          }
+        }
+      }
+    },
+    "Automatically reconnecting in the background…": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在后台自动静默重连…"
+          }
+        }
+      }
+    },
+    "Reconnect now": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "立即重连"
+          }
+        }
+      }
+    },
+    "Close all": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "关闭全部"
+          }
+        }
+      }
+    },
+    "Close all (%lld)": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "一键关闭全部 (%lld)"
+          }
+        }
+      }
+    },
+    "Close all other terminals": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "一键关闭全部工作区外终端"
+          }
+        }
+      }
+    },
+    "Close all terminals outside workspaces?": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "关闭全部工作区外终端？"
+          }
+        }
+      }
+    },
+    "Ends all terminal sessions not belonging to any workspace folder. Sessions inside workspace folders stay untouched.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "将关闭所有不属于任何工作区文件夹的终端窗口，工作区文件夹内的会话不受影响。"
+          }
+        }
+      }
+    },
+    "Show external & past sessions": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "显示外部或历史会话"
+          }
+        }
+      }
+    },
+    "Hide external & past sessions": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "隐藏外部或历史会话"
+          }
+        }
+      }
+    },
+    "Hide": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "隐藏"
+          }
+        }
+      }
+    },
+    "No external or past sessions in this folder yet": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "当前文件夹暂无外部或历史会话"
+          }
+        }
+      }
+    },
+    "Workspace folder": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "工作区文件夹"
+          }
+        }
+      }
+    },
+    "All folders": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "全部文件夹"
+          }
+        }
+      }
     }
   },
   "version": "1.0"

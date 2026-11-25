@@ -20,9 +20,19 @@ final class WorkspaceModel {
         case error(String)
     }
 
+    /// Which workspace folder's terminal sessions are currently displayed on the primary computer's Canvas.
+    enum FolderScope: Equatable {
+        /// Show all sessions on the primary computer (default when no workspace folders exist).
+        case all
+        /// Show ONLY primary sessions belonging to the workspace folder `id` (`nil` = ungrouped "Other terminals").
+        case folder(id: String?)
+    }
+
     private(set) var workspace: Workspace
     /// Primary computer's session (owns the saved layout file; blocks with `computerID == nil` belong to this computer).
     let session: HostSession
+    /// Active workspace folder filter for Canvas tabs and windows on the primary computer.
+    private(set) var folderScope: FolderScope = .all
     /// Set when the layout could not be saved; shown once.
     var storageProblem: String?
     /// Live Stage 4 workspace sync state with the primary computer's host.
@@ -72,9 +82,25 @@ final class WorkspaceModel {
         lastRecordedWorkspace = loaded
         syncState = store?.loadSyncState(for: session.profile.id) ?? WorkspaceSyncState()
         observeSession(session, isPrimary: true)
+        if session.phase == .connected {
+            pruneDeadPrimaryTerminalsBeforeAttach()
+        }
         for block in workspace.blocks { attach(block) }
         if session.phase == .connected {
             Task { [weak self] in await self?.syncNow() }
+        }
+    }
+
+    /// Removes primary terminal blocks whose saved `sessionID` no longer exists on an already-connected host
+    /// BEFORE attaching panes, preventing stale layouts from stealing terminals or spawning blank ones.
+    private func pruneDeadPrimaryTerminalsBeforeAttach() {
+        let liveIDs = Set(session.terminals.map(\.id))
+        let dead = workspace.blocks.filter { block in
+            guard block.computerID == nil, let sid = block.kind.terminalSessionID else { return false }
+            return !liveIDs.contains(sid)
+        }
+        for block in dead {
+            workspace.remove(block.id)
         }
     }
 
@@ -147,6 +173,89 @@ final class WorkspaceModel {
     func pane(for id: UUID) -> TerminalPane? {
         guard let block = workspace.block(id), let s = session(for: block) else { return nil }
         return s.panes.first { $0.id == id }
+    }
+
+    // MARK: folder scoping
+
+    /// Workspace folder ID when scoped to a specific folder (`nil` when `.all` or ungrouped `"Other terminals"`).
+    var activeFolderWorkspaceID: String? {
+        if case .folder(let id) = folderScope { return id }
+        return nil
+    }
+
+    /// Display name of the currently active workspace folder (`nil` when showing `.all`).
+    var activeFolderName: String? {
+        guard case .folder(let id) = folderScope else { return nil }
+        guard let id else { return String(localized: "Other terminals") }
+        let list = session.workspaces.isEmpty ? session.cachedWorkspaces : session.workspaces
+        return list.first(where: { $0.id == id })?.name ?? id
+    }
+
+    /// Filesystem path of the currently active workspace folder, if any.
+    var activeFolderPath: String? {
+        guard case .folder(let id) = folderScope, let id else { return nil }
+        let list = session.workspaces.isEmpty ? session.cachedWorkspaces : session.workspaces
+        return list.first(where: { $0.id == id })?.path
+    }
+
+    /// Whether a host terminal summary belongs to the active `folderScope`.
+    func matchesScope(_ summary: TerminalSession.Summary) -> Bool {
+        switch folderScope {
+        case .all:
+            return true
+        case .folder(let targetID):
+            if let targetID {
+                return summary.workspaceId == targetID
+            }
+            let knownWorkspaces = Set((session.workspaces.isEmpty ? session.cachedWorkspaces : session.workspaces).map(\.id))
+            guard let wsId = summary.workspaceId else { return true }
+            return !knownWorkspaces.contains(wsId)
+        }
+    }
+
+    /// Switches the Canvas tab bar and windows to display ONLY primary terminal sessions belonging to `scope`.
+    /// Releases out-of-scope terminal panes without terminating their remote PTYs, and keeps non-terminal blocks
+    /// (Files, Desktop, Ports, Notes) and secondary-computer blocks intact.
+    func setFolderScope(_ scope: FolderScope, preservingFocusOn preferredTerminalID: String? = nil) {
+        folderScope = scope
+        let scopedTerminals = session.terminals.filter { matchesScope($0) }
+        var allowedIDs = Set(scopedTerminals.map(\.id))
+        if let preferredTerminalID { allowedIDs.insert(preferredTerminalID) }
+
+        // 1. Release panes & remove primary terminal blocks outside this folder (and stale blank placeholders).
+        let toRemove = workspace.blocks.filter { block in
+            guard block.computerID == nil, case .terminal(let sid) = block.kind else { return false }
+            guard let sid else { return !allowedIDs.isEmpty }
+            return !allowedIDs.contains(sid)
+        }
+        for block in toRemove {
+            session.releasePane(block.id)
+            workspace.remove(block.id)
+        }
+
+        // 2. Add in-scope live terminals up to maxBlocks (reserving 1 slot if preferredTerminalID isn't added yet).
+        let needReserve = preferredTerminalID.map { pid in
+            workspace.holder(of: pid, on: nil) == nil && !scopedTerminals.contains(where: { $0.id == pid })
+        } ?? false
+        let limit = needReserve ? max(0, Workspace.maxBlocks - 1) : Workspace.maxBlocks
+        for item in scopedTerminals where !dismissedTerminalIDs.contains(item.id) && workspace.holder(of: item.id, on: nil) == nil {
+            guard workspace.blocks.count < limit else { break }
+            if let newID = workspace.add(.terminal(sessionID: item.id), on: nil), let newBlock = workspace.block(newID) {
+                attach(newBlock)
+            }
+        }
+
+        // 3. Focus preferred terminal if already present, otherwise first valid block.
+        if let pid = preferredTerminalID, let holder = workspace.holder(of: pid, on: nil) {
+            workspace.focus(holder)
+        } else if let focused = workspace.focused, workspace.block(focused) != nil {
+            workspace.focus(focused)
+        } else if let first = workspace.blocks.first {
+            workspace.focus(first.id)
+        }
+
+        saveWorkspaceFile()
+        lastRecordedWorkspace = workspace
     }
 
     // MARK: host sync
@@ -260,11 +369,12 @@ final class WorkspaceModel {
         saveSyncStateQuietly()
 
         if merged.changedLocally {
-            reconcilePanes(from: oldWorkspace, to: merged.workspace)
+            let sanitized = sanitizePrimaryTerminalsForLiveState(merged.workspace)
+            reconcilePanes(from: oldWorkspace, to: sanitized)
             isApplyingRemoteSync = true
             defer { isApplyingRemoteSync = false }
-            workspace = merged.workspace
-            lastRecordedWorkspace = merged.workspace
+            workspace = sanitized
+            lastRecordedWorkspace = sanitized
             saveWorkspaceFile()
         }
 
@@ -317,30 +427,46 @@ final class WorkspaceModel {
         }
     }
 
-    /// Keeps Canvas terminal blocks for the primary computer in sync with its live terminals: removes blocks whose
-    /// terminal ended on the computer, and adds newly created terminals (unless explicitly dismissed).
-    func syncWithHost(_ list: [TerminalSession.Summary]) {
-        let liveIDs = Set(list.map(\.id))
-        dismissedTerminalIDs = dismissedTerminalIDs.intersection(liveIDs)
-        var changed = false
-
-        // 1. Remove primary blocks whose terminal no longer exists on the computer.
-        let stale = workspace.blocks.filter { block in
-            guard block.computerID == nil, let sid = block.kind.terminalSessionID else { return false }
-            return !liveIDs.contains(sid)
-        }
-        for block in stale {
-            if workspace.blocks.count > 1 || !list.isEmpty {
-                session.releasePane(block.id)
-                workspace.remove(block.id)
-                changed = true
+    /// Filters out dead or out-of-scope primary terminal blocks coming from remote sync when already connected,
+    /// so syncing an older layout from host/cloud never resurrects closed sessions or spawns blank terminals.
+    private func sanitizePrimaryTerminalsForLiveState(_ candidate: Workspace) -> Workspace {
+        guard session.phase == .connected else { return candidate }
+        let allowedIDs = Set(session.terminals.filter { matchesScope($0) }.map(\.id))
+        var result = candidate
+        for block in candidate.blocks {
+            guard block.computerID == nil, let sid = block.kind.terminalSessionID else { continue }
+            if !allowedIDs.contains(sid) {
+                result.remove(block.id)
             }
         }
+        return result
+    }
 
-        // 2. Add any live primary terminal that isn't already represented on the canvas (and wasn't dismissed).
+    /// Keeps Canvas terminal blocks for the primary computer in sync with its live terminals in the active
+    /// `folderScope`: removes blocks whose terminal ended or belongs to another folder, and adds newly created
+    /// in-scope terminals (unless explicitly dismissed).
+    func syncWithHost(_ list: [TerminalSession.Summary]) {
+        let allLiveIDs = Set(list.map(\.id))
+        dismissedTerminalIDs = dismissedTerminalIDs.intersection(allLiveIDs)
+        let scopedList = list.filter { matchesScope($0) }
+        let scopedLiveIDs = Set(scopedList.map(\.id))
+        var changed = false
+
+        // 1. Remove primary terminal blocks whose terminal no longer exists or is outside the active folder scope.
+        let stale = workspace.blocks.filter { block in
+            guard block.computerID == nil, let sid = block.kind.terminalSessionID else { return false }
+            return !scopedLiveIDs.contains(sid)
+        }
+        for block in stale {
+            session.releasePane(block.id)
+            workspace.remove(block.id)
+            changed = true
+        }
+
+        // 2. Add any live primary terminal in the active folder scope that isn't already represented on the canvas.
         let savedFocus = workspace.focused
         let savedMaximised = workspace.maximised
-        for item in list where !dismissedTerminalIDs.contains(item.id) && workspace.holder(of: item.id, on: nil) == nil {
+        for item in scopedList where !dismissedTerminalIDs.contains(item.id) && workspace.holder(of: item.id, on: nil) == nil {
             if let placeholder = workspace.blocks.first(where: { $0.computerID == nil && $0.kind == .terminal(sessionID: nil) }) {
                 if let pane = pane(for: placeholder.id), session.select(item.id, in: pane) {
                     workspace.setTerminal(placeholder.id, sessionID: item.id)
@@ -351,13 +477,31 @@ final class WorkspaceModel {
                 changed = true
             }
         }
+
+        // 3. Drop leftover empty placeholder blocks once real in-scope terminals are mounted.
+        if !scopedList.isEmpty {
+            let leftoverPlaceholders = workspace.blocks.filter { $0.computerID == nil && $0.kind == .terminal(sessionID: nil) }
+            for placeholder in leftoverPlaceholders where workspace.blocks.count > 1 {
+                session.releasePane(placeholder.id)
+                workspace.remove(placeholder.id)
+                changed = true
+            }
+        }
+
         if let savedFocus, workspace.block(savedFocus) != nil {
             workspace.focus(savedFocus)
         }
         if let savedMaximised, workspace.block(savedMaximised) != nil, workspace.maximised != savedMaximised {
             workspace.toggleMaximised(savedMaximised)
         }
-        if changed { persist(userInitiated: false) }
+        if changed {
+            if folderScope == .all {
+                persist(userInitiated: false)
+            } else {
+                saveWorkspaceFile()
+                lastRecordedWorkspace = workspace
+            }
+        }
     }
 
     /// For secondary computers mixed into the workspace, remove stale terminal blocks whose PTY ended on that computer
@@ -424,8 +568,22 @@ final class WorkspaceModel {
         return true
     }
 
+    /// Creates a new terminal inside the currently active workspace folder (when scoped to a folder on the primary
+    /// computer) and opens it on Canvas, preventing Canvas `+ Terminal` from leaking into "Other terminals".
+    func createTerminalInActiveScope(on computerID: UUID? = nil) async {
+        let targetID = computerID ?? computer
+        if targetID == computer, session.phase == .connected, case .folder(let folderID) = folderScope {
+            if let created = await session.createTerminal(workspaceId: folderID, cwd: activeFolderPath) {
+                openTerminal(created, on: computer)
+            }
+            return
+        }
+        _ = add(.terminal(sessionID: nil), on: computerID)
+    }
+
     /// Brings an existing terminal on `computerID` into view on the canvas: focuses the block already showing it,
-    /// or adds a new block for it (enabling mixing terminals from multiple computers in one workspace).
+    /// or adds a new block for it (evicting the oldest unfocused terminal block if at `Workspace.maxBlocks`,
+    /// guaranteeing an explicitly opened or resumed terminal ALWAYS opens and receives focus).
     func openTerminal(_ terminalID: String, on computerID: UUID? = nil) {
         let stored = storedComputerID(for: computerID)
         let targetSession = session(forComputer: computerID ?? computer)
@@ -441,14 +599,34 @@ final class WorkspaceModel {
            let pane = pane(for: placeholder.id), targetSession?.select(terminalID, in: pane) == true {
             update {
                 $0.setTerminal(placeholder.id, sessionID: terminalID)
-                $0.focus(placeholder.id)
+                if $0.window(placeholder.id)?.minimised == true { $0.restore(placeholder.id) } else { $0.focus(placeholder.id) }
+                if let max = $0.maximised, max != placeholder.id { $0.toggleMaximised(placeholder.id) }
             }
             return
         }
-        if add(.terminal(sessionID: terminalID), on: computerID) { return }
+        if workspace.blocks.count >= Workspace.maxBlocks {
+            // Make room by releasing the oldest unfocused terminal block (keeps its PTY running on the computer).
+            if let victim = workspace.blocks.first(where: { $0.id != workspace.focused && $0.kind.terminalSessionID != nil })
+                ?? workspace.blocks.first(where: { $0.kind.terminalSessionID != nil }) {
+                session(for: victim)?.releasePane(victim.id)
+                workspace.remove(victim.id)
+            }
+        }
+        if add(.terminal(sessionID: terminalID), on: computerID) {
+            if let holder = workspace.holder(of: terminalID, on: stored) {
+                update {
+                    if $0.window(holder)?.minimised == true { $0.restore(holder) } else { $0.focus(holder) }
+                    if let max = $0.maximised, max != holder { $0.toggleMaximised(holder) }
+                }
+            }
+            return
+        }
         if let firstTerm = workspace.blocks.first(where: { $0.computerID == stored && $0.kind.terminalSessionID != nil }),
            let pane = pane(for: firstTerm.id), targetSession?.select(terminalID, in: pane) == true {
-            update { $0.focus(firstTerm.id) }
+            update {
+                $0.focus(firstTerm.id)
+                if let max = $0.maximised, max != firstTerm.id { $0.toggleMaximised(firstTerm.id) }
+            }
         }
     }
 
@@ -516,11 +694,12 @@ final class WorkspaceModel {
 
         guard nextWorkspace != workspace else { return }
         let old = workspace
-        reconcilePanes(from: old, to: nextWorkspace)
+        let sanitized = sanitizePrimaryTerminalsForLiveState(nextWorkspace)
+        reconcilePanes(from: old, to: sanitized)
         isApplyingRemoteSync = true
         defer { isApplyingRemoteSync = false }
-        workspace = nextWorkspace
-        lastRecordedWorkspace = nextWorkspace
+        workspace = sanitized
+        lastRecordedWorkspace = sanitized
         saveWorkspaceFile()
         if session.phase == .connected {
             schedulePush()
@@ -559,7 +738,7 @@ final class WorkspaceModel {
     private func attach(_ block: Block) {
         guard let targetSession = session(for: block) else { return }
         guard case .terminal(let preferred) = block.kind else { return }
-        let pane = targetSession.pane(block.id, preferring: preferred)
+        let pane = targetSession.pane(block.id, preferring: preferred, autoCreate: preferred == nil)
         let id = block.id
         pane.onTerminalChanged = { [weak self] terminalID in
             guard let self else { return }

@@ -249,4 +249,46 @@ final class PairingTests: XCTestCase {
         XCTAssertEqual(host.endpoints, [p.serverURL])
         XCTAssertTrue(FakeBackend.requests.isEmpty)
     }
+
+    func testFastCachedReconnectSkipsBackendRoundTripAndFallsBackIfTunnelURLChanged() async throws {
+        let id = Identity(), host = Host()
+        var resolveCalls = 0
+        var advertisedURL = "http://192.168.1.50:2308"
+        var brokenURLs: Set<String> = []
+        let backend = FakeBackend.client { _ in
+            resolveCalls += 1
+            return (200, self.answer(id.keys, url: advertisedURL))
+        }
+        let store = InMemorySecretStore()
+        let p = pairedProfile(id, pending: false)
+        try store.set("longtail", for: p.secretAccount)
+        let timing = HostSession.Timing(openTimeout: 0.4, probeTimeout: 0.15, reconnectDelays: [0.02], fastDirectTimeout: 0.25)
+        let s = HostSession(profile: p, deviceId: "ios-test", secrets: store, makeWire: { endpoint in
+            let w = host.make(endpoint)
+            if brokenURLs.contains(endpoint.url.absoluteString) { w.refuseConnect = true }
+            return w
+        }, makeBackend: { _ in backend }, timing: timing)
+
+        // 1. Initial connect resolves via backend (1 call) and caches tunnel URL.
+        await s.connect()
+        XCTAssertEqual(s.phase, .connected)
+        XCTAssertEqual(resolveCalls, 1)
+        XCTAssertEqual(host.endpoints.last?.absoluteString, "http://192.168.1.50:2308")
+
+        // 2. Transient drop -> fast reconnect dials cached URL DIRECTLY (still 1 backend call = zero backend round-trip!).
+        host.wires.last?.drop("wifi blip")
+        for _ in 0..<100 where s.phase != .connected { try? await Task.sleep(nanoseconds: 10_000_000) }
+        XCTAssertEqual(s.phase, .connected)
+        XCTAssertEqual(resolveCalls, 1, "in-session reconnect reuses verified tunnel URL without extra backend round-trip")
+        XCTAssertEqual(host.endpoints.last?.absoluteString, "http://192.168.1.50:2308")
+
+        // 3. Old tunnel URL stops responding (host restarted on a new tunnel URL) -> falls back seamlessly to backend!
+        brokenURLs.insert("http://192.168.1.50:2308")
+        advertisedURL = "http://192.168.1.99:2308"
+        host.wires.last?.drop("host restarted")
+        for _ in 0..<150 where s.phase != .connected { try? await Task.sleep(nanoseconds: 10_000_000) }
+        XCTAssertEqual(s.phase, .connected)
+        XCTAssertEqual(resolveCalls, 2, "stale tunnel URL triggers automatic backend re-resolution")
+        XCTAssertEqual(host.endpoints.last?.absoluteString, "http://192.168.1.99:2308")
+    }
 }

@@ -581,7 +581,7 @@ struct WorkspaceView: View {
                                         if model.isMultiComputer && !block.kind.isNote, let name = blockSession?.profile.name {
                                             HStack(spacing: 3) {
                                                 Circle()
-                                                    .fill(phaseDotColor(blockSession?.phase))
+                                                    .fill(sessionDotColor(blockSession))
                                                     .frame(width: 5, height: 5)
                                                 Text(verbatim: name)
                                                     .font(.system(size: 9.5))
@@ -685,23 +685,22 @@ struct WorkspaceView: View {
         .overlay(alignment: .bottom) { theme.swiftUIBorder.frame(height: 0.5) }
     }
 
-    private func phaseDotColor(_ phase: HostSession.Phase?) -> Color {
-        switch phase {
-        case .connected: .green
-        case .connecting, .awaitingApproval: .orange
-        case .failed: .red
-        default: .gray
-        }
+    private func sessionDotColor(_ hostSession: HostSession?) -> Color {
+        CalmStatusColor.color(for: hostSession, theme: theme)
     }
 
-    /// Row 2: slim status & quick action sub-bar (live dot + optional computer switcher + active block title +
-    /// divider sync toggle in tiled modes + sync + layout + files + desktop).
+    /// Row 2: slim status & quick action sub-bar (calm status dot + optional computer/folder switcher + active block title +
+    /// divider sync toggle in tiled modes + sync + layout + files + desktop + smooth progress track while reconnecting).
     private var subStatusBar: some View {
         let currentSession = activeSession
         let targetComputerID = activeBlock.map { model.effectiveComputerID(for: $0) } ?? model.computer
+        let isWaitingConnection = currentSession.phase == .connecting || currentSession.isReconnecting || currentSession.isRetrying
+        let primaryWorkspaces = session.workspaces.isEmpty ? session.cachedWorkspaces : session.workspaces
+        let showFolderPicker = targetComputerID == model.computer && !primaryWorkspaces.isEmpty
+
         return HStack(spacing: 6) {
             Circle()
-                .fill(phaseDotColor(currentSession.phase))
+                .fill(sessionDotColor(currentSession))
                 .frame(width: 7, height: 7)
 
             if app.profiles.count > 1 {
@@ -750,10 +749,21 @@ struct WorkspaceView: View {
                 .accessibilityIdentifier("active-computer-picker")
             }
 
-            Text(verbatim: activeBlock.map(dockTitle) ?? currentSession.profile.name)
-                .font(.system(size: 12.5, weight: .medium))
-                .foregroundStyle(theme.swiftUIForeground)
-                .lineLimit(1)
+            if showFolderPicker {
+                folderScopeMenu(workspaces: primaryWorkspaces)
+            }
+
+            if isWaitingConnection {
+                Text("Reconnecting…")
+                    .font(.system(size: 11.5, weight: .medium))
+                    .foregroundStyle(theme.swiftUIAccent)
+                    .lineLimit(1)
+            } else {
+                Text(verbatim: activeBlock.map(dockTitle) ?? currentSession.profile.name)
+                    .font(.system(size: 12.5, weight: .medium))
+                    .foregroundStyle(theme.swiftUIForeground)
+                    .lineLimit(1)
+            }
 
             Spacer(minLength: 4)
 
@@ -859,7 +869,63 @@ struct WorkspaceView: View {
         .padding(.horizontal, 12)
         .frame(height: 32)
         .background(theme.swiftUIBackground)
-        .overlay(alignment: .bottom) { theme.swiftUIBorder.frame(height: 0.5) }
+        .overlay(alignment: .bottom) {
+            if isWaitingConnection {
+                CalmProgressTrack(height: 2.5, accent: theme.swiftUIAccent)
+            } else {
+                theme.swiftUIBorder.frame(height: 0.5)
+            }
+        }
+    }
+
+    private func folderScopeMenu(workspaces: [TerminalSession.HostWorkspace]) -> some View {
+        let labelText = model.activeFolderName ?? String(localized: "All folders")
+        let knownIDs = Set(workspaces.map(\.id))
+        let hasOtherTerminals = session.terminals.contains { t in
+            guard let wsId = t.workspaceId else { return true }
+            return !knownIDs.contains(wsId)
+        }
+        return Menu {
+            Section("Workspace folder") {
+                ForEach(workspaces) { ws in
+                    let isSelected = model.folderScope == .folder(id: ws.id)
+                    Button {
+                        model.setFolderScope(.folder(id: ws.id))
+                    } label: {
+                        if isSelected { Label(ws.name, systemImage: "checkmark") }
+                        else { Label(ws.name, systemImage: "folder") }
+                    }
+                }
+                if hasOtherTerminals || model.folderScope == .folder(id: nil) {
+                    let isOtherSelected = model.folderScope == .folder(id: nil)
+                    Button {
+                        model.setFolderScope(.folder(id: nil))
+                    } label: {
+                        if isOtherSelected { Label("Other terminals", systemImage: "checkmark") }
+                        else { Label("Other terminals", systemImage: "terminal") }
+                    }
+                }
+            }
+        } label: {
+            HStack(spacing: 3.5) {
+                Image(systemName: "folder")
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(theme.swiftUIAccent)
+                Text(verbatim: labelText)
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .lineLimit(1)
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 8.5, weight: .semibold))
+                    .foregroundStyle(theme.swiftUIMuted)
+            }
+            .foregroundStyle(theme.swiftUIForeground)
+            .padding(.horizontal, 7)
+            .padding(.vertical, 3)
+            .background(theme.swiftUISurfaceElevated, in: Capsule())
+            .overlay(Capsule().strokeBorder(theme.swiftUIBorder, lineWidth: 0.7))
+        }
+        .accessibilityLabel("Workspace folder")
+        .accessibilityIdentifier("active-folder-picker")
     }
 
     private var syncStatusMenu: some View {
@@ -1101,7 +1167,7 @@ struct WorkspaceView: View {
         let storedTarget = model.storedComputerID(for: targetID)
         let others = app.profiles.filter { $0.id != targetID }
         return Menu {
-            Button { model.add(.terminal(sessionID: nil), on: targetID) } label: { Label("Terminal", systemImage: "terminal") }
+            Button { Task { await model.createTerminalInActiveScope(on: targetID) } } label: { Label("Terminal", systemImage: "terminal") }
                 .disabled(!workspace.canAdd(.terminal(sessionID: nil), on: storedTarget))
                 .accessibilityIdentifier("add-terminal")
             Button { model.add(.files(path: nil), on: targetID) } label: { Label("Files", systemImage: "folder") }
@@ -1175,7 +1241,7 @@ struct WorkspaceView: View {
         } description: {
             Text("Add a terminal, the files or the remote desktop of this computer.")
         } actions: {
-            Button { model.add(.terminal(sessionID: nil)) } label: { Label("Terminal", systemImage: "terminal") }.buttonStyle(.borderedProminent)
+            Button { Task { await model.createTerminalInActiveScope() } } label: { Label("Terminal", systemImage: "terminal") }.buttonStyle(.borderedProminent)
             Button { model.add(.files(path: nil)) } label: { Label("Files", systemImage: "folder") }
             Button { model.add(.desktop) } label: { Label("Remote desktop", systemImage: "display") }
         }

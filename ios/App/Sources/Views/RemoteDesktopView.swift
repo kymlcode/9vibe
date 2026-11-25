@@ -245,10 +245,11 @@ struct RemoteDesktopView: View {
 
     private func dotColor(for phase: HostSession.Phase?) -> Color {
         switch phase {
-        case .connected: .green
-        case .connecting, .awaitingApproval: .orange
-        case .failed: .red
-        default: .gray
+        case .connected: Color(red: 0.22, green: 0.78, blue: 0.45)
+        case .connecting, .awaitingApproval: theme.swiftUIAccent
+        case .failed(.lost), .failed(.unreachable), .failed(.hostOffline), .failed(.timedOut): Color.orange.opacity(0.72)
+        case .failed: Color(red: 0.88, green: 0.40, blue: 0.36)
+        default: theme.swiftUIMuted.opacity(0.6)
         }
     }
 

@@ -112,12 +112,23 @@ struct BlockView: View {
             case .failed where hadConnected && session.isReconnecting:
                 content(for: session)
                     .overlay(alignment: .top) {
-                        Label("Reconnecting…", systemImage: "arrow.triangle.2.circlepath")
-                            .font(.caption.weight(.medium))
-                            .padding(.horizontal, 11).padding(.vertical, 5)
-                            .background(.thinMaterial, in: Capsule())
-                            .padding(.top, 8)
-                            .accessibilityIdentifier("reconnecting")
+                        VStack(spacing: 5) {
+                            HStack(spacing: 6) {
+                                Image(systemName: "wave.3.right")
+                                    .font(.system(size: 11, weight: .semibold))
+                                    .foregroundStyle(terminalSettings.appTheme.swiftUIAccent)
+                                Text("Reconnecting smoothly…")
+                                    .font(.caption.weight(.medium))
+                                    .foregroundStyle(terminalSettings.appTheme.swiftUIForeground)
+                            }
+                            CalmProgressTrack(height: 2.5, accent: terminalSettings.appTheme.swiftUIAccent)
+                                .frame(width: 120)
+                        }
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 6)
+                        .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        .padding(.top, 8)
+                        .accessibilityIdentifier("reconnecting")
                     }
             case .idle, .connecting:
                 PatientLoadingView(kind: .computer(name: session.profile.name))
@@ -145,19 +156,31 @@ struct BlockView: View {
                 .background(terminalSettings.appTheme.swiftUIBackground)
                 .accessibilityIdentifier("block-awaiting-approval")
             case .failed(let failure):
-                VStack(spacing: 10) {
-                    Image(systemName: "exclamationmark.triangle")
-                        .font(.system(size: 30))
-                        .foregroundStyle(.secondary)
+                let waiting = session.isReconnecting || session.isRetrying
+                VStack(spacing: 11) {
+                    Image(systemName: waiting ? "wave.3.right" : "desktopcomputer")
+                        .font(.system(size: 28, weight: .medium))
+                        .foregroundStyle(waiting ? terminalSettings.appTheme.swiftUIAccent : terminalSettings.appTheme.swiftUIMuted)
                     Text(verbatim: session.profile.name)
                         .font(.subheadline.weight(.semibold))
-                    Text(SessionView.message(for: failure))
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .multilineTextAlignment(.center)
-                    Button("Retry") { Task { await session.retry() } }
+                        .foregroundStyle(terminalSettings.appTheme.swiftUIForeground)
+                    if waiting {
+                        CalmProgressTrack(height: 3, accent: terminalSettings.appTheme.swiftUIAccent)
+                            .frame(maxWidth: 196)
+                        Text("Reconnecting smoothly…")
+                            .font(.caption)
+                            .foregroundStyle(terminalSettings.appTheme.swiftUIMuted)
+                    } else {
+                        Text(SessionView.message(for: failure))
+                            .font(.caption)
+                            .foregroundStyle(terminalSettings.appTheme.swiftUIMuted)
+                            .multilineTextAlignment(.center)
+                    }
+                    Button(waiting ? "Reconnecting…" : "Retry") { Task { await session.retry() } }
                         .buttonStyle(.borderedProminent)
+                        .tint(terminalSettings.appTheme.swiftUIAccent)
                         .controlSize(.small)
+                        .disabled(session.isRetrying)
                         .accessibilityIdentifier("block-retry")
                 }
                 .padding(24)
@@ -228,12 +251,7 @@ struct BlockView: View {
 
     private var blockComputerPicker: some View {
         let currentID = model.effectiveComputerID(for: block)
-        let dotColor: Color = switch blockSession?.phase {
-        case .connected: .green
-        case .connecting, .awaitingApproval: .orange
-        case .failed: .red
-        default: .gray
-        }
+        let dotColor = CalmStatusColor.color(for: blockSession, theme: terminalSettings.appTheme)
         return Menu {
             Section("Switch computer") {
                 ForEach(app.profiles) { profile in
@@ -386,9 +404,11 @@ struct TerminalMenu: View {
     let pane: TerminalPane
 
     var body: some View {
+        let isPrimary = session === model.session
+        let visibleTerminals = isPrimary ? session.terminals.filter { model.matchesScope($0) } : session.terminals
         Menu {
             Section("Terminals") {
-                ForEach(session.terminals, id: \.id) { terminal in
+                ForEach(visibleTerminals, id: \.id) { terminal in
                     let elsewhere = session.panes.contains { $0 !== pane && $0.terminalID == terminal.id }
                     let kind = AgentKind.from(agent: terminal.agent, title: terminal.name)
                     let name = AgentKind.cleanTitle(terminal.name, kind: kind)
@@ -402,7 +422,15 @@ struct TerminalMenu: View {
                     }
                 }
             }
-            Button { Task { await session.newTerminal(in: pane) } } label: { Label("New terminal", systemImage: "plus") }
+            Button {
+                Task {
+                    await session.newTerminal(
+                        in: pane,
+                        workspaceId: isPrimary ? model.activeFolderWorkspaceID : nil,
+                        cwd: isPrimary ? model.activeFolderPath : nil
+                    )
+                }
+            } label: { Label("New terminal", systemImage: "plus") }
             Button(role: .destructive) { Task { await session.closeTerminal(in: pane) } } label: { Label("Close this terminal", systemImage: "xmark") }
         } label: {
             Image(systemName: "ellipsis.circle").font(.system(size: 13, weight: .semibold)).frame(width: 26, height: BlockView.headerHeight)

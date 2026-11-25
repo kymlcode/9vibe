@@ -799,6 +799,109 @@ final class WorkspaceModelTests: XCTestCase {
         XCTAssertFalse(renamed)
         XCTAssertEqual(model.notice, .invalidName)
     }
+
+    func testFolderScopeIsolatesCanvasToCurrentFolderWithoutKillingPTYsOrSpawningBlankTerminals() async throws {
+        let world = HostSessionTests.World()
+        world.workspaces = [
+            ["id": "ws-a", "name": "Alpha", "path": "/tmp/alpha"],
+            ["id": "ws-b", "name": "Beta", "path": "/tmp/beta"],
+        ]
+        world.sessions = [
+            ["id": "a1", "name": "Alpha 1", "workspaceId": "ws-a"],
+            ["id": "a2", "name": "Alpha 2", "workspaceId": "ws-a"],
+            ["id": "b1", "name": "Beta 1", "workspaceId": "ws-b"],
+            ["id": "loose-1", "name": "Loose", "cwd": "/tmp"],
+        ]
+
+        let profiles = ProfileStore(url: dir.appendingPathComponent("hosts.json"))
+        let app = AppModel(store: profiles, secrets: InMemorySecretStore(), timing: fast, makeWire: { _ in world.make() })
+        let mac = try app.add(HostDraft(name: "Mac", address: "http://10.0.0.2:2308", key: "sk-abcd1234-qrstuvwx-mnpqrstu", hostKey: ""))
+        let s = try XCTUnwrap(app.session(for: mac.id, connect: false))
+        await s.connect()
+
+        // Opening a terminal in Folder Alpha scopes Canvas STRICTLY to Alpha (only a1 & a2, never b1 or loose-1).
+        app.openTerminal("a2", on: mac, workspaceFolderID: "ws-a")
+        let ws = try XCTUnwrap(app.workspace)
+        XCTAssertEqual(ws.folderScope, .folder(id: "ws-a"))
+        XCTAssertEqual(ws.activeFolderName, "Alpha")
+        let alphaSIDs = Set(ws.workspace.blocks.compactMap(\.kind.terminalSessionID))
+        XCTAssertEqual(alphaSIDs, ["a1", "a2"])
+        XCTAssertEqual(ws.workspace.focused, ws.workspace.holder(of: "a2"))
+
+        // Switching to Folder Beta swaps Canvas strictly to Beta (only b1), keeping Alpha's PTYs alive on host!
+        app.openTerminal("b1", on: mac, workspaceFolderID: "ws-b")
+        XCTAssertEqual(ws.folderScope, .folder(id: "ws-b"))
+        XCTAssertEqual(Set(ws.workspace.blocks.compactMap(\.kind.terminalSessionID)), ["b1"])
+        XCTAssertEqual(ws.workspace.focused, ws.workspace.holder(of: "b1"))
+        XCTAssertTrue(world.wires[0].emitted("deleteSession").isEmpty, "switching folders must never kill remote PTYs")
+        XCTAssertTrue(world.wires[0].emitted("createSession").isEmpty, "switching folders must never spawn blank terminals")
+
+        // Creating a terminal inside Canvas while scoped to Beta creates it INSIDE ws-b (never leaking to Other terminals).
+        await ws.createTerminalInActiveScope()
+        let createdPayload = try XCTUnwrap(world.wires[0].emitted("createSession").last?.first as? [String: Any])
+        XCTAssertEqual(createdPayload["workspaceId"] as? String, "ws-b")
+        XCTAssertEqual(createdPayload["cwd"] as? String, "/tmp/beta")
+        XCTAssertEqual(ws.workspace.blocks.compactMap(\.kind.terminalSessionID).count, 2)
+    }
+
+    func testResumeHistoryItemOpensExactResumedSessionWithZeroBlankTerminalsEvenWhenOtherFoldersExceedMaxBlocks() async throws {
+        let world = HostSessionTests.World()
+        world.workspaces = [
+            ["id": "ws-huge", "name": "Huge", "path": "/tmp/huge"],
+            ["id": "ws-target", "name": "Target", "path": "/tmp/target"],
+        ]
+        // 26 terminals in another folder (> Workspace.maxBlocks == 24) + 1 in target folder.
+        var hostSessions: [[String: Any]] = (1...26).map { i in
+            ["id": "huge-\(i)", "name": "Huge \(i)", "workspaceId": "ws-huge"]
+        }
+        hostSessions.append(["id": "target-1", "name": "Existing Target", "workspaceId": "ws-target"])
+        world.sessions = hostSessions
+
+        // Seed a stale saved workspace on disk containing dead session IDs (classic trigger for phantom blank terminals!).
+        let profiles = ProfileStore(url: dir.appendingPathComponent("hosts.json"))
+        let app = AppModel(store: profiles, secrets: InMemorySecretStore(), timing: fast, makeWire: { _ in world.make() })
+        let mac = try app.add(HostDraft(name: "Mac", address: "http://10.0.0.2:2308", key: "sk-abcd1234-qrstuvwx-mnpqrstu", hostKey: ""))
+        let wsStore = WorkspaceStore(beside: profiles)
+        var staleSaved = Workspace.starting(with: .terminal(sessionID: "dead-old-1"))
+        _ = staleSaved.add(.terminal(sessionID: "dead-old-2"))
+        _ = staleSaved.add(.terminal(sessionID: "dead-old-3"))
+        try wsStore.save(staleSaved, for: mac.id)
+
+        let s = try XCTUnwrap(app.session(for: mac.id, connect: false))
+        await s.connect()
+
+        // Tap Resume on a past Claude conversation inside ws-target.
+        let historyItem = TerminalSession.AgentHistoryItem(
+            agent: "claude",
+            sessionId: "conv-xyz",
+            title: "Fix deploy bug",
+            cwd: "/tmp/target",
+            updatedAt: Date().timeIntervalSince1970 * 1000,
+            resume: "claude --resume conv-xyz",
+            isLive: false
+        )
+        let resumedID = await s.resumeHistoryItem(historyItem, workspaceId: "ws-target", cwd: "/tmp/target")
+        let createdID = try XCTUnwrap(resumedID)
+        app.openTerminal(createdID, on: mac, workspaceFolderID: "ws-target")
+        try await Task.sleep(nanoseconds: 80_000_000)
+
+        // Exactly ONE session created (the resumed one) — ZERO phantom blank terminals!
+        XCTAssertEqual(world.wires[0].emitted("createSession").count, 1, "must create ONLY the single resumed session, zero blank terminals")
+        let ws = try XCTUnwrap(app.workspace)
+        XCTAssertEqual(ws.folderScope, .folder(id: "ws-target"))
+        let canvasSIDs = Set(ws.workspace.blocks.compactMap(\.kind.terminalSessionID))
+        XCTAssertEqual(canvasSIDs, ["target-1", createdID], "Canvas shows ONLY ws-target sessions")
+        let resumedBlockID = try XCTUnwrap(ws.workspace.holder(of: createdID, on: nil))
+        XCTAssertEqual(ws.workspace.focused, resumedBlockID, "resumed session must be opened and focused immediately")
+
+        // Binding the resumed pane sends the resume command cleanly.
+        let sink = HostSessionTests.Sink()
+        let pane = try XCTUnwrap(ws.pane(for: resumedBlockID))
+        await pane.bind(sink: sink, cols: 80, rows: 24)
+        try await Task.sleep(nanoseconds: 450_000_000)
+        let sentInputs = world.wires[0].emitted("input").compactMap { ($0.first as? [String: Any])?["data"] as? String }
+        XCTAssertTrue(sentInputs.contains("claude --resume conv-xyz\r"), "resumed session must run its resume command")
+    }
 }
 
 private final class FakeVaultStore: @unchecked Sendable {

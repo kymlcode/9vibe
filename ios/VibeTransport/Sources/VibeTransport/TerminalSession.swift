@@ -27,8 +27,9 @@ public final class TerminalSession {
         public var updatedAt: Double?
         public var resume: String?
         public var isLive: Bool
+        public var openSessionId: String?
 
-        public init(agent: String, sessionId: String, title: String, cwd: String? = nil, updatedAt: Double? = nil, resume: String? = nil, isLive: Bool = false) {
+        public init(agent: String, sessionId: String, title: String, cwd: String? = nil, updatedAt: Double? = nil, resume: String? = nil, isLive: Bool = false, openSessionId: String? = nil) {
             self.agent = agent
             self.sessionId = sessionId
             self.title = title
@@ -36,6 +37,7 @@ public final class TerminalSession {
             self.updatedAt = updatedAt
             self.resume = resume
             self.isLive = isLive
+            self.openSessionId = openSessionId
         }
     }
 
@@ -165,12 +167,14 @@ public final class TerminalSession {
             guard let agent = row["agent"] as? String, let sid = row["sessionId"] as? String else { return nil }
             let updated = (row["updatedAt"] as? Double) ?? (row["updatedAt"] as? Int).map(Double.init)
             let title = (row["title"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
-            let isLive = (row["live"] as? Bool == true) || (row["isLive"] as? Bool == true) || (row["openSessionId"] as? String)?.isEmpty == false
+            let openSid = (row["openSessionId"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+            let isLive = (row["live"] as? Bool == true) || (row["isLive"] as? Bool == true) || openSid != nil
             return AgentHistoryItem(
                 agent: agent, sessionId: sid,
                 title: (title?.isEmpty == false ? title! : sid),
                 cwd: row["cwd"] as? String, updatedAt: updated, resume: row["resume"] as? String,
-                isLive: isLive
+                isLive: isLive,
+                openSessionId: openSid
             )
         }
     }
