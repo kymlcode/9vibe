@@ -28,6 +28,7 @@ final class HostSessionTests: XCTestCase {
         var wires: [FakeWire] = []
         var sessions: [[String: Any]] = [["id": "session-1", "name": "work"]]
         var workspaces: [[String: Any]] = []
+        var agentHistory: [[String: Any]] = []
         var peek = 5
         var admit = true
         var failConnect = false
@@ -44,6 +45,29 @@ final class HostSessionTests: XCTestCase {
                 switch e {
                 case "getSessions": return [sessions]
                 case "getWorkspaces": return [workspaces]
+                case "getAgentSessions": return [["success": true, "sessions": agentHistory] as [String: Any]]
+                case "claimAgentSession": return [["success": true] as [String: Any]]
+                case "moveSession":
+                    if let payload = items.first as? [String: Any],
+                       let sid = payload["sessionId"] as? String,
+                       let idx = sessions.firstIndex(where: { $0["id"] as? String == sid }) {
+                        if let wsId = payload["workspaceId"] as? String {
+                            sessions[idx]["workspaceId"] = wsId
+                        } else {
+                            sessions[idx].removeValue(forKey: "workspaceId")
+                        }
+                    }
+                    return [["success": true] as [String: Any]]
+                case "renameSession":
+                    if let payload = items.first as? [String: Any],
+                       let sid = payload["sessionId"] as? String,
+                       let name = payload["name"] as? String,
+                       let idx = sessions.firstIndex(where: { $0["id"] as? String == sid }) {
+                        sessions[idx]["name"] = name
+                    }
+                    return [["success": true] as [String: Any]]
+                case "syncSessionHistory":
+                    return [["success": true, "reloaded": true] as [String: Any]]
                 case "createSession":
                     let payload = items.first as? [String: Any]
                     let id = "session-\(sessions.count + 1)"
@@ -667,5 +691,157 @@ final class HostSessionTests: XCTestCase {
         _ = await until { !s.isReconnecting }
         // Even once retries exhaust on transient unreachable, tone is gentle `.offline` (never alarming `.attention`).
         XCTAssertEqual(s.calmStatusTone, .offline)
+    }
+
+    func testResumingHistoryItemHidesItFromVisibleHistoryClaimsOnHostAndPreservesExactTitle() async throws {
+        let world = World()
+        world.workspaces = [["id": "ws-1", "name": "Remotecoding", "path": "/tmp/remotecoding"]]
+        world.sessions = [["id": "existing-1", "name": "Existing", "workspaceId": "ws-1"]]
+        world.agentHistory = [
+            [
+                "agent": "claude",
+                "sessionId": "conv-100",
+                "title": "实现远程桌面清晰度切换功能",
+                "cwd": "/tmp/remotecoding",
+                "updatedAt": 1_700_000_000_000,
+                "resume": "claude --resume conv-100"
+            ],
+            [
+                "agent": "codex",
+                "sessionId": "conv-200",
+                "title": "Already open elsewhere",
+                "cwd": "/tmp/remotecoding",
+                "updatedAt": 1_700_000_000_000,
+                "resume": "codex resume conv-200",
+                "openSessionId": "existing-1"
+            ]
+        ]
+
+        let (s, _) = make(world)
+        await s.connect()
+        await s.refreshHistory(forWorkspaceKey: "ws-1", cwd: "/tmp/remotecoding")
+
+        // Item already linked via openSessionId is hidden immediately; only un-opened conv-100 remains visible.
+        let before = s.visibleHistory(forWorkspaceKey: "ws-1")
+        XCTAssertEqual(before.map(\.sessionId), ["conv-100"])
+
+        let item = try XCTUnwrap(before.first)
+        let resumedID = await s.resumeHistoryItem(item, workspaceId: "ws-1", cwd: "/tmp/remotecoding")
+        let createdID = try XCTUnwrap(resumedID)
+
+        // 1. Disappears from visibleHistory immediately & appears inside ws-1!
+        XCTAssertTrue(s.visibleHistory(forWorkspaceKey: "ws-1").isEmpty, "resumed session must disappear from External & past sessions")
+        let createdSummary = try XCTUnwrap(s.summary(for: createdID))
+        XCTAssertEqual(createdSummary.workspaceId, "ws-1")
+        XCTAssertEqual(createdSummary.name, "实现远程桌面清晰度切换功能")
+
+        // 2. Host received claimAgentSession to persist linkage across restarts/devices.
+        let claim = try XCTUnwrap(world.wires[0].emitted("claimAgentSession").last?.first as? [String: Any])
+        XCTAssertEqual(claim["sessionId"] as? String, createdID)
+        XCTAssertEqual(claim["agent"] as? String, "claude")
+        XCTAssertEqual(claim["conversationId"] as? String, "conv-100")
+
+        // 3. Transient shell/CLI OSC titles MUST NOT overwrite the exact resumed history title!
+        XCTAssertEqual(
+            HostSession.displayTitle(hostName: createdSummary.name, oscTitle: "✳ Claude Code", agent: createdSummary.agent),
+            "实现远程桌面清晰度切换功能"
+        )
+        XCTAssertEqual(
+            HostSession.displayTitle(hostName: createdSummary.name, oscTitle: "zhimakankan@MacBook-Pro: ~/remotecoding", agent: createdSummary.agent),
+            "实现远程桌面清晰度切换功能"
+        )
+        // Generic default names ("Terminal 1") still adopt helpful OSC titles.
+        XCTAssertEqual(
+            HostSession.displayTitle(hostName: "Terminal 1", oscTitle: "✳ Fix auth flow", agent: nil),
+            "Fix auth flow"
+        )
+
+        // 4. Closing the resumed terminal cleanly restores it to visibleHistory so it can be resumed again later.
+        await s.destroyTerminal(createdID)
+        XCTAssertEqual(s.visibleHistory(forWorkspaceKey: "ws-1").map(\.sessionId), ["conv-100"])
+    }
+
+    func testResumingAlreadyOpenHistoryItemMovesIntoWorkspaceFolderSyncsTitleAndTriggersHistorySync() async throws {
+        let world = World()
+        world.workspaces = [["id": "ws-1", "name": "Remotecoding", "path": "/tmp/remotecoding"]]
+        // Session is already open outside the workspace folder with a generic default name.
+        world.sessions = [["id": "loose-1", "name": "Terminal 1", "cwd": "/tmp/remotecoding", "agent": "antigravity"]]
+        let item = TerminalSession.AgentHistoryItem(
+            agent: "antigravity",
+            sessionId: "conv-agy-99",
+            title: "UI Style and Feature Refinement",
+            cwd: "/tmp/remotecoding",
+            updatedAt: 1_700_000_000_000,
+            resume: "agy --conversation conv-agy-99",
+            isLive: true,
+            openSessionId: "loose-1"
+        )
+        let (s, _) = make(world)
+        await s.connect()
+
+        let resumedID = await s.resumeHistoryItem(item, workspaceId: "ws-1", cwd: "/tmp/remotecoding")
+        XCTAssertEqual(resumedID, "loose-1")
+        let updated = try XCTUnwrap(s.summary(for: "loose-1"))
+        XCTAssertEqual(updated.workspaceId, "ws-1", "must move already-open session into the workspace folder")
+        XCTAssertEqual(updated.name, "UI Style and Feature Refinement", "must preserve exact history title")
+        let renamePayload = try XCTUnwrap(world.wires[0].emitted("renameSession").last?.first as? [String: Any])
+        XCTAssertEqual(renamePayload["skipConversationSync"] as? Bool, true)
+        XCTAssertEqual(world.wires[0].emitted("syncSessionHistory").count, 1, "must sync external transcript freshness")
+    }
+
+    func testRemoteDesktopNoticeSuppressesReconnectOverlayWhenCachedFrameExistsDuringBriefReconnect() async throws {
+        let world = World()
+        let (s, _) = make(world)
+        await s.connect()
+        let desktopModel = s.tabDesktopModel
+        desktopModel.appeared(hidden: false)
+        desktopModel.viewportChanged(width: 390, dpr: 3)
+        // Deliver real screen dimensions + binary tile frame so RemoteDesktopSession transitions to `.streaming`.
+        world.wires[0].deliver("screen-dimensions", [["width": 1280, "height": 800, "logicalWidth": 1280, "logicalHeight": 800]])
+        let tsBits = Double(1000.0).bitPattern
+        let tsBytes: [UInt8] = (0..<8).map { UInt8((tsBits >> UInt64(56 - 8 * $0)) & 0xFF) }
+        func le32(_ v: UInt32) -> [UInt8] { [UInt8(v & 0xFF), UInt8((v >> 8) & 0xFF), UInt8((v >> 16) & 0xFF), UInt8((v >> 24) & 0xFF)] }
+        var frameBytes: [UInt8] = []
+        frameBytes += le32(1)
+        frameBytes += tsBytes
+        frameBytes += le32(0) // index
+        frameBytes += le32(0) // x
+        frameBytes += le32(0) // y
+        frameBytes += le32(16) // w
+        frameBytes += le32(16) // h
+        frameBytes += le32(4) // size
+        frameBytes += le32(0) // hash
+        frameBytes += [0xFF, 0xD8, 0xFF, 0xD9]
+        world.wires[0].deliver("tiles-bin-v2", [Data(frameBytes)])
+
+        XCTAssertTrue(desktopModel.hasCachedFrame, "first live frame must latch hasCachedFrame")
+        XCTAssertEqual(desktopModel.notice, .none)
+
+        // Drop the connection while automatic reconnect loop is active.
+        world.wires[0].drop()
+        XCTAssertTrue(s.isReconnecting)
+        XCTAssertEqual(desktopModel.notice, .none, "cached frame must stay visible with zero reconnecting overlay flash")
+        desktopModel.disappeared()
+    }
+
+    func testTerminalScrollToBottomImmediatelyClearsJumpButtonStateAndFollowsLiveFeed() {
+        let terminalView = HostTerminalView(frame: CGRect(x: 0, y: 0, width: 320, height: 240))
+        terminalView.layoutIfNeeded()
+        // Feed enough lines to produce scrollback overflow.
+        let lines = (1...120).map { "line \($0)\r\n" }.joined()
+        terminalView.feed(text: lines)
+        terminalView.layoutIfNeeded()
+
+        // Simulate user scrolling up to read earlier history.
+        var observedStates: [Bool] = []
+        terminalView.onScrolledFromBottomChanged = { observedStates.append($0) }
+        if terminalView.maxScrollOffsetY > 40 {
+            terminalView.setContentOffset(CGPoint(x: 0, y: 0), animated: false)
+            XCTAssertTrue(terminalView.isScrolledFromBottom, "scrolling up must show the jump-to-bottom button")
+            // Tapping jump-to-bottom (animated) immediately hides the button and marks snapping state.
+            terminalView.scrollToBottom(animated: true)
+            XCTAssertFalse(terminalView.isScrolledFromBottom, "tapping jump-to-bottom must clear scrolled-up state immediately")
+            XCTAssertEqual(observedStates.last, false)
+        }
     }
 }

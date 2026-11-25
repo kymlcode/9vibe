@@ -87,6 +87,9 @@ public final class TerminalSession {
     private var subscription: HostConnection.Subscription?
     private var joined = false
     private var rejoining = false
+    /// Live seq reported during `join()` before a delayed replay chunk arrives; if a late replay stops below this
+    /// seq, we immediately pull `(replaySeq + 1)...expectedLiveSeq` so the latest turn is never lost.
+    private var expectedLiveSeq: Int?
     /// The size of the terminal view as last told to the host; a forced re-join must not shrink it back to 80x24.
     private var lastSize: (cols: Int, rows: Int) = (80, 24)
 
@@ -149,16 +152,31 @@ public final class TerminalSession {
         }
     }
 
-    public static func rename(on connection: HostConnection, id: String, name: String) async throws {
-        let reply = try await connection.request("renameSession", ["sessionId": id, "name": name])
+    public static func rename(on connection: HostConnection, id: String, name: String,
+                              skipConversationSync: Bool = false) async throws {
+        var payload: [String: Any] = ["sessionId": id, "name": name]
+        if skipConversationSync { payload["skipConversationSync"] = true }
+        let reply = try await connection.request("renameSession", payload)
         guard let dict = reply as? [String: Any], dict["success"] as? Bool == true else {
             throw HostError.badReply("renameSession: \(reply)")
         }
     }
 
-    public static func listAgentSessions(on connection: HostConnection, cwd: String?, limit: Int = 30) async throws -> [AgentHistoryItem] {
+    public static func moveSession(on connection: HostConnection, sessionId: String, workspaceId: String?) async throws {
+        let payload: [String: Any] = [
+            "sessionId": sessionId,
+            "workspaceId": workspaceId ?? NSNull(),
+        ]
+        let reply = try await connection.request("moveSession", payload)
+        guard let dict = reply as? [String: Any], dict["success"] as? Bool == true else {
+            throw HostError.badReply("moveSession: \(reply)")
+        }
+    }
+
+    public static func listAgentSessions(on connection: HostConnection, cwd: String?, limit: Int = 30, fresh: Bool = false) async throws -> [AgentHistoryItem] {
         var payload: [String: Any] = ["limit": limit]
         if let cwd, !cwd.isEmpty { payload["cwd"] = cwd }
+        if fresh { payload["fresh"] = true }
         let reply = try await connection.request("getAgentSessions", payload)
         guard let dict = reply as? [String: Any], let rows = dict["sessions"] as? [[String: Any]] else {
             throw HostError.badReply("getAgentSessions: \(reply)")
@@ -179,12 +197,24 @@ public final class TerminalSession {
         }
     }
 
+    public static func claimAgentSession(on connection: HostConnection, sessionId: String, agent: String, conversationId: String) async throws {
+        _ = try await connection.request("claimAgentSession", [
+            "sessionId": sessionId,
+            "agent": agent,
+            "conversationId": conversationId,
+        ])
+    }
+
     public static func create(on connection: HostConnection, name: String, cwd: String? = nil,
-                              workspaceId: String? = nil, agent: String? = nil) async throws -> TerminalSession {
+                              workspaceId: String? = nil, agent: String? = nil,
+                              claim: (agent: String, conversationId: String)? = nil) async throws -> TerminalSession {
         var payload: [String: Any] = ["name": name]
         if let cwd { payload["cwd"] = cwd }
         if let workspaceId { payload["workspaceId"] = workspaceId }
         if let agent { payload["agent"] = agent }
+        if let claim {
+            payload["claim"] = ["agent": claim.agent, "conversationId": claim.conversationId]
+        }
         let reply = try await connection.request("createSession", payload)
         guard let dict = reply as? [String: Any], dict["success"] as? Bool == true, let id = dict["sessionId"] as? String else {
             throw HostError.badReply("createSession: \(reply)")
@@ -203,6 +233,7 @@ public final class TerminalSession {
         lastSize = (cols, rows)
         subscription?.cancel()
         sequencer.reset()
+        expectedLiveSeq = nil
         // Listen before asking, or the replay that follows the ack can race past us.
         subscription = connection.on("output") { [weak self] items in self?.handleOutput(items) }
         onReset?()
@@ -210,11 +241,29 @@ public final class TerminalSession {
         guard let dict = reply as? [String: Any], dict["success"] as? Bool == true else {
             throw HostError.badReply("joinSession: \(reply)")
         }
-        // Daemon sessions carry no seq in the ack; the live position comes from peekSeq.
-        if let seq = try? await livePosition() { sequencer.baseline(seq) }
+        // Daemon replays carry the host's live seq snapshot. If live output already advanced past our replay seq
+        // during join, pull the missing tail via requestGap (falling back to rejoin on ring miss) instead of skipping
+        // forward and dropping the latest turn!
+        let replaySize = dict["replaySize"] as? Int ?? 0
+        let liveSeq: Int?
+        if let ackSeq = dict["seq"] as? Int {
+            liveSeq = ackSeq
+        } else {
+            liveSeq = try? await livePosition()
+        }
+        if let seq = liveSeq {
+            if let current = sequencer.lastSeq {
+                if seq > current {
+                    requestGapOrRejoin(from: current + 1, to: seq)
+                }
+            } else {
+                if replaySize > 0 { expectedLiveSeq = seq }
+                sequencer.baseline(seq)
+            }
+        }
         joined = true
         return JoinInfo(name: dict["name"] as? String ?? id, cwd: dict["cwd"] as? String,
-                        total: dict["total"] as? Int ?? 0, replaySize: dict["replaySize"] as? Int ?? 0)
+                        total: dict["total"] as? Int ?? 0, replaySize: replaySize)
     }
 
     public func input(_ text: String) throws { try connection.send("input", ["sessionId": id, "data": text]) }
@@ -230,15 +279,35 @@ public final class TerminalSession {
         return seq
     }
 
-    /// Call when the app comes back to the foreground. Output produced while the link was suspended is lost unless
-    /// more output follows (a gap is only noticed when a LATER chunk arrives). This asks for the host's live
-    /// position and, if we are behind, requests exactly the missing chunks. Returns how many chunks were requested.
+    /// Asks the host to verify whether an idle resumed AI CLI session fell behind its external on-disk transcript
+    /// (e.g. a new interaction round occurred in an IDE or local terminal) and reload it in place if stale.
+    @discardableResult
+    public func syncSessionHistory(force: Bool = false, timeout: TimeInterval = 5) async throws -> Bool {
+        let reply = try await connection.request("syncSessionHistory", ["sessionId": id, "force": force], timeout: timeout)
+        return (reply as? [String: Any])?["reloaded"] as? Bool == true
+    }
+
+    /// Call when the app comes back to the foreground or a warm tab becomes visible again. Output produced while
+    /// suspended or hidden is patched via `requestGap` (rejoining automatically if the ring overflowed or host restarted).
     @discardableResult
     public func catchUp(timeout: TimeInterval = 10) async throws -> Int {
         let position = try await livePosition(timeout: timeout)
-        guard joined, let last = sequencer.lastSeq, position > last else { return 0 }
-        try connection.send("requestGap", ["sessionId": id, "fromSeq": last + 1, "toSeq": position])
-        return position - last
+        guard joined else { return 0 }
+        if let last = sequencer.lastSeq {
+            if position < last {
+                // Host sequence counter restarted (e.g. daemon/host reload): perform a clean rejoin to resync full buffer.
+                _ = try await join(cols: lastSize.cols, rows: lastSize.rows)
+                return max(1, position)
+            }
+            guard position > last else { return 0 }
+            try requestGapOrRejoinThrowing(from: last + 1, to: position)
+            return position - last
+        } else if position > 0 {
+            sequencer.baseline(0)
+            try requestGapOrRejoinThrowing(from: 1, to: position)
+            return position
+        }
+        return 0
     }
 
     /// Stop listening (the PTY keeps running on the host).
@@ -246,6 +315,7 @@ public final class TerminalSession {
         subscription?.cancel()
         subscription = nil
         joined = false
+        expectedLiveSeq = nil
     }
 
     /// End the session on the host.
@@ -262,7 +332,33 @@ public final class TerminalSession {
               let data = Self.bytes(of: dict) else { return }
         let chunk = OutputChunk(seq: dict["seq"] as? Int, data: data,
                                 replay: dict["replay"] as? Bool == true, gap: dict["gap"] as? Bool == true)
+        let pendingExpected = chunk.replay ? expectedLiveSeq : nil
+        if chunk.replay { expectedLiveSeq = nil }
         apply(sequencer.accept(chunk))
+        if chunk.replay, let target = pendingExpected, let replaySeq = chunk.seq, target > replaySeq {
+            requestGapOrRejoin(from: replaySeq + 1, to: target)
+        }
+    }
+
+    private func requestGapOrRejoin(from: Int, to: Int) {
+        try? requestGapOrRejoinThrowing(from: from, to: to)
+    }
+
+    private func requestGapOrRejoinThrowing(from: Int, to: Int) throws {
+        try connection.requestAsync("requestGap", ["sessionId": id, "fromSeq": from, "toSeq": to], timeout: 5) { [weak self] reply in
+            guard let self, let dict = reply as? [String: Any], dict["hit"] as? Bool == false else { return }
+            self.triggerRejoin()
+        }
+    }
+
+    private func triggerRejoin() {
+        guard !rejoining else { return }
+        rejoining = true
+        Task { [weak self] in
+            defer { self?.rejoining = false }
+            guard let self else { return }
+            _ = try? await self.join(cols: self.lastSize.cols, rows: self.lastSize.rows)
+        }
     }
 
     private func apply(_ actions: [OutputSequencer.Action]) {
@@ -271,15 +367,9 @@ public final class TerminalSession {
             case .deliver(let data): onData?(data)
             case .deliverReplay(let data): if let onReplayData { onReplayData(data) } else { onData?(data) }
             case .requestGap(let from, let to):
-                try? connection.send("requestGap", ["sessionId": id, "fromSeq": from, "toSeq": to])
+                requestGapOrRejoin(from: from, to: to)
             case .needRejoin:
-                guard !rejoining else { continue }
-                rejoining = true
-                Task { [weak self] in
-                    defer { self?.rejoining = false }
-                    guard let self else { return }
-                    _ = try? await self.join(cols: self.lastSize.cols, rows: self.lastSize.rows)
-                }
+                triggerRejoin()
             }
         }
     }

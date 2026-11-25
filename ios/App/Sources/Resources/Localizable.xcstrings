@@ -4576,6 +4576,17 @@
           }
         }
       }
+    },
+    "Jump to bottom": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "一键置底"
+          }
+        }
+      }
     }
   },
   "version": "1.0"

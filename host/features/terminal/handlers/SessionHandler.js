@@ -5,9 +5,9 @@ import { resolveShell, getShellList, SESSION_NAME_MAX, AUTO_NAME_RE, OUTPUT_SLIC
 import { createLogger } from "../../../lib/logger.js";
 
 const capsLogger = createLogger("terminal");
-import { detectAgentClis, agentRenameCommand, agentIdFromProcess } from "../agentCatalog.js";
-import { listAgentSessions, matchLiveSessions, conversationTitle, deleteAgentSession, searchAgentSessions } from "../agentHistory.js";
-import { getLiveConversations, forgetSession, claimResumedConversation, getConversation, getSessionAgent, setSessionAgent } from "../statusManager.js";
+import { detectAgentClis, agentRenameCommand, agentIdFromProcess, isShellProcess } from "../agentCatalog.js";
+import { listAgentSessions, matchLiveSessions, conversationTitle, deleteAgentSession, searchAgentSessions, getConversationUpdatedAt, resumeCommand, clearHistoryCache } from "../agentHistory.js";
+import { getLiveConversations, forgetSession, claimResumedConversation, getConversation, getSessionAgent, setSessionAgent, getStatus, getLastOutputAt, getLastInputAt, STATES } from "../statusManager.js";
 import { setSessionMode, sendTerminalInput, CLEAR_LINE } from "../sessionMode.js";
 import { engineFromAgent } from "../conversationModes.js";
 import { isCodespaces } from "../codespaceManager.js";
@@ -412,8 +412,8 @@ export function setupSessionHandlers(socket, io, sessions, workspaces, sessionWo
   });
 
   // List past agent CLI conversations for a directory to resume in place.
-  socket.on("getAgentSessions", async ({ cwd, limit } = {}, callback) => {
-    const rows = await listAgentSessions({ cwd, limit });
+  socket.on("getAgentSessions", async ({ cwd, limit, fresh } = {}, callback) => {
+    const rows = await listAgentSessions({ cwd, limit, fresh: Boolean(fresh) });
     callback?.({ success: true, sessions: matchLiveSessions(rows, liveHistoryRows(sessions)) });
     syncAutoNames(io, sessions);
   });
@@ -424,12 +424,103 @@ export function setupSessionHandlers(socket, io, sessions, workspaces, sessionWo
     callback?.({ success: true, sessions: matchLiveSessions(found, liveHistoryRows(sessions)), truncated });
   });
 
+  // Reload an idle resumed agent CLI in place if its external transcript on disk advanced strictly
+  // AFTER this PTY's last local activity (e.g., another turn happened in IDE/local terminal outside 9Vibe).
+  const EXTERNAL_SYNC_MARGIN_MS = 3000;
+  const EXTERNAL_SYNC_IDLE_MS = 4000;
+  const EXTERNAL_SYNC_COOLDOWN_MS = 8000;
+
+  const isReloadableForeground = (fg, engine) => {
+    if (!fg) return true;
+    if (isShellProcess(fg)) return true;
+    if (agentIdFromProcess(fg) === engine) return true;
+    const lower = String(fg).toLowerCase();
+    // Node/Python/Bun wrappers commonly host agent CLIs (claude, codex, opencode, agy).
+    return lower === "node" || lower === "bun" || lower === "deno" || lower === "python" || lower === "python3";
+  };
+
+  const syncExternalConversationIfStale = async (sessionId, session, { force = false } = {}) => {
+    if (!session) return false;
+    const conv = getConversation(sessionId);
+    if (!conv || !conv.id || conv.agent === "tmux") return false;
+    const engine = engineFromAgent(conv.agent) || conv.agent;
+    const line = resumeCommand(engine, conv.id);
+    if (!line) return false;
+
+    const now = Date.now();
+    if (!force && session.lastExternalSyncAt && now - session.lastExternalSyncAt < EXTERNAL_SYNC_COOLDOWN_MS) return false;
+    if (getStatus(sessionId)?.state === STATES.WORKING) return false;
+
+    const localActivityAt = Math.max(
+      getLastOutputAt(sessionId),
+      getLastInputAt(sessionId),
+      session.lastExternalSyncAt || 0,
+      session.createdAt || 0
+    );
+    if (!force && now - localActivityAt < EXTERNAL_SYNC_IDLE_MS) return false;
+
+    const externalAt = getConversationUpdatedAt(engine, conv.id, session.cwd || session.workspacePath);
+    if (!externalAt || externalAt <= localActivityAt + EXTERNAL_SYNC_MARGIN_MS) return false;
+
+    const readForeground = async () => {
+      if (session.daemon && daemonClient.isConnected()) {
+        return (await daemonClient.listSessions().catch(() => [])).find((s) => s.id === sessionId)?.foregroundProcess || null;
+      }
+      return session.pty ? path.basename(session.pty.process || "") : null;
+    };
+
+    const fg = await readForeground();
+    if (!isReloadableForeground(fg, engine)) return false;
+
+    session.lastExternalSyncAt = Date.now();
+    capsLogger.info(`[sync] external transcript newer by ${Math.round((externalAt - localActivityAt) / 1000)}s for ${sessionId} (${engine}:${conv.id}); refreshing CLI in place`);
+
+    if (isShellProcess(fg)) {
+      sendTerminalInput(sessionId, session, `${CLEAR_LINE}${line}\r`);
+      return true;
+    }
+
+    // Exit stale TUI cleanly (Ctrl+C x2), wait briefly until shell prompt returns, then re-launch resume command.
+    sendTerminalInput(sessionId, session, "\x03\x03");
+    (async () => {
+      const deadline = Date.now() + 1800;
+      while (Date.now() < deadline) {
+        await new Promise((r) => setTimeout(r, 200));
+        if (!sessions.has(sessionId)) return;
+        const curFg = await readForeground();
+        if (isShellProcess(curFg)) break;
+      }
+      if (!sessions.has(sessionId)) return;
+      session.lastExternalSyncAt = Date.now();
+      sendTerminalInput(sessionId, session, `${CLEAR_LINE}${line}\r`);
+    })().catch(() => {});
+    return true;
+  };
+
   // Claim conversation immediately on resume rather than waiting for first CLI hook.
   socket.on("claimAgentSession", ({ sessionId, agent, conversationId } = {}, callback) => {
     claimResumedConversation(sessionId, { agent, sessionId: conversationId });
+    const session = sessions.get(sessionId);
+    if (session) {
+      if (!session.agent && agent && agent !== "tmux") session.agent = agent;
+      saveSessionMetadata(sessions);
+      clearHistoryCache(session.cwd || session.workspacePath || null);
+    }
     queueSkillInstall(engineFromAgent(agent) || agent);
     syncAutoNames(io, sessions, sessionId);
     callback?.({ success: true });
+  });
+
+  // On-demand external transcript freshness check when a warm tab becomes visible again.
+  socket.on("syncSessionHistory", async ({ sessionId, force } = {}, callback) => {
+    const session = sessions.get(sessionId);
+    if (!session) return callback?.({ success: false, reloaded: false });
+    try {
+      const reloaded = await syncExternalConversationIfStale(sessionId, session, { force: Boolean(force) });
+      callback?.({ success: true, reloaded });
+    } catch (e) {
+      callback?.({ success: false, reloaded: false, error: e.message });
+    }
   });
 
   // Move a terminal between the agent CLI in it and the chat UI, on the exact
@@ -455,7 +546,7 @@ export function setupSessionHandlers(socket, io, sessions, workspaces, sessionWo
   });
 
   socket.on("createSession", async (payload, callback) => {
-    const { name, shellId, workspaceId, groupId, cwd, nameIsAuto, agent, replaces } = payload ?? {};
+    const { name, shellId, workspaceId, groupId, cwd, nameIsAuto, agent, replaces, claim } = payload ?? {};
     const sessionId = `session-${Date.now()}`;
     const wsId = workspaceId ?? groupId;
     const workspace = wsId ? workspaces.get(wsId) : null;
@@ -496,6 +587,10 @@ export function setupSessionHandlers(socket, io, sessions, workspaces, sessionWo
         const result = await daemonClient.createSession(autoName, 80, 24, shellId, sessionId, resolvedCwd);
         if (result.success) {
           if (agentId) setSessionAgent(result.sessionId, agentId);
+          if (claim?.agent && claim?.conversationId) {
+            claimResumedConversation(result.sessionId, { agent: claim.agent, sessionId: claim.conversationId });
+            clearHistoryCache(resolvedCwd);
+          }
           sessions.set(result.sessionId, { daemon: true, name: autoName, autoNamed, createdAt: Date.now(), cwd: result.cwd, workspacePath, shellId: result.shellId, shellLabel: result.shellLabel, agent: agentId });
           if (workspace) { sessionWorkspaces[result.sessionId] = workspace.id; persist(); }
           saveSessionMetadata(sessions);
@@ -508,6 +603,10 @@ export function setupSessionHandlers(socket, io, sessions, workspaces, sessionWo
 
       const ptyProcess = pty.spawn(shellConfig.path, shellConfig.args, { name: "xterm-256color", cols: 80, rows: 24, cwd: resolvedCwd, env: shellEnv, useConpty: false });
       if (agentId) setSessionAgent(sessionId, agentId);
+      if (claim?.agent && claim?.conversationId) {
+        claimResumedConversation(sessionId, { agent: claim.agent, sessionId: claim.conversationId });
+        clearHistoryCache(resolvedCwd);
+      }
       const sessionData = { pty: ptyProcess, name: autoName, autoNamed, createdAt: Date.now(), buffer: [], cwd: resolvedCwd, workspacePath, shellId: shellConfig.id, shellLabel: shellConfig.label, agent: agentId };
 
       attachPtyListeners(ptyProcess, sessionId, sessionData, io, sessions);
@@ -562,9 +661,18 @@ export function setupSessionHandlers(socket, io, sessions, workspaces, sessionWo
           saveSessionMetadata(sessions);
         }
         const result = await daemonClient.joinSession(sessionId);
+        // Apply client viewport dimensions immediately on join so newly created/resumed CLIs render at real screen size.
+        if (Number.isInteger(joinCols) && Number.isInteger(joinRows) &&
+            joinCols >= RESPAWN_MIN_COLS && joinRows >= RESPAWN_MIN_ROWS &&
+            (joinCols !== session.lastCols || joinRows !== session.lastRows)) {
+          daemonClient.resizeSession(sessionId, joinCols, joinRows);
+          session.lastCols = joinCols;
+          session.lastRows = joinRows;
+        }
         // Persist live cwd (user may have cd'd) — agent is source of truth
         if (result.cwd && result.cwd !== session.cwd) { session.cwd = result.cwd; saveSessionMetadata(sessions); }
-        callback({ success: result.success, name: session.name, cwd: result.cwd || session.cwd, total: result.total || 0, replaySize: result.replaySize || 0, error: result.error });
+        const syncingExternal = await syncExternalConversationIfStale(sessionId, session).catch(() => false);
+        callback({ success: result.success, name: session.name, cwd: result.cwd || session.cwd, total: result.total || 0, replaySize: result.replaySize || 0, seq: currentSeq(sessionId), syncingExternal, error: result.error });
       } catch (e) {
         callback({ success: false, error: e.message });
       }
@@ -675,7 +783,7 @@ export function setupSessionHandlers(socket, io, sessions, workspaces, sessionWo
   });
 
   socket.on("renameSession", async (payload, callback) => {
-    const { sessionId, name } = payload ?? {};
+    const { sessionId, name, skipConversationSync } = payload ?? {};
     const session = sessions.get(sessionId);
     if (!session) return callback({ success: false, error: "Session not found" });
 
@@ -683,8 +791,9 @@ export function setupSessionHandlers(socket, io, sessions, workspaces, sessionWo
       session.name = name;
       // The user named this terminal: its conversation's title stops driving it.
       session.autoNamed = false;
-      // And the conversation takes the name too, into its own CLI's store where it can.
-      pushRenameToConversation(sessions, sessionId, name);
+      // And the conversation takes the name too, into its own CLI's store where it can
+      // (skipped when syncing an already-matching history title so we never inject `/rename` noise).
+      if (!skipConversationSync) pushRenameToConversation(sessions, sessionId, name);
       broadcast(io, "session-renamed", { sessionId, name });
       saveSessionMetadata(sessions);
       callback({ success: true });

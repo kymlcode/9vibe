@@ -17,7 +17,24 @@ struct NineVibeApp: App {
 }
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
+    private var isDuplicateInstance = false
+
     func applicationDidFinishLaunching(_ notification: Notification) {
+        // Prevent duplicate menu bar instances if the crash-recovery watchdog and user open collide.
+        if let bundleID = Bundle.main.bundleIdentifier {
+            let myPID = ProcessInfo.processInfo.processIdentifier
+            let others = NSRunningApplication.runningApplications(withBundleIdentifier: bundleID)
+                .filter { $0.processIdentifier != myPID }
+            if let existing = others.first {
+                isDuplicateInstance = true
+                existing.activate()
+                NSApp.terminate(nil)
+                return
+            }
+        }
+        // Prevent macOS Sudden/Automatic Termination from quietly closing our menu bar host supervisor.
+        ProcessInfo.processInfo.disableAutomaticTermination("9Vibe keeps the local host permanently running")
+        ProcessInfo.processInfo.disableSuddenTermination()
         Task { @MainActor in
             HostModel.shared.begin()
             // A crowded menu bar can hide the icon (a notch Mac with many menu bar apps), so the same panel opens as a window too:
@@ -34,7 +51,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// Quitting stops the host this app started (and only that one), then quits.
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        HostModel.shared.shutdown()
+        if !isDuplicateInstance {
+            HostModel.shared.shutdown()
+        }
         return .terminateNow
     }
 }

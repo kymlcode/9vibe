@@ -63,6 +63,8 @@ struct HomeHubView: View {
     @State private var deletingSyncedComputer: HostProfile?
     @State private var syncFeedbackText: String?
     @State private var desktopImmersive = false
+    /// Latches true on first visit to Remote Desktop so `RemoteDesktopView` mounts once and stays warm across tab switches.
+    @State private var hasMountedDesktopTab = false
 
     private var terminalSettings: TerminalSettings { TerminalSettings.shared }
     private var theme: AppTheme { terminalSettings.appTheme }
@@ -75,13 +77,8 @@ struct HomeHubView: View {
             ZStack(alignment: isDesktopLandscape ? .leading : .bottom) {
                 theme.swiftUIBackground.ignoresSafeArea()
 
-                VStack(spacing: 0) {
-                    if app.activeTab != .desktop {
-                        topBar
-                    }
-                    tabContent(isDesktopLandscape: isDesktopLandscape)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                }
+                tabContent(isDesktopLandscape: isDesktopLandscape)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
 
                 if !isDesktopImmersive {
                     floatingTabBar(vertical: isDesktopLandscape)
@@ -101,7 +98,11 @@ struct HomeHubView: View {
     private var rootWithSheets: some View {
         rootLayout
         .onChange(of: app.activeTab) { _, tab in
+            if tab == .desktop { hasMountedDesktopTab = true }
             if tab != .desktop && desktopImmersive { desktopImmersive = false }
+        }
+        .onAppear {
+            if app.activeTab == .desktop { hasMountedDesktopTab = true }
         }
         .onChange(of: app.desktopSession?.phase) { _, phase in
             if phase != .connected && desktopImmersive { desktopImmersive = false }
@@ -113,15 +114,23 @@ struct HomeHubView: View {
                 session: target.session,
                 workspaceName: target.workspaceName,
                 cwd: target.cwd,
-                nextNumber: target.session.terminals.count + 1
-            ) { name, agentTag, launchCmd in
-                if let created = await target.session.createTerminal(
-                    name: name, workspaceId: target.workspaceId, cwd: target.cwd,
-                    agent: agentTag, launchCommand: launchCmd
-                ) {
-                    app.openTerminal(created, on: target.profile, workspaceFolderID: target.workspaceId)
+                nextNumber: target.session.terminals.count + 1,
+                onCreate: { name, agentTag, launchCmd in
+                    if let created = await target.session.createTerminal(
+                        name: name, workspaceId: target.workspaceId, cwd: target.cwd,
+                        agent: agentTag, launchCommand: launchCmd
+                    ) {
+                        app.openTerminal(created, on: target.profile, workspaceFolderID: target.workspaceId)
+                    }
+                },
+                onResumeHistory: { item in
+                    if let resumed = await target.session.resumeHistoryItem(
+                        item, workspaceId: target.workspaceId, cwd: target.cwd
+                    ) {
+                        app.openTerminal(resumed, on: target.profile, workspaceFolderID: target.workspaceId)
+                    }
                 }
-            }
+            )
         }
         .sheet(item: $newWorkspaceTarget) { target in
             DirectoryPickerSheet(session: target.session) { name, path in
@@ -348,53 +357,74 @@ struct HomeHubView: View {
 
     // MARK: tabs
 
+    /// Keeps Sessions, Remote Desktop (once visited), and Settings mounted in a warm `ZStack` so switching between
+    /// tabs never destroys views, resets scroll state, or tears down / reconnects the remote desktop stream.
     @ViewBuilder
     private func tabContent(isDesktopLandscape: Bool) -> some View {
-        switch app.activeTab {
-        case .sessions:
+        let onSessions = app.activeTab == .sessions
+        let onDesktop = app.activeTab == .desktop
+        let onSettings = app.activeTab == .settings
+
+        ZStack {
             sessionsTab
-        case .desktop:
-            desktopTab(isLandscape: isDesktopLandscape)
-        case .settings:
+                .opacity(onSessions ? 1 : 0)
+                .allowsHitTesting(onSessions)
+                .accessibilityHidden(!onSessions)
+
+            if hasMountedDesktopTab || onDesktop {
+                desktopTab(isLandscape: isDesktopLandscape, isActive: onDesktop && !app.showCanvas)
+                    .opacity(onDesktop ? 1 : 0)
+                    .allowsHitTesting(onDesktop)
+                    .accessibilityHidden(!onDesktop)
+            }
+
             settingsTab
+                .opacity(onSettings ? 1 : 0)
+                .allowsHitTesting(onSettings)
+                .accessibilityHidden(!onSettings)
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
     private var sessionsTab: some View {
-        Group {
-            if app.profiles.isEmpty {
-                emptyComputersView
-            } else {
-                List {
-                    ForEach(app.profiles) { profile in
-                        computerSection(profile)
+        VStack(spacing: 0) {
+            topBar
+            Group {
+                if app.profiles.isEmpty {
+                    emptyComputersView
+                } else {
+                    List {
+                        ForEach(app.profiles) { profile in
+                            computerSection(profile)
+                        }
+                        Color.clear
+                            .frame(height: 84)
+                            .listRowBackground(Color.clear)
+                            .listRowSeparator(.hidden)
                     }
-                    Color.clear
-                        .frame(height: 84)
-                        .listRowBackground(Color.clear)
-                        .listRowSeparator(.hidden)
-                }
-                .listStyle(.plain)
-                .scrollContentBackground(.hidden)
-                .refreshable {
-                    let live = Array(app.sessions.values)
-                    if !live.isEmpty {
-                        await withTaskGroup(of: Void.self) { group in
-                            for s in live {
-                                group.addTask { @MainActor in
-                                    if s.phase == .connected { await s.refreshTerminals() }
-                                    else { await s.retry() }
+                    .listStyle(.plain)
+                    .scrollContentBackground(.hidden)
+                    .refreshable {
+                        let live = Array(app.sessions.values)
+                        if !live.isEmpty {
+                            await withTaskGroup(of: Void.self) { group in
+                                for s in live {
+                                    group.addTask { @MainActor in
+                                        if s.phase == .connected { await s.refreshTerminals() }
+                                        else { await s.retry() }
+                                    }
                                 }
                             }
+                        } else if let first = app.profiles.first {
+                            app.activate(first, connect: true)
                         }
-                    } else if let first = app.profiles.first {
-                        app.activate(first, connect: true)
-                    }
-                    if app.isCloudSyncEnabled {
-                        await app.syncCloudNow()
+                        if app.isCloudSyncEnabled {
+                            await app.syncCloudNow()
+                        }
                     }
                 }
             }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
     }
 
@@ -602,40 +632,34 @@ struct HomeHubView: View {
 
         case .failed(let failure):
             let waiting = session.isReconnecting || session.isRetrying
-            VStack(alignment: .leading, spacing: 10) {
-                if waiting {
-                    HStack(spacing: 8) {
-                        Image(systemName: "wave.3.right")
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(theme.swiftUIAccent)
-                        Text("Reconnecting smoothly…")
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(theme.swiftUIForeground)
-                        Spacer(minLength: 4)
-                    }
-
-                    CalmProgressTrack(height: 3.5, accent: theme.swiftUIAccent)
-
-                    HStack(spacing: 10) {
-                        Text("Automatically reconnecting in the background…")
-                            .font(.system(size: 11))
-                            .foregroundStyle(theme.swiftUIMuted)
-                            .lineLimit(1)
-                        Spacer(minLength: 4)
-                        if !session.isRetrying {
-                            Button { Task { await session.retry() } } label: {
-                                Text("Reconnect now")
-                                    .font(.caption2.weight(.semibold))
-                                    .foregroundStyle(theme.swiftUIAccent)
-                                    .padding(.horizontal, 10)
-                                    .padding(.vertical, 4)
-                                    .background(theme.swiftUIAccent.opacity(0.12), in: Capsule())
-                            }
-                            .buttonStyle(.plain)
-                            .accessibilityIdentifier("hub-retry-button")
+            if waiting {
+                HStack(alignment: .center, spacing: 8) {
+                    PatientLoadingView(kind: .reconnecting, compact: true)
+                    if !session.isRetrying {
+                        Button { Task { await session.retry() } } label: {
+                            Text("Reconnect now")
+                                .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
+                                .foregroundStyle(theme.swiftUIAccent)
                         }
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier("hub-retry-button")
                     }
-                } else {
+                }
+                .padding(.leading, 24)
+                .padding(.trailing, 12)
+                .padding(.vertical, 4)
+                .listRowBackground(Color.clear)
+                .listRowSeparator(.hidden)
+                if !session.cachedTerminals.isEmpty {
+                    let groups = groupedSessions(terminals: session.cachedTerminals, workspaces: session.cachedWorkspaces)
+                    ForEach(groups) { group in
+                        workspaceGroupRows(group, profile: profile, session: session)
+                            .opacity(0.65)
+                            .disabled(true)
+                    }
+                }
+            } else {
+                VStack(alignment: .leading, spacing: 10) {
                     HStack(alignment: .top, spacing: 8) {
                         Image(systemName: failure == .hostOffline || failure == .unreachable || failure == .lost ? "desktopcomputer" : "exclamationmark.circle")
                             .font(.subheadline)
@@ -665,15 +689,15 @@ struct HomeHubView: View {
                         Spacer()
                     }
                 }
+                .padding(12)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(theme.swiftUISurfaceElevated, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 11, style: .continuous).strokeBorder(theme.swiftUIBorder, lineWidth: 0.9))
+                .padding(.leading, 28)
+                .padding(.trailing, 8)
+                .listRowBackground(Color.clear)
+                .listRowSeparator(.hidden)
             }
-            .padding(12)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(theme.swiftUISurfaceElevated, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 11, style: .continuous).strokeBorder(theme.swiftUIBorder, lineWidth: 0.9))
-            .padding(.leading, 28)
-            .padding(.trailing, 8)
-            .listRowBackground(Color.clear)
-            .listRowSeparator(.hidden)
 
         case .connected:
             let groups = groupedSessions(session)
@@ -782,9 +806,7 @@ struct HomeHubView: View {
                         } else {
                             collapsedWorkspaces.remove(key)
                             visibleHistoryWorkspaces.insert(key)
-                            if discovered.isEmpty {
-                                Task { await session.refreshHistory(forWorkspaceKey: group.id, cwd: group.path) }
-                            }
+                            Task { await session.refreshHistory(forWorkspaceKey: group.id, cwd: group.path) }
                         }
                     }
                 } label: {
@@ -848,9 +870,7 @@ struct HomeHubView: View {
                             } else {
                                 collapsedWorkspaces.remove(key)
                                 visibleHistoryWorkspaces.insert(key)
-                                if discovered.isEmpty {
-                                    Task { await session.refreshHistory(forWorkspaceKey: group.id, cwd: group.path) }
-                                }
+                                Task { await session.refreshHistory(forWorkspaceKey: group.id, cwd: group.path) }
                             }
                         }
                     } label: {
@@ -933,8 +953,7 @@ struct HomeHubView: View {
     }
 
     private func discoveredHistory(for group: SessionGroup, session: HostSession) -> [TerminalSession.AgentHistoryItem] {
-        guard session.phase == .connected else { return [] }
-        return session.agentHistoryByWorkspace[group.id] ?? []
+        session.visibleHistory(forWorkspaceKey: group.id)
     }
 
     @ViewBuilder
@@ -1087,7 +1106,7 @@ struct HomeHubView: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .disabled(item.resume == nil || isBusy)
+        .disabled((item.resume == nil && item.openSessionId == nil) || isBusy)
         .padding(.leading, viewMode == .grid ? 12 : 40)
         .padding(.trailing, 10)
         .listRowBackground(Color.clear)
@@ -1114,9 +1133,8 @@ struct HomeHubView: View {
 
     private func sessionGridCard(_ item: TerminalSession.Summary, group: SessionGroup, profile: HostProfile, session: HostSession) -> some View {
         let pane = session.panes.first { $0.terminalID == item.id }
-        let rawTitle = (pane?.title?.isEmpty == false ? pane?.title : nil) ?? item.name
-        let kind = AgentKind.from(agent: item.agent, title: rawTitle)
-        let label = AgentKind.cleanTitle(rawTitle, kind: kind)
+        let label = HostSession.displayTitle(hostName: item.name, oscTitle: pane?.title, agent: item.agent)
+        let kind = AgentKind.from(agent: item.agent, title: pane?.title ?? item.name)
         let preview = pane?.previewLines ?? []
         let timeText = Self.relativeTime(from: item.createdAt)
 
@@ -1239,9 +1257,8 @@ struct HomeHubView: View {
 
     private func sessionRow(_ item: TerminalSession.Summary, group: SessionGroup, profile: HostProfile, session: HostSession) -> some View {
         let pane = session.panes.first { $0.terminalID == item.id }
-        let rawTitle = (pane?.title?.isEmpty == false ? pane?.title : nil) ?? item.name
-        let kind = AgentKind.from(agent: item.agent, title: rawTitle)
-        let label = AgentKind.cleanTitle(rawTitle, kind: kind)
+        let label = HostSession.displayTitle(hostName: item.name, oscTitle: pane?.title, agent: item.agent)
+        let kind = AgentKind.from(agent: item.agent, title: pane?.title ?? item.name)
         let inCanvas: Bool = {
             guard let ws = app.workspace else { return false }
             return ws.workspace.holder(of: item.id, on: ws.storedComputerID(for: profile.id)) != nil
@@ -1299,13 +1316,15 @@ struct HomeHubView: View {
     // MARK: remote desktop tab
 
     @ViewBuilder
-    private func desktopTab(isLandscape: Bool) -> some View {
+    private func desktopTab(isLandscape: Bool, isActive: Bool) -> some View {
         if let session = app.desktopSession {
-            if session.phase == .connected {
+            if session.phase == .connected || (session.tabDesktopModel.hasCachedFrame && (session.isReconnecting || session.isRetrying)) {
                 RemoteDesktopView(
                     session: session,
+                    model: session.tabDesktopModel,
                     embedded: true,
-                    focused: true,
+                    focused: isActive,
+                    hidden: !isActive,
                     computers: app.profiles,
                     phaseForComputer: { app.sessions[$0]?.phase },
                     onSelectComputer: { app.selectDesktopComputer($0, connect: true) },
@@ -1322,14 +1341,18 @@ struct HomeHubView: View {
                     }
                     Spacer()
                     if session.phase == .connecting || session.isReconnecting || session.isRetrying {
-                        PatientLoadingView(kind: session.phase == .connecting ? .computer(name: session.profile.name) : .reconnecting)
-                            .padding(.horizontal, 24)
+                        if isActive {
+                            PatientLoadingView(kind: session.phase == .connecting ? .computer(name: session.profile.name) : .reconnecting)
+                                .padding(.horizontal, 24)
+                        }
                     } else if session.phase == .awaitingApproval {
                         Image(systemName: "lock.shield").font(.system(size: 40)).foregroundStyle(theme.swiftUIAccent)
                         Text("Waiting for approval").font(.headline)
                         Text(verbatim: session.deviceCode).font(.title3.monospaced())
-                        CalmProgressTrack(height: 3.5, accent: theme.swiftUIAccent)
-                            .frame(maxWidth: 200)
+                        if isActive {
+                            CalmProgressTrack(height: 3.5, accent: theme.swiftUIAccent)
+                                .frame(maxWidth: 200)
+                        }
                     } else {
                         Image(systemName: "display").font(.system(size: 40)).foregroundStyle(theme.swiftUIMuted)
                         Text(verbatim: session.profile.name).font(.headline)
@@ -1409,6 +1432,7 @@ struct HomeHubView: View {
 
     private var settingsTab: some View {
         VStack(spacing: 0) {
+            topBar
             // Top functional tab bar — directly displays each setting category with live previews
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 8) {
@@ -2233,7 +2257,7 @@ struct HomeHubView: View {
                 HStack {
                     Text("Version").foregroundStyle(theme.swiftUIForeground)
                     Spacer()
-                    Text(verbatim: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.1.25")
+                    Text(verbatim: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.1.26")
                         .foregroundStyle(theme.swiftUIMuted)
                 }
                 HStack {
@@ -2512,6 +2536,7 @@ private struct NewTerminalSheet: View {
     let cwd: String?
     let nextNumber: Int
     let onCreate: (String?, String?, String?) async -> Void
+    let onResumeHistory: (TerminalSession.AgentHistoryItem) async -> Void
 
     @Environment(\.dismiss) private var dismiss
     @AppStorage("newTerminalSkipPermissions") private var skipPermissions = false
@@ -2733,29 +2758,30 @@ private struct NewTerminalSheet: View {
     }
 
     private var historyBody: some View {
-        Group {
+        let visibleHistory = history.filter { !session.isHistoryItemClaimed($0) }
+        return Group {
             if loadingHistory {
                 VStack { Spacer(); ProgressView(); Spacer() }
-            } else if history.isEmpty {
+            } else if visibleHistory.isEmpty {
                 ContentUnavailableView {
                     Label("No recent conversations", systemImage: "clock")
                 } description: {
                     Text("Past Claude Code or Codex sessions in this folder appear here.")
                 }
             } else {
-                List(history) { item in
+                List(visibleHistory) { item in
                     let kind = AgentKind.from(agent: item.agent, title: item.title)
                     Button {
                         creating = true
                         Task {
-                            await onCreate(item.title, item.agent, item.resume)
+                            await onResumeHistory(item)
                             dismiss()
                         }
                     } label: {
                         HStack(spacing: 10) {
                             AgentIconView(kind: kind, size: 18)
                             VStack(alignment: .leading, spacing: 2) {
-                                Text(verbatim: AgentKind.cleanTitle(item.title, kind: kind))
+                                Text(verbatim: item.title)
                                     .font(.subheadline.weight(.medium))
                                     .foregroundStyle(.white)
                                     .lineLimit(1)
@@ -2771,7 +2797,7 @@ private struct NewTerminalSheet: View {
                         .padding(.vertical, 4)
                     }
                     .buttonStyle(.plain)
-                    .disabled(creating)
+                    .disabled((item.resume == nil && item.openSessionId == nil) || creating)
                     .listRowBackground(Color.clear)
                 }
                 .listStyle(.plain)

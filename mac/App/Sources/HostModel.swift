@@ -1,5 +1,6 @@
 import AppKit
 import MacCore
+import Network
 import Observation
 import ServiceManagement
 import SwiftUI
@@ -48,20 +49,31 @@ final class HostModel {
         set {
             UserDefaults.standard.set(newValue, forKey: "keepAlwaysRunning")
             updateSleepAssertion()
+            syncWatchdogAgent()
         }
     }
 
     private let home = NSHomeDirectory()
     private let api = HostAPI()
     private let process: HostProcess
+    private let supervisor: LaunchAgentSupervisor
     private var poller: Task<Void, Never>?
     private var restartTask: Task<Void, Never>?
+    private var pathMonitor: NWPathMonitor?
+    private var lastPathSatisfied = true
     private var approvalOpen = false
     private var exitedBy: Int32?
     private var started = false
-    /// True whenever the user (or startAtOpen) wants the host running; cleared only on explicit Stop or Quit.
+    /// True whenever the user (or startAtOpen/keepAlwaysRunning) wants the host running; cleared only on explicit Stop or Quit.
     private var desiredRunning = false
+    /// True ONLY when the user explicitly clicked Stop or Quit.
+    private var userExplicitlyStopped = false
     private var consecutiveFailures = 0
+    /// Consecutive 1-second poll ticks where our child PID is alive yet `/api/health` fails (catches hung/frozen Node processes).
+    private var unhealthyRunningTicks = 0
+    private var wasHealthyOnce = false
+    /// Consecutive transient port-busy hits during a crash/restart race before surfacing a refusal banner.
+    private var portBusyRetries = 0
     private var sleepActivity: NSObjectProtocol?
     private var workspaceObservers: [NSObjectProtocol] = []
     private var distributedObservers: [NSObjectProtocol] = []
@@ -71,6 +83,7 @@ final class HostModel {
 
     private init() {
         process = HostProcess(logURL: URL(fileURLWithPath: "\(NSHomeDirectory())/.9vibe/logs/mac-app-host.log"))
+        supervisor = LaunchAgentSupervisor(home: NSHomeDirectory())
         hostRoot = HostLocator.find(saved: UserDefaults.standard.string(forKey: "hostRoot"), home: home,
                                     bundledResources: Bundle.main.resourcePath)
         launchAtLogin = SMAppService.mainApp.status == .enabled
@@ -81,8 +94,15 @@ final class HostModel {
     func begin() {
         guard !started else { return }
         started = true
+        userExplicitlyStopped = false
+        if startAtOpen || keepAlwaysRunning {
+            desiredRunning = true
+        }
         refreshPermissions()
         installWakeObservers()
+        installNetworkMonitor()
+        updateSleepAssertion()
+        syncWatchdogAgent()
         node = NodeLocator.find(home: home, pathEnv: ProcessInfo.processInfo.environment["PATH"] ?? "")
         lastTickDate = Date()
         poller = Task { [weak self] in
@@ -103,15 +123,19 @@ final class HostModel {
         }
     }
 
-    /// Called when the app quits: the host this app started goes with it (the terminal daemon, a separate process, stays).
+    /// Called when the app quits manually: disarms the crash-recovery LaunchAgent and stops the host this app started.
     func shutdown() {
+        userExplicitlyStopped = true
         desiredRunning = false
         restartTask?.cancel()
         restartTask = nil
         poller?.cancel()
         poller = nil
+        pathMonitor?.cancel()
+        pathMonitor = nil
         removeWakeObservers()
         releaseSleepAssertion()
+        supervisor.disable(markManualStop: true)
         if process.isRunning { process.stop() }
     }
 
@@ -148,11 +172,39 @@ final class HostModel {
         distributedObservers.removeAll()
     }
 
+    private func installNetworkMonitor() {
+        pathMonitor?.cancel()
+        let monitor = NWPathMonitor()
+        monitor.pathUpdateHandler = { [weak self] path in
+            let satisfied = path.status == .satisfied
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                let recovered = satisfied && !self.lastPathSatisfied
+                self.lastPathSatisfied = satisfied
+                if recovered {
+                    self.handleSystemWake()
+                }
+            }
+        }
+        monitor.start(queue: DispatchQueue(label: "cc.9vibe.mac.netpath", qos: .utility))
+        pathMonitor = monitor
+    }
+
+    private func syncWatchdogAgent() {
+        guard keepAlwaysRunning, !userExplicitlyStopped else {
+            supervisor.disable(markManualStop: userExplicitlyStopped)
+            return
+        }
+        let bundlePath = Bundle.main.bundlePath
+        guard bundlePath.hasSuffix(".app") else { return }
+        try? supervisor.enable(appBundlePath: bundlePath)
+    }
+
     private func updateSleepAssertion() {
         let shouldHold = desiredRunning && keepAlwaysRunning
         if shouldHold && sleepActivity == nil {
             sleepActivity = ProcessInfo.processInfo.beginActivity(
-                options: [.idleSystemSleepDisabled, .suddenTerminationDisabled, .automaticTerminationDisabled],
+                options: [.idleSystemSleepDisabled, .userInitiated, .suddenTerminationDisabled, .automaticTerminationDisabled],
                 reason: "Keep 9Vibe host permanently reachable from paired phones"
             )
         } else if !shouldHold {
@@ -206,7 +258,12 @@ final class HostModel {
         let healthy = await api.isHealthy()
         if healthy {
             let attached = !process.isRunning
-            if !attached { desiredRunning = true }
+            if !userExplicitlyStopped && (keepAlwaysRunning || !attached) {
+                desiredRunning = true
+            }
+            wasHealthyOnce = true
+            unhealthyRunningTicks = 0
+            portBusyRetries = 0
             consecutiveFailures = 0
             restartTask?.cancel()
             restartTask = nil
@@ -217,15 +274,43 @@ final class HostModel {
             return
         }
         state = nil; pending = []; approved = []
-        if process.isRunning { phase = .starting; return }
-        if desiredRunning && keepAlwaysRunning && refusal == nil {
+        if process.isRunning {
+            phase = .starting
+            if desiredRunning && keepAlwaysRunning {
+                unhealthyRunningTicks += 1
+                // Catch hung/deadlocked Node processes: allow 25s on cold boot, 15s if previously healthy.
+                let hangLimit = wasHealthyOnce ? 15 : 25
+                if unhealthyRunningTicks >= hangLimit {
+                    unhealthyRunningTicks = 0
+                    wasHealthyOnce = false
+                    let proc = process
+                    await Task.detached { _ = proc.stop(grace: 3) }.value
+                    if desiredRunning && keepAlwaysRunning && !process.isRunning {
+                        start()
+                    }
+                }
+            }
+            return
+        }
+        unhealthyRunningTicks = 0
+        wasHealthyOnce = false
+        // If a previous refusal was transient (e.g. port 2308 briefly busy while an old host exited), auto-recover once free!
+        if case .portUsedByOtherProgram = refusal, desiredRunning, keepAlwaysRunning, !userExplicitlyStopped {
+            if !PortProbe.isListening(port: HostEnvironment.port) {
+                refusal = nil
+                portBusyRetries = 0
+                start()
+                return
+            }
+        }
+        if desiredRunning && keepAlwaysRunning && !userExplicitlyStopped && refusal == nil {
             if restartTask == nil { scheduleAutoRestart(exitStatus: nil) }
             phase = .starting
             return
         }
         if case .problem = phase, !first { return }       // keep a failure on screen until the person acts
         phase = .stopped
-        if first && startAtOpen { start() }
+        if first && startAtOpen && !userExplicitlyStopped { start() }
     }
 
     private func refreshHostData() async {
@@ -243,26 +328,44 @@ final class HostModel {
     // MARK: start / stop
 
     func start() {
+        userExplicitlyStopped = false
         desiredRunning = true
         restartTask?.cancel()
         restartTask = nil
         updateSleepAssertion()
+        syncWatchdogAgent()
         node = NodeLocator.find(home: home, pathEnv: ProcessInfo.processInfo.environment["PATH"] ?? "")
         let listening = PortProbe.isListening(port: HostEnvironment.port)
         Task {
             let healthy = listening ? await api.isHealthy() : false
             if let why = HostPreflight.check(node: node, root: hostRoot, home: home, portListening: listening, hostHealthy: healthy) {
+                // During a host crash/restart race, port 2308 may briefly linger for ~100ms-3s while the old server exits:
+                // retry a few times before declaring portUsedByOtherProgram, and NEVER permanently abandon keepAlwaysRunning!
+                if why == .portUsedByOtherProgram && keepAlwaysRunning && !userExplicitlyStopped {
+                    portBusyRetries += 1
+                    if portBusyRetries <= 3 {
+                        phase = .starting
+                        scheduleAutoRestart(exitStatus: nil)
+                        return
+                    }
+                    refusal = why
+                    phase = .stopped
+                    return
+                }
                 refusal = why
                 desiredRunning = false
                 releaseSleepAssertion()
                 phase = .stopped
                 return
             }
+            portBusyRetries = 0
             refusal = nil
             if healthy { return }                       // a host is already there: the poll attaches to it
             guard let node, let hostRoot else { return }
             let env = HostEnvironment.make(base: ProcessInfo.processInfo.environment, home: home)
             do {
+                unhealthyRunningTicks = 0
+                wasHealthyOnce = false
                 phase = .starting
                 try process.start(node: node, root: hostRoot, environment: env) { [weak self] status in
                     Task { @MainActor in self?.hostExited(status) }
@@ -276,7 +379,9 @@ final class HostModel {
 
     private func hostExited(_ status: Int32) {
         exitedBy = status
-        if !desiredRunning {
+        unhealthyRunningTicks = 0
+        wasHealthyOnce = false
+        if !desiredRunning || userExplicitlyStopped {
             phase = .stopped
             return
         }
@@ -289,10 +394,12 @@ final class HostModel {
     }
 
     func stop() {
+        userExplicitlyStopped = true
         desiredRunning = false
         restartTask?.cancel()
         restartTask = nil
         releaseSleepAssertion()
+        supervisor.disable(markManualStop: true)
         if case .running(let attached) = phase, attached { return }
         phase = .stopped
         Task.detached { [process] in process.stop() }

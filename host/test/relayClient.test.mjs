@@ -327,3 +327,36 @@ test("a process that only waits for the relay does not exit silently, and a wait
   assert.match(waiter.text, /REJECTED:relay not reachable/, waiter.text.slice(0, 200));
   waiter.child.kill("SIGKILL");
 });
+
+test("a stalled CONNECTING socket never throws ws.ping() uncaughtException and recovers once relay responds", async () => {
+  const net = await import("node:net");
+  const stalledSockets = [];
+  // Raw TCP server that accepts connections and never sends an HTTP 101 upgrade, keeping ws in readyState 0 (CONNECTING).
+  const blackhole = net.createServer((sock) => { stalledSockets.push(sock); });
+  await new Promise((r) => blackhole.listen(0, "127.0.0.1", r));
+  const port = blackhole.address().port;
+
+  let uncaught = null;
+  const onUncaught = (err) => { uncaught = err; };
+  process.on("uncaughtException", onUncaught);
+
+  const relay = createRelayClient({
+    relayUrl: `ws://127.0.0.1:${port}`,
+    localPort: 1,
+    getHead: () => HEAD,
+    sign: hostKey.signRelayChallenge,
+    timing: { baseMs: 25, maxMs: 50, replacedMs: 100, jitter: 0, pingIntervalMs: 20, handshakeTimeoutMs: 120 },
+  });
+  try {
+    // Wait long enough for pingIntervalMs (20ms) and handshakeTimeoutMs (120ms) to fire multiple times while CONNECTING.
+    await sleep(360);
+    assert.equal(uncaught, null, `must never throw uncaughtException while CONNECTING: ${uncaught?.stack}`);
+    assert.ok(stalledSockets.length >= 2, `handshake timeout must abort stalled CONNECTING socket and retry (${stalledSockets.length})`);
+    assert.equal(relay.isUp(), false);
+  } finally {
+    relay.stop();
+    process.off("uncaughtException", onUncaught);
+    for (const s of stalledSockets) s.destroy();
+    await new Promise((r) => blackhole.close(r));
+  }
+});

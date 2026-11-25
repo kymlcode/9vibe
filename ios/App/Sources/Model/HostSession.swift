@@ -66,6 +66,9 @@ final class HostSession {
     private(set) var workspaces: [TerminalSession.HostWorkspace] = []
     /// Auto-discovered external live sessions (tmux) & AI CLI session history per workspace id (`ws.id` or `"__other__"`).
     private(set) var agentHistoryByWorkspace: [String: [TerminalSession.AgentHistoryItem]] = [:]
+    /// Maps live terminal IDs on this host to the `AgentHistoryItem.id` they resumed/attached, so resumed sessions
+    /// immediately disappear from "External & past sessions" and show inside the workspace folder instead.
+    private(set) var claimedHistoryByTerminal: [String: String] = [:]
     /// Last-known sessions & workspaces loaded synchronously from local cache on cold start (0ms preview while connecting).
     private(set) var cachedTerminals: [TerminalSession.Summary] = []
     private(set) var cachedWorkspaces: [TerminalSession.HostWorkspace] = []
@@ -112,6 +115,9 @@ final class HostSession {
     @ObservationIgnored private(set) lazy var files = RemoteFiles(connection: { [weak self] in self?.connection })
     /// Remote desktop on this computer. Like `files` it finds the CURRENT connection on every call.
     @ObservationIgnored private(set) lazy var remoteDesktop = RemoteDesktopSession(connection: { [weak self] in self?.connection })
+    /// Persistent Remote Desktop UI model & frame cache for the standalone Remote Desktop tab so switching
+    /// between Workspaces, Canvas, and Remote Desktop is 0ms instant with zero blank/reconnecting flash.
+    @ObservationIgnored private(set) lazy var tabDesktopModel = RemoteDesktopModel(host: self)
     /// Loopback-only HTTP port forwarding on this computer (Stage 3: Port pages).
     @ObservationIgnored private(set) lazy var ports = RemotePort(connection: { [weak self] in self?.connection })
     /// Host-side workspace layout & notes sync on this computer (Stage 4: Sync).
@@ -167,6 +173,7 @@ final class HostSession {
         if let snapshot = HostSessionSnapshotCache.load(for: profile.id) {
             self.cachedTerminals = snapshot.terminals
             self.cachedWorkspaces = snapshot.workspaces
+            self.claimedHistoryByTerminal = snapshot.claimedHistory
         }
     }
 
@@ -354,11 +361,13 @@ final class HostSession {
         isRetrying = false
         reconnectAttempt = 0
         lastResolvedURL = nil
+        tabDesktopModel.resetCachedState()
         tearDown()
         phase = .idle
         terminals = []
         workspaces = []
         agentHistoryByWorkspace = [:]
+        claimedHistoryByTerminal = [:]
     }
 
     /// Retry button. Keeps the failure card steady in-place (no screen flash!) while probing,
@@ -539,10 +548,17 @@ final class HostSession {
         guard let list = await sessionsReq else { return }
         let ws = await workspacesReq
         terminals = list
+        let liveIDs = Set(list.map(\.id))
+        if !claimedHistoryByTerminal.isEmpty {
+            let pruned = claimedHistoryByTerminal.filter { liveIDs.contains($0.key) }
+            if pruned.count != claimedHistoryByTerminal.count {
+                claimedHistoryByTerminal = pruned
+            }
+        }
         if let ws { workspaces = ws }
         cachedTerminals = list
         if let ws { cachedWorkspaces = ws }
-        HostSessionSnapshotCache.save(terminals: list, workspaces: workspaces, for: profile.id)
+        HostSessionSnapshotCache.save(terminals: list, workspaces: workspaces, claimedHistory: claimedHistoryByTerminal, for: profile.id)
         onTerminalsUpdated?(list)
         Task { [weak self] in await self?.refreshAllWorkspaceHistory() }
         await assignTerminals()
@@ -580,7 +596,7 @@ final class HostSession {
         agentHistoryByWorkspace = next
     }
 
-    /// Refreshes external & past AI CLI sessions for a single workspace folder on demand.
+    /// Refreshes external & past AI CLI sessions for a single workspace folder on demand (always bypasses host cache).
     func refreshHistory(forWorkspaceKey key: String, cwd: String?) async {
         guard phase == .connected, let conn = connection else { return }
         let targetCwd: String? = if let cwd, !cwd.isEmpty {
@@ -589,28 +605,106 @@ final class HostSession {
             terminals.compactMap(\.cwd).first(where: { !$0.isEmpty })
         }
         guard let targetCwd else { return }
-        let items = (try? await TerminalSession.listAgentSessions(on: conn, cwd: targetCwd, limit: 20)) ?? []
+        let items = (try? await TerminalSession.listAgentSessions(on: conn, cwd: targetCwd, limit: 20, fresh: true)) ?? []
         guard phase == .connected, connection === conn else { return }
         agentHistoryByWorkspace[key] = items
     }
 
-    /// Resumes an external/historical session inside the workspace (reuses an already-open live terminal if matching,
-    /// otherwise creates one terminal in `workspaceId` and queues the resume/attach command).
+    /// Returns true if a history item is already claimed/open in a live terminal on this host.
+    func isHistoryItemClaimed(_ item: TerminalSession.AgentHistoryItem) -> Bool {
+        let liveIDs = Set(terminals.map(\.id))
+        let claimedIDs = Set(claimedHistoryByTerminal.compactMap { liveIDs.contains($0.key) ? $0.value : nil })
+        if claimedIDs.contains(item.id) { return true }
+        if let openSid = item.openSessionId, liveIDs.contains(openSid) { return true }
+        return false
+    }
+
+    /// External & past sessions for a workspace folder, excluding items already resumed/open in a live terminal
+    /// so once entered or resumed they move cleanly out of history into the workspace folder.
+    func visibleHistory(forWorkspaceKey key: String) -> [TerminalSession.AgentHistoryItem] {
+        guard phase == .connected else { return [] }
+        let items = agentHistoryByWorkspace[key] ?? []
+        guard !items.isEmpty else { return [] }
+        return items.filter { !isHistoryItemClaimed($0) }
+    }
+
+    /// Canonical display title for a terminal across Workspaces Hub and Canvas.
+    /// Always keeps explicit/resumed/renamed host titles (such as the exact conversation title from external history)
+    /// intact instead of letting transient shell or CLI OSC 0/2 titles (`zsh`, `user@host`, `✳ Claude Code`) overwrite them.
+    static func displayTitle(hostName: String?, oscTitle: String?, agent: String?) -> String {
+        let cleanHost = hostName?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let cleanOsc = oscTitle?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let chosen: String
+        if !cleanHost.isEmpty && !isGenericDefaultName(cleanHost) {
+            chosen = cleanHost
+        } else if !cleanOsc.isEmpty {
+            chosen = cleanOsc
+        } else if !cleanHost.isEmpty {
+            chosen = cleanHost
+        } else {
+            chosen = String(localized: "Terminal")
+        }
+        let kind = AgentKind.from(agent: agent, title: chosen)
+        return AgentKind.cleanTitle(chosen, kind: kind)
+    }
+
+    static func isGenericDefaultName(_ name: String) -> Bool {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return true }
+        let lower = trimmed.lowercased()
+        for prefix in ["term ", "terminal "] {
+            if lower.hasPrefix(prefix) {
+                let rest = lower.dropFirst(prefix.count)
+                if !rest.isEmpty && rest.allSatisfy(\.isNumber) { return true }
+            }
+        }
+        return lower == "term" || lower == "terminal"
+    }
+
+    /// Resumes an external/historical session inside the workspace:
+    /// - Reuses an already-open live terminal if the host reports `openSessionId` (moving it into `workspaceId`,
+    ///   preserving its exact history title, and triggering an external transcript freshness check).
+    /// - Otherwise creates one terminal in `workspaceId` with the exact history title, claims the conversation atomically
+    ///   on the host (so it disappears from "External & past sessions" across all devices), and queues the resume command.
     func resumeHistoryItem(_ item: TerminalSession.AgentHistoryItem, workspaceId: String?, cwd: String?) async -> String? {
-        if let openSid = item.openSessionId, terminals.contains(where: { $0.id == openSid }) {
+        let cleanName = item.title.trimmingCharacters(in: .whitespacesAndNewlines)
+        let exactTitle = cleanName.isEmpty ? item.agent.capitalized : String(cleanName.prefix(120))
+        if let openSid = item.openSessionId, let existing = terminals.first(where: { $0.id == openSid }) {
+            claimedHistoryByTerminal[openSid] = item.id
+            if let conn = connection {
+                if let workspaceId, existing.workspaceId != workspaceId {
+                    try? await TerminalSession.moveSession(on: conn, sessionId: openSid, workspaceId: workspaceId)
+                }
+                if !cleanName.isEmpty && (Self.isGenericDefaultName(existing.name) || existing.name.trimmingCharacters(in: .whitespacesAndNewlines) != exactTitle) {
+                    try? await TerminalSession.rename(on: conn, id: openSid, name: exactTitle, skipConversationSync: true)
+                    if let idx = terminals.firstIndex(where: { $0.id == openSid }) { terminals[idx].name = exactTitle }
+                    if let pane = panes.first(where: { $0.terminalID == openSid }) { pane.title = exactTitle }
+                }
+                if let pane = panes.first(where: { $0.terminalID == openSid }), let termSession = pane.session {
+                    _ = try? await termSession.syncSessionHistory(force: false)
+                } else {
+                    _ = try? await TerminalSession.attach(to: openSid, on: conn).syncSessionHistory(force: false)
+                }
+            }
+            await refreshTerminals()
             return openSid
         }
         guard let cmd = item.resume, !cmd.isEmpty else { return nil }
         let agentTag: String? = item.agent == "tmux" ? nil : item.agent
-        let cleanName = item.title.trimmingCharacters(in: .whitespacesAndNewlines)
-        let title = cleanName.isEmpty ? item.agent.capitalized : String(cleanName.prefix(40))
-        return await createTerminal(
-            name: title,
+        guard let createdID = await createTerminal(
+            name: exactTitle,
             workspaceId: workspaceId,
             cwd: item.cwd ?? cwd,
             agent: agentTag,
-            launchCommand: cmd
-        )
+            launchCommand: cmd,
+            claim: (agent: item.agent, conversationId: item.sessionId)
+        ) else { return nil }
+        claimedHistoryByTerminal[createdID] = item.id
+        if let conn = connection {
+            try? await TerminalSession.claimAgentSession(on: conn, sessionId: createdID, agent: item.agent, conversationId: item.sessionId)
+        }
+        HostSessionSnapshotCache.save(terminals: terminals, workspaces: workspaces, claimedHistory: claimedHistoryByTerminal, for: profile.id)
+        return createdID
     }
 
     func summary(for terminalID: String?) -> TerminalSession.Summary? {
@@ -639,15 +733,20 @@ final class HostSession {
 
     func listAgentSessions(cwd: String?) async -> [TerminalSession.AgentHistoryItem] {
         guard phase == .connected, let conn = connection else { return [] }
-        return (try? await TerminalSession.listAgentSessions(on: conn, cwd: cwd)) ?? []
+        return (try? await TerminalSession.listAgentSessions(on: conn, cwd: cwd, fresh: true)) ?? []
     }
 
     /// Creates a new terminal on the computer (optionally inside a host workspace, with an agent CLI command) and returns its id.
-    func createTerminal(name: String? = nil, workspaceId: String? = nil, cwd: String? = nil, agent: String? = nil, launchCommand: String? = nil) async -> String? {
+    func createTerminal(name: String? = nil, workspaceId: String? = nil, cwd: String? = nil, agent: String? = nil,
+                        launchCommand: String? = nil,
+                        claim: (agent: String, conversationId: String)? = nil) async -> String? {
         guard phase == .connected, let conn = connection else { return nil }
         let trimmed = name?.trimmingCharacters(in: .whitespacesAndNewlines)
         let label = (trimmed?.isEmpty == false ? trimmed! : "Terminal \(terminals.count + 1)")
-        guard let created = try? await TerminalSession.create(on: conn, name: label, cwd: cwd, workspaceId: workspaceId, agent: agent) else { return nil }
+        guard let created = try? await TerminalSession.create(on: conn, name: label, cwd: cwd, workspaceId: workspaceId, agent: agent, claim: claim) else { return nil }
+        if let claim {
+            claimedHistoryByTerminal[created.id] = "\(claim.agent):\(claim.conversationId)"
+        }
         if let cmd = launchCommand, !cmd.isEmpty {
             if let joinedPane = panes.first(where: { $0.terminalID == created.id && $0.session != nil }) {
                 Task { @MainActor [weak joinedPane] in
@@ -815,9 +914,11 @@ final class HostSession {
         pane.session = session
         do {
             try await session.join(cols: pane.size.cols, rows: pane.size.rows)
+            // Ensure the host PTY matches the real viewport dimensions BEFORE running any resume CLI command.
+            try? session.resize(cols: pane.size.cols, rows: pane.size.rows)
             pane.failedJoins = 0
             if let cmd = pendingLaunchCommands.removeValue(forKey: id) {
-                // Give the fresh shell a beat to show its prompt before launching the CLI.
+                // Give the fresh shell a beat to finish sizing and show its prompt before launching the CLI.
                 Task { @MainActor [weak pane] in
                     try? await Task.sleep(nanoseconds: 350_000_000)
                     pane?.sendInput(Data((cmd + "\r").utf8))
@@ -904,6 +1005,13 @@ final class TerminalPane {
         try? session?.resize(cols: cols, rows: rows)
     }
 
+    /// Checks whether the host produced any output we missed (e.g. while this tab was off-screen) and verifies
+    /// external agent transcript freshness so Canvas never lags behind external turns.
+    func catchUp() async {
+        _ = try? await session?.catchUp(timeout: 3)
+        _ = try? await session?.syncSessionHistory(force: false, timeout: 4)
+    }
+
     /// Extracts up to 3 recent readable lines (ANSI escape codes stripped) for grid-card previews.
     fileprivate func recordPreview(_ data: Data) {
         let raw = String(decoding: data, as: UTF8.self)
@@ -970,6 +1078,7 @@ enum HostSessionSnapshotCache {
         }
         let terminals: [CachedTerminal]
         let workspaces: [CachedWorkspace]
+        let claimedHistory: [String: String]?
     }
 
     private static func url(for profileID: UUID) -> URL? {
@@ -977,7 +1086,8 @@ enum HostSessionSnapshotCache {
             .appendingPathComponent("9vibe-hub-\(profileID.uuidString).json")
     }
 
-    static func save(terminals: [TerminalSession.Summary], workspaces: [TerminalSession.HostWorkspace], for profileID: UUID) {
+    static func save(terminals: [TerminalSession.Summary], workspaces: [TerminalSession.HostWorkspace],
+                     claimedHistory: [String: String] = [:], for profileID: UUID) {
         guard let dest = url(for: profileID) else { return }
         let snap = Snapshot(
             terminals: terminals.map {
@@ -986,14 +1096,15 @@ enum HostSessionSnapshotCache {
             },
             workspaces: workspaces.map {
                 .init(id: $0.id, name: $0.name, path: $0.path, createdAt: $0.createdAt)
-            }
+            },
+            claimedHistory: claimedHistory.isEmpty ? nil : claimedHistory
         )
         if let data = try? JSONEncoder().encode(snap) {
             try? data.write(to: dest, options: .atomic)
         }
     }
 
-    static func load(for profileID: UUID) -> (terminals: [TerminalSession.Summary], workspaces: [TerminalSession.HostWorkspace])? {
+    static func load(for profileID: UUID) -> (terminals: [TerminalSession.Summary], workspaces: [TerminalSession.HostWorkspace], claimedHistory: [String: String])? {
         guard let src = url(for: profileID),
               let data = try? Data(contentsOf: src),
               let snap = try? JSONDecoder().decode(Snapshot.self, from: data) else { return nil }
@@ -1005,7 +1116,8 @@ enum HostSessionSnapshotCache {
             },
             workspaces: snap.workspaces.map {
                 TerminalSession.HostWorkspace(id: $0.id, name: $0.name, path: $0.path, createdAt: $0.createdAt)
-            }
+            },
+            claimedHistory: snap.claimedHistory ?? [:]
         )
     }
 }

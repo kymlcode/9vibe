@@ -78,6 +78,13 @@ final class RemoteDesktopModel {
     @ObservationIgnored private var pathMonitor: NWPathMonitor?
     @ObservationIgnored private var isNetworkConstrained = false
     @ObservationIgnored private var hostReportedQuality = false
+    @ObservationIgnored private var graceStopTask: Task<Void, Never>?
+    /// Keep the remote screen stream warm briefly when switching tabs (Workspaces <-> Canvas <-> Remote Desktop)
+    /// so returning within 20 seconds is 0ms instant with zero capture restart; after 20s it pauses to save battery
+    /// while keeping the last rendered screen cached in `renderer`!
+    @ObservationIgnored var hiddenGraceSeconds: TimeInterval = 20.0
+    /// True once at least one live frame has been painted into `renderer` for the current connection.
+    private(set) var hasCachedFrame = false
 
     /// Observed by the view (controls is not): the same fact as `controls.allowsInput`, which the key rules use.
     var isStreaming: Bool { desktopState == .streaming }
@@ -91,10 +98,18 @@ final class RemoteDesktopModel {
     func sceneChanged(active: Bool) { sceneActive = active }
 
     var notice: Notice {
-        if host.phase != .connected { return .reconnecting }
+        if host.phase != .connected {
+            if hasCachedFrame && (host.isReconnecting || host.isRetrying) {
+                return .none
+            }
+            return .reconnecting
+        }
         switch desktopState {
-        case .idle, .waitingForHost: return .connecting
-        case .stillWaiting: return .stillWaiting
+        case .idle, .waitingForHost:
+            // When we already hold a cached rendered desktop frame from this session, display it immediately
+            // with zero "Connecting / Reconnecting" blocker while Frame 1 silently refreshes over it!
+            return hasCachedFrame ? .none : .connecting
+        case .stillWaiting: return hasCachedFrame ? .none : .stillWaiting
         case .streaming: return .none
         case .unavailable(.noFrames): return .nothingArrived
         case .unavailable(.hostUnavailable): return .computerRefused(nil)
@@ -123,6 +138,7 @@ final class RemoteDesktopModel {
         desktop.onStateChange = { [weak self] state in
             guard let self else { return }
             self.desktopState = state
+            if state == .streaming { self.hasCachedFrame = true }
             self.controls.streamingChanged(state)
             if !self.controls.allowsInput { self.armed = [] }
         }
@@ -150,30 +166,60 @@ final class RemoteDesktopModel {
         startIfPossible()
     }
 
-    /// Hidden behind a maximised block or minimised in window mode: stop streaming and let the screen sleep until shown again.
+    /// Hidden behind another tab, Canvas, or a maximised block: keep the stream warm for `hiddenGraceSeconds`
+    /// so fast page switches are 0ms instant, then pause capture while keeping the cached desktop frame in `renderer`.
     func hiddenChanged(_ hidden: Bool) {
         guard obscured != hidden else { return }
         obscured = hidden
         if hidden { disarm(.screenClosed) }
-        guard desktop.isOwner(self) else { return }
         if hidden {
             UIApplication.shared.isIdleTimerDisabled = false
-            desktop.stop()
+            graceStopTask?.cancel()
+            let delay = hiddenGraceSeconds
+            graceStopTask = Task { [weak self] in
+                if delay > 0 { try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000)) }
+                guard !Task.isCancelled, let self, self.obscured, self.desktop.isOwner(self) else { return }
+                self.desktop.stop()
+            }
         } else {
+            graceStopTask?.cancel()
+            graceStopTask = nil
+            // Reclaim session ownership if another view (e.g. a Canvas desktop block) temporarily took over.
+            if !desktop.isOwner(self) {
+                appeared(hidden: false)
+                renderer.markDirtyForReattach()
+                return
+            }
             UIApplication.shared.isIdleTimerDisabled = true
-            if desktopState == .idle { startIfPossible() }
+            renderer.markDirtyForReattach()
+            if desktopState == .idle {
+                startIfPossible()
+            } else if desktopState == .streaming {
+                // Ask host for a fresh crisp frame right away when returning to Remote Desktop.
+                try? desktop.boostStream()
+            }
         }
     }
 
     /// Only the current owner stops the session: a screen that closes after a newer one opened leaves the newer one alone.
     func disappeared() {
         visible = false
+        graceStopTask?.cancel()
+        graceStopTask = nil
         stopNetworkMonitor()
         disarm(.screenClosed)
         // An older screen that closes after a newer one opened leaves the idle timer and the stream to the newer one.
         guard desktop.isOwner(self) else { return }
         UIApplication.shared.isIdleTimerDisabled = false
         desktop.end(owner: self)
+    }
+
+    /// Explicitly clears cached state when the underlying host disconnects cleanly.
+    func resetCachedState() {
+        graceStopTask?.cancel()
+        graceStopTask = nil
+        hasCachedFrame = false
+        desktopState = .idle
     }
 
     /// Switches stream clarity mode (Auto / Ultra HD / HD / Standard / Smooth) immediately and persists the choice.
@@ -242,7 +288,13 @@ final class RemoteDesktopModel {
         foreground = !background
         disarm(.appLeftForeground)
         guard desktop.isOwner(self) else { return }
-        if background { desktop.stop() } else if desktopState == .idle { startIfPossible() }
+        if background {
+            graceStopTask?.cancel()
+            graceStopTask = nil
+            desktop.stop()
+        } else if desktopState == .idle {
+            startIfPossible()
+        }
     }
 
     /// The connection came back (or went away): restart the stream on the new one, or let go of the old one.

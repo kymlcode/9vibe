@@ -48,6 +48,15 @@ final class DesktopRenderer: @unchecked Sendable {
     /// The canvas size (capture pixels), or nil before the host announced one. Read on the main thread only.
     @MainActor private(set) var canvasSize: (width: Int, height: Int)?
 
+    /// Forces the next `snapshot` call to re-emit the currently buffered CGImage (used when a view re-attaches
+    /// to a cached renderer after switching pages so Frame 0 displays the full cached desktop immediately).
+    func markDirtyForReattach() {
+        lock.lock()
+        dirty = true
+        lock.unlock()
+        onDirty?()
+    }
+
     /// Start over with an empty (black) canvas for a screen of this size.
     @MainActor
     func reset(width: Int, height: Int) {

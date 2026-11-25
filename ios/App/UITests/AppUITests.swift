@@ -878,6 +878,7 @@ extension AppUITests {
         let app = launch(try devEnvironment())
         XCTAssertTrue(waitForStatus(app, containing: "Waiting for approval"))
         XCTAssertTrue(try approvePendingDevice())
+        resetToSingleTerminalTab(app)
         XCTAssertTrue(app.descendants(matching: .any)["terminal"].firstMatch.waitForExistence(timeout: 20))
 
         // Add a Note block so Canvas has 2 tabs, then swipe right in the center to step back to Terminal 1.
@@ -1463,6 +1464,7 @@ extension AppUITests {
         let app = launch(try devEnvironment())
         XCTAssertTrue(waitForStatus(app, containing: "Waiting for approval"))
         XCTAssertTrue(try approvePendingDevice())
+        resetToSingleTerminalTab(app)
         XCTAssertTrue(app.descendants(matching: .any)["terminal"].firstMatch.waitForExistence(timeout: 20))
 
         // Return to Workspaces Hub.
@@ -1528,5 +1530,49 @@ extension AppUITests {
         Thread.sleep(forTimeInterval: 1.0)
         XCTAssertFalse(closeAllBtn.exists, "All ungrouped terminals outside workspace folders were closed")
         shot("125-hub-after-close-all")
+    }
+
+    /// End-to-end 0.1.26 live UI verification:
+    /// Generates 120 lines of terminal output in a real shell on the sandboxed host, verifies Canvas stays anchored
+    /// at the bottom (jump button hidden), drags downward to scroll up through scrollback history, verifies the
+    /// floating "Jump to bottom" button appears, taps it, and verifies the viewport snaps back to the bottom!
+    func testTerminalScrollUpShowsJumpToBottomButtonAndSnapsBackUI() throws {
+        XCUIDevice.shared.orientation = .portrait
+        let app = launch(try devEnvironment())
+        XCTAssertTrue(waitForStatus(app, containing: "Waiting for approval"))
+        XCTAssertTrue(try approvePendingDevice())
+        let term = app.descendants(matching: .any)["terminal"].firstMatch
+        XCTAssertTrue(term.waitForExistence(timeout: 20))
+        Thread.sleep(forTimeInterval: 0.8)
+
+        // Generate 120 numbered lines via TerminalCommandBar so the terminal has ample scrollback history.
+        let inputField = app.textFields["terminal-command-input"]
+        XCTAssertTrue(inputField.waitForExistence(timeout: 8))
+        inputField.tap()
+        inputField.typeText("seq 1 120 | while read n; do echo \"LINE_$n: remote coding session log\"; done")
+        app.buttons["terminal-command-send"].tap()
+        if app.buttons["command-bar-hide-keyboard"].exists {
+            app.buttons["command-bar-hide-keyboard"].tap()
+        }
+        Thread.sleep(forTimeInterval: 1.4)
+
+        // At bottom by default -> jump-to-bottom button must NOT be shown.
+        let jumpBtn = app.buttons["terminal-scroll-to-bottom"]
+        XCTAssertFalse(jumpBtn.exists && jumpBtn.isHittable, "Jump to bottom button must stay hidden when already at bottom")
+        shot("126-canvas-at-bottom-default")
+
+        // Swipe finger downward on the terminal to scroll UP into older lines -> floating Jump to bottom button appears!
+        let topPt = term.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.22))
+        let botPt = term.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.82))
+        topPt.press(forDuration: 0.05, thenDragTo: botPt)
+        topPt.press(forDuration: 0.05, thenDragTo: botPt)
+        XCTAssertTrue(jumpBtn.waitForExistence(timeout: 5), "Scrolling up must reveal the floating Jump to bottom button")
+        shot("127-canvas-scrolled-up-jump-button")
+
+        // Tap Jump to bottom -> snaps back to the bottom and hides the button!
+        jumpBtn.tap()
+        Thread.sleep(forTimeInterval: 0.5)
+        XCTAssertFalse(jumpBtn.exists && jumpBtn.isHittable, "Tapping Jump to bottom snaps back to bottom and hides button")
+        shot("128-canvas-after-jump-to-bottom")
     }
 }

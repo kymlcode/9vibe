@@ -164,6 +164,19 @@ export function shutdownAll({ serverManager, tunnelProcess, exit = true, code = 
 
 let exitHandlerRegistered = false;
 
+// Recoverable network/WebSocket/pipe errors that must NOT kill a long-lived host process.
+const RECOVERABLE_ERROR_CODES = new Set([
+  "EPIPE", "ECONNRESET", "ECONNABORTED", "ETIMEDOUT", "ENOTFOUND", "EAI_AGAIN",
+  "ENETUNREACH", "EHOSTUNREACH", "ERR_SOCKET_CLOSED", "ERR_STREAM_PREMATURE_CLOSE",
+]);
+
+export function isRecoverableHostError(err) {
+  if (!err) return false;
+  if (typeof err.code === "string" && RECOVERABLE_ERROR_CODES.has(err.code)) return true;
+  const msg = String(err.message || err);
+  return /WebSocket is not open|socket hang up|EPIPE|ECONNRESET|ETIMEDOUT/i.test(msg);
+}
+
 // Cleanup on every shutdown path. Windows X-button needs readline iface to fire SIGHUP;
 // without this, tray + cloudflared leak and lock dist/ files for next `npm i -g`.
 export function setupExitHandler(serverManager, tunnelProcess) {
@@ -181,7 +194,13 @@ export function setupExitHandler(serverManager, tunnelProcess) {
 
   process.on("SIGINT", () => onSignal("SIGINT"));
   process.on("SIGTERM", () => onSignal("SIGTERM"));
-  process.on("SIGHUP", () => onSignal("SIGHUP"));
+  // Ignore SIGHUP when running non-interactively (e.g. under Mac menu bar app / LaunchAgent) so
+  // closing an unrelated terminal or session event never takes the host down.
+  if (process.stdin.isTTY) {
+    process.on("SIGHUP", () => onSignal("SIGHUP"));
+  } else {
+    process.on("SIGHUP", () => logger.warn("Ignoring SIGHUP in background/app mode"));
+  }
 
   if (process.platform === "win32") {
     process.on("SIGBREAK", () => onSignal("SIGBREAK"));
@@ -196,12 +215,20 @@ export function setupExitHandler(serverManager, tunnelProcess) {
 
   process.on("uncaughtException", (err) => {
     logger.error(`Uncaught exception: ${err?.stack || err?.message || err}`);
+    if (isRecoverableHostError(err)) {
+      logger.warn("Survived recoverable error — keeping 9Vibe host running");
+      return;
+    }
     onSignal("uncaughtException");
     setTimeout(() => process.exit(1), SHUTDOWN_CRASH_DELAY_MS);
   });
   process.on("unhandledRejection", (err) => {
     logger.error(`Unhandled rejection: ${err?.stack || err?.message || err}`);
-    onSignal("unhandledRejection");
-    setTimeout(() => process.exit(1), SHUTDOWN_CRASH_DELAY_MS);
+    if (isRecoverableHostError(err)) {
+      logger.warn("Survived recoverable rejection — keeping 9Vibe host running");
+      return;
+    }
+    // Log unhandled promise rejections without tearing down an otherwise healthy host.
+    logger.warn("Continuing after unhandled rejection to keep host reachable");
   });
 }

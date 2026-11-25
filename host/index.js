@@ -528,6 +528,26 @@ export async function startServer() {
   process.on("SIGTERM", () => gracefulShutdown("SIGTERM"));
   if (process.platform === "win32") process.on("SIGBREAK", () => gracefulShutdown("SIGBREAK"));
 
+  // Keep the long-lived host server alive across transient network/stream errors; fatal errors still
+  // exit cleanly so the CLI parent restarts the server immediately.
+  const recoverableCodes = new Set([
+    "EPIPE", "ECONNRESET", "ECONNABORTED", "ETIMEDOUT", "ENOTFOUND", "EAI_AGAIN",
+    "ENETUNREACH", "EHOSTUNREACH", "ERR_SOCKET_CLOSED", "ERR_STREAM_PREMATURE_CLOSE",
+  ]);
+  const isRecoverable = (err) => {
+    if (!err) return false;
+    if (typeof err.code === "string" && recoverableCodes.has(err.code)) return true;
+    return /WebSocket is not open|socket hang up|EPIPE|ECONNRESET|ETIMEDOUT/i.test(String(err.message || err));
+  };
+  process.on("uncaughtException", (err) => {
+    logger.error(`Server uncaughtException: ${err?.stack || err?.message || err}`);
+    if (isRecoverable(err)) return;
+    gracefulShutdown("uncaughtException");
+  });
+  process.on("unhandledRejection", (reason) => {
+    logger.error(`Server unhandledRejection: ${reason?.stack || reason?.message || reason}`);
+  });
+
   return server;
 }
 

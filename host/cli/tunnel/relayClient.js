@@ -15,7 +15,26 @@ const RESERVED_CLOSE_CODES = new Set([1004, 1005, 1006, 1015]);
 const closeCodeFor = (code) => (Number.isInteger(code) && ((code >= 1000 && code <= 1014 && !RESERVED_CLOSE_CODES.has(code)) || (code >= 3000 && code <= 4999)) ? code : 1000);
 
 function closeWith(ws, code, reason) {
-  if (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING) ws.close(closeCodeFor(code), String(reason || "").slice(0, 100));
+  try {
+    if (ws.readyState === WebSocket.OPEN) {
+      ws.close(closeCodeFor(code), String(reason || "").slice(0, 100));
+    } else if (ws.readyState === WebSocket.CONNECTING) {
+      ws.terminate();
+    }
+  } catch {
+    try { ws.terminate(); } catch {}
+  }
+}
+
+function safeSend(ws, data, opts) {
+  if (!ws || ws.readyState !== WebSocket.OPEN) return false;
+  try {
+    ws.send(data, opts, (err) => { if (err) { try { ws.terminate(); } catch {} } });
+    return true;
+  } catch {
+    try { ws.terminate(); } catch {}
+    return false;
+  }
 }
 
 // One direction of a bridge. Text stays text and binary stays binary. Frames that arrive before the other side is open are
@@ -33,7 +52,7 @@ function forward(from, to, label, abort) {
       return;
     }
     if (to.readyState !== WebSocket.OPEN) return;
-    to.send(data, { binary: isBinary }, (err) => { if (err) to.terminate(); });
+    safeSend(to, data, { binary: isBinary });
     if (to.bufferedAmount <= RELAY_HIGH_WATER_BYTES || from.isPaused) return;
     from.pause();
     poll = setInterval(() => {
@@ -44,7 +63,9 @@ function forward(from, to, label, abort) {
     poll.unref();
   });
   to.on("open", () => {
-    for (const [data, isBinary] of waiting) to.send(data, { binary: isBinary });
+    for (const [data, isBinary] of waiting) {
+      if (!safeSend(to, data, { binary: isBinary })) break;
+    }
     waiting.length = 0;
   });
 }
@@ -88,17 +109,65 @@ export function createRelayClient({ relayUrl, localPort, getHead, sign, timing =
     retryTimer = setTimeout(() => { retryTimer = null; connect(); }, delay);
   }
 
+  const pingIntervalMs = reconnect.pingIntervalMs ?? RELAY_PING_INTERVAL_MS;
+  const handshakeTimeoutMs = reconnect.handshakeTimeoutMs ?? RELAY_HANDSHAKE_TIMEOUT_MS;
+
   function connect() {
     if (stopped) return;
+    clearInterval(pingTimer);
+    pingTimer = null;
     const head = getHead();
     if (!head) {
       lastError = "no key yet";
       return scheduleReconnect();
     }
     connectedHead = head;
-    const ws = new WebSocket(`${relayUrl}${RELAY_PATHS.control}`, { perMessageDeflate: false, handshakeTimeout: RELAY_HANDSHAKE_TIMEOUT_MS, maxPayload: RELAY_CONTROL_MAX_PAYLOAD, headers: controlHeaders });
+    const ws = new WebSocket(`${relayUrl}${RELAY_PATHS.control}`, { perMessageDeflate: false, handshakeTimeout: handshakeTimeoutMs, maxPayload: RELAY_CONTROL_MAX_PAYLOAD, headers: controlHeaders });
     control = ws;
     let alive = true;
+    let myPingTimer = null;
+    // Guard against half-open upgrades that survive macOS sleep/wake without firing ws's own handshakeTimeout.
+    const handshakeGuard = setTimeout(() => {
+      if (control !== ws || stopped || ws.readyState !== WebSocket.CONNECTING) return;
+      lastError = "handshake stalled";
+      logger.warn("relay control handshake stalled; reconnecting");
+      try { ws.terminate(); } catch {}
+    }, handshakeTimeoutMs + 2000);
+    handshakeGuard.unref?.();
+
+    const clearSocketTimers = () => {
+      clearTimeout(handshakeGuard);
+      if (myPingTimer) {
+        clearInterval(myPingTimer);
+        if (pingTimer === myPingTimer) pingTimer = null;
+        myPingTimer = null;
+      }
+    };
+
+    ws.on("open", () => {
+      clearTimeout(handshakeGuard);
+      if (control !== ws || stopped) return;
+      alive = true;
+      myPingTimer = setInterval(() => {
+        if (control !== ws || stopped) { clearSocketTimers(); return; }
+        if (ws.readyState !== WebSocket.OPEN) {
+          if (ws.readyState !== WebSocket.CONNECTING) {
+            clearSocketTimers();
+            try { ws.terminate(); } catch {}
+          }
+          return;
+        }
+        if (!alive) {
+          clearSocketTimers();
+          try { ws.terminate(); } catch {}
+          return;
+        }
+        alive = false;
+        try { ws.ping(); } catch { clearSocketTimers(); try { ws.terminate(); } catch {} }
+      }, pingIntervalMs);
+      myPingTimer.unref?.();
+      pingTimer = myPingTimer;
+    });
     ws.on("pong", () => { alive = true; });
     ws.on("message", (raw, isBinary) => {
       if (isBinary) return;
@@ -106,7 +175,7 @@ export function createRelayClient({ relayUrl, localPort, getHead, sign, timing =
       let msg;
       try { msg = JSON.parse(raw.toString("utf8")); } catch { return; }
       if (msg.t === "challenge" && typeof msg.nonce === "string") {
-        ws.send(JSON.stringify({ t: "hello", head, sig: sign(head, msg.nonce) }));
+        safeSend(ws, JSON.stringify({ t: "hello", head, sig: sign(head, msg.nonce) }));
       } else if (msg.t === "ready") {
         attempt = 0;
         lastError = "";
@@ -116,15 +185,12 @@ export function createRelayClient({ relayUrl, localPort, getHead, sign, timing =
         openBridge(msg);
       }
     });
-    pingTimer = setInterval(() => {
-      if (!alive) return ws.terminate();
-      alive = false;
-      ws.ping();
-    }, RELAY_PING_INTERVAL_MS);
-    pingTimer.unref?.();
-    ws.on("error", (e) => { lastError = e.message; });
+    ws.on("error", (e) => {
+      lastError = e.message;
+      clearSocketTimers();
+    });
     ws.on("close", (code, reason) => {
-      clearInterval(pingTimer);
+      clearSocketTimers();
       if (control === ws) control = null;
       setUp(false);
       if (code !== 1000) lastError = lastError || `closed ${code} ${reason.toString()}`.trim();

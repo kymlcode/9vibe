@@ -902,6 +902,83 @@ final class WorkspaceModelTests: XCTestCase {
         let sentInputs = world.wires[0].emitted("input").compactMap { ($0.first as? [String: Any])?["data"] as? String }
         XCTAssertTrue(sentInputs.contains("claude --resume conv-xyz\r"), "resumed session must run its resume command")
     }
+
+    func testTerminalContainerDefaultsAtBottomShowsJumpButtonWhenScrolledUpAndJumpsBack() {
+        let termView = HostTerminalView(frame: CGRect(x: 0, y: 0, width: 360, height: 480),
+                                        font: .monospacedSystemFont(ofSize: 14, weight: .regular))
+        let container = TerminalContainerView(terminalView: termView)
+        container.frame = CGRect(x: 0, y: 0, width: 384, height: 490)
+        container.layoutIfNeeded()
+        termView.layoutIfNeeded()
+
+        // Feed 150 lines to create real scrollback taller than the viewport.
+        let bulk = (1...150).map { "line-\($0) conversation output\r\n" }.joined()
+        termView.feed(text: bulk)
+        termView.scrollToBottom(animated: false)
+        termView.layoutIfNeeded()
+
+        XCTAssertGreaterThan(termView.maxScrollOffsetY, 100, "150 lines must produce scrollable history")
+        XCTAssertEqual(termView.contentOffset.y, termView.maxScrollOffsetY, accuracy: 2.0, "defaults at very bottom")
+        XCTAssertFalse(termView.isScrolledFromBottom)
+        XCTAssertTrue(container.scrollToBottomButton.isHidden, "jump button stays hidden at bottom")
+
+        // User scrolls up to read earlier history -> jump-to-bottom button appears immediately!
+        termView.contentOffset = CGPoint(x: 0, y: 0)
+        XCTAssertTrue(termView.isScrolledFromBottom)
+        XCTAssertFalse(container.scrollToBottomButton.isHidden, "scrolling up reveals the jump-to-bottom button")
+
+        // Tapping jump-to-bottom snaps back to the very bottom and hides the button.
+        termView.scrollToBottom(animated: false)
+        XCTAssertEqual(termView.contentOffset.y, termView.maxScrollOffsetY, accuracy: 2.0)
+        XCTAssertFalse(termView.isScrolledFromBottom)
+    }
+
+    func testRemoteDesktopModelKeepsStreamWarmAndCachedFrameAcrossTabSwitchesWithZeroReconnectOverlay() async throws {
+        let world = HostSessionTests.World()
+        let s = session(world)
+        await s.connect()
+        let model = s.tabDesktopModel
+        model.hiddenGraceSeconds = 0.08
+
+        model.appeared(hidden: false)
+        model.viewportChanged(width: 390, dpr: 3)
+        // Before Frame 1 arrives, notice is `.connecting` (clean pixel progress UI).
+        XCTAssertEqual(model.notice, .connecting)
+
+        // Simulate host sending screen-dimensions + Frame 1 tile -> transitions to `.streaming` and caches frame.
+        world.wires[0].deliver("screen-dimensions", [[
+            "width": 1280, "height": 720, "tileWidth": 640, "tileHeight": 360,
+            "tileCount": 4, "scaleFactor": 1.0, "originalWidth": 1280, "originalHeight": 720
+        ]])
+        // Build a valid `tiles-bin-v2` packet with 1 tile so RemoteDesktopSession enters `.streaming`.
+        var packet = Data()
+        func appendLE(_ v: UInt32) { var le = v.littleEndian; packet.append(Data(bytes: &le, count: 4)) }
+        appendLE(1) // tileCount
+        var tsBE = Double(1000.0).bitPattern.bigEndian
+        packet.append(Data(bytes: &tsBE, count: 8))
+        let imgBytes = Data([0xFF, 0xD8, 0xFF, 0xD9])
+        appendLE(0); appendLE(0); appendLE(0); appendLE(64); appendLE(64); appendLE(UInt32(imgBytes.count)); appendLE(12345)
+        packet.append(imgBytes)
+        world.wires[0].deliver("tiles-bin-v2", [packet])
+        try await Task.sleep(nanoseconds: 20_000_000)
+        XCTAssertEqual(model.desktopState, .streaming)
+        XCTAssertTrue(model.hasCachedFrame)
+
+        // Even if the user switches away briefly (< grace window), stream stays warm and notice stays `.none`!
+        model.hiddenChanged(true)
+        try await Task.sleep(nanoseconds: 20_000_000)
+        model.hiddenChanged(false)
+        XCTAssertEqual(model.notice, .none, "fast tab switch within grace window must show zero reconnecting overlay")
+
+        // Even after waiting past the grace window so capture pauses to save battery, cached frame keeps notice == `.none`!
+        model.hiddenChanged(true)
+        try await Task.sleep(nanoseconds: 140_000_000)
+        XCTAssertEqual(model.desktopState, .idle, "capture paused after grace window to save battery")
+        XCTAssertTrue(model.hasCachedFrame)
+        XCTAssertEqual(model.notice, .none, "cached desktop frame stays visible with zero reconnecting overlay")
+        model.hiddenChanged(false)
+        XCTAssertEqual(model.notice, .none, "returning after grace window shows cached frame seamlessly while refreshing")
+    }
 }
 
 private final class FakeVaultStore: @unchecked Sendable {

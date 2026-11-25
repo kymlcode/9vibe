@@ -31,7 +31,7 @@ struct RemoteDesktopView: View {
     @GestureState private var restoreDrag: CGSize = .zero
     @State private var restoreDimTask: Task<Void, Never>?
 
-    init(session: HostSession, embedded: Bool = false, focused: Bool = true, hidden: Bool = false,
+    init(session: HostSession, model: RemoteDesktopModel? = nil, embedded: Bool = false, focused: Bool = true, hidden: Bool = false,
          computers: [HostProfile] = [],
          phaseForComputer: ((UUID) -> HostSession.Phase?)? = nil,
          onSelectComputer: ((HostProfile) -> Void)? = nil,
@@ -46,7 +46,7 @@ struct RemoteDesktopView: View {
         self.onSelectComputer = onSelectComputer
         self.externalImmersive = externalImmersive
         self.onFocus = onFocus
-        _model = State(initialValue: RemoteDesktopModel(host: session))
+        _model = State(initialValue: model ?? RemoteDesktopModel(host: session))
     }
 
     /// Touches reach the computer only when the picture is showing and (in a block) the block is focused.
@@ -224,7 +224,10 @@ struct RemoteDesktopView: View {
                 if isImmersive { model.fill() } else { model.fit() }
             }
         }
-        .onAppear { model.appeared(hidden: hidden) }
+        .onAppear {
+            model.appeared(hidden: hidden)
+            model.renderer.markDirtyForReattach()
+        }
         .onDisappear {
             setImmersive(false)
             model.disappeared()
@@ -744,13 +747,11 @@ struct RemoteDesktopView: View {
         }
     }
 
+    /// Background-free pure pixel text + pixel progress bar (zero nested boxes or gray containers).
     private func loadingCard(kind: PatientLoadingView.Kind, detailOverride: LocalizedStringKey?) -> some View {
         PatientLoadingView(kind: kind, detailOverride: detailOverride)
             .accessibilityElement(children: .combine)
             .accessibilityIdentifier("desktop-status")
-            .padding(24)
-            .frame(maxWidth: 380)
-            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16))
             .padding(24)
     }
 

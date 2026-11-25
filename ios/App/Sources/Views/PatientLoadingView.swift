@@ -23,50 +23,59 @@ enum CalmStatusColor {
     }
 }
 
-/// Silky 60fps gliding progress bar that replaces anxious spinners and red dots during brief connection waits.
+/// Crisp retro-pixel segmented progress bar (sharp pixel blocks gliding smoothly at 60fps — zero blurry card chrome).
 struct CalmProgressTrack: View {
-    var height: CGFloat = 3
+    var height: CGFloat = 5
     var accent: Color = TerminalSettings.shared.appTheme.swiftUIAccent
-    var trackOpacity: Double = 0.14
-    /// Optional determinate floor (0...1) blended softly behind the gliding highlight.
+    var trackOpacity: Double = 0.16
+    /// Optional determinate floor (0...1) rendered as softly lit pixel blocks behind the gliding highlight.
     var baselineFraction: Double? = nil
 
     var body: some View {
         TimelineView(.animation(minimumInterval: 1.0 / 60.0)) { context in
-            let period = 1.85
+            let period = 1.65
             let raw = context.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: period) / period
-            // Smooth cubic ease-in-out glide across [-0.38, 1.05] so the luminous highlight breathes calmly.
             let eased = raw < 0.5 ? 4 * raw * raw * raw : 1 - pow(-2 * raw + 2, 3) / 2
             GeometryReader { geo in
                 let w = max(geo.size.width, 1)
-                let segW = max(36, w * 0.40)
-                let startX = -segW + (w + segW) * eased
-                ZStack(alignment: .leading) {
-                    Capsule()
-                        .fill(accent.opacity(trackOpacity))
-                    if let baseline = baselineFraction, baseline > 0 {
-                        Capsule()
-                            .fill(accent.opacity(0.28))
-                            .frame(width: max(height * 2, w * min(max(baseline, 0), 1)))
+                let h = max(geo.size.height, 2.5)
+                if h <= 3.2 {
+                    // Ultra-slim inline hairline (e.g. Canvas sub-bar bottom edge)
+                    let segW = max(36, w * 0.36)
+                    let startX = -segW + (w + segW) * eased
+                    ZStack(alignment: .leading) {
+                        Rectangle().fill(accent.opacity(trackOpacity))
+                        Rectangle()
+                            .fill(accent)
+                            .frame(width: segW)
+                            .offset(x: startX)
                     }
-                    Capsule()
-                        .fill(
-                            LinearGradient(
-                                colors: [
-                                    accent.opacity(0.05),
-                                    accent.opacity(0.75),
-                                    accent,
-                                    accent.opacity(0.75),
-                                    accent.opacity(0.05)
-                                ],
-                                startPoint: .leading,
-                                endPoint: .trailing
-                            )
-                        )
-                        .frame(width: segW)
-                        .offset(x: startX)
+                    .clipped()
+                } else {
+                    // Crisp pixel-block bar: discrete square/rectangular blocks with 2pt pixel gutters
+                    let blockW = max(5, min(9, h * 1.45))
+                    let gap: CGFloat = 2
+                    let step = blockW + gap
+                    let count = max(8, Int(floor((w + gap) / step)))
+                    let waveCenter = -2.5 + (Double(count) + 5.0) * eased
+                    let litFloor = baselineFraction.map { Int((min(max($0, 0), 1) * Double(count)).rounded(.down)) } ?? 0
+
+                    HStack(spacing: gap) {
+                        ForEach(0..<count, id: \.self) { idx in
+                            let dist = abs(Double(idx) - waveCenter)
+                            let alpha: Double = {
+                                if dist < 1.2 { return 1.0 }
+                                if dist < 2.4 { return 0.72 }
+                                if dist < 3.6 { return 0.40 }
+                                if idx < litFloor { return 0.30 }
+                                return trackOpacity
+                            }()
+                            Rectangle()
+                                .fill(accent.opacity(alpha))
+                                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        }
+                    }
                 }
-                .clipShape(Capsule())
             }
         }
         .frame(height: height)
@@ -74,8 +83,7 @@ struct CalmProgressTrack: View {
     }
 }
 
-/// Calm, soothing progress-bar waiting view for connection, reconnect, and screen-capture startup waits.
-/// Intentionally omits red indicators, spinning wheels, and ticking second counters to keep brief waits effortless.
+/// Pure pixel-style typography + animated pixel progress bar with ZERO background box containers.
 struct PatientLoadingView: View {
     enum Kind {
         case computer(name: String)
@@ -99,14 +107,6 @@ struct PatientLoadingView: View {
         }
     }
 
-    private var symbolName: String {
-        switch kind {
-        case .computer: "bolt.horizontal.circle"
-        case .screen: "display"
-        case .reconnecting: "wave.3.right"
-        }
-    }
-
     private func stageText(elapsed: TimeInterval) -> LocalizedStringKey {
         switch kind {
         case .computer:
@@ -125,7 +125,7 @@ struct PatientLoadingView: View {
 
     private func baselineFraction(elapsed: TimeInterval) -> Double {
         let t = max(elapsed, 0)
-        return min(0.88, 0.22 + 0.66 * (1 - exp(-t / 4.5)))
+        return min(0.88, 0.20 + 0.68 * (1 - exp(-t / 4.2)))
     }
 
     var body: some View {
@@ -141,53 +141,52 @@ struct PatientLoadingView: View {
     }
 
     private func compactBody(elapsed: TimeInterval) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 7) {
-                Image(systemName: symbolName)
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(theme.swiftUIAccent)
+        VStack(alignment: .leading, spacing: 7) {
+            HStack(spacing: 6) {
+                Rectangle()
+                    .fill(theme.swiftUIAccent)
+                    .frame(width: 5, height: 5)
                 Text(titleText)
-                    .font(.caption.weight(.semibold))
+                    .font(.system(size: 12, weight: .bold, design: .monospaced))
+                    .tracking(0.4)
                     .foregroundStyle(theme.swiftUIForeground)
                     .lineLimit(1)
                 Spacer(minLength: 4)
             }
 
-            CalmProgressTrack(height: 3, accent: theme.swiftUIAccent, baselineFraction: baselineFraction(elapsed: elapsed))
+            CalmProgressTrack(height: 5, accent: theme.swiftUIAccent, baselineFraction: baselineFraction(elapsed: elapsed))
 
             Text(detailOverride ?? stageText(elapsed: elapsed))
-                .font(.system(size: 11))
+                .font(.system(size: 11, design: .monospaced))
                 .foregroundStyle(theme.swiftUIMuted)
                 .lineLimit(1)
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 10)
-        .background(theme.swiftUISurfaceElevated, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 11, style: .continuous).strokeBorder(theme.swiftUIBorder, lineWidth: 0.7))
+        .padding(.horizontal, 6)
+        .padding(.vertical, 6)
     }
 
+    /// Background-free pure pixel text + pixel progress bar (no card boxes, no material containers).
     private func fullBody(elapsed: TimeInterval) -> some View {
-        VStack(alignment: .leading, spacing: 11) {
+        VStack(alignment: .center, spacing: 12) {
             HStack(spacing: 8) {
-                Image(systemName: symbolName)
-                    .font(.system(size: 15, weight: .semibold))
-                    .foregroundStyle(theme.swiftUIAccent)
+                Rectangle()
+                    .fill(theme.swiftUIAccent)
+                    .frame(width: 6, height: 6)
                 Text(titleText)
-                    .font(.subheadline.weight(.semibold))
+                    .font(.system(size: 14, weight: .bold, design: .monospaced))
+                    .tracking(0.6)
                     .foregroundStyle(theme.swiftUIForeground)
-                Spacer(minLength: 4)
             }
 
-            CalmProgressTrack(height: 3.5, accent: theme.swiftUIAccent, baselineFraction: baselineFraction(elapsed: elapsed))
+            CalmProgressTrack(height: 6, accent: theme.swiftUIAccent, baselineFraction: baselineFraction(elapsed: elapsed))
+                .frame(maxWidth: 236)
 
             Text(detailOverride ?? stageText(elapsed: elapsed))
-                .font(.caption)
+                .font(.system(size: 11.5, design: .monospaced))
                 .foregroundStyle(theme.swiftUIMuted)
+                .multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true)
         }
-        .padding(16)
-        .frame(maxWidth: 288, alignment: .leading)
-        .background(theme.swiftUISurfaceElevated, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(theme.swiftUIBorder, lineWidth: 0.9))
+        .frame(maxWidth: 280)
     }
 }

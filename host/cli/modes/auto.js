@@ -14,6 +14,8 @@ import { startServerWithRestart, setupExitHandler } from "../core/lifecycle.js";
 import { setupCmdPoller } from "../core/cmdPoller.js";
 import { makeTunnelRestartHandler, startBackgroundTunnelReconnect } from "../tunnel/manager.js";
 import { updateTunnelUrl, markRemoteOffline, startSessionHeartbeat } from "../tunnel/urlSync.js";
+import { retryForever } from "../utils/backoff.js";
+import { RETRY_CONFIG } from "../../lib/constants.js";
 import { waitForTunnelReady } from "../tunnel/readiness.js";
 import { ensureKeyData, getVersion } from "../session/key.js";
 import { showConnectionInfo } from "../session/display.js";
@@ -32,6 +34,7 @@ async function startServerAndTunnel(selectedKey) {
   // would keep handing out this key through the whole grace window.
   const remoteDisabled = loadSettings().remoteEnabled === false;
   let remoteOnline = !remoteDisabled;
+  let needsBackgroundSessionRegister = false;
   if (remoteDisabled) await markRemoteOffline(selectedKey);
   if (remoteOnline) try {
     const res = await browserFetch(`${WORKER_URL}/api/session/create`, {
@@ -43,8 +46,9 @@ async function startServerAndTunnel(selectedKey) {
     // Beat now, not at first tunnel URL: RTC-only is a valid online state.
     startSessionHeartbeat(selectedKey);
   } catch (e) {
-    logger.error(`Session create failed: ${e.message} — local-only, retry from Web UI`);
+    logger.error(`Session create failed: ${e.message} — will keep retrying in background until network returns`);
     remoteOnline = false;
+    needsBackgroundSessionRegister = true;
   }
 
   const alreadyRunning = await isServerRunning();
@@ -94,6 +98,33 @@ async function startServerAndTunnel(selectedKey) {
       onRestart: makeTunnelRestartHandler({ onUrlUpdate, setTunnel: (c) => { tunnelRef.current = c; } }),
       setActiveTunnel: (c) => { tunnelRef.current = c; },
       onReady: async (r) => { await setStep(STEP.READY, { tunnelUrl: r.tunnelUrl }); },
+    });
+  }
+
+  if (needsBackgroundSessionRegister) {
+    // Booted before Wi-Fi/network came up: keep retrying session registration + tunnel in background forever.
+    retryForever({
+      config: RETRY_CONFIG.urlSync,
+      label: "session-register",
+      log: (m) => logger.warn(m),
+      task: async () => {
+        if (loadSettings().remoteEnabled === false) return true;
+        const res = await browserFetch(`${WORKER_URL}/api/session/create`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ apiKey: headOf(selectedKey), hostPublicKey: getHostPublicKeyB64(), hostX25519Key: getHostX25519PublicKeyB64() }),
+        });
+        if (!res.ok) return false;
+        logger.info("Background session registration succeeded — bringing remote relay online");
+        startSessionHeartbeat(selectedKey);
+        startBackgroundTunnelReconnect(SERVER_PORT, {
+          onUrlUpdate,
+          onRestart: makeTunnelRestartHandler({ onUrlUpdate, setTunnel: (c) => { tunnelRef.current = c; } }),
+          setActiveTunnel: (c) => { tunnelRef.current = c; },
+          onReady: async (r) => { await setStep(STEP.READY, { tunnelUrl: r.tunnelUrl }); },
+        });
+        return true;
+      },
     });
   }
 

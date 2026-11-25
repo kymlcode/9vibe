@@ -215,6 +215,27 @@ public final class HostConnection {
         wire.emit(event, payload.map { [$0] } ?? [])
     }
 
+    /// Sends an acked event synchronously on the wire and delivers the host's first ack argument asynchronously
+    /// (or `nil` on timeout / disconnect / no ack). Lets callers emit immediately without suspending while still
+    /// acting on the host's reply (e.g., `requestGap` returning `{ hit: false }`).
+    public func requestAsync(_ event: String, _ payload: Any? = nil, timeout: TimeInterval = 5,
+                             onReply: @escaping @MainActor (Any?) -> Void) throws {
+        guard state == .admitted else { throw HostError.notAdmitted }
+        final class Once { var done = false }
+        let once = Once()
+        let id = UUID()
+        let finish: @MainActor (Any?) -> Void = { [weak self] reply in
+            guard !once.done else { return }
+            once.done = true
+            self?.pending[id] = nil
+            onReply(reply)
+        }
+        pending[id] = { _ in finish(nil) }
+        wire.emitWithAck(event, payload.map { [$0] } ?? [], timeout: timeout) { reply in
+            finish(reply.map { $0.first ?? NSNull() })
+        }
+    }
+
     /// Send and wait for the host's acknowledgement (its first argument).
     public func request(_ event: String, _ payload: Any? = nil, timeout: TimeInterval = 10) async throws -> Any {
         guard state == .admitted else { throw HostError.notAdmitted }

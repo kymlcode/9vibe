@@ -13,6 +13,8 @@ import VibeWorkspace
 /// - **Windows**: free floating draggable/resizable windows with a minimised dock.
 struct WorkspaceView: View {
     let model: WorkspaceModel
+    /// False while kept warm behind `HomeHubView` so off-screen blocks resign keyboard and pause heavy rendering.
+    var isCanvasVisible: Bool = true
     @Environment(AppModel.self) private var app
     @Environment(\.dismiss) private var dismiss
     @State private var docking: Docking?
@@ -131,6 +133,9 @@ struct WorkspaceView: View {
         }
         .onChange(of: workspace.mode) { _, _ in dismissKeyboard() }
         .onChange(of: workspace.activeTabID) { _, _ in dismissKeyboard() }
+        .onChange(of: isCanvasVisible) { _, visible in
+            if !visible { dismissKeyboard() }
+        }
         .onAppear {
             if workspace.mode == .windows && workspace.windowsAreClustered {
                 model.update { $0.spreadWindows() }
@@ -485,7 +490,7 @@ struct WorkspaceView: View {
         lastSwipeActionAt = now
         UIImpactFeedbackGenerator(style: .light).impactOccurred()
         dismissKeyboard()
-        dismiss()
+        app.closeCanvas()
     }
 
     /// Center horizontal swipe in Tabs mode switches adjacent blocks (disabled on Remote Desktop so touchpad drags stay intact).
@@ -544,7 +549,10 @@ struct WorkspaceView: View {
     private var integratedTopBar: some View {
         let activeID = workspace.activeTabID
         return HStack(spacing: 0) {
-            Button { dismiss() } label: {
+            Button {
+                dismissKeyboard()
+                app.closeCanvas()
+            } label: {
                 Image(systemName: "chevron.left")
                     .font(.system(size: 17, weight: .semibold))
                     .foregroundStyle(theme.swiftUIForeground)
@@ -1030,8 +1038,9 @@ struct WorkspaceView: View {
                model.pane(for: active.id) != nil { return true }
             return false
         }()
-        return BlockView(block: block, model: model, focused: workspace.focused == block.id, maximised: workspace.maximised == block.id,
-                         mode: workspace.mode, hidden: hidden, hasCommandBar: showingCommandBar,
+        let effectiveHidden = hidden || !isCanvasVisible
+        return BlockView(block: block, model: model, focused: workspace.focused == block.id && isCanvasVisible, maximised: workspace.maximised == block.id,
+                         mode: workspace.mode, hidden: effectiveHidden, hasCommandBar: showingCommandBar,
                          disableHeaderDrag: disableHeaderDrag,
                          allowTerminalScrollHandoff: allowTerminalScrollHandoff,
                          onDrag: { value in titleDragged(block.id, value, size: size, tiled: tiled) },
@@ -1149,8 +1158,7 @@ struct WorkspaceView: View {
         case .terminal:
             let pane = model.pane(for: block.id)
             let summary = model.session(for: block)?.summary(for: pane?.terminalID)
-            let raw = (pane?.title?.isEmpty == false ? pane?.title : nil) ?? summary?.name ?? String(localized: "Terminal")
-            return AgentKind.cleanTitle(raw, kind: AgentKind.from(agent: summary?.agent, title: raw))
+            return HostSession.displayTitle(hostName: summary?.name, oscTitle: pane?.title, agent: summary?.agent)
         case .files: return String(localized: "Files")
         case .desktop: return String(localized: "Remote desktop")
         case .port(let number, _):

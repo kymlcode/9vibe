@@ -1,6 +1,6 @@
 import * as daemonClient from "../ptyDaemonClient.js";
 import { UPLOAD_DIR, saveSessionMetadata } from "../ptyHelper.js";
-import { getConversation, setSessionAgent, setConversationId, setLastPrompt } from "../statusManager.js";
+import { getConversation, setSessionAgent, setConversationId, setLastPrompt, touchInput } from "../statusManager.js";
 import { agentIdFromLaunchLine, parseResumeLine } from "../agentCatalog.js";
 import { resumeCommand } from "../agentHistory.js";
 import { engineFromAgent } from "../conversationModes.js";
@@ -89,6 +89,7 @@ export function setupInputHandlers(socket, sessions) {
     if (!sessionId) return;
     const session = sessions.get(sessionId);
     if (!session) return;
+    touchInput(sessionId);
     trackLaunchLine(sessionId, data);
     if (session.daemon && daemonClient.isConnected()) return daemonClient.sendInput(sessionId, data);
     if (session.pty) session.pty.write(Buffer.isBuffer(data) ? data.toString("utf-8") : data);

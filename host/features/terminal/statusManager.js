@@ -45,8 +45,14 @@ const sessionStatus = new Map();
 const clearCallbacks = new Set();
 // DONE landed while an AI session still thinks its turn runs — releasers end it.
 const doneReleasers = new Set();
-// sessionId -> timestamp of the last live (non-replay) PTY output.
+// sessionId -> timestamp of the last live (non-replay) PTY output / input.
 const lastOutputAt = new Map();
+const lastInputAt = new Map();
+// Grace period after claiming a resumed conversation before an initial bare-shell process reading can clear it.
+const CLAIM_GRACE_MS = 10_000;
+const TMUX_SESSION_RE = /^[^\x00-\x1f\x7f]{1,128}$/;
+// Stored apart from `conversations` so getConversation() keeps its clean { agent, id, source } shape.
+const claimTimestamps = new Map();
 
 // The agent conversation each 9Vibe terminal is running: sessionId ->
 // { agent, id, source }. Kept apart from the state map so the reaper can't clear
@@ -91,6 +97,7 @@ export function setConversationId(sessionId, agent, id, source = "hook") {
   // disk as confirmed, or the restart replays it as proof it never was.
   if (prev && prev.agent === agent && prev.id === id && prev.source === source) return;
   conversations.set(sessionId, { agent, id, source });
+  if (source === "resume") claimTimestamps.set(sessionId, Date.now());
   // How this conversation was last opened, for the history list to reopen the same
   // way. Read live rather than off `agent` — the surface is the session's, not the
   // recorder's, and it may have changed since.
@@ -104,7 +111,10 @@ export function getConversation(sessionId) {
 }
 
 export function clearConversation(sessionId) {
-  if (sessionId) conversations.delete(sessionId);
+  if (sessionId) {
+    conversations.delete(sessionId);
+    claimTimestamps.delete(sessionId);
+  }
 }
 
 /** Every terminal's live conversation, for matching history rows against them. */
@@ -153,11 +163,18 @@ export function clearSessionAgent(sessionId) {
   if (!sessionId) return;
   sessionAgents.delete(sessionId);
   conversations.delete(sessionId);
+  claimTimestamps.delete(sessionId);
   lastPrompts.delete(sessionId);
   sessionStatus.delete(sessionId);
   pendingShellClear.delete(sessionId);
   // `reaped` deliberately survives: clearing the agent means nothing is running here,
   // which is not the same as reopening the door to a late `done`.
+}
+
+function isWithinClaimGrace(sessionId) {
+  const conv = conversations.get(sessionId);
+  const claimedAt = claimTimestamps.get(sessionId) || 0;
+  return Boolean(conv && conv.source === "resume" && claimedAt && (Date.now() - claimedAt) < CLAIM_GRACE_MS);
 }
 
 /**
@@ -167,6 +184,8 @@ export function clearSessionAgent(sessionId) {
 export function onProcessChange(sessionId, procName) {
   if (!sessionId || !procName) return null;
   if (isShellProcess(procName)) {
+    // Do not wipe a freshly claimed resume session while the new shell is still launching the CLI.
+    if (isWithinClaimGrace(sessionId)) return null;
     const status = getStatus(sessionId);
     // Preserving DONE or BLOCKED: when a task finishes and returns to shell,
     // the completion badge must remain until the user focuses or inputs.
@@ -204,6 +223,7 @@ export function onProcessChange(sessionId, procName) {
  */
 export function confirmShellClear(sessionId, procName) {
   if (!sessionId || !pendingShellClear.has(sessionId)) return null;
+  if (isWithinClaimGrace(sessionId)) { pendingShellClear.delete(sessionId); return null; }
   if (!procName || !isShellProcess(procName)) { pendingShellClear.delete(sessionId); return null; }
   clearSessionAgent(sessionId);
   return { state: STATES.IDLE, tool: null, conversationId: null };
@@ -221,7 +241,9 @@ export const isPendingShellClear = (sessionId) => pendingShellClear.has(sessionI
 export function claimResumedConversation(sessionId, row) {
   const agent = row?.agent;
   const id = row?.sessionId;
-  if (!sessionId || !agent || !id || !SESSION_ID_RE.test(id)) return;
+  const idOk = agent === "tmux" ? (typeof id === "string" && TMUX_SESSION_RE.test(id)) : (typeof id === "string" && SESSION_ID_RE.test(id));
+  if (!sessionId || !agent || !idOk) return;
+  pendingShellClear.delete(sessionId);
   // The agent first: setSessionAgent clears a conversation belonging to another
   // CLI, which would drop the one being set here if it ran the other way round.
   setSessionAgent(sessionId, agent);
@@ -275,7 +297,8 @@ export function restoreConversation(sessionId, metadata) {
 function replayConversation(sessionId, agent, metadata) {
   setSessionAgent(sessionId, agent);
   const id = metadata.conversationId;
-  if (!id || id === sessionId || !SESSION_ID_RE.test(id)) return;
+  const idOk = agent === "tmux" ? (typeof id === "string" && TMUX_SESSION_RE.test(id)) : (typeof id === "string" && SESSION_ID_RE.test(id));
+  if (!id || id === sessionId || !idOk) return;
   // An older agent persisted no source. Restoring it as a hook would launder a
   // guess into proof and then lock out the live hook that could correct it, so
   // an unlabelled id comes back at the weakest confidence.
@@ -292,10 +315,11 @@ export function forgetSession(sessionId) {
   clearSessionAgent(sessionId);
   sessionStatus.delete(sessionId);
   lastOutputAt.delete(sessionId);
+  lastInputAt.delete(sessionId);
   reaped.delete(sessionId);
 }
 
-/** Live PTY output arrived — stamp it so the AI watchdog can tell streaming from stalled. */
+/** Live PTY output arrived — stamp it so the AI watchdog and external sync know when this PTY last ran. */
 export function touchOutput(sessionId) {
   if (sessionId) lastOutputAt.set(sessionId, Date.now());
 }
@@ -303,6 +327,16 @@ export function touchOutput(sessionId) {
 /** When this terminal last produced output (0 = never / unknown). */
 export function getLastOutputAt(sessionId) {
   return lastOutputAt.get(sessionId) || 0;
+}
+
+/** Live user input arrived — stamp it so external sync never interrupts an active local turn. */
+export function touchInput(sessionId) {
+  if (sessionId) lastInputAt.set(sessionId, Date.now());
+}
+
+/** When this terminal last received user input (0 = never / unknown). */
+export function getLastInputAt(sessionId) {
+  return lastInputAt.get(sessionId) || 0;
 }
 
 // The last line the user typed into a running TUI agent — the closest thing to

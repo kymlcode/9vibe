@@ -252,6 +252,20 @@ function parseGrok(filePath) {
   return { sessionId, title: cleanTitle(data.session_summary), cwd: data.info.cwd || null };
 }
 
+function parseTimestampMs(val) {
+  if (typeof val === "number" && Number.isFinite(val)) return val;
+  if (typeof val !== "string" || !val.trim()) return 0;
+  const normalized = val.trim().replace(/^(\d{4}-\d{2}-\d{2}) /, "$1T");
+  const ms = Date.parse(normalized);
+  return Number.isFinite(ms) ? ms : 0;
+}
+
+function antigravityTranscriptMtime(conversationId) {
+  if (!conversationId) return 0;
+  const base = path.join(home(), ".gemini", "antigravity-cli", "brain", conversationId, ".system_generated", "logs");
+  return Math.max(mtimeMs(path.join(base, "transcript.jsonl")), mtimeMs(path.join(base, "transcript_full.jsonl")));
+}
+
 function antigravityIndexPath() {
   return path.join(home(), ".gemini", "antigravity-cli", "cache", "conversation_metadata.json");
 }
@@ -311,7 +325,7 @@ function antigravityDbRows(cwd) {
         sessionId: id,
         title: cleanTitle(rec.title || rec.preview),
         cwd,
-        updatedAt: Date.parse(rec.last_modified_time) || 0
+        updatedAt: Math.max(parseTimestampMs(rec.last_modified_time), antigravityTranscriptMtime(id))
       });
     }
     return rows;
@@ -343,7 +357,7 @@ function antigravityRows(cwd) {
       sessionId,
       title: cleanTitle(summary.Title || summary.Preview),
       cwd,
-      updatedAt: Date.parse(summary.UpdatedAt) || Date.parse(entry.last_modified_time) || 0
+      updatedAt: Math.max(parseTimestampMs(summary.UpdatedAt), parseTimestampMs(entry.last_modified_time), antigravityTranscriptMtime(sessionId))
     });
   }
   return rows.sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
@@ -729,8 +743,134 @@ export function conversationTitle(agent, conversationId, cwd) {
 
 const cache = new Map();
 
-export function clearHistoryCache() {
-  cache.clear();
+export function clearHistoryCache(cwd = null) {
+  tmuxCache = { at: 0, panes: [] };
+  if (cwd) cache.delete(cwd);
+  else cache.clear();
+}
+
+/** Fresh on-disk last-updated timestamp (epoch ms) for a specific conversation, bypassing history list cache. */
+export function getConversationUpdatedAt(agent, conversationId, cwd = null) {
+  if (!agent || !conversationId || agent === "tmux") return 0;
+  const engine = engineFromAgent(agent) || agent;
+  const source = SOURCE_BY_ID.get(engine);
+  if (!source) return 0;
+
+  if (engine === "antigravity") {
+    let best = antigravityTranscriptMtime(conversationId);
+    const sqlite = loadSqlite();
+    if (sqlite) {
+      const dbPath = path.join(home(), ".gemini", "antigravity-cli", "conversation_summaries.db");
+      if (fs.existsSync(dbPath)) {
+        let db;
+        try {
+          db = new sqlite.DatabaseSync(dbPath, { readOnly: true });
+          const row = db.prepare("SELECT last_modified_time FROM conversation_summaries WHERE conversation_id = ?").get(conversationId);
+          best = Math.max(best, parseTimestampMs(row?.last_modified_time));
+        } catch {} finally {
+          try { db?.close(); } catch {}
+        }
+      }
+    }
+    const index = parseWholeJson(antigravityIndexPath());
+    const entry = index?.conversations?.[conversationId];
+    if (entry) {
+      best = Math.max(best, parseTimestampMs(entry.summary?.UpdatedAt), parseTimestampMs(entry.last_modified_time));
+    }
+    return best;
+  }
+
+  if (engine === "opencode") {
+    const sqlite = loadSqlite();
+    if (sqlite) {
+      const dbPath = path.join(home(), ".local", "share", "opencode", "opencode.db");
+      if (fs.existsSync(dbPath)) {
+        let db;
+        try {
+          db = new sqlite.DatabaseSync(dbPath, { readOnly: true });
+          const row = db.prepare("SELECT time_updated FROM session WHERE id = ?").get(conversationId);
+          if (row?.time_updated) return Number(row.time_updated) || 0;
+        } catch {} finally {
+          try { db?.close(); } catch {}
+        }
+      }
+    }
+  }
+
+  if (engine === "devin") {
+    const sqlite = loadSqlite();
+    if (sqlite) {
+      const dbPath = path.join(home(), ".local", "share", "devin", "cli", "sessions.db");
+      if (fs.existsSync(dbPath)) {
+        let db;
+        try {
+          db = new sqlite.DatabaseSync(dbPath, { readOnly: true });
+          const row = db.prepare("SELECT last_activity_at FROM sessions WHERE id = ?").get(conversationId);
+          if (row?.last_activity_at) return (Number(row.last_activity_at) || 0) * 1000;
+        } catch {} finally {
+          try { db?.close(); } catch {}
+        }
+      }
+    }
+  }
+
+  if (engine === "hermes") {
+    const sqlite = loadSqlite();
+    if (sqlite) {
+      const dbPath = path.join(home(), ".hermes", "state.db");
+      if (fs.existsSync(dbPath)) {
+        let db;
+        try {
+          db = new sqlite.DatabaseSync(dbPath, { readOnly: true });
+          const row = db.prepare("SELECT started_at FROM sessions WHERE id = ?").get(conversationId);
+          if (row?.started_at) return (Number(row.started_at) || 0) * 1000;
+        } catch {} finally {
+          try { db?.close(); } catch {}
+        }
+      }
+    }
+  }
+
+  // Fast path: reuse cached filePath if still present on disk and stat it fresh.
+  if (cwd) {
+    const cachedRow = cache.get(cwd)?.rows?.find((r) => r.agent === engine && r.sessionId === conversationId);
+    if (cachedRow?.filePath) {
+      const mt = mtimeMs(cachedRow.filePath);
+      if (mt > 0) return mt;
+    }
+  }
+  for (const entry of cache.values()) {
+    const cachedRow = entry?.rows?.find((r) => r.agent === engine && r.sessionId === conversationId);
+    if (cachedRow?.filePath) {
+      const mt = mtimeMs(cachedRow.filePath);
+      if (mt > 0) return mt;
+    }
+  }
+
+  // Direct file lookup for cwdDir stores (claude, cursor, droid, grok, qwen-code).
+  if (source.layout === "cwdDir" && cwd && source.encode) {
+    const base = path.join(source.root(), source.encode(cwd), source.sub || "");
+    const direct = source.file
+      ? path.join(base, conversationId, source.file)
+      : path.join(base, `${conversationId}${source.ext}`);
+    const mt = mtimeMs(direct);
+    if (mt > 0) return mt;
+  }
+
+  // Fallback for scan stores (codex, omp, pi) when cache was cold.
+  if (source.layout === "scan") {
+    const files = filesUnder(source.root(), HISTORY.SCAN_DEPTH, source.ext, source.file)
+      .map((filePath) => ({ filePath, mtime: mtimeMs(filePath) }))
+      .sort((a, b) => b.mtime - a.mtime)
+      .slice(0, HISTORY.SCAN_FILE_CAP);
+    for (const { filePath, mtime } of files) {
+      if (path.basename(filePath).includes(conversationId)) return mtime;
+      const parsed = source.parse(filePath);
+      if (parsed?.sessionId === conversationId) return mtime;
+    }
+  }
+
+  return 0;
 }
 
 // Sibling worktrees of a repo: if the cwd belongs to a repo with linked worktrees,
@@ -761,6 +901,7 @@ function repoWorktreeInfo(cwd) {
 
 export async function listAgentSessions({ cwd, limit = HISTORY.DEFAULT_LIMIT, fresh = false } = {}) {
   if (!cwd) return [];
+  if (fresh) tmuxCache = { at: 0, panes: [] };
   const cached = cache.get(cwd);
   if (!fresh && cached && Date.now() - cached.at < HISTORY.CACHE_TTL_MS) return cached.rows.slice(0, limit);
 

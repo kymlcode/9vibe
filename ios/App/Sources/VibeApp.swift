@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 @main
 struct VibeApp: App {
@@ -24,27 +25,158 @@ struct RootView: View {
 
     var body: some View {
         let appTheme = settings.appTheme
-        NavigationStack {
-            HomeHubView()
-                .navigationDestination(isPresented: Binding(
-                    get: { app.showCanvas && app.session != nil },
-                    set: { if !$0 { app.closeCanvas() } }
-                )) {
-                    if let session = app.session, let workspace = app.workspace {
-                        SessionView(session: session, workspace: workspace)
-                            .id(session.profile.id)
-                    }
+        let showingCanvas = app.showCanvas && app.session != nil && app.workspace != nil
+        let activeSession = app.session
+        let activeWorkspace = app.workspace
+        let scheme: ColorScheme = appTheme.isLight ? .light : .dark
+
+        WarmRootContainer(
+            showSecondary: showingCanvas,
+            secondaryKey: activeSession?.profile.id,
+            primary: NavigationStack {
+                HomeHubView()
+            }
+            .environment(app)
+            .tint(appTheme.swiftUIAccent)
+            .environment(\.colorScheme, scheme),
+            secondary: Group {
+                if let session = activeSession, let workspace = activeWorkspace {
+                    SessionView(session: session, workspace: workspace, isCanvasVisible: showingCanvas)
+                } else {
+                    Color.clear
                 }
-        }
+            }
+            .environment(app)
+            .tint(appTheme.swiftUIAccent)
+            .environment(\.colorScheme, scheme)
+        )
+        .ignoresSafeArea()
+        .background(appTheme.swiftUIBackground.ignoresSafeArea())
         .tint(appTheme.swiftUIAccent)
-        .environment(\.colorScheme, appTheme.isLight ? .light : .dark)
-        .preferredColorScheme(settings.appearanceMode == .system ? nil : (appTheme.isLight ? .light : .dark))
+        .environment(\.colorScheme, scheme)
+        .preferredColorScheme(settings.appearanceMode == .system ? nil : scheme)
         .onAppear { settings.systemIsLight = (systemColorScheme == .light) }
         .onChange(of: systemColorScheme) { _, now in settings.systemIsLight = (now == .light) }
         .alert("Could not save", isPresented: Binding(get: { app.storageProblem != nil }, set: { if !$0 { app.storageProblem = nil } })) {
             Button("OK", role: .cancel) {}
         } message: {
             Text(app.storageProblem ?? "")
+        }
+    }
+}
+
+/// Hosts `HomeHubView` and `SessionView` as two independent, permanently warm child `UIHostingController`s switched
+/// with native `UIView.isHidden` (same architecture as `UITabBarController`). Switching Workspaces <-> Canvas is
+/// instantaneous (0ms, zero terminal re-join or reconnect flash) while keeping each screen's UIKit presentation
+/// hierarchy (`Menu`, sheets, alerts, status bar, accessibility) cleanly isolated.
+private struct WarmRootContainer<Primary: View, Secondary: View>: UIViewControllerRepresentable {
+    let showSecondary: Bool
+    let secondaryKey: UUID?
+    let primary: Primary
+    let secondary: Secondary
+
+    func makeUIViewController(context: Context) -> WarmRootViewController<Primary, Secondary> {
+        WarmRootViewController(primary: primary, secondary: secondary, secondaryKey: secondaryKey, showSecondary: showSecondary)
+    }
+
+    func updateUIViewController(_ vc: WarmRootViewController<Primary, Secondary>, context: Context) {
+        vc.update(primary: primary, secondary: secondary, secondaryKey: secondaryKey, showSecondary: showSecondary)
+    }
+}
+
+private final class WarmRootViewController<Primary: View, Secondary: View>: UIViewController {
+    private let primaryHost: UIHostingController<Primary>
+    private var secondaryHost: UIHostingController<Secondary>?
+    private var mountedSecondaryKey: UUID?
+    private var showingSecondary = false
+
+    init(primary: Primary, secondary: Secondary, secondaryKey: UUID?, showSecondary: Bool) {
+        self.primaryHost = UIHostingController(rootView: primary)
+        super.init(nibName: nil, bundle: nil)
+        view.backgroundColor = .clear
+        attach(primaryHost)
+        update(primary: primary, secondary: secondary, secondaryKey: secondaryKey, showSecondary: showSecondary)
+    }
+
+    @available(*, unavailable) required init?(coder: NSCoder) { fatalError("not used") }
+
+    private var activeChild: UIViewController {
+        (showingSecondary ? secondaryHost : nil) ?? primaryHost
+    }
+
+    override var childForStatusBarHidden: UIViewController? { activeChild }
+    override var childForStatusBarStyle: UIViewController? { activeChild }
+    override var childForHomeIndicatorAutoHidden: UIViewController? { activeChild }
+    override var childForScreenEdgesDeferringSystemGestures: UIViewController? { activeChild }
+
+    private func attach(_ child: UIViewController) {
+        addChild(child)
+        child.view.backgroundColor = .clear
+        child.view.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(child.view)
+        NSLayoutConstraint.activate([
+            child.view.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            child.view.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            child.view.topAnchor.constraint(equalTo: view.topAnchor),
+            child.view.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+        ])
+        child.didMove(toParent: self)
+    }
+
+    private func detachSecondary() {
+        guard let host = secondaryHost else { return }
+        host.willMove(toParent: nil)
+        host.view.removeFromSuperview()
+        host.removeFromParent()
+        secondaryHost = nil
+        mountedSecondaryKey = nil
+    }
+
+    func update(primary: Primary, secondary: Secondary, secondaryKey: UUID?, showSecondary: Bool) {
+        primaryHost.rootView = primary
+
+        if let key = secondaryKey {
+            if mountedSecondaryKey != key {
+                detachSecondary()
+                if showSecondary {
+                    let host = UIHostingController(rootView: secondary)
+                    secondaryHost = host
+                    mountedSecondaryKey = key
+                    attach(host)
+                }
+            } else if let host = secondaryHost {
+                host.rootView = secondary
+            } else if showSecondary {
+                let host = UIHostingController(rootView: secondary)
+                secondaryHost = host
+                mountedSecondaryKey = key
+                attach(host)
+            }
+        } else {
+            detachSecondary()
+        }
+
+        let effectiveShowSecondary = showSecondary && secondaryHost != nil
+        let changed = (effectiveShowSecondary != showingSecondary)
+        showingSecondary = effectiveShowSecondary
+
+        if primaryHost.view.isHidden != effectiveShowSecondary {
+            primaryHost.view.isHidden = effectiveShowSecondary
+            primaryHost.view.accessibilityElementsHidden = effectiveShowSecondary
+        }
+        if let secView = secondaryHost?.view {
+            if secView.isHidden != !effectiveShowSecondary {
+                secView.isHidden = !effectiveShowSecondary
+                secView.accessibilityElementsHidden = !effectiveShowSecondary
+            }
+            if changed {
+                view.bringSubviewToFront(effectiveShowSecondary ? secView : primaryHost.view)
+            }
+        }
+        if changed {
+            setNeedsStatusBarAppearanceUpdate()
+            setNeedsUpdateOfHomeIndicatorAutoHidden()
+            setNeedsUpdateOfScreenEdgesDeferringSystemGestures()
         }
     }
 }

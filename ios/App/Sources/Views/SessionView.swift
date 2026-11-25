@@ -5,38 +5,67 @@ import VibeTransport
 struct SessionView: View {
     let session: HostSession
     let workspace: WorkspaceModel
+    /// True while the user is actively viewing the Canvas screen (false while kept warm behind HomeHubView).
+    var isCanvasVisible: Bool = true
+    @Environment(AppModel.self) private var app
     /// Once the workspace has been on screen, keep it there through a reconnect instead of flashing a status screen.
     @State private var hadWorkspace = false
 
+    private var theme: AppTheme { TerminalSettings.shared.appTheme }
+
     var body: some View {
-        content
-            .navigationTitle(session.profile.name)
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar(showingWorkspace ? .hidden : .visible, for: .navigationBar)
-            .task(id: session.profile.id) {
-                hadWorkspace = (session.phase == .connected)
+        VStack(spacing: 0) {
+            if !showingWorkspace {
+                HStack(spacing: 8) {
+                    Button { app.closeCanvas() } label: {
+                        Image(systemName: "chevron.left")
+                            .font(.system(size: 17, weight: .semibold))
+                            .foregroundStyle(theme.swiftUIForeground)
+                            .frame(width: 40, height: 40)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Back")
+                    .accessibilityIdentifier("canvas-back")
+                    Text(verbatim: session.profile.name)
+                        .font(.headline.weight(.semibold))
+                        .foregroundStyle(theme.swiftUIForeground)
+                        .lineLimit(1)
+                    Spacer()
+                }
+                .padding(.horizontal, 4)
+                .background(theme.swiftUISurface.ignoresSafeArea(edges: .top))
+                .overlay(alignment: .bottom) { theme.swiftUIBorder.frame(height: 0.5) }
+            }
+            content
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+        .background(theme.swiftUIBackground.ignoresSafeArea())
+        .task(id: session.profile.id) {
+            hadWorkspace = (session.phase == .connected)
+            if session.phase == .idle {
                 await session.connect()
             }
-            .onChange(of: session.phase) { _, phase in if phase == .connected { hadWorkspace = true } }
+        }
+        .onChange(of: session.phase) { _, phase in if phase == .connected { hadWorkspace = true } }
     }
 
     private var showingWorkspace: Bool {
         if workspace.isMultiComputer { return true }
         if case .connected = session.phase { return true }
-        if case .failed = session.phase, hadWorkspace && session.isReconnecting { return true }
+        if case .failed = session.phase, hadWorkspace && (session.isReconnecting || session.isRetrying) { return true }
         return false
     }
 
     @ViewBuilder
     private var content: some View {
         if workspace.isMultiComputer {
-            WorkspaceView(model: workspace)
+            WorkspaceView(model: workspace, isCanvasVisible: isCanvasVisible)
         } else {
             switch session.phase {
             case .connected:
-                WorkspaceView(model: workspace)
-            case .failed where hadWorkspace && session.isReconnecting:
-                WorkspaceView(model: workspace)
+                WorkspaceView(model: workspace, isCanvasVisible: isCanvasVisible)
+            case .failed where hadWorkspace && (session.isReconnecting || session.isRetrying):
+                WorkspaceView(model: workspace, isCanvasVisible: isCanvasVisible)
             case .idle, .connecting:
                 PatientLoadingView(kind: .computer(name: session.profile.name))
                     .padding(28)

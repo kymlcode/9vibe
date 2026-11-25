@@ -17,9 +17,9 @@ process.env.USERPROFILE = home;
 mkdirSync(join(home, ".9vibe"), { recursive: true });
 
 const { sessionIdFromHookPayload, hookSessionIdKeys, agentIdFromTitle, isShellProcess, agentIdFromProcess } = await import("../features/terminal/agentCatalog.js");
-const { setConversationId, getConversation, clearConversation, getStatuses, setSessionAgent, getLiveConversations, clearSessionAgent, getSessionAgent, forgetSession, conversationMetadata, restoreConversation, setConversationPersister, claimResumedConversation } =
+const { setConversationId, getConversation, clearConversation, getStatuses, setSessionAgent, getLiveConversations, clearSessionAgent, getSessionAgent, forgetSession, conversationMetadata, restoreConversation, setConversationPersister, claimResumedConversation, onProcessChange, touchInput, getLastInputAt } =
   await import("../features/terminal/statusManager.js");
-const { matchLiveSessions, resumeCommand } = await import("../features/terminal/agentHistory.js");
+const { matchLiveSessions, resumeCommand, getConversationUpdatedAt } = await import("../features/terminal/agentHistory.js");
 
 // --- reading the id out of a hook payload, per CLI ---
 
@@ -513,5 +513,46 @@ test("agentIdFromProcess maps known agent binaries", () => {
   assert.equal(agentIdFromProcess("codex"), "codex");
   assert.equal(agentIdFromProcess("agy"), "antigravity");
   assert.equal(agentIdFromProcess("zsh"), null);
+});
+
+test("freshly claimed resume conversation survives initial bare-shell onProcessChange during launch grace period", async () => {
+  forgetSession("grace-1");
+  claimResumedConversation("grace-1", { agent: "claude", sessionId: "conv-grace" });
+  // Daemon polls shell process immediately while the shell is still about to execute `claude --resume`.
+  onProcessChange("grace-1", "zsh");
+  onProcessChange("grace-1", "bash");
+  assert.deepEqual(getConversation("grace-1"), { agent: "claude", id: "conv-grace", source: "resume" });
+  assert.equal(getSessionAgent("grace-1"), "claude");
+});
+
+test("tmux session names can be claimed and input timestamps are tracked and cleaned up", () => {
+  forgetSession("tmux-1");
+  claimResumedConversation("tmux-1", { agent: "tmux", sessionId: "dev.work_1" });
+  assert.deepEqual(getConversation("tmux-1"), { agent: "tmux", id: "dev.work_1", source: "resume" });
+  assert.equal(getLastInputAt("tmux-1"), 0);
+  touchInput("tmux-1");
+  assert.ok(getLastInputAt("tmux-1") > 0);
+  forgetSession("tmux-1");
+  assert.equal(getLastInputAt("tmux-1"), 0);
+});
+
+test("getConversationUpdatedAt reads fresh external transcript mtime for antigravity and claude", async () => {
+  const { writeFileSync, utimesSync } = await import("fs");
+  const agyDir = join(home, ".gemini", "antigravity-cli", "brain", "agy-conv-1", ".system_generated", "logs");
+  mkdirSync(agyDir, { recursive: true });
+  const agyFile = join(agyDir, "transcript.jsonl");
+  writeFileSync(agyFile, '{"type":"user"}\n');
+  const targetSec = Math.floor(Date.now() / 1000) + 120;
+  utimesSync(agyFile, targetSec, targetSec);
+  const agyMs = getConversationUpdatedAt("antigravity", "agy-conv-1", "/tmp/work");
+  assert.ok(agyMs >= (targetSec - 1) * 1000, `expected fresh antigravity transcript mtime, got ${agyMs}`);
+
+  const projDir = join(home, ".claude", "projects", "-tmp-work");
+  mkdirSync(projDir, { recursive: true });
+  const claudeFile = join(projDir, "claude-conv-1.jsonl");
+  writeFileSync(claudeFile, '{"type":"assistant"}\n');
+  utimesSync(claudeFile, targetSec, targetSec);
+  const claudeMs = getConversationUpdatedAt("claude", "claude-conv-1", "/tmp/work");
+  assert.ok(claudeMs >= (targetSec - 1) * 1000, `expected fresh claude transcript mtime, got ${claudeMs}`);
 });
 

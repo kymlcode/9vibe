@@ -122,6 +122,24 @@ final class TerminalSessionTests: XCTestCase {
         XCTAssertEqual(s.text, "new")
     }
 
+    func testJoinRequestsMissingGapWhenLiveOutputAdvancedPastReplayInsteadOfDroppingIt() async throws {
+        let (conn, wire, script) = try await admitted()
+        script.peek = 12
+        let t = TerminalSession.attach(to: "session-1", on: conn)
+        let s = sink(t)
+        t.onReplayData = { s.replayParts.append(String(decoding: $0, as: UTF8.self)) }
+        // Replay stops at seq 10, while host live stream already advanced to seq 12 during join.
+        script.joinHook = { [unowned self] in self.chunk(wire, 10, "REPLAY", replay: true) }
+        try await t.join(cols: 80, rows: 24)
+        let gaps = wire.emitted("requestGap").compactMap { $0.first as? [String: Any] }
+        XCTAssertEqual(gaps.count, 1, "must request missing tail chunks 11...12 instead of skipping baseline forward")
+        XCTAssertEqual(gaps.first?["fromSeq"] as? Int, 11)
+        XCTAssertEqual(gaps.first?["toSeq"] as? Int, 12)
+        chunk(wire, 11, "TURN_A", gap: true)
+        chunk(wire, 12, "TURN_B", gap: true)
+        XCTAssertEqual(s.text, "TURN_ATURN_B", "latest interaction turn is delivered completely with zero loss")
+    }
+
     func testJoinFailureIsReported() async throws {
         let (conn, wire, _) = try await admitted()
         wire.ackReply = { _, _ in [["success": false, "error": "Session not found"] as [String: Any]] }
@@ -236,6 +254,70 @@ final class TerminalSessionTests: XCTestCase {
         let n = try await t.catchUp()
         XCTAssertEqual(n, 0)
         XCTAssertTrue(wire.emitted("requestGap").isEmpty)
+    }
+
+    func testGapMissTriggersAutomaticRejoinToRecoverMissingTurns() async throws {
+        let (conn, wire, script) = try await admitted()
+        let baseAck = wire.ackReply
+        wire.ackReply = { event, items in
+            if event == "requestGap" { return [["hit": false] as [String: Any]] }
+            return baseAck?(event, items)
+        }
+        let t = TerminalSession.attach(to: "session-1", on: conn)
+        let s = sink(t)
+        try await t.join(cols: 100, rows: 32)
+        chunk(wire, 11, "a")
+        script.peek = 25
+        let joinsBefore = wire.emitted("joinSession").count
+        _ = try await t.catchUp()
+        for _ in 0..<100 where wire.emitted("joinSession").count == joinsBefore {
+            try await Task.sleep(nanoseconds: 5_000_000)
+        }
+        XCTAssertEqual(wire.emitted("joinSession").count, joinsBefore + 1, "gap miss must trigger a clean rejoin")
+        XCTAssertEqual(s.resets, 2)
+    }
+
+    func testCatchUpRejoinsWhenHostSeqCounterResets() async throws {
+        let (conn, wire, script) = try await admitted()
+        let t = TerminalSession.attach(to: "session-1", on: conn)
+        let s = sink(t)
+        try await t.join(cols: 80, rows: 24)
+        chunk(wire, 11, "before")
+        script.peek = 2 // host restarted and seq reset below 11
+        let joinsBefore = wire.emitted("joinSession").count
+        let recovered = try await t.catchUp()
+        XCTAssertEqual(recovered, 2)
+        XCTAssertEqual(wire.emitted("joinSession").count, joinsBefore + 1)
+        XCTAssertEqual(s.resets, 2)
+    }
+
+    func testCreateWithClaimMoveSessionAndSyncSessionHistoryPayloads() async throws {
+        let (conn, wire, _) = try await admitted()
+        let baseAck = wire.ackReply
+        wire.ackReply = { event, items in
+            if event == "moveSession" { return [["success": true] as [String: Any]] }
+            if event == "syncSessionHistory" { return [["success": true, "reloaded": true] as [String: Any]] }
+            return baseAck?(event, items)
+        }
+        let created = try await TerminalSession.create(
+            on: conn, name: "Exact History Title", cwd: "/work", workspaceId: "ws-1",
+            agent: "claude", claim: (agent: "claude", conversationId: "conv-42")
+        )
+        let createPayload = try XCTUnwrap(wire.emitted("createSession").last?.first as? [String: Any])
+        let claim = try XCTUnwrap(createPayload["claim"] as? [String: Any])
+        XCTAssertEqual(claim["agent"] as? String, "claude")
+        XCTAssertEqual(claim["conversationId"] as? String, "conv-42")
+
+        try await TerminalSession.moveSession(on: conn, sessionId: created.id, workspaceId: "ws-2")
+        let movePayload = try XCTUnwrap(wire.emitted("moveSession").last?.first as? [String: Any])
+        XCTAssertEqual(movePayload["sessionId"] as? String, created.id)
+        XCTAssertEqual(movePayload["workspaceId"] as? String, "ws-2")
+
+        let reloaded = try await created.syncSessionHistory(force: true)
+        XCTAssertTrue(reloaded)
+        let syncPayload = try XCTUnwrap(wire.emitted("syncSessionHistory").last?.first as? [String: Any])
+        XCTAssertEqual(syncPayload["sessionId"] as? String, created.id)
+        XCTAssertEqual(syncPayload["force"] as? Bool, true)
     }
 
     // MARK: teardown

@@ -109,26 +109,12 @@ struct BlockView: View {
             switch session.phase {
             case .connected:
                 content(for: session)
-            case .failed where hadConnected && session.isReconnecting:
+            case .failed where hadConnected && (session.isReconnecting || session.isRetrying):
                 content(for: session)
                     .overlay(alignment: .top) {
-                        VStack(spacing: 5) {
-                            HStack(spacing: 6) {
-                                Image(systemName: "wave.3.right")
-                                    .font(.system(size: 11, weight: .semibold))
-                                    .foregroundStyle(terminalSettings.appTheme.swiftUIAccent)
-                                Text("Reconnecting smoothly…")
-                                    .font(.caption.weight(.medium))
-                                    .foregroundStyle(terminalSettings.appTheme.swiftUIForeground)
-                            }
-                            CalmProgressTrack(height: 2.5, accent: terminalSettings.appTheme.swiftUIAccent)
-                                .frame(width: 120)
-                        }
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 6)
-                        .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                        .padding(.top, 8)
-                        .accessibilityIdentifier("reconnecting")
+                        CalmProgressTrack(height: 2.5, accent: terminalSettings.appTheme.swiftUIAccent)
+                            .allowsHitTesting(false)
+                            .accessibilityIdentifier("reconnecting")
                     }
             case .idle, .connecting:
                 PatientLoadingView(kind: .computer(name: session.profile.name))
@@ -309,8 +295,7 @@ struct BlockView: View {
         case .terminal:
             let pane = model.pane(for: block.id)
             let summary = blockSession?.summary(for: pane?.terminalID)
-            let raw = (pane?.title?.isEmpty == false ? pane?.title : nil) ?? summary?.name ?? String(localized: "Terminal")
-            return AgentKind.cleanTitle(raw, kind: terminalAgentKind)
+            return HostSession.displayTitle(hostName: summary?.name, oscTitle: pane?.title, agent: summary?.agent)
         case .files: return String(localized: "Files")
         case .desktop: return String(localized: "Remote desktop")
         case .port(let number, _):
@@ -410,8 +395,7 @@ struct TerminalMenu: View {
             Section("Terminals") {
                 ForEach(visibleTerminals, id: \.id) { terminal in
                     let elsewhere = session.panes.contains { $0 !== pane && $0.terminalID == terminal.id }
-                    let kind = AgentKind.from(agent: terminal.agent, title: terminal.name)
-                    let name = AgentKind.cleanTitle(terminal.name, kind: kind)
+                    let name = HostSession.displayTitle(hostName: terminal.name, oscTitle: nil, agent: terminal.agent)
                     Button {
                         if elsewhere { model.openTerminal(terminal.id, on: session.profile.id) }
                         else { session.select(terminal.id, in: pane) }
