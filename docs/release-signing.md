@@ -24,7 +24,7 @@ export TAURI_SIGNING_PRIVATE_KEY_PASSWORD="$(security find-generic-password -a "
 
 ## Apple signing and notarization (separate from the updater key)
 Fill `desktop/.sign.env` (gitignored; template `desktop/.sign.env.example`): Developer ID Application identity, Apple ID, an **app-specific password** (not the Apple ID password), Team ID. Requires the paid Apple Developer Program membership and a "Developer ID Application" certificate created in the developer portal.
-The bundle identifier is currently the placeholder `app.9vibe.desktop` in `desktop/src-tauri/tauri.conf.json`. Decide it before creating any App ID (see `docs/debrand-decisions.md`).
+The bundle identifiers were decided on 2026-11-13: iOS `cc.9vibe.ios`, Tauri desktop `cc.9vibe.desktop` (`desktop/src-tauri/tauri.conf.json`); the native Mac app uses `cc.9vibe.mac`. Do not change them once an App ID exists.
 
 ## Apple identifiers (recorded 2026-11-13)
 - Team ID: `AQ63PRVMQC` (paid Apple Developer Program; not a secret, it appears in every signature).

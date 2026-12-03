@@ -3,7 +3,7 @@
 Source of truth: upstream `decolua/9remote` @ `29ff890d6c96b60996fd2e4a9331c00198556ed6` (Apache-2.0), read from our de-branded tree (same logic, brand strings differ).
 Everything below was read from source, not inferred. Items marked **OPEN** are not read yet (§12).
 Golden vectors: `shared/vectors/9vibe/*.json` is what the Swift client must match (HKDF info `9vibe-tail-seal-v1`); `shared/vectors/upstream/*.json` is the upstream-valued regression baseline. Regenerate with `shared/tools/gen-vectors.mjs <implRoot> <outDir>`.
-Brand-bearing wire strings (our values): `9vibe-tail-seal-v1`, `9vibe-session-v1`, `9vibe-relay-v1`, header `x-9vibe-session`, header `x-9vibe-head` (relay routing, see `docs/relay-design.md`). See `docs/debrand-decisions.md`.
+Brand-bearing wire strings (our values): `9vibe-tail-seal-v1`, `9vibe-session-v1`, `9vibe-relay-v1`, header `x-9vibe-session`, header `x-9vibe-head` (relay routing, see `docs/relay-design.md`).
 
 ## 0. Findings that change the plan
 1. **Remote desktop is NOT a WebRTC video track.** The host sends changed *image tiles* (WebP on macOS/Linux, JPEG on Windows) as binary messages over a DataChannel or the Socket.IO socket. The iOS client must decode tiles and composite them into a canvas; `RTCMTLVideoView` is not used for the desktop. (WebRTC is used only for its DataChannels.)

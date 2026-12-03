@@ -1,4 +1,4 @@
-// Applies the de-branding rules from docs/debrand-decisions.md. Dry-run unless --apply.
+// Applies the de-branding rules (done 2026-11-13, kept for a future upstream import). Dry-run unless --apply.
 // usage: node apply-debrand.mjs <root> [--apply]     (run from outside the tree)
 // Only touches: host web desktop scripts + root package.json/.gitignore/eslint.config.mjs.
 // Deliberately NOT touched: gitbook/ and host/README.md (docs phase), LICENSE, NOTICE, docs/, shared/.
