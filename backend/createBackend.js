@@ -5,10 +5,11 @@ import { registerHooks } from "node:module";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { contextStorage } from "./cloudflareContext.js";
 import {
-  CONNECTIONS_CHECK_INTERVAL_MS, DEFAULT_BIND_HOST, HEADERS_TIMEOUT_MS, KEEP_ALIVE_TIMEOUT_MS, LIMITED_WRITE_ROUTES,
-  MAX_BODY_BYTES, MAX_TEMP_KEY_MINUTES, REQUEST_TIMEOUT_MS, ROUTE_ENV_KEYS, ROUTE_FILES, ROUTE_IP_HEADER, SHUTDOWN_GRACE_MS,
-  VAULT_PATH,
+  AUTH_PREFIX, CONNECTIONS_CHECK_INTERVAL_MS, DEFAULT_BIND_HOST, HEADERS_TIMEOUT_MS, KEEP_ALIVE_TIMEOUT_MS,
+  LIMITED_WRITE_ROUTES, MAX_BODY_BYTES, MAX_TEMP_KEY_MINUTES, ME_PREFIX, REQUEST_TIMEOUT_MS, ROUTE_ENV_KEYS,
+  ROUTE_FILES, ROUTE_IP_HEADER, SHUTDOWN_GRACE_MS, VAULT_PATH,
 } from "./constants.js";
+import { createAuthHandler } from "./auth/authRoutes.js";
 import { clientIpOf } from "./clientIp.js";
 import { openDatabase } from "./d1Sqlite.js";
 import { resolve } from "./loaderHooks.js";
@@ -48,13 +49,15 @@ export { clientIpOf } from "./clientIp.js";
  * @param {boolean} [o.trustProxy] read the client IP from x-real-ip (set it only behind a proxy that overwrites that header)
  * @param {object} [o.env] values for ROUTE_ENV_KEYS (APP_SECRET, BUILD_VERSION, ...)
  * @param {object} [o.relayOverrides] tests only: { helloMs, pairMs, maxPayload }
+ * @param {object} [o.authOverrides] tests only: { now, fetchImpl, customOtpSender, appleJwksOverride }
  */
-export function createBackend({ dbFile, trustProxy = false, env = {}, relayOverrides = {} }) {
+export function createBackend({ dbFile, trustProxy = false, env = {}, relayOverrides = {}, authOverrides = {} }) {
   const db = openDatabase(dbFile);
   migrate(db);
   const writeLimiter = createWriteLimiter();
   const hub = createRelayHub({ db, trustProxy, overrides: relayOverrides });
   const handleVault = createVaultHandler({ db });
+  const authHandler = createAuthHandler({ db, env, hub, ...authOverrides });
   const routeEnv = { DB: db, SIGNALING_DO: presenceRoom(hub) };
   for (const key of ROUTE_ENV_KEYS) if (env[key] !== undefined) routeEnv[key] = env[key];
 
@@ -67,6 +70,10 @@ export function createBackend({ dbFile, trustProxy = false, env = {}, relayOverr
     if (url.pathname === VAULT_PATH) {
       const ip = clientIpOf(req, trustProxy);
       return await handleVault(req, res, { ip });
+    }
+    if (url.pathname.startsWith(AUTH_PREFIX) || url.pathname === ME_PREFIX || url.pathname.startsWith(`${ME_PREFIX}/`)) {
+      const ip = clientIpOf(req, trustProxy);
+      return await authHandler.handle(req, res, { ip, url });
     }
     const routeName = ROUTE_FILES[url.pathname];
     if (!routeName) return sendError(res, 404, "Not found");
@@ -108,6 +115,7 @@ export function createBackend({ dbFile, trustProxy = false, env = {}, relayOverr
     db,
     server,
     hub,
+    auth: authHandler,
     listen: (port = 0, host = DEFAULT_BIND_HOST) => new Promise((resolve, reject) => {
       server.once("error", reject);
       server.listen(port, host, () => {

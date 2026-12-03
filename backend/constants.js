@@ -92,3 +92,41 @@ export const VAULT_IDLE_DAYS = 365;
 export const VAULT_PUB_HEADER = "x-9vibe-vault-pub";
 export const VAULT_TS_HEADER = "x-9vibe-vault-ts";
 export const VAULT_SIG_HEADER = "x-9vibe-vault-sig";
+
+// ---- Phase 1: Self-hosted user authentication & billing entitlement skeleton ----
+export const AUTH_PREFIX = "/api/auth/";
+export const ME_PREFIX = "/api/me";
+export const AUTH_ISSUER_DEFAULT = "https://9vibe.cc";
+export const AUTH_ACCESS_AUDIENCE = "9vibe-api";
+export const AUTH_ENTITLEMENT_AUDIENCE = "9vibe-entitlement";
+export const AUTH_ACCESS_TTL_SEC = 15 * 60;
+export const AUTH_ENTITLEMENT_TTL_SEC = 24 * 60 * 60;
+export const AUTH_REFRESH_TTL_MS = 90 * 24 * 60 * 60 * 1000;
+export const AUTH_OTP_TTL_MS = 10 * 60 * 1000;
+export const AUTH_OTP_LENGTH = 6;
+export const AUTH_OTP_MAX_ATTEMPTS = 5;
+export const AUTH_OTP_RESEND_COOLDOWN_MS = 45 * 1000;
+export const AUTH_OAUTH_STATE_TTL_MS = 15 * 60 * 1000;
+export const AUTH_OAUTH_CODE_TTL_MS = 5 * 60 * 1000;
+export const AUTH_MAX_BODY_BYTES = 32 * 1024;
+export const AUTH_ROTATED_RETENTION_MS = 14 * 24 * 60 * 60 * 1000;
+export const AUTH_IP_LIMIT = { limit: 60, windowMs: 15 * 60 * 1000 };
+export const AUTH_POLL_IP_LIMIT = { limit: 600, windowMs: 15 * 60 * 1000 };
+export const AUTH_OTP_IP_LIMIT = { limit: 20, windowMs: 15 * 60 * 1000 };
+export const AUTH_OTP_EMAIL_LIMIT = { limit: 5, windowMs: 15 * 60 * 1000 };
+export const AUTH_VALID_PLATFORMS = new Set(["ios", "mac", "host", "web"]);
+export const AUTH_VALID_PROVIDERS = new Set(["email_otp", "apple", "google", "github"]);
+export const AUTH_OAUTH_PROVIDERS = new Set(["google", "github"]);
+export const AUTH_DEFAULT_APPLE_CLIENT_IDS = ["cc.9vibe.ios", "cc.9vibe.mac"];
+export const AUTH_ALLOWED_CALLBACK_SCHEMES = new Set(["ninevibe:"]);
+export const AUTH_ENTITLED_STATUSES = new Set(["trialing", "active", "grace_period"]);
+
+// ---- Cloud Connect: T3-Code-style trusted-broker DPoP-bound credential minting ----
+export const CLOUD_MINT_REQ_TYP = "9vibe-cloud-mint-req+jwt";
+export const CLOUD_MINT_RES_TYP = "9vibe-cloud-mint-res+jwt";
+export const CLOUD_MINT_TTL_SEC = 120;
+export const CLOUD_MINT_TIMEOUT_MS = 10_000;
+export const CLOUD_LINK_PROOF_LABEL = "9vibe-cloud-link-v1";
+export const CLOUD_LINK_PROOF_SKEW_MS = 5 * 60 * 1000;
+export const CLOUD_CONNECT_IP_LIMIT = { limit: 60, windowMs: 15 * 60 * 1000 };
+export const CLOUD_RPC_MAX_PENDING_PER_HOST = 16;

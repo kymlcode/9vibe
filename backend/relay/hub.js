@@ -4,6 +4,7 @@ import crypto from "node:crypto";
 import { WebSocket, WebSocketServer } from "ws";
 import { clientIpOf } from "../clientIp.js";
 import {
+  CLOUD_MINT_TIMEOUT_MS, CLOUD_RPC_MAX_PENDING_PER_HOST,
   RELAY_BACKPRESSURE_POLL_MS, RELAY_CLIENT_PATHS, RELAY_CLOSE, RELAY_CONTROL_MAX_PAYLOAD, RELAY_CONTROL_NEW_CONNECTIONS, RELAY_DATA_PATH,
   RELAY_DEFLATE, RELAY_HEAD_HEADER, RELAY_HEAD_PATTERN, RELAY_HEAD_QUERY,
   RELAY_HELLO_TIMEOUT_MS, RELAY_HIGH_WATER_BYTES, RELAY_HOST_PATH, RELAY_LINGER_TERMINATE_MS, RELAY_LOW_WATER_BYTES,
@@ -80,7 +81,7 @@ export function createRelayHub({ db, trustProxy = false, now = Date.now, overrid
   const controlWss = new WebSocketServer({ noServer: true, maxPayload: RELAY_CONTROL_MAX_PAYLOAD, perMessageDeflate: false });
   const newConnections = createWriteLimiter(RELAY_NEW_CONNECTIONS, now);
   const newControlConnections = createWriteLimiter(RELAY_CONTROL_NEW_CONNECTIONS, now);
-  /** @type {Map<string, {ws: WebSocket, pending: Map<string, any>}>} */
+  /** @type {Map<string, {ws: WebSocket, pending: Map<string, any>, rpcPending: Map<string, any>}>} */
   const hosts = new Map();
   const pendingById = new Map();      // id -> { host entry, pending }, so a data leg finds its client without scanning every host
   const legsByHead = new Map();       // paired legs
@@ -92,6 +93,14 @@ export function createRelayHub({ db, trustProxy = false, now = Date.now, overrid
   const dropPending = (host, id) => {
     host.pending.delete(id);
     pendingById.delete(id);
+  };
+  const failRpcPending = (host, code, message) => {
+    if (!host?.rpcPending) return;
+    for (const [reqId, rpc] of [...host.rpcPending.entries()]) {
+      clearTimeout(rpc.timer);
+      host.rpcPending.delete(reqId);
+      rpc.reject(Object.assign(new Error(message), { code }));
+    }
   };
   const bump = (map, key, by) => {
     const next = (map.get(key) || 0) + by;
@@ -114,7 +123,24 @@ export function createRelayHub({ db, trustProxy = false, now = Date.now, overrid
     const refuse = (code, why) => { decided = true; clearTimeout(helloTimer); closeWith(ws, code, why); };
 
     ws.on("message", (data, isBinary) => {
-      if (decided || isBinary) return;   // one hello per connection; whatever follows a refusal is not even parsed
+      if (isBinary) return;
+      if (entry) {
+        let msg;
+        try { msg = JSON.parse(data.toString("utf8")); } catch { return; }
+        if (msg?.t === "cloudMintResult" && typeof msg.reqId === "string") {
+          const rpc = entry.rpcPending.get(msg.reqId);
+          if (!rpc) return;
+          clearTimeout(rpc.timer);
+          entry.rpcPending.delete(msg.reqId);
+          rpc.resolve({
+            status: Number.isInteger(msg.status) ? msg.status : 500,
+            body: msg.body && typeof msg.body === "object" ? msg.body : null,
+            error: typeof msg.error === "string" ? msg.error : null,
+          });
+        }
+        return;
+      }
+      if (decided) return;   // one hello per connection; whatever follows a refusal is not even parsed
       decided = true;
       let hello;
       try { hello = JSON.parse(data.toString("utf8")); } catch { return refuse(RELAY_CLOSE.badAuth, "bad hello"); }
@@ -127,10 +153,11 @@ export function createRelayHub({ db, trustProxy = false, now = Date.now, overrid
 
       uncount();
       const old = hosts.get(head);
-      entry = { ws, pending: new Map() };
+      entry = { ws, pending: new Map(), rpcPending: new Map() };
       myHead = head;
       hosts.set(head, entry);
       if (old) {
+        failRpcPending(old, "host_reconnected", "Host reconnected");
         for (const p of [...old.pending.values()]) { clearTimeout(p.timer); dropPending(old, p.id); closeThenCut(p.client, RELAY_CLOSE.tryAgain, "host reconnected"); }
         closeWith(old.ws, RELAY_CLOSE.replaced, "replaced by a newer connection");
       }
@@ -141,8 +168,12 @@ export function createRelayHub({ db, trustProxy = false, now = Date.now, overrid
     ws.on("close", () => {
       clearTimeout(helloTimer);
       uncount();
-      if (!entry || hosts.get(myHead) !== entry) return;   // never attached, or replaced by a newer connection
+      if (!entry || hosts.get(myHead) !== entry) {
+        if (entry) failRpcPending(entry, "host_disconnected", "Host disconnected");
+        return;   // never attached, or replaced by a newer connection
+      }
       hosts.delete(myHead);
+      failRpcPending(entry, "host_disconnected", "Host disconnected");
       for (const p of [...entry.pending.values()]) { clearTimeout(p.timer); dropPending(entry, p.id); closeThenCut(p.client, RELAY_CLOSE.tryAgain, "host went away"); }
     });
     ws.on("error", () => ws.terminate());
@@ -260,12 +291,38 @@ export function createRelayHub({ db, trustProxy = false, now = Date.now, overrid
     dropHost: (apiHead) => hosts.get(apiHead)?.ws.terminate(),
     /** Is a host attached for this HEAD? (what /api/connect asks the signaling room) */
     presence: (apiHead) => hosts.get(apiHead)?.ws.readyState === WebSocket.OPEN,
+    /** Ask an attached host over its authenticated control leg to mint a single-use DPoP-bound Cloud Connect bootstrap token. */
+    requestCloudMint(apiHead, proof, timeoutMs = CLOUD_MINT_TIMEOUT_MS) {
+      const host = hosts.get(apiHead);
+      if (!host || host.ws.readyState !== WebSocket.OPEN) {
+        return Promise.reject(Object.assign(new Error("Host is offline"), { code: "host_offline" }));
+      }
+      if (host.rpcPending.size >= CLOUD_RPC_MAX_PENDING_PER_HOST) {
+        return Promise.reject(Object.assign(new Error("Host is busy handling cloud connect requests"), { code: "host_busy" }));
+      }
+      const reqId = crypto.randomBytes(16).toString("hex");
+      return new Promise((resolve, reject) => {
+        const timer = setTimeout(() => {
+          host.rpcPending.delete(reqId);
+          reject(Object.assign(new Error("Host timed out minting cloud connect token"), { code: "host_timeout" }));
+        }, timeoutMs);
+        timer.unref();
+        host.rpcPending.set(reqId, { resolve, reject, timer });
+        host.ws.send(JSON.stringify({ t: "cloudMint", reqId, proof }), (err) => {
+          if (!err) return;
+          clearTimeout(timer);
+          host.rpcPending.delete(reqId);
+          reject(Object.assign(new Error("Failed to reach host control channel"), { code: "host_send_failed" }));
+        });
+      });
+    },
     stats: () => ({
       ...stats, hosts: hosts.size, clients: clientsTotal, unauthenticatedControl,
       pending: [...hosts.values()].reduce((n, h) => n + h.pending.size, 0),
       legs: [...legsByHead.values()].reduce((n, v) => n + v, 0),
     }),
     close() {
+      for (const host of hosts.values()) failRpcPending(host, "relay_closing", "Relay shutting down");
       for (const client of clientWss.clients) client.terminate();
       for (const leg of wss.clients) leg.terminate();
       for (const ws of controlWss.clients) ws.terminate();
