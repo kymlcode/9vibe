@@ -1,6 +1,6 @@
 {
-  "productName": "9Vibe",
-  "mainBinaryName": "9Vibe",
+  "productName": "TAO",
+  "mainBinaryName": "TAO",
   "version": "3.0.43",
   "identifier": "cc.9vibe.desktop",
   "build": {
@@ -12,7 +12,7 @@
     "windows": [
       {
         "label": "main",
-        "title": "9Vibe",
+        "title": "TAO",
         "acceptFirstMouse": true,
         "width": 1280,
         "height": 840,

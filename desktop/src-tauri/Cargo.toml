@@ -1,8 +1,8 @@
 [package]
 name = "nine-remote-desktop"
 version = "3.0.43"
-description = "9Vibe Desktop App"
-authors = ["9Vibe"]
+description = "TAO Desktop App"
+authors = ["TAO"]
 edition = "2021"
 
 [lib]

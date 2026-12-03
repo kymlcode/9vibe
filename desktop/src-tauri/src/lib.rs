@@ -1034,7 +1034,7 @@ fn run_npm_install(target: &str, progress: Option<&AppHandle>) -> bool {
     if node_missing() {
         note("No usable Node.js — skipping npm run");
         if let Some(app) = progress {
-            let _ = app.emit("setup_error", format!("Node.js not found. Install it from {NODE_DOWNLOAD_URL}, then reopen 9Vibe."));
+            let _ = app.emit("setup_error", format!("Node.js not found. Install it from {NODE_DOWNLOAD_URL}, then reopen TAO."));
         }
         return false;
     }
@@ -1067,7 +1067,7 @@ fn run_npm_install(target: &str, progress: Option<&AppHandle>) -> bool {
     }
 
     if let Some(app) = progress {
-        let _ = app.emit("setup_error", "Install failed. Check that you are online, then reopen 9Vibe.");
+        let _ = app.emit("setup_error", "Install failed. Check that you are online, then reopen TAO.");
     }
     false
 }
@@ -1188,7 +1188,7 @@ fn ensure_9vibe_installed(app: &AppHandle) -> bool {
         return true;
     }
     note(&format!("Installing {NPM_PACKAGE} to {} ...", npm_prefix()));
-    let _ = app.emit("setup_progress", "Installing 9Vibe (first time)...");
+    let _ = app.emit("setup_progress", "Installing TAO (first time)...");
     if run_npm_install(NPM_PACKAGE, Some(app)) {
         note("Install OK");
         let _ = app.emit("setup_progress", "Install complete, starting...");
@@ -1231,7 +1231,7 @@ fn check_desktop_update(app: AppHandle, notify_if_latest: bool) {
                         use tauri_plugin_notification::NotificationExt;
                         let _ = app.notification()
                             .builder()
-                            .title("9Vibe Update Available")
+                            .title("TAO Update Available")
                             .body(format!("Version {} is available. Downloading...", update.version))
                             .show();
                         if let Err(e) = update.download_and_install(|_, _| {}, || {}).await {
@@ -1240,7 +1240,7 @@ fn check_desktop_update(app: AppHandle, notify_if_latest: bool) {
                             eprintln!("[Desktop] Native update installed successfully");
                             let _ = app.notification()
                                 .builder()
-                                .title("9Vibe Update Ready")
+                                .title("TAO Update Ready")
                                 .body("Update installed. Restart the app to apply.")
                                 .show();
                         }
@@ -1251,7 +1251,7 @@ fn check_desktop_update(app: AppHandle, notify_if_latest: bool) {
                             use tauri_plugin_notification::NotificationExt;
                             let _ = app.notification()
                                 .builder()
-                                .title("9Vibe")
+                                .title("TAO")
                                 .body("You are using the latest version.")
                                 .show();
                         }
@@ -1277,7 +1277,7 @@ fn spawn_9vibe_ui(app: AppHandle) {
         let node = find_node_binary();
         let cli = cli_path();
         eprintln!("[Desktop] Spawning: {node} {cli} ui");
-        let _ = app.emit("setup_progress", "Starting 9Vibe server...");
+        let _ = app.emit("setup_progress", "Starting TAO server...");
 
         let mut cmd = Command::new(&node);
         cmd.arg(&cli).arg("ui").arg("--start") // --start: open the tunnel without waiting for a click
@@ -1434,7 +1434,7 @@ pub fn run() {
                     };
                     window.__VIBE9_DESKTOP__ = {
                         showNotification: function(title, body) {
-                            try { invoke('show_notif', { title: String(title || '9Vibe'), body: String(body || '') }); } catch(e){}
+                            try { invoke('show_notif', { title: String(title || 'TAO'), body: String(body || '') }); } catch(e){}
                         },
                         setBadge: function(count) {
                             try { invoke('set_badge', { count: Number(count || 0) }); } catch(e){}
@@ -1464,7 +1464,7 @@ pub fn run() {
 
             // ── System tray ──
             let version = env!("CARGO_PKG_VERSION");
-            let header = MenuItem::with_id(app, "header", format!("● 9Vibe v{version}"), false, None::<&str>)?;
+            let header = MenuItem::with_id(app, "header", format!("● TAO v{version}"), false, None::<&str>)?;
             let sep1 = PredefinedMenuItem::separator(app)?;
             // Menu icons are brand-colored PNGs (scripts/genMenuIcons.mjs), not emoji
             let icon = |bytes: &'static [u8]| Image::from_bytes(bytes);
@@ -1475,7 +1475,7 @@ pub fn run() {
             let restart = IconMenuItem::with_id(app, "restart_agent", "Restart Agent", true, Some(icon(include_bytes!("../icons/menu/restart.png"))?), None::<&str>)?;
             let check_update = IconMenuItem::with_id(app, "check_update", "Check for Updates", true, Some(icon(include_bytes!("../icons/menu/update.png"))?), None::<&str>)?;
             let sep3 = PredefinedMenuItem::separator(app)?;
-            let quit = IconMenuItem::with_id(app, "quit", "Quit 9Vibe", true, Some(icon(include_bytes!("../icons/menu/quit.png"))?), Some("CmdOrCtrl+Q"))?;
+            let quit = IconMenuItem::with_id(app, "quit", "Quit TAO", true, Some(icon(include_bytes!("../icons/menu/quit.png"))?), Some("CmdOrCtrl+Q"))?;
             let menu = Menu::with_items(
                 app,
                 &[

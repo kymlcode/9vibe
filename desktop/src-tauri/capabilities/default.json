@@ -2,7 +2,7 @@
   {
     "$schema": "../node_modules/@tauri-apps/cli/schema/desktop-schema.json",
     "identifier": "default",
-    "description": "Default capabilities for 9Vibe desktop app",
+    "description": "Default capabilities for TAO desktop app",
     "windows": ["main"],
     "permissions": [
       "core:default",
