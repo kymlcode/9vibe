@@ -462,7 +462,7 @@ export default function MenuItems({
           </span>
         )}
         <p className="text-text-muted text-sm">
-          {t("menu.version")} {webVersion}{(hostVersion || agentVersion) ? ` / 9Vibe ${hostVersion || agentVersion}` : ""}
+          {t("menu.version")} {webVersion}{(hostVersion || agentVersion) ? ` / TAO ${hostVersion || agentVersion}` : ""}
         </p>
       </div>
 

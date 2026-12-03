@@ -1,6 +1,6 @@
 // Document title — synced 100% with agent/ui/src/lib/titleMarquee.js
-const BASE = "9Vibe";
-const SCROLL = "9Vibe • "; // marquee body, rotates char-by-char
+const BASE = "TAO";
+const SCROLL = "TAO • "; // marquee body, rotates char-by-char
 const STEP_MS = 400;
 
 let timer = null;

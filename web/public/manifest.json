@@ -1,12 +1,12 @@
 {
-  "name": "9Vibe Terminal",
-  "short_name": "9Vibe",
+  "name": "TAO Terminal",
+  "short_name": "TAO",
   "id": "/?source=pwa",
   "description": "Access your terminal from anywhere - secure remote terminal access",
   "start_url": "/login",
   "display": "standalone",
-  "background_color": "#0f0f0f",
-  "theme_color": "#121212",
+  "background_color": "#0B0C10",
+  "theme_color": "#14151B",
   "icons": [
     {
       "src": "/icon-192.png",
@@ -40,14 +40,14 @@
       "sizes": "1280x720",
       "type": "image/png",
       "form_factor": "wide",
-      "label": "9Vibe on desktop"
+      "label": "TAO on desktop"
     },
     {
       "src": "/screenshot-mobile.png",
       "sizes": "390x844",
       "type": "image/png",
       "form_factor": "narrow",
-      "label": "9Vibe on mobile"
+      "label": "TAO on mobile"
     }
   ]
 }

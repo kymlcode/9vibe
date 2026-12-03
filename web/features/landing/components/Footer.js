@@ -48,17 +48,21 @@ export default function Footer() {
           <div className="col-span-1 md:col-span-2">
             <div className="flex items-center gap-3 mb-4">
               <img
-                src="/icon-192.png"
-                alt="9Vibe Logo"
-                className="w-9 h-9 rounded-lg object-contain shadow-md shadow-brand-500/20"
+                src="/brand/tao-horizontal-light.svg"
+                alt="TAO"
+                className="h-8 w-auto object-contain dark:hidden"
               />
-              <h3 className="text-xl font-bold" style={{ color: THEME.text }}>9Vibe</h3>
+              <img
+                src="/brand/tao-horizontal-dark.svg"
+                alt="TAO"
+                className="hidden h-8 w-auto object-contain dark:block"
+              />
             </div>
             <p className="text-sm max-w-md mb-4" style={{ color: THEME.textDim }}>
               Remote everything, everywhere. Remote IDE, 60fps desktop, files, emulator & vibe coding on any screen.
             </p>
             <p className="text-xs" style={{ color: THEME.textMuted }}>
-              © {new Date().getFullYear()} 9Vibe. All rights reserved.
+              © {new Date().getFullYear()} TAO. All rights reserved.
               {version && <span className="ml-2">v{version}</span>}
             </p>
           </div>

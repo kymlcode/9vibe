@@ -14,14 +14,14 @@ export const DEVCONTAINER_PATH = ".devcontainer/devcontainer.json";
 export const VIBE9_SECRET_NAME = "VIBE9_API_KEY";
 
 export const DEVCONTAINER_TEMPLATE = {
-  name: "9Vibe",
+  name: "TAO",
   image: "mcr.microsoft.com/devcontainers/universal:latest",
   postCreateCommand: "npm install -g 9vibe@latest",
   postAttachCommand: "nohup 9vibe start > /tmp/9vibe.log 2>&1 &",
   forwardPorts: [2308],
   portsAttributes: {
     "2308": {
-      label: "9Vibe Server",
+      label: "TAO Server",
       onAutoForward: "silent",
       visibility: "public"
     }

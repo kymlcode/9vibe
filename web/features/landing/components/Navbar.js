@@ -38,11 +38,15 @@ export default function Navbar() {
       <div className="max-w-7xl mx-auto px-6 h-16 flex items-center justify-between">
         <Link href="/" className="flex items-center gap-3 group">
           <img
-            src="/icon-192.png"
-            alt="9Vibe Logo"
-            className="w-8 h-8 rounded-lg object-contain shadow-md shadow-brand-500/20"
+            src="/brand/tao-horizontal-light.svg"
+            alt="TAO"
+            className="h-7 w-auto object-contain dark:hidden"
           />
-          <span className="text-xl font-bold tracking-tight" style={{ color: THEME.text }}>9Vibe</span>
+          <img
+            src="/brand/tao-horizontal-dark.svg"
+            alt="TAO"
+            className="hidden h-7 w-auto object-contain dark:block"
+          />
           {version && (
             <span className="px-2 py-0.5 text-xs font-mono font-medium rounded-full bg-brand-500/10 text-brand-400 border border-brand-500/20">
               v{version}

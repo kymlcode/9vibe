@@ -61,12 +61,14 @@ export default function AdminLoginPage() {
 
           <div className="flex items-center justify-between mb-8">
             <div className="flex items-center gap-3">
-              <div className="w-10 h-10 rounded-xl flex items-center justify-center font-bold text-lg bg-brand-500 text-white shadow-[0_8px_24px_-6px_rgba(255,87,10,0.5)] ring-1 ring-white/20">
-                9
-              </div>
+              <img
+                src="/icon-192.png"
+                alt="TAO"
+                className="w-10 h-10 rounded-xl object-contain ring-1 ring-white/15 shadow-md"
+              />
               <div>
                 <span className="text-[11px] font-mono tracking-wider uppercase text-brand-500 font-semibold block">Console</span>
-                <h1 className="text-xl font-bold tracking-tight text-text">9Vibe Admin</h1>
+                <h1 className="text-xl font-bold tracking-tight text-text">TAO Admin</h1>
               </div>
             </div>
             <ThemeToggle className="rounded-xl border border-border-subtle" />

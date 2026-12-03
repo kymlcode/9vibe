@@ -20,23 +20,26 @@ const geistMono = Geist_Mono({
 });
 
 export const metadata = {
-  title: "9Vibe — Remote Everything, Everywhere",
+  title: "TAO — Remote Everything, Everywhere",
   description: "Remote IDE, desktop, files, emulator & vibe coding on PC, Web, iPad, and Mobile. Ultra-low latency WebRTC P2P dev suite.",
   manifest: "/manifest.json",
   appleWebApp: {
     capable: true,
     statusBarStyle: "black-translucent",
-    title: "9Vibe"
+    title: "TAO"
   },
-  applicationName: "9Vibe Terminal",
+  applicationName: "TAO Terminal",
   icons: {
     icon: [
+      { url: "/favicon.svg", type: "image/svg+xml" },
+      { url: "/favicon-32x32.png", sizes: "32x32", type: "image/png" },
+      { url: "/favicon-16x16.png", sizes: "16x16", type: "image/png" },
       { url: "/favicon.ico", sizes: "any" },
       { url: "/icon-192.png", sizes: "192x192", type: "image/png" },
       { url: "/icon-512.png", sizes: "512x512", type: "image/png" }
     ],
     apple: [
-      { url: "/icon-192.png", sizes: "192x192", type: "image/png" }
+      { url: "/apple-touch-icon.png", sizes: "180x180", type: "image/png" }
     ]
   }
 };
@@ -48,7 +51,7 @@ export const viewport = {
     userScalable: false,
     interactiveWidget: "resizes-content",
     // viewportFit: "cover",
-    themeColor: "#121212"
+    themeColor: "#0B0C10"
 };
 
 // Inline script - apply theme class before paint to prevent FOUC

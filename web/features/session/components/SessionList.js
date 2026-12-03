@@ -153,8 +153,9 @@ export default function SessionList({
         className={`relative z-10 bg-surface/80 backdrop-blur-md pl-[28px] pr-4 py-3 ${PANEL_HEADER_H_CLASS} flex items-center justify-between gap-2 flex-shrink-0 border-b border-border-subtle`}
         style={{ paddingTop: "calc(0.75rem + env(safe-area-inset-top, 0px))" }}
       >
-        <div className="flex items-center gap-3 min-w-0">
-          <img src="/icon-192.png" alt="9Vibe" draggable={false} className="w-5 h-5 rounded-brand flex-shrink-0" />
+        <div className="flex items-center gap-2.5 min-w-0">
+          <img src="/brand/tao-mark-light.svg" alt="TAO" draggable={false} className="w-5 h-5 object-contain flex-shrink-0 dark:hidden" />
+          <img src="/brand/tao-mark-dark.svg" alt="TAO" draggable={false} className="hidden w-5 h-5 object-contain flex-shrink-0 dark:block" />
           <h1 className="text-text text-lg font-semibold truncate">{t("sessions.headerTitle")}</h1>
           <span
             className={`w-2 h-2 rounded-full flex-shrink-0 ${connected ? "bg-green-500" : "bg-red-500 animate-pulse"}`}

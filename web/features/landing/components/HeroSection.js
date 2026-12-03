@@ -38,9 +38,9 @@ const SUPERPOWERS = [
 ];
 
 const PHONES = [
-  { src: "/screenshots/mobile-1.webp", alt: "Claude Code running in 9Vibe on a phone" },
-  { src: "/screenshots/mobile-2.webp", alt: "File explorer in 9Vibe on a phone" },
-  { src: "/screenshots/mobile-3.webp", alt: "System dashboard in 9Vibe on a phone" }
+  { src: "/screenshots/mobile-1.webp", alt: "Claude Code running in TAO on a phone" },
+  { src: "/screenshots/mobile-2.webp", alt: "File explorer in TAO on a phone" },
+  { src: "/screenshots/mobile-3.webp", alt: "System dashboard in TAO on a phone" }
 ];
 
 export default function HeroSection() {
@@ -135,7 +135,7 @@ export default function HeroSection() {
                 </div>
                 <img
                   src="/screenshots/desktop-ide.webp"
-                  alt="9Vibe desktop workspace: terminal, editor and AI agent panes side by side"
+                  alt="TAO desktop workspace: terminal, editor and AI agent panes side by side"
                   className="w-full block"
                 />
               </div>
