@@ -340,6 +340,179 @@ NOT verified: anything on a real phone; dragging a divider, docking by drag, mov
   - `VibeAppTests`: **131/131** passed (1 skipped by design).
   - Live simulator UI tests: `testCanvasSwipeAndLandscapeRemoteDesktopUI` (Light theme portrait/landscape, Clarity switcher, Maximize/Restore, IME buttons, pinned arrows, letter key width >= 30pt) and `testStage5RemoteFileCreateEditSaveAndDelete` (live folder/file creation, inline edit & save verified directly on host disk `$VIBE_WORKDIR/stage5-note.txt`) **both passed**; screenshots visually inspected (`102-desktop-portrait-light.png`, `102-desktop-landscape-left-rail.png`, `102b-desktop-landscape-immersive.png`, `103-desktop-landscape-right-keyboard.png`, `119-stage5-file-editor.png`).
 
+### Cold-Start Speed, Zero-Duplication Replay & Full Scrollback + 7 UX Fixes + Stage 6 (0.1.28, 2026-11-26)
+- **Cold-start Canvas speed, zero-duplication replay, clean formatting & full upward scrollback** (`host/features/terminal/ptyDaemon.js`, `ptyDaemonClient.js`, `terminalSocket.js`, `bufferSlice.js`, `SessionHandler.js`, `InputHandler.js`, `host/features/remote/utils/displayNames.js`, `TerminalSession.swift`, `HostSession.swift`, `TerminalHost.swift`, `SessionView.swift`, `BlockView.swift`):
+  - **Root-cause speed fixes**: `SessionView` & `BlockView` keep one stable SwiftUI structural identity across `.connecting (cached preview) -> .connected -> .reconnecting` (eliminating Canvas teardown/rebuild and duplicate 256 KB joins); `HostSession.connect()` runs parallel backend resolution after a 0.35 s head-start with 1.2 s fast-direct timeout for 0 ms stale-tunnel failover; `finishConnected()` defers `refreshAllWorkspaceHistory()` disk scans until after visible terminal panes join; host `getSessions` batches live cwd lookup into one `daemonClient.listSessions()` IPC; host `joinSession` acks immediately and runs `syncExternalConversationIfStale` post-ack; `displayNames.js` warms `system_profiler` asynchronously so `terminal:ready` never blocks.
+  - **Zero-duplication & clean formatting**: `ptyDaemon.joinSession` synchronously flushes `session.pending` before snapshotting `session.buffer`; `TerminalSession.join()` coalesces multi-slice replays atomically during `joinInFlight`, defers `onReset` until ack (zero blank flash, preserves cached preview on failed join), queues live chunks racing `joinSession`, and deduplicates `seq <= replaySeq`; redundant same-size `resize` / `SIGWINCH` calls are skipped on both iOS (`HostSession.bindIfPossible`) and host (`InputHandler.js`, `ptyDaemon.js`); `TerminalHost` feeds cached snapshots on first real `laidOut(cols:rows:)` instead of `frame = .zero` (`80x24`); `takeBufferTail` returns untrimmed short buffers verbatim and skips split UTF-8 continuation bytes when truncated.
+  - **Full upward scrollback**: `ptyDaemon.js` tracks split-chunk DEC mode sequences + RIS resets + shell-return cleanup and omits prepending `?1049h` ahead of `history` when `history` already contains alt-screen toggles; `HostTerminalView.sanitizeReplayForScrollback` strips historical `CSI 3 J` (`ESC[3J`) erase-scrollback codes and closes unterminated DEC 2026 synchronized-output blocks; `finishReplayAndScrollToBottom()` syncs `contentSize` & `yDisp` immediately; alternate-screen TUIs yield `UIScrollView.panGestureRecognizer` to `altScrollPan` so vertical scroll-up works in alt-screen too.
+- **7 user-reported fixes**:
+  1. **1:1 Apple Trackpad two-finger scroll + inertia** (`DesktopInput.swift`, `DesktopSurface.swift`, `RemoteDesktopSession.swift`, `MouseHandler.js`, `host/features/remote/utils/macScroll.js`): velocity-adaptive gain (`2.8x–13.5x`), Apple `0.998`/ms deceleration physics (`ScrollMomentum` + `CADisplayLink` with touch-down brake), and macOS CoreGraphics continuous pixel-unit scroll phases (`ScrollPhase`/`MomentumPhase`).
+  2. **Multi-monitor real display names** (`host/features/remote/utils/displayNames.js`, `MonitorManager.js`, `RemoteDesktopView.swift`): live macOS `CoreDisplay_DisplayCreateInfoDictionary` via `koffi`, friendly `"Built-in Retina Display"`, and twin-display deduplication (`(1)`, `(2)`).
+  3. **Monitor selection preserved across tab/page switches & reconnects** (`RemoteDesktopModel.swift`, `RemoteDesktopSession.swift`, `ScreenHandler.js`, `remoteSocket.js`): persisted per computer in `UserDefaults` and per device in host LRU map, applied before `getScreenDimensions()` and `start-streaming`.
+  4. **Canvas keyboard bar overhaul** (`TerminalCommandBar.swift`, `TerminalHost.swift`): `↑ ↓ ← →` side by side, all keys previously under `•••` moved directly into the scrollable row (removing `•••`), plus native **Select All**, **Copy**, and **Paste**.
+  5. **Canvas Show / Hide keyboard toggle** (`TerminalCommandBar.swift`, `TerminalHost.swift`): dynamic `command-bar-show-keyboard` <-> `command-bar-hide-keyboard`.
+  6. **Native CLI colors (`agy` / Claude / Codex)** (`constants.js`, `ptyDaemon.js`, `ptyHelper.js`, `ptyDaemonClient.js`, `host/features/ai/adapters/env.js`): `DAEMON_VERSION` bumped `"74"` -> `"75"`, strips inherited host `NO_COLOR` / `NODE_DISABLE_COLORS` and sets `CLICOLOR=1`.
+  7. **Canvas New Agent CLI launcher matching Workspaces Hub** (`NewTerminalSheet.swift`, `HomeHubView.swift`, `WorkspaceView.swift`, `BlockView.swift`).
+- **Stage 6 (6A Full Scrollback & Transcript Viewer, 6B Native Git Source Control, 6C Global Project File & Code Search)**:
+  - **6A**: `TerminalSession.requestOlderHistory()` + top `"Load earlier output"` pill preserving reading position (`HostTerminalView.replaceBufferPreservingReadingPosition`) + searchable `TranscriptViewerSheet`.
+  - **6B**: `RemoteGit`, `GitModel`, `GitView`, and colorized `GitDiffSheet` (branch switch/create, pull/push, stage/unstage/discard with traversal guard, commit, commit history) accessible from Canvas sub-bar and Files toolbar.
+  - **6C**: `RemoteFiles.searchFiles` / `searchInFiles` + `FilesModel` + `FilesView` `Folder / Find files / Search code` segmented search with `Aa` case-sensitivity toggle.
+  - Localized (+65 Simplified Chinese entries in `Localizable.xcstrings`, 501 total), bumped `MARKETING_VERSION` to `0.1.28`.
+- **Verified (2026-11-26, iPhone 17 iOS 26.2 simulator against real sandboxed host + SQLite backend)**:
+  - Host unit tests (12 files): `stage6AndFixes.test.mjs` (10/10), `bufferSlice.test.mjs` (17/17), `historyBuffer.test.mjs` (14/14), `remoteInputHandlers.test.mjs` (44/44), `remoteSocketCleanup.test.mjs`, `remoteStreamBudget.test.mjs`, `gitRepoScan.test.mjs` (26/26), `fileReadNonRegular.test.mjs` (5/5), `pathGuard.test.mjs` (12/12), `antigravityTranscript.test.mjs` (6/6), `respawnSize.test.mjs` (5/5), `seqStore.test.mjs` (18/18) — **all passed (0 failures)**; ESLint on all 18 touched JS files — **0 errors**.
+  - Swift packages: `VibeProtocol` (**45/45**), `VibeWorkspace` (**38/38**), `VibeTransport` offline (**380 executed, 15 live skipped, 0 failures**), `VibeTransport` live via `run-with-host.mjs --backend` (**93/93 executed, 0 failures**).
+  - iOS `VibeAppTests`: **155 tests executed (1 skipped by design), 0 failures**.
+  - Live simulator UI tests (`VibeAppUITests` against sandboxed host + backend): **4/4 passed** — `testCanvasKeyboardBarNewAgentSheetAndStage6UI`, `testColdStartIntoActiveSessionLoadsFastAndScrollsUpUI`, `testTerminalScrollUpShowsJumpToBottomButtonAndSnapsBackUI`, `testThemeGallerySwitchesGlobalAndTerminalTheme`; cold-start & Stage 6 screenshots visually inspected (`134-stage6-code-search`, `135-stage6-git-changes`, `136-stage6-git-diff`, `137-cold-start-active-session`, `138-cold-start-scrolled-up`).
+  - iOS Release build (`xcodebuild build -configuration Release -destination 'generic/platform=iOS' CODE_SIGNING_ALLOWED=NO`): **`** BUILD SUCCEEDED **`**.
+  - **Not yet verified on physical hardware**: physical iPhone multi-finger trackpad scroll feel over real cellular/WAN relay, physical multi-monitor Mac hot-plug display names via live `CoreDisplay` on an external display, and live `agy` color output inside the user's running host daemon (requires restarting the Mac host daemon so v75 takes effect).
+
+### Stage 7: Live Agent Status, Terminal Photo/File Attachments, Bidirectional Clipboard Sync, TUI Refit, Dev Server Discovery & Global Search (0.1.29, 2026-11-26)
+- **Live Agent Status Monitoring (`TerminalSession.swift`, `HostSession.swift`, `AgentIconView.swift`, `HomeHubView.swift`, `WorkspaceView.swift`)**:
+  - Added `TerminalSession.AgentStatus` (`idle` / `working` / `blocked` / `done` / `sleep`) with `getStatusState` hydration on connect, live `statusState` / `statusChange` / `statusCleared` / `notificationCleared` subscriptions, and `clearStatus` emission when viewing/focusing or typing into a `done` terminal (`working`/`blocked` stay intact).
+  - Rendered live animated status dots (`AgentStatusDot`) and pills (`AgentStatusBadge`) across Workspaces Hub list rows, 2-column grid cards, computer header activity chips, Canvas tab icons, and Canvas sub-bar.
+- **Terminal Photo/File Attachments + TUI Refit + Mac <-> iPhone Clipboard Sync (`TerminalSession.swift`, `RemoteClipboard.swift`, `TerminalSettings.swift`, `TerminalCommandBar.swift`, `BlockView.swift`, `HomeHubView.swift`)**:
+  - Added paperclip attachment menu (`command-bar-attach`) in `TerminalCommandBar` supporting `PhotosPicker` (auto-compresses >4 MB photos to JPEG) and `fileImporter` (pre-read 10 MB size guard) via host `clipboard-attach`, with inline upload/confirmation/error banner.
+  - Added **Re-fit agent TUI** (`session-resume`, `terminal-menu-refit-tui`) and manual **Clipboard sync** (`Push iPhone clipboard to Mac` / `Copy Mac clipboard`) in `TerminalMenu`.
+  - Added `RemoteClipboard` + `ClipboardSyncGate` echo-loop prevention and an explicit opt-in **Mac ↔ iPhone clipboard sync** switch (default OFF for privacy) in Settings -> Computers (`settings-clipboard-sync-toggle`).
+- **Auto-Discovered Local Dev Servers (`RemotePort.swift`, `PortPageView.swift`)**:
+  - Added `RemotePort.discoverLocalSites()` (`getLocalSites`) running concurrently with `port:list`; `PortPageView` now surfaces live listening dev servers on the Mac (`Detected on <Mac>`) with 1-tap `Open` both on the landing screen and in the port switcher menu.
+- **Global Session & Conversation Search (`TerminalSession.swift`, `HostSession.swift`, `GlobalSessionSearchSheet.swift`, `HomeHubView.swift`)**:
+  - Added `TerminalSession.searchAgentSessions(on:query:)` and a top-bar Search button (`hub-global-search`) opening `GlobalSessionSearchSheet`, searching both live terminals (instant) and all-directory AI CLI transcripts (debounced) across every connected computer with 1-tap Open / Resume into Canvas.
+- **Localization & Versioning**: Added 29 Simplified Chinese entries to `Localizable.xcstrings`, bumped `MARKETING_VERSION` to `0.1.29` in `ios/App/project.yml`, and regenerated `ios/App/9Vibe.xcodeproj`.
+- **Verified (2026-11-26, iPhone 17 iOS 26.2 simulator against real sandboxed host + SQLite backend)**:
+  - Swift packages: `VibeProtocol` (**45/45**), `VibeWorkspace` (**38/38**), `VibeTransport` offline (**384 executed, 15 live skipped, 0 failures** — incl. `Stage7TransportTests` 4/4), `VibeTransport` live (`LiveHostTests` via `run-with-host.mjs --backend`: **13/13, 0 failures**).
+  - iOS `VibeAppTests`: **158 tests executed (1 skipped by design), 0 failures** (incl. `Stage7Tests` 3/3).
+  - Live simulator UI tests (`VibeAppUITests` against sandboxed host + backend): `testStage7AttachRefitClipboardLocalSitesAndGlobalSearchUI` (**passed**, 0 skipped, 0 failures) and `testColdStartIntoActiveSessionLoadsFastAndScrollsUpUI` (**passed**, 0 skipped, 0 failures); all 5 Stage 7 screenshots visually inspected (`139-stage7-attach-menu`, `140-stage7-terminal-menu`, `141-stage7-port-discovery`, `142-stage7-global-search`, `143-stage7-clipboard-settings`).
+  - iOS Release build (`xcodebuild build -configuration Release -destination 'generic/platform=iOS' CODE_SIGNING_ALLOWED=NO`): **`** BUILD SUCCEEDED **`**.
+  - **Not yet verified on physical hardware**: picking a real camera-roll HEIC photo or Files-app document into a live Claude/Antigravity session over TestFlight.
+
+### Cross-Device Synced Session Drag-to-Reorder (2026-11-26)
+- Added `TerminalSession.reorderSessions(on:orderedIds:)` (`ios/VibeTransport/Sources/VibeTransport/TerminalSession.swift`), `Workspace.moveBlock(_:before:)` and `Workspace.alignPrimaryTerminalOrder(with:)` (`ios/VibeWorkspace/Sources/VibeWorkspace/Workspace.swift`), `HostSession.reorderTerminals(_:)` (`HostSession.swift`), and `WorkspaceModel.reorderBlock(_:before:)` + host-order alignment in `syncWithHost(_:)` (`WorkspaceModel.swift`).
+- Added drag-to-reorder on `HomeHubView` session list rows and grid cards and on `WorkspaceView` Canvas top tab bar items, syncing order in both directions with the Mac Workbench sidebar via the host's `reorderSession` event.
+- **Verified (2026-11-26)**: `VibeWorkspace` **38/38** tests passed; `VibeApp` Debug simulator build (`iPhone 17 Pro iOS 26.2`, `25547D9B-BEF2-4F59-928A-1E39FFFF7FA9`) **BUILD SUCCEEDED** and installed onto simulator.
+- **NOT verified**: live two-device drag-to-reorder interaction on a physical iPhone alongside the Mac Workbench.vity CLI session on a physical iPhone, and Mac-to-iPhone background pasteboard sync across real cellular/WAN.
+
+### Stage 8: Local Task Completion & Input Alerts, Live AI Quota Dashboard & Host Runtime Controls (0.1.30, 2026-11-26)
+- **Native iOS Local Task Alerts (`AgentNotificationManager.swift`, `TerminalSettings.swift`, `HostSession.swift`, `AppModel.swift`, `VibeApp.swift`, `AlertsSettingsPane.swift`)**:
+  - Added pure `AgentNotificationPolicy` + `AgentNotificationManager` (`UNUserNotificationCenterDelegate`) dispatching local iOS notifications on fresh transitions into `done` (`Task completed · <session>`) and `blocked` (`Needs input · <session>`, `.timeSensitive` interruption level).
+  - Smart suppression: initial `statusState` hydration establishes baseline silently (no flood on launch), repeated identical states are ignored, and actively viewing that exact `(computerID, terminalID)` on Canvas suppresses redundant banners.
+  - Tap-to-jump routing: tapping a delivered notification banner jumps directly into that computer & terminal on Canvas and clears its `done` status and delivered Notification Center banner (`removeDeliveredNotifications`).
+  - Added **Settings -> Alerts** (`settings-tab-alerts`, `AlertsSettingsPane`) with live system authorization status (`Enable notifications` / `Open iOS Settings`), **Send test alert** button, persisted switches (`Notify when task completes`, `Notify when agent needs input`, `Notification sound`), and a clickable **Recent agent alerts** feed.
+- **Live AI Subscription Quota & Host Runtime Controls (`RemoteQuota.swift`, `HostConnection.swift`, `TerminalSession.swift`, `QuotaDashboardSheet.swift`, `HomeHubView.swift`, `WorkspaceView.swift`, `BlockView.swift`)**:
+  - Added `RemoteQuota` (`quota:get`) parsing Claude Code, Codex, Kimi Code, and Grok CLI rolling usage windows (`session` 5h, `weekly` 7d, `monthly` 30d), percentage clamping, canonical ordering, and reset countdown formatting.
+  - Captured handshake `serverInfo` in `HostConnection.lastServerInfo` (and live updates in `HostSession.hostServerInfo`) and exposed `setArtifactEnabled` + graceful `requestHostRestart` (keeping running PTY daemon terminals alive).
+  - Added `QuotaDashboardSheet` accessible from Workspaces Hub top bar (`hub-quota-button`), computer row menu, and Canvas `TerminalMenu` (`terminal-menu-quota`).
+- **Localization & Versioning**: Added 54 Simplified Chinese entries to `Localizable.xcstrings`, bumped `MARKETING_VERSION` to `0.1.30` in `ios/App/project.yml`, and regenerated `ios/App/9Vibe.xcodeproj`.
+- **Verified (2026-11-26, iPhone 17 iOS 26.2 simulator against real sandboxed host + SQLite backend)**:
+  - Swift packages: `VibeProtocol` (**45/45**), `VibeWorkspace` (**38/38**), `VibeTransport` offline (**386 executed, 15 live skipped, 0 failures** — incl. `Stage8TransportTests` 2/2), `VibeTransport` live (`LiveHostTests` via `run-with-host.mjs --backend`: **13/13, 0 failures**).
+  - iOS `VibeAppTests`: **161 tests executed (1 skipped by design), 0 failures** (incl. `Stage8Tests` 3/3).
+  - Live simulator UI tests (`VibeAppUITests` against sandboxed host + backend): `testStage8LocalAlertsSettingsAndAIQuotaHostSheetUI` (**passed**, 0 failures) and `testStage7AttachRefitClipboardLocalSitesAndGlobalSearchUI` (**passed**, 0 failures); both Stage 8 screenshots visually inspected (`144-stage8-quota-host-sheet`, `145-stage8-alerts-settings`).
+  - iOS Release build (`xcodebuild build -configuration Release -destination 'generic/platform=iOS' CODE_SIGNING_ALLOWED=NO`): **`** BUILD SUCCEEDED **`**.
+  - **Not yet verified on physical hardware**: real iOS Lock Screen banner delivery while the app is backgrounded on a physical iPhone (iOS suspends background sockets after ~30 s, so local notifications cover active/tab-switched and short-background windows; long-background push requires APNs/Push Relay), and live OAuth quota progress bars against a signed-in Claude/Codex account (the sandbox host runs with empty `$HOME`).
+
+### Canvas One-Tap / Pull-Down Full History & Single-Row Scrollable Keyboard Polish (2026-11-26)
+- **One-tap & pull-down full scrollback history loading (`ptyDaemon.js`, `SessionHandler.js`, `TerminalSession.swift`, `HostSession.swift`, `TerminalHost.swift`, `BlockView.swift`)**:
+  - Updated `TerminalSession.requestOlderHistory(loadAll: true)` (default) to loop across all remaining `requestHistory` chunks in one action, deduplicating live overlap, and splicing/replaying once via `onHistoryReplay` (raised local history mirror cap to `16 MB`).
+  - Raised host PTY scrollback retention from `2 MB` to `8 MB` (`MAX_BUFFER_SIZE` in `ptyDaemon.js`, `MAX_BUFFER` and `TRANSCRIPT_PTY_MAX_CHUNKS = 32` in `SessionHandler.js`) and fixed `remaining` subtraction when `takeBufferRange` extends backward to an ANSI ESC boundary.
+  - Raised `HostTerminalView.scrollbackLines` from `10,000` to `50,000`, synced SwiftTerm's viewport (`scroll(toPosition: 1.0)` + `scrollTo(row:)`) in `replaceBufferPreservingReadingPosition`, and removed the `baseMaxScrollOffsetY > 32` gate on `isNearTop` so single-screen replays with older daemon history still surface `"Load earlier output"`.
+  - Added native pull-down-at-top trigger in `HostTerminalView` + `TerminalContainerView` (immediate trigger at `-44 pt` drag or `-28 pt` release/top-bounce deceleration with light haptic and pill pull feedback) and explicit `hasMoreHistory` / `isLoadingOlderHistory` propagation from `BlockView` to `TerminalHost`.
+- **Single-row scrollable Canvas keyboard (`TerminalCommandBar.swift`, `TerminalHost.swift`)**:
+  - Confirmed `•••` (`moreKeysMenu`) is removed and all keys (`Esc`, `↑ ↓ ← →`, `Select All`, `Copy`, `Paste`, `^C`, `Ctrl`/`Opt`/`Shift`, `Tab`, `Home`/`End`/`PgUp`/`PgDn`, `/`, `-`, `|`, `~`, `^D`, `^Z`, `^L`) sit in one horizontally scrollable row with fixed `32 pt` height (`command-bar-key-strip`) and pinned right `Enter` + `Show/Hide keyboard`.
+- **Cross-agent workflow setup**: Added workspace `/Users/zhimakankan/remotecoding/AGENTS.md` and repo symlink `9vibe/AGENTS.md -> CLAUDE.md` with explicit start/finish progress-doc rules.
+- **Verified (2026-11-26, iPhone 16 iOS 18.3.1 simulator + sandboxed host tests)**:
+  - Host tests (`node shared/tools/run-tests.mjs . host --files bufferSlice.test.mjs,historyBuffer.test.mjs,stage6AndFixes.test.mjs`): **3/3 files passed**.
+  - `VibeTransport` offline (`swift test`): **all passed**, incl. new `Stage6TransportTests.testRequestOlderHistoryLoadsAllRemainingChunksInOneCallAndReplaysOnce` (**6/6** in `Stage6TransportTests`).
+  - `VibeAppTests`: **161/162** on initial full run (`HostSessionTests.testAfterAReconnectTheViewIsBoundAgainAndReplayed` flaked once under cold simulator load and passed cleanly on rerun alongside `Stage6AndFixesTests` **7/7**, incl. new `testPullDownAtTopTriggersLoadOlderHistoryAndPreservesReadingPosition`).
+  - Regenerated `MODIFICATIONS.md` and ran `scan-brand.mjs`.
+  - **Not yet verified on physical hardware**: live multi-megabyte pull-down history feel against a long-running real host session on a physical iPhone (host daemon restart needed to pick up the `8 MB` buffer limit; existing `2 MB` daemons still work immediately with client-side full-history looping).
+
+### Cost & Tokens Usage Statistics Sheet (`usage:get`) Parity with Mac Workbench (0.1.31, 2026-11-27)
+- **Host `usage:get` scanner & `RemoteUsage` transport (`host/features/quotaTracker/usageScanner.js`, `quotaTrackerSocket.js`, `ios/VibeTransport/Sources/VibeTransport/RemoteUsage.swift`, `ios/App/Sources/Model/HostSession.swift`)**:
+  - Ported Mac's `UsageEngine` local transcript/SQLite scanner (Claude, Codex, Antigravity SQLite protobufs, OpenCode, Grok, Gemini + LiteLLM rate table + `(size, mtimeMs)` cache) to host JS and exposed it over authenticated Socket.IO `usage:get`.
+  - Added `RemoteUsage` client to `VibeTransport` and wired `HostSession.usage` on iOS.
+- **Full Cost & Tokens Usage sheet (`ios/App/Sources/Views/QuotaDashboardSheet.swift`, `HomeHubView.swift`, `BlockView.swift`, `ios/App/Sources/Resources/Localizable.xcstrings`)**:
+  - Removed rolling subscription `Limits` view (Antigravity has no rolling quota endpoint) and upgraded `QuotaDashboardSheet` (`Usage & Host`) to display the same Cost & Tokens statistics as Mac Workbench/Dashboard: `24h`/`7d`/`30d`/`All` window picker, `Cost`/`Tokens` toggle, hero KPI + ranked providers (with `AgentIconView`), Fritsch–Carlson monotone area chart with drag scrubbing, 5-metric Totals card, stacked Share bar, and Model / Day-or-Hour breakdown alongside the existing Host runtime controls.
+  - Added 32 `zh-Hans` translations to `ios/App/Sources/Resources/Localizable.xcstrings`, bumped `MARKETING_VERSION` to `0.1.31` in `ios/App/project.yml`, and regenerated `ios/App/9Vibe.xcodeproj`.
+- **Verified (2026-11-27)**:
+  - Host `usageScanner.test.mjs` passed via sandboxed `run-tests.mjs`; `VibeTransport` `swift test` passed (`390` tests, 15 skipped, 0 failures, incl. `RemoteAIAndUsageTests.testRemoteUsageParseAndFormatters`).
+  - iOS Simulator Debug build (`xcodebuild -project ios/App/9Vibe.xcodeproj -scheme VibeApp -configuration Debug -destination 'platform=iOS Simulator,id=25547D9B-BEF2-4F59-928A-1E39FFFF7FA9' -skipPackagePluginValidation build`): **BUILD SUCCEEDED**.
+  - iOS Release archive (`CODE_SIGNING_ALLOWED=NO`, `generic/platform=iOS`): **`** ARCHIVE SUCCEEDED **`**; cloud-signed and uploaded to App Store Connect TestFlight (`ExportOptions-TestFlight.plist`, version `0.1.31`): **`Upload succeeded` / `Uploaded VibeApp` / `** EXPORT SUCCEEDED **`**.
+  - Gracefully restarted the live local 9Vibe host server (old PID `13728` -> new PID `22081` under CLI supervisor PID `13708`; PTY daemon PID `13770` kept alive; `/api/health` OK).
+  - **Not verified**: Apple post-upload TestFlight processing/acceptance status, live rendering of `QuotaDashboardSheet` on a physical iPhone after installing `0.1.31` from TestFlight, and `AppUITests` execution after renaming `"AI Quota & Host"` -> `"Usage & Host"`.
+
+### Canvas GUI Windows with Free GUI ↔ CLI Toggle (Desktop Workbench 1:1 Parity, 2026-11-27)
+- **Per-window GUI / CLI mode defaulting to GUI (`ios/App/Sources/Model/WorkspaceModel.swift`, `ios/App/Sources/Views/BlockView.swift`, `ios/App/Sources/Views/WorkspaceView.swift`)**:
+  - Added `WorkspaceModel.TerminalDisplayMode` (`.gui` / `.cli`, defaulting to `.gui` for every terminal window on the Canvas) with per-block independent state.
+  - Added a 1-tap `GUI / CLI` segmented switcher pill in `WorkspaceView.subStatusBar` (Tabs mode) and in every `.terminal` `BlockView.header` (Stacked / Grid / Main & Stack / Windows modes).
+  - Hid `TerminalCommandBar` and enabled natural keyboard avoidance while the focused window is in GUI mode so `IOSConversationView`'s own T3-style floating composer rides above the iOS keyboard cleanly; switching to CLI restores `TerminalHost` + `TerminalCommandBar` seamlessly.
+- **Full Desktop-parity Conversation GUI engine & views (`ios/App/Sources/Model/HostSession.swift`, `IOSConversationModel.swift`, `ios/App/Sources/Views/IOSConversationView.swift`, `ios/App/Sources/Resources/Localizable.xcstrings`)**:
+  - Wired `HostSession.ai` (`RemoteAI`), persistent per-terminal `IOSConversationModel` cache (preserving drafts, citations, timeline, and model selection across tab and GUI ↔ CLI switches), and cached remote skill scanning (`IOSRemoteSkill.scanRemote` via `RemoteFiles` using the same column-0 top-level YAML + multiline block scalar parser as Mac).
+  - Implemented `IOSConversationModel` & `IOSConversationView` with full parity to Mac Workbench: structured `ai:*` live streaming (`ai:create`, `ai:models`, `ai:options`, `ai:prompt`, `ai:stop`, `ai:permission`, `ai:doctor`, `ai:event`) + fast PTY transcript polling, silent immediate model/effort switching via `ai:options` (never tearing down running PTY TUIs or sending `/model` prompts), memoized `IOSTimelineEntry` folding, Markdown + copyable `IOSCodeCard`s, collapsible `Thought` & work-log rows, floating `Scroll to end`, multi-citation annotation workflow with jump + yellow pulse flash, attached `@` files / `#` skills / `/` slash command drawer with tap-outside dismissal, interactive `@file` & `#skill` chips (`FileTextView` & `IOSSkillQuickPreviewSheet` with "View instructions"), photo/file/clipboard attachments + pinch-zoom fullscreen lightbox, approval banner, instant Stop button, and optional Quick Keys row.
+  - Added 51 `zh-Hans` localizations and regenerated `ios/App/9Vibe.xcodeproj` via XcodeGen.
+- **Verified (2026-11-27)**:
+  - `xcodebuild -project ios/App/9Vibe.xcodeproj -scheme VibeApp -configuration Debug -destination 'platform=iOS Simulator,id=25547D9B-BEF2-4F59-928A-1E39FFFF7FA9' -only-testing:VibeAppTests/Stage8Tests -skipPackagePluginValidation CODE_SIGNING_ALLOWED=NO test`: **`** TEST SUCCEEDED **`** (**6/6** tests passing, including `testCanvasTerminalDefaultsToGUIAndTogglesPerBlock`, `testIOSRemoteSkillParserAndComposerHelpersMatchDesktop`, and `testIOSConversationModelSilentSwitchAndTimelineFolding`) under `SWIFT_STRICT_CONCURRENCY: complete`.
+  - `node shared/tools/scan-brand.mjs .`: 0 new brand hits.
+  - **Not verified**: live interactive touch testing on simulator/physical iPhone of GUI ↔ CLI switching across Tabs/Stacked/Grid/Windows layouts, live keyboard avoidance with `IOSConversationView`, remote `SKILL.md` scanning latency over WAN relay, TestFlight archive/upload (not requested yet), and updating existing `AppUITests` that previously expected `terminal-command-input` immediately upon opening a Canvas tab (those tests now need to tap `canvas-mode-cli` or interact with `gui-composer-input`).
+- **Release `0.1.32` TestFlight upload (2026-11-27)**:
+  - Bumped `MARKETING_VERSION` to `0.1.32` in `ios/App/project.yml` and regenerated `ios/App/9Vibe.xcodeproj`.
+  - Release archive (`CODE_SIGNING_ALLOWED=NO`, `generic/platform=iOS`): **`** ARCHIVE SUCCEEDED **`**.
+  - Cloud-signed and uploaded to App Store Connect TestFlight via `xcodebuild -exportArchive` (API Key `L3DBWXB3WM`): **`Upload succeeded` / `Uploaded VibeApp` / `** EXPORT SUCCEEDED **`**.
+  - **Not verified**: Apple post-upload TestFlight processing/acceptance status and live on-device testing after installing `0.1.32` from TestFlight.
+- **Remote Desktop portrait vertical centering & 1:1 T3 Code Agent Logos (2026-11-27)**:
+  - **Remote Desktop portrait Tabs vertical centering** (`ios/App/Sources/Views/DesktopScrollView.swift`, `DesktopSurface.swift`, `RemoteDesktopView.swift`, `BlockView.swift`): removed `.bottom` from `.ignoresSafeArea` in portrait non-immersive mode and added `DesktopScrollView.centerInWindowVertically` (`verticalInsets(...)`), enabled in Canvas portrait Tabs mode (`mode == .tabs`) and standalone portrait when the keyboard is hidden, so stacked top bars no longer push the remote desktop picture below the screen's vertical midpoint (`window.bounds.midY`, clamped safely to `[0, boundsHeight - contentHeight]`).
+  - **1:1 T3 Code Agent Logos (retaining Claude Code pixel mascot)** (`ios/App/Sources/Views/AgentIconView.swift`, `NewTerminalSheet.swift`, `QuotaDashboardSheet.swift`, `IOSConversationModel.swift`, `IOSConversationView.swift`, `HomeHubView.swift`): kept `ClaudePixelMascot` untouched; replaced Codex and Antigravity logos and expanded `AgentKind` to render T3 Code's exact vector/PNG provider artwork for Codex/OpenAI, Antigravity, Cursor, OpenCode, Grok, Gemini, and Kimi across Canvas tabs, Hub rows/cards, New Terminal sheet, Conversation model picker, and Usage/Quota dashboard.
+  - **Verified (2026-11-27)**: `xcodebuild test -project ios/App/9Vibe.xcodeproj -scheme VibeApp -destination "platform=iOS Simulator,id=25547D9B-BEF2-4F59-928A-1E39FFFF7FA9" -skipPackagePluginValidation -only-testing:VibeAppTests/RemoteDesktopVerticalCenteringAndAgentIconTests -only-testing:VibeAppTests/Stage8Tests CODE_SIGNING_ALLOWED=NO`: **`** TEST SUCCEEDED **`** (**10/10** tests passing, including 4 new tests verifying portrait Tabs vertical screen centering, top-bar clamping, Window-mode bounds centering, and all T3 provider `AgentKind` mappings).
+  - **Not verified**: live visual inspection on physical iPhone / Simulator of a streaming portrait Tabs remote desktop frame and rendered T3 provider icons across Light/Dark themes (note: no new TestFlight archive/upload was run yet).
+- **2026-11-27 — Canvas GUI Text Selection/Cite, Keyboard Dismiss, Unified Custom Menu Sheets, Global Font Size & Refresh Fix**:
+  - **Selectable text + exact-substring Cite** (`ios/App/Sources/Views/IOSConversationView.swift`): added `IOSSelectableTextView` (`UIViewRepresentable` wrapping selectable non-scrolling `UITextView` with `RenderKey` caching and `editMenuForTextIn` prepending a `"Cite"` `UIAction`) across user bubbles, assistant messages, code blocks, thinking blocks, tool details, and terminal output; removed blocking `.contextMenu` on user bubbles and added compact Copy/Cite buttons.
+  - **Reliable keyboard dismissal** (`ios/App/Sources/Views/IOSConversationView.swift`): added keyboard visibility observers, `dismissKeyboard()`, dedicated hide-keyboard button in composer footer + `.keyboard` toolbar + timeline tap dismissal.
+  - **Uncluttered `subStatusBar` & localized `Chat`/`Terminal` labels** (`ios/App/Sources/Views/WorkspaceView.swift`, `BlockView.swift`): removed redundant active block title beside the workspace folder picker and replaced `"GUI"`/`"CLI"` text with SF Symbol + localized `Text("Chat")` / `Text("Terminal")` (`对话`/`终端`).
+  - **Unified custom `VibeMenuSheet` across the iOS app** (`ios/App/Sources/Views/VibeMenuSheet.swift`, `IOSConversationView.swift`, `WorkspaceView.swift`, `BlockView.swift`, `HomeHubView.swift`, `FilesView.swift`, `RemoteDesktopView.swift`, `TerminalCommandBar.swift`, `PortPageView.swift`, `GitView.swift`): replaced all tap-triggered native SwiftUI `Menu` popups with `VibeMenuSheet` matching `LayoutPickerSheet`/`NewTerminalSheet` styling tokens and preserving all `accessibilityIdentifier`s (with `deferAction` for chained sheets/pickers/alerts).
+  - **Unified font size & working refresh button** (`ios/App/Sources/Model/IOSConversationModel.swift`, `IOSConversationView.swift`, `ios/App/Sources/Resources/Localizable.xcstrings`): wired `TerminalSettings.shared.fontSize` into Canvas GUI composer & timeline views; wired CWD bar refresh button to `forceRefresh()` + remote skills reload with spin animation, haptic feedback, and toast confirmation. Added 8 `zh-Hans` strings (674 total) and regenerated `ios/App/9Vibe.xcodeproj`.
+  - **Verified**: `xcodebuild test -project ios/App/9Vibe.xcodeproj -scheme VibeApp -destination "platform=iOS Simulator,id=25547D9B-BEF2-4F59-928A-1E39FFFF7FA9" -only-testing:VibeAppTests -skipPackagePluginValidation` — **169 tests executed, 0 failures** (1 device-only skipped), **TEST SUCCEEDED**.
+  - **Not verified**: interactive manual touch testing on Simulator/physical iPhone of long-press partial text selection + Cite edit menu, keyboard show/dismiss animations, `VibeMenuSheet` chained modal presentation across every screen, dynamic GUI font-size resizing, and live CWD refresh against a connected host (no TestFlight archive/upload run in this pass).
+- **Release `0.1.33` TestFlight upload & local host restart (2026-11-27)**:
+  - Bumped `MARKETING_VERSION` to `0.1.33` (`CURRENT_PROJECT_VERSION` `1`) in `ios/App/project.yml` and regenerated `ios/App/9Vibe.xcodeproj` via XcodeGen.
+  - Release archive (`CODE_SIGNING_ALLOWED=NO`, `generic/platform=iOS`): **`** ARCHIVE SUCCEEDED **`**.
+  - Cloud-signed and uploaded to App Store Connect TestFlight via `xcodebuild -exportArchive` (API Key `L3DBWXB3WM`, Team `AQ63PRVMQC`): **`Upload succeeded` / `Uploaded VibeApp` / `** EXPORT SUCCEEDED **`**.
+  - Gracefully restarted the live local 9Vibe host server child (`host/index.js` PID `40637` -> new PID `27765` under CLI supervisor PID `13708`; PTY daemon PID `13770` and active terminal sessions kept alive; `/api/health` OK).
+  - **Not verified**: Apple post-upload TestFlight processing/acceptance status and live on-device testing after installing `0.1.33` from TestFlight.
+
+- **Canvas 7-item fix batch (2026-11-27): GUI keyboard, bubbles, scroll-to-end, full history, stray terminals, cold-start desktop** (`ios/App/Sources/Views/IOSConversationView.swift`, `WorkspaceView.swift`, `BlockView.swift`, `TerminalCommandBar.swift`, `RemoteDesktopView.swift`, `ios/App/Sources/VibeApp.swift`, `DevLaunch.swift`, `Model/IOSConversationModel.swift`, `HostSession.swift`, `WorkspaceModel.swift`, `RemoteDesktopModel.swift`, `Resources/Localizable.xcstrings`, `Tests/Stage8Tests.swift`):
+  - **Endless hide-keyboard buttons / composer under the keyboard**: every warm (hidden) GUI window added its own `ToolbarItemGroup(placement: .keyboard)`, so the keyboard bar showed one hide button per window. Removed it (the composer footer keeps its hide button). The composer now lifts by exactly the part of its window the keyboard covers (`keyboardLift`, measured from a UIKit frame probe, re-checked after layout), and `WorkspaceView` ignores the keyboard safe area whenever the active block is a terminal so nothing is lifted twice. Switching focus between blocks only dismisses the keyboard in Tabs mode.
+  - **Tap anywhere hides the keyboard**: one window-level `UITapGestureRecognizer` (`KeyboardTapDismiss`, never cancels the tap) resigns an editing text field/view when the tap lands outside a text input, outside the composer card and outside `TerminalCommandBar`; never for terminals, the remote desktop key catcher, or while a sheet is up. It resigns the responder directly (`window.endEditing` alone left SwiftUI's vertical TextField focused).
+  - **Bubbles did not size to their text**: `IOSSelectableTextView` asked `UITextView.sizeThatFits`, which answers the proposed width for wrapped text. It now measures with TextKit 1 (`NSLayoutManager.usedRect`, cached per text/width) and the view itself uses TextKit 1, so short user bubbles hug their text and heights follow the final width.
+  - **"Scroll to end" missing after a switch**: replaced LazyVStack `onAppear/onDisappear` of the bottom sentinel with its measured position in the viewport (preference + viewport height kept outside SwiftUI state). A re-opened window also starts at the newest message.
+  - **Scrolling up could not reach older history** (not T3 Code's prompt-stash bug): the GUI always asked the host for the newest 120 items, and the host numbers items by position in the returned tail, so every id shifted on each new item (full timeline rebuild + scroll jumps). Ids are now absolute (`stabilizedItems`), and reaching the top (or tapping "Load earlier messages") grows the window 120 -> 400 -> 1000 -> 2000 (host ceiling) while keeping the top message in place.
+  - **Stray terminals outside the workspace**: an empty pane was handed any free terminal and auto-created ones had no folder. `HostSession.autoAssignFilter` / `autoCreateScope` (set by `WorkspaceModel`) restrict adoption to the active folder (minus dismissed) and create inside it (`workspaceId` + path); empty placeholder blocks that only another device's synced layout has are no longer attached (they spawned a new terminal on every Canvas open).
+  - **Cold-start remote desktop**: hidden warm GUI windows no longer poll (stop/start live with `hidden`); the stream waits for the connection's terminal replays (`HostSession.isWarmingUp`, capped 3.5 s) instead of queueing behind them; the Canvas block uses a per-computer `canvasDesktopModel` (survives the cached-preview -> connected rebuild); the loading card is explicitly centred with animations off.
+  - Debug-only `DevLaunch` options `VIBE_DEV_LAYOUT=desktop` and `VIBE_DEV_PERSIST=1` for real cold-start checks.
+- **Verified (2026-11-27)**:
+  - `xcodebuild ... -destination 'platform=iOS Simulator,id=25547D9B-BEF2-4F59-928A-1E39FFFF7FA9' -only-testing:VibeAppTests/{Stage8Tests,WorkspaceModelTests,HostSessionTests,Stage7Tests,Stage6AndFixesTests} test`: **95/95 passed** (3 new: stable ids + window growth, `loadOlder` asks 120/400/1000, no adoption/creation outside the active folder).
+  - Simulator (iPhone 17, iOS 26.2) against a sandboxed host with `VIBE_DEV_PERSIST=1 VIBE_DEV_LAYOUT=desktop`: GUI composer sits directly above the keyboard with no keyboard-bar hide buttons; tapping the header hides the keyboard; remote desktop shows its picture right after a cold relaunch and on tab switch; a fresh host gets exactly one terminal.
+  - **Not verified**: the original cold-start lag/top-left loading card was not reproduced over loopback (it likely needs the relay/tunnel and many terminals), so that fix is unproven on a phone; load-older and scroll-to-end on a long real transcript; bubble sizing with CJK/Markdown on device; keyboard lift in Stacked/Grid/Windows layouts; landscape.
+- **Release `0.1.34` TestFlight upload & local host restart (2026-11-27)**:
+  - Bumped `MARKETING_VERSION` to `0.1.34` (`CURRENT_PROJECT_VERSION` `1`) in `ios/App/project.yml` and regenerated `ios/App/9Vibe.xcodeproj` via XcodeGen.
+  - Release archive (`CODE_SIGNING_ALLOWED=NO`, `generic/platform=iOS`): **`** ARCHIVE SUCCEEDED **`**.
+  - Cloud-signed and uploaded to App Store Connect TestFlight via `xcodebuild -exportArchive` (API Key `L3DBWXB3WM`, Team `AQ63PRVMQC`): **`Upload succeeded` / `Uploaded VibeApp` / `** EXPORT SUCCEEDED **`**.
+  - Gracefully restarted the live local 9Vibe host server child (`host/index.js` PID `27765` -> new PID `43229` under CLI supervisor PID `13708`; PTY daemon PID `13770` and active terminal sessions kept alive; `/api/health` OK).
+  - **Not verified**: Apple post-upload TestFlight processing/acceptance status and live on-device testing after installing `0.1.34` from TestFlight.
+
+- **2026-11-28 — Cold-Start Remote Desktop Sync/Input/Centering, Liquid Glass Dock + Bouncy Spring Switcher, T3 Orbital Loading Progress & 1:1 Usage Cost Parity**:
+  - **Force-quit -> reopen Remote Desktop live stream, touch control & vertical centering (`ios/VibeTransport/Sources/VibeTransport/Endpoint.swift`, `ios/App/Sources/Model/HostSession.swift`, `RemoteDesktopModel.swift`, `Views/WorkspaceView.swift`, `Views/DesktopScrollView.swift`, `host/transport/Connection.js`, `host/transport/server.js`)**:
+    - Added `DeviceIdentity.fresh(deviceId:prefix:)` minting a fresh `<deviceId>:ios-<rand8>` `peerId` per connection attempt plus `expectedCarrier` guard on `Connection.detach("ws", wsCarrier)` so a force-quit socket's delayed ping-timeout disconnect never detaches or closes the reopened app's live carrier/stream.
+    - Updated `WorkspaceView` `isFocusedBlock` in `.tabs` mode (`workspace.activeTabID == block.id || workspace.focused == block.id`) so active Remote Desktop tabs never lose touch/pointer control.
+    - Added `lastPaintedAt` tracking and a multi-stage live-stream watchdog (`0.22 s`, `0.65 s`, `1.3 s`, `2.2 s`) in `RemoteDesktopModel` that re-kicks stalled `waitingForHost` streams and triggers `markDirtyForReattach()` + `boostStream()` + `requestFullFrame()` if `streaming` produces no painted frame.
+    - Switched `DesktopScrollView.centerContent()` from `contentInset.top` (which UIKit's initial SwiftUI layout pass overrode by resetting `contentOffset` to `.zero`, pinning the frame to `y = 0`) to `contentView.frame.origin = CGPoint(x: originX, y: originY)` with `contentInset = .zero` and multi-pass `didMoveToWindow` / `safeAreaInsetsDidChange` / `tick()` re-centering.
+  - **Liquid Glass bottom navigation bar & bouncy spring switcher (`ios/App/Sources/Views/HomeHubView.swift`)**: Preserved the 4 tab icons (`checklist`, `rectangle.split.2x2`, `display`, `gearshape`); replaced opaque dock tint (`0.84/0.88`) with translucent Liquid Glass (`0.46` light / `0.28` dark over `.ultraThinMaterial` + specular rim + inner glass sheen), luminous gradient active pill, SF Symbol `.symbolEffect(.bounce.up.byLayer, value: selected)`, and bouncy spring animation (`.spring(response: 0.34, dampingFraction: 0.62, blendDuration: 0.06)`).
+  - **Modern T3 Code orbital spinner & shimmer capsule progress (`ios/App/Sources/Views/PatientLoadingView.swift`, `RemoteDesktopView.swift`)**: Replaced retro-pixel square blocks and monospaced pixel typography in `CalmProgressTrack` and `PatientLoadingView` with a smooth 60fps sweeping luminous gradient capsule track, conic-gradient `T3OrbitalSpinner`, crisp SF Pro typography, and translucent Liquid Glass HUD card on Remote Desktop.
+  - **1:1 AI Usage & Cost parity (`host/features/quotaTracker/usageScanner.js`)**: Fixed `parseLiteLLMRates` bare-alias precedence (eliminating the 3x `$15/$75` vs `$5/$25` inflation on LiteLLM-aliased Opus models on iOS), `null` cache-read rate fallback, signed 64-bit protobuf varint decoding, and multi-slash `lookupRate`.
+  - **Verified**:
+    - `(cd ios/VibeTransport && swift test)` — **390 tests passed, 15 skipped, 0 failures**.
+    - `xcodebuild test -project ios/App/9Vibe.xcodeproj -scheme VibeApp -destination "platform=iOS Simulator,id=25547D9B-BEF2-4F59-928A-1E39FFFF7FA9" -skipPackagePluginValidation -only-testing:VibeAppTests` (iPhone 17 Pro, iOS 26.2; old iOS 18.3 iPhone 16 Pro simulator shut down) — **172 tests executed, 1 skipped, 0 failures (`** TEST SUCCEEDED **`)**.
+    - `node shared/tools/run-tests.mjs . host --only usageScanner` — **5/5 passed**.
+  - **Not verified**: live force-quit -> reopen over WAN/Cloudflare tunnel on a physical iPhone, visual inspection on device of Liquid Glass refraction across custom themes, and iOS 27 Simulator execution (requires upgrading `/Applications/Xcode.app` from `26.2` to `27.2`, awaiting macOS `sudo` password).
+
 ## NOT verified (do not assume these work)
 - **On a real iPhone, beyond the run above** (one iPhone, the relay path only; no iPad): not inspected whether the Keychain item really has the device-only class (the app works across relaunches, which is all that was seen), not the local-network permission prompt, not plain http to a real LAN address (only loopback), not the data-protection class on the profile file (the simulator cannot report it; the device-only test is skipped here), not performance or battery on real hardware.
 - Real mobile networks: background suspension (the simulator does not suspend sockets like iOS does), Wi-Fi to cellular handover, half-open sockets, `wss` through a tunnel or relay, mainland China.
@@ -361,3 +534,591 @@ node shared/tools/run-with-host.mjs --backend -- sh -c 'cd ios/App && \
   xcodebuild test -project 9Vibe.xcodeproj -scheme VibeApp -destination "platform=iOS Simulator,id=<ID>" -skipPackagePluginValidation'
 ```
 Screenshots land in `$VIBE_SHOTS`. `--backend` also starts the in-memory backend stand-in and turns the sandbox host's remote access on against it (still no tunnel); without it the pairing tests skip. Transport live tests: `node shared/tools/run-with-host.mjs --backend -- sh -c 'cd ios/VibeTransport && swift test'`. The Keychain tests need the build to be code-signed (omit `CODE_SIGNING_ALLOWED=NO`; a simulator build is signed ad hoc and that is enough). Several simulator runtimes are installed: always select a device by id.
+
+
+## 2026-11-27 — Canvas Bubble Dynamic Sizing, Cold-Start Remote Desktop Fix & Optical Centering, 1:1 T3 Code Mobile Floating Tab Bar & Appearance Page, Usage Parity & Deduped History
+
+What changed:
+- **Canvas chat bubble dynamic width & height (`ios/App/Sources/Views/IOSConversationView.swift`)**: Fixed `IOSSelectableTextView.sizeThatFits` to return compact natural width on `proposal.width <= 1` (SwiftUI `HStack` min-width probe) and unwrapped/wrapped width on finite proposals, then measured exact height AT `finalWidth` via both TextKit `NSLayoutManager` and `uiView.sizeThatFits` (with multi-width `Coordinator` cache) and updated `IOSUserBubble` so short prompts shrink tightly while multi-line CJK/wrapped messages expand cleanly without clipping in narrow Canvas blocks.
+- **Cold-start Canvas Remote Desktop hang & loading centering (`RemoteDesktopModel.swift`, `RemoteDesktopView.swift`, `BlockView.swift`, `PatientLoadingView.swift`, `HomeHubView.swift`)**: Added per-view `mountTokens` on `RemoteDesktopModel` so retiring `RemoteDesktopView.onDisappear` never tears down a newly mounted view sharing `canvasDesktopModel`, started `fastStart: true` streams immediately when `desktopState == .idle` in `viewportChanged` without blocking behind `host.isWarmingUp` (plus a `220ms`/`750ms` start watchdog), triggered `blockSession?.connect()` when `phase == .idle` in `BlockView.onAppear`, balanced `PatientLoadingView.fullBody` symmetrically, and optically centered loading overlays in portrait Tabs and standalone Remote Desktop.
+- **1:1 T3 Code Mobile floating bottom navigation bar (`HomeHubView.swift`)**: Redesigned `floatingTabBar` with `.ultraThinMaterial` + contrast-lifted surface tint, specular gradient rim, ambient dual shadow, equal-width 4-slot layout, `@Namespace` `matchedGeometryEffect` sliding active capsule indicator (`.spring(response: 0.28, dampingFraction: 0.85)`), `T3FloatingTabButtonStyle` press scale + selection haptic, while preserving all 4 existing tab icons (`checklist`, `rectangle.split.2x2`, `display`, `gearshape`) and accessibility IDs.
+- **1:1 T3 Code Mobile Appearance / Theme page (`TerminalSettings.swift`, `ThemeGalleryView.swift`, `Localizable.xcstrings`)**: Added `AppThemePreset` (`T3 Code`, `T3 Chat`, `Grove`, `Ocean`, `Ember`, `Iris` — keeping `T3 Code` mapped to `.day`/`.night`), 3-column mini-phone `T3PhoneModePreview` (`System` split Light/Dark, `Light`, `Dark`), 2-column dual radial-glow `T3ThemePreviewOrb` theme cards with `sun.max`/`moon` badges, and a clean grouped `Terminal` card preserving live preview, font size stepper, native CLI colors toggle, and Day/Night terminal palettes.
+- **Shared AI Usage parity & deduped History (`HostSession.swift`, `GlobalSessionSearchSheet.swift`, `usageScanner.js`, `statusManager.js`, `agentHistory.js`, `SessionHandler.js`)**: Filtered open workspace sessions out of `visibleHistory` and `GlobalSessionSearchSheet` across conversation IDs, normalized engines, and non-generic live titles; aligned host usage scanner with desktop `UsageEngine`.
+
+Verified:
+- `xcodebuild test -project ios/App/9Vibe.xcodeproj -scheme VibeApp -destination "platform=iOS Simulator,id=25547D9B-BEF2-4F59-928A-1E39FFFF7FA9" -only-testing:VibeAppTests/{WorkspaceModelTests,Stage8Tests,Stage7Tests,Stage6AndFixesTests,HostSessionTests} -skipPackagePluginValidation CODE_SIGNING_ALLOWED=NO` — **95 tests passed, 0 failures** (`** TEST SUCCEEDED **`).
+- `(cd ios/VibeTransport && swift test)` — **390 tests passed, 15 skipped, 0 failures**.
+- `node shared/tools/run-tests.mjs . host --files agentHistory.test.mjs,conversationId.test.mjs,conversationModes.test.mjs,aiSocket.test.mjs,usageScanner.test.mjs,statusManager.test.mjs,...` — **12/12 files passed**.
+
+NOT verified: on-device physical iPhone cold-start into a multi-pane Canvas containing a Remote Desktop block over cellular/tunnel, and visual inspection on physical hardware across all 6 T3 theme presets.
+
+
+## 2026-11-28 — Release `0.1.35` TestFlight Upload
+
+- **What changed**: Bumped `MARKETING_VERSION` to `0.1.35` (`CURRENT_PROJECT_VERSION` `1`) in `ios/App/project.yml` and regenerated `ios/App/9Vibe.xcodeproj` via XcodeGen (`2.46.0`), packaging the Canvas dynamic bubble sizing, cold-start Remote Desktop mount-token & centering fixes, T3 Code Mobile floating tab bar, T3 Code Mobile Appearance/Theme presets, AI usage parity, and deduped workspace/history session filtering.
+- **Verified**:
+  - Unsigned Release archive (`generic/platform=iOS`, `CODE_SIGNING_ALLOWED=NO`): **`** ARCHIVE SUCCEEDED **`**.
+  - Cloud-signed export & upload to App Store Connect / TestFlight via `xcodebuild -exportArchive` (`ExportOptions-TestFlight.plist`, Team `AQ63PRVMQC`, API Key `L3DBWXB3WM`): **`Upload succeeded.` / `Uploaded VibeApp` / `** EXPORT SUCCEEDED **`**.
+- **NOT verified**: Apple post-upload TestFlight build processing/availability notification and live physical-device testing after installing `0.1.35` from TestFlight.
+
+
+## 2026-11-29 — Xcode 27.2 / iOS 27.2 Verification & Release `0.1.36` TestFlight Upload
+
+- **What changed**:
+  - Installed Xcode 27.2 (`27B52`) `MetalToolchain` (`27B47`), bumped `MARKETING_VERSION` to `0.1.36` (`CURRENT_PROJECT_VERSION` `1`) in `ios/App/project.yml`, and regenerated `ios/App/9Vibe.xcodeproj` via XcodeGen (`2.46.0`), shipping the cold-start Remote Desktop fresh-`peerId` / carrier-detach / live-watchdog / `frame.origin` vertical-centering fixes, Liquid Glass bottom dock + bouncy spring tab switcher, T3 orbital spinner + shimmer capsule loading indicators, and 1:1 AI Usage cost parity, compiled with **iOS 27.2 SDK** to satisfy Apple's April 2027 App Store Connect SDK requirement.
+- **Verified**:
+  - `xcodebuild test -project ios/App/9Vibe.xcodeproj -scheme VibeApp -destination 'platform=iOS Simulator,id=3E2DD194-EBD7-4C36-BB99-BF99188A86C6' -skipPackagePluginValidation -only-testing:VibeAppTests` (`iPhone Duo`, **iOS 27.2 `24B91016s`** under **Xcode 27.2 `27B52`**): **172 tests executed, 1 skipped, 0 failures (`** TEST SUCCEEDED **`)**.
+  - Launched `cc.9vibe.ios` (`0.1.36`) on the **iOS 27.2 Simulator** in T3 Code's Device panel and visually verified layout & Liquid Glass bottom navigation bar via screenshot.
+  - Release archive (`generic/platform=iOS`, `CODE_SIGNING_ALLOWED=NO`, `iphoneos27.2` SDK): **`** ARCHIVE SUCCEEDED **`**.
+  - Cloud-signed export & upload to App Store Connect / TestFlight via `xcodebuild -exportArchive` (Team `AQ63PRVMQC`, API Key `not recorded in the repo`, Issuer `<issuer id not recorded>`): **`Upload succeeded.` / `Uploaded VibeApp` / `** EXPORT SUCCEEDED **`**.
+- **NOT verified**: Apple post-upload TestFlight processing completion notice and live physical-iPhone installation/testing of `0.1.36` from TestFlight.
+
+
+## 2026-11-29 — Cold-Start Canvas Remote Desktop Layout/Stream Fix, Host Session Auto-Close Fix & Release `0.1.37` TestFlight Upload
+
+- **What changed**:
+  - **Cold-start Canvas Remote Desktop scrambled top-left card & stream deadlock (`ios/App/Sources/Views/RemoteDesktopView.swift`, `ios/App/Sources/VibeApp.swift`, `ios/App/Sources/Model/RemoteDesktopModel.swift`, `ios/App/Sources/Model/WorkspaceModel.swift`, `ios/App/Tests/WorkspaceModelTests.swift`)**:
+    - Replaced `.safeAreaInset(edge: .top)` / `.safeAreaInset(edge: .bottom)` and nested `GeometryReader` inside `RemoteDesktopView`'s outer `GeometryReader` with an explicit `VStack(spacing: 0)` (`topBar` -> `HStack`/`ZStack` -> `keyRow`) sized `.frame(width: geo.size.width, height: geo.size.height, alignment: .topLeading)` — eliminating the iOS 27 SDK container safe-area collapse that pinned `topBar` and `loadingCard` to `(0, 0)` and left `desktop-surface` unmeasured (`0×0`) after force-quit -> reopen -> Canvas.
+    - Updated `WarmRootViewController.attach` (`VibeApp.swift`) to size `primaryHost` / `secondaryHost` directly to `view.bounds` with `[.flexibleWidth, .flexibleHeight]` + `layoutIfNeeded()` + `viewDidLayoutSubviews()` sync so `SessionView` never runs an initial `0×0` pass when switching from `HomeHubView` into Canvas.
+    - Added fallback screen dimensions (`UIScreen.main.bounds.width` / `scale`) in `RemoteDesktopModel.startIfPossible()` (with automatic `setViewport` update when `viewportChanged` arrives) so `start-streaming` never deadlocks waiting on `viewer != nil`, and preserved `priorFocus` in `WorkspaceModel.setFolderScope` so cold-start folder scoping keeps focus on `.desktop`.
+  - **Open sessions unexpectedly closing & archiving into History (`host/index.js`, `host/features/terminal/ptyHelper.js`, `host/features/terminal/terminalSocket.js`, `host/cli/core/lifecycle.js`, `host/test/sessionStability.test.mjs`)**:
+    - Changed `host/index.js` to bind the HTTP port (`server.listen`, gated by `503 {"status":"starting"}` until subsystems finish) BEFORE calling `initializeTerminal()`, `startViteDev()`, or `startTransportServer(server)` — ensuring any duplicate host process hits `EADDRINUSE` and exits immediately without touching `ptyDaemon`, `sessions.json`, `vite`, or Cloudflare signaling (`4409`).
+    - Replaced non-atomic `fs.writeFileSync` with temp-file + `fs.renameSync` (`writeJsonAtomic`) in `ptyHelper.js`, added `loadSessionMetadataResult()` corruption detection, and changed `_syncDaemonSessions()` (`reconcileDaemonSessions`) in `terminalSocket.js` to adopt live `ptyDaemon` sessions instead of deleting them when `sessions.json` is empty or unreadable (persisting removals on genuine `sessionClosed`).
+    - Updated `lifecycle.js` (`isHealthyHostRunning`, `ownsServer`) so orphaned CLI supervisors detect an already-healthy server on port `2308` and exit cleanly without killing the active host or looping forever.
+  - **Release `0.1.37`**: Bumped `MARKETING_VERSION` to `0.1.37` in `ios/App/project.yml` and regenerated `ios/App/9Vibe.xcodeproj` via XcodeGen (`2.46.0`).
+- **Verified**:
+  - Reproduced the exact `(0, 0)` clipped Canvas Remote Desktop bug on `iPhone Duo` (`iOS 27.2`, `3E2DD194-EBD7-4C36-BB99-BF99188A86C6`) against a sandboxed host (`--relaunch` -> tap `画布`), then installed the fix and visually verified via `agent-device snapshot -i` + `device_screenshot` in both Light and Dark appearances that `desktop-surface` lays out full-screen and streams live desktop frames immediately.
+  - `xcodebuild test -project ios/App/9Vibe.xcodeproj -scheme VibeApp -destination 'platform=iOS Simulator,id=3E2DD194-EBD7-4C36-BB99-BF99188A86C6' -skipPackagePluginValidation -only-testing:VibeAppTests` (`iOS 27.2`): **174 tests executed, 1 skipped, 0 failures (`** TEST SUCCEEDED **`)**.
+  - `xcodebuild test -project ios/App/9Vibe.xcodeproj -scheme VibeApp -destination 'platform=iOS Simulator,id=25547D9B-BEF2-4F59-928A-1E39FFFF7FA9' -skipPackagePluginValidation -only-testing:VibeAppTests` (`iPhone 17 Pro` bar-phone simulator, `iOS 26.2`): **174 tests executed, 1 skipped, 0 failures (`** TEST SUCCEEDED **`)**.
+  - `node shared/tools/run-tests.mjs . host --files sessionStability.test.mjs,statusManager.test.mjs,agentHistory.test.mjs,conversationModes.test.mjs,aiSocket.test.mjs,usageScanner.test.mjs`: **6/6 files passed**; `npx eslint` clean.
+  - `(cd ios/VibeTransport && swift test)`: **390 tests passed, 15 skipped, 0 failures**.
+  - Release archive (`generic/platform=iOS`, `iphoneos27.2` SDK) + cloud-signed TestFlight upload of **`0.1.37`**: **`Upload succeeded.` / `Uploaded VibeApp` / `** EXPORT SUCCEEDED **`**.
+- **NOT verified**: Apple post-upload TestFlight processing completion notice and live physical-iPhone installation/testing of `0.1.37` over cellular/Cloudflare tunnel after force-quit -> reopen.
+
+
+## 2026-11-30 — Remote Desktop Dual-Cursor Fix, Monochrome Liquid Glass Bottom Dock Redesign & Release `0.1.38` TestFlight Upload
+
+- **What changed**:
+  - **Duplicate mouse cursors in iOS Remote Desktop (`ios/App/Sources/Views/DesktopSurface.swift`, `ios/VibeTransport/Sources/VibeTransport/RemoteDesktopSession.swift`, `host/features/remote/adapters/macFrameStore.js`, `host/features/remote/adapters/macScreencapture.js`, `host/features/remote/adapters/captureAdapter.js`, `host/features/remote/TileManager.js`, `host/features/remote/handlers/ScreenHandler.js`, `mac/MacCore/Sources/MacCore/ShellEnvironment.swift`, `shared/protocol.md`, `ios/App/Tests/WorkspaceModelTests.swift`)**:
+    - Traced the live `~/.9vibe/logs/agent.log` failure (`screencapture RAM disk unavailable (ENOENT)` -> `using node-screenshots meanwhile`) to an ephemeral deleted `TMPDIR` inherited by `host/index.js`: `/usr/sbin/screencapture` without `-C` omits the macOS cursor (`cursorCaptured: false`), whereas `node-screenshots` (`XCap` on macOS/Linux) bakes the OS hardware cursor into captured tiles (`cursorCaptured: true`), colliding with iOS's local `MacPointerView` (`cursorView`).
+    - Added `TMPDIR` existence validation & `/private/tmp` / `/tmp` fallback in `ShellEnvironment.swift`, `macFrameStore.js`, and `macScreencapture.js` so `screencapture` never fails when an inherited `TMPDIR` vanishes.
+    - Propagated `cursorCaptured` in `screen-dimensions` (including live `dimensionsChanged` re-emission when the capture backend flips) -> `RemoteDesktopSession.ScreenInfo.cursorCaptured` -> `DesktopSurface.Coordinator.update`, hiding `cursorView` whenever `mode != .touchpad || screen?.cursorCaptured == true` so at most one cursor is ever visible across all platforms, monitors, and fallback paths.
+  - **Monochrome high-contrast Liquid Glass bottom navigation bar (`ios/App/Sources/Views/HomeHubView.swift`)**:
+    - Replaced all electric-blue active icon/label colors, blue-tinted active capsule fills, blue borders, and blue outer glow shadows in `floatingTabBar`, `tabPill`, `canvasPill`, and `T3FloatingTabButtonStyle` with an architectural monochrome Liquid Glass design:
+      - **Dark mode**: smoked obsidian crystal dock (`Color(white: 0.075).opacity(0.66)` over `.ultraThinMaterial` + subtle white specular rim) with a sculpted Titanium-Graphite glass active capsule (`0.155 -> 0.075` white gradient + top-lit `0.28 -> 0.06` rim) and crisp Snow White active icon/label (`theme.swiftUIForeground`, inactive `0.48`).
+      - **Light mode**: frosted porcelain stone dock (`Color(white: 0.955).opacity(0.76)` over `.ultraThinMaterial`) with an elevated pure Porcelain White active capsule (`1.0 -> 0.985` + subtle contact shadow) and deep Obsidian Ink active icon/label (`theme.swiftUIForeground`, inactive `0.46`), plus filled active Settings symbol (`gearshape.fill`).
+  - **Release `0.1.38`**: Bumped `MARKETING_VERSION` to `0.1.38` (`CURRENT_PROJECT_VERSION` `1`) in `ios/App/project.yml` and regenerated `ios/App/9Vibe.xcodeproj` via XcodeGen (`2.46.0`).
+- **Verified**:
+  - `xcodebuild test -project ios/App/9Vibe.xcodeproj -scheme VibeApp -destination 'platform=iOS Simulator,id=25547D9B-BEF2-4F59-928A-1E39FFFF7FA9' -skipPackagePluginValidation -only-testing:VibeAppTests` (`iPhone 17 Pro`, `iOS 26.2`): **175 tests executed, 1 skipped, 0 failures (`** TEST SUCCEEDED **`)** (including `testDesktopSurfaceHidesLocalCursorWhenHostAlreadyCapturesHardwareCursor`).
+  - `xcodebuild test-without-building -project ios/App/9Vibe.xcodeproj -scheme VibeApp -destination 'platform=iOS Simulator,id=3E2DD194-EBD7-4C36-BB99-BF99188A86C6' -skipPackagePluginValidation -only-testing:VibeAppTests` (`iPhone Duo`, `iOS 27.2`): **175 tests executed, 1 skipped, 0 failures (`** TEST EXECUTE SUCCEEDED **`)**.
+  - `(cd ios/VibeTransport && swift test)`: **390 tests passed, 15 skipped, 0 failures**; `node shared/tools/run-tests.mjs . host --only mac`: **5/5 files passed**; `npx eslint` clean.
+  - Installed `0.1.38` on `iPhone 17 Pro` (`25547D9B-BEF2-4F59-928A-1E39FFFF7FA9`) and visually inspected `device_screenshot` captures in both **Dark** and **Light** appearances across `工作区` and `设置` tabs.
+  - Release archive (`generic/platform=iOS`, `iphoneos27.2` SDK) + cloud-signed TestFlight upload of **`0.1.38`**: **`Upload succeeded.` / `Uploaded VibeApp` / `** EXPORT SUCCEEDED **`**.
+- **NOT verified**: Apple post-upload TestFlight processing completion notice and live physical-iPhone installation/testing of `0.1.38` from TestFlight.
+
+
+
+## 2026-11-30 — Remote Desktop Sync/Control & macOS Accessibility Fix, Full Agent History Recovery, Canvas Session Tabs Stability & Release `0.1.39` TestFlight Upload
+
+- **What changed**:
+  - **Remote Desktop frozen screen / unresponsive mouse control (`ios/VibeTransport/Sources/VibeTransport/RemoteDesktopSession.swift`, `ios/App/Sources/Model/RemoteDesktopModel.swift`, `ios/App/Sources/Views/DesktopScrollView.swift`, `ios/App/Sources/Views/DesktopSurface.swift`, `ios/App/Sources/Views/RemoteDesktopView.swift`, `ios/App/Sources/Resources/Localizable.xcstrings`, `host/cli/utils/permissions.js`, `host/api/ui.js`, `host/features/remote/handlers/ScreenHandler.js`, `host/features/remote/remoteSocket.js`)**:
+    - Fixed ownership split between `tabDesktopModel` and `canvasDesktopModel` sharing one `RemoteDesktopSession`: `begin(owner:)` now notifies the outgoing owner `.idle`, `wireDesktopCallbacks()` syncs live `desktop.state` and `desktop.screen`, added `isBoundToCurrentConnection` + `ensureLiveStream()` + `2.5s` live health loop + input-time auto-recovery + full-frame request on ownership transfer, and re-wired `DesktopScrollView`'s `CADisplayLink` / `renderer.onDirty` in `DesktopSurface.updateUIView`.
+    - Propagated macOS Accessibility TCC state (`inputControlAllowed`) in `screen-dimensions` (live-updated on permission change via `setPermissionsChangeHandler`), added `request-accessibility` (`requestAccessibilityPrompt()` + `triggerFastPermissionPoll()`), and surfaced a compact top permission banner with a 1-tap `Open Mac Settings` button on iOS when Accessibility is off.
+  - **Full agent conversation history loading (`host/features/ai/transcript.js`, `host/features/terminal/handlers/SessionHandler.js`, `ios/App/Sources/Model/IOSConversationModel.swift`, `host/test/antigravityTranscript.test.mjs`)**:
+    - Changed `getSessionTranscript` to always recover with `{ full: true, maxEvents: 40000 }` (removing the premature 200-raw-event clip that shrank 1,500+ event Antigravity/Codex transcripts to 4 items with `truncated: false`), raised `FULL_MAX_EVENTS` to `40000`, added `(mtimeMs, size)` LRU parsed-event caches for Antigravity & Codex, and fixed `tailFromLastUser` to preserve full event arrays when `events.length <= limit`.
+    - Upgraded `IOSConversationModel` (`baseItemLimit = 300`, `maxItemLimit = 20000`, ladder `300 -> 1000 -> 3500 -> 10000 -> 20000`) and added full Structured AI `aiHistory` chunk pagination, automatic 96 KB initial backfill when `< 4` user turns fit in the replay tail, and blank-screen protection.
+  - **Canvas session tabs disappearing after scrolling / background sync (`ios/App/Sources/Model/WorkspaceModel.swift`, `ios/App/Sources/AppModel.swift`, `ios/App/Sources/Views/WorkspaceView.swift`)**:
+    - Updated `sanitizePrimaryTerminalsForLiveState` (used by `applyRemoteDocument` and `applyCloudWorkspace`) to always re-populate all non-dismissed live terminals in the active `folderScope` (preserving existing local `Block.id`s and active tab focus so views never remount or drop to `[.files, .note]`), stamped present block timestamps without tombstoning out-of-scope folders, suppressed scoped echo-pushes, prevented `AppModel.applyFolderScopeIfNeeded` from switching into `"Other terminals"` when a summary hasn't loaded yet, and tightened `WorkspaceView.canvasSwipeGesture` (`abs(dx) >= 76`, `abs(dy) <= 36`, ratio `2.6x`) so vertical thumb scrolling never misfires tab switches.
+  - **Release `0.1.39`**: Bumped `MARKETING_VERSION` to `0.1.39` (`CURRENT_PROJECT_VERSION` `1`) in `ios/App/project.yml`, regenerated `ios/App/9Vibe.xcodeproj` via XcodeGen (`2.46.0`), and regenerated `MODIFICATIONS.md`.
+- **Verified**:
+  - `node shared/tools/run-tests.mjs . host --files antigravityTranscript.test.mjs,recoverTranscript.test.mjs,remoteStreamLoop.test.mjs,remoteSocketCleanup.test.mjs,remoteInputHandlers.test.mjs,workspaceSync.test.mjs`: **6/6 files passed**; `npx eslint` on all 7 modified JS files clean.
+  - `(cd ios/VibeWorkspace && swift test)` (**38/38**), `(cd ios/VibeTransport && swift test)` (**390 executed, 15 skipped, 0 failures**), `(cd mac/MacCore && swift test)` (**50/50**), `(cd mac/WorkbenchCore && swift test)` (**43/43**).
+  - `xcodebuild test -project ios/App/9Vibe.xcodeproj -scheme VibeApp -only-testing:VibeAppTests -destination 'platform=iOS Simulator,id=25547D9B-BEF2-4F59-928A-1E39FFFF7FA9' -skipPackagePluginValidation`: **178 tests executed, 1 skipped, 0 failures (`** TEST SUCCEEDED **`)** (including new tests for shared `RemoteDesktopSession` ownership handoff/mouse-move recovery, folder-scoped Canvas surviving host/cloud sync with all agent tabs intact, and full 20,000-item history pagination).
+  - Verified full transcript recovery against all 9 live sessions in `~/.9vibe/state/sessions.json`: e.g. `session-1796005887156` recovered **1,529 events / 9 turns** (`17.37 ms` cold, `0.11 ms` cached) and `session-1796005852585` recovered **1,829 events / 8 turns** (`16.00 ms` cold, `0.11 ms` cached).
+  - Installed `0.1.39` on `iPhone 17 Pro` simulator (`25547D9B-BEF2-4F59-928A-1E39FFFF7FA9`) via `agent-device` and visually verified launch via `device_screenshot`.
+  - Release archive (`generic/platform=iOS`, `CODE_SIGNING_ALLOWED=NO`) + cloud-signed TestFlight upload of **`0.1.39`**: **`Upload succeeded.` / `Uploaded VibeApp` / `** EXPORT SUCCEEDED **`**.
+- **NOT verified**: Apple post-upload TestFlight processing completion notice, live physical-iPhone pointer movement after the user re-enables macOS Accessibility for `9Vibe` in System Settings, and multi-page physical-iPhone touch scrolling inside long Canvas agent conversations.
+
+
+## 2026-11-30 — Phase 1 Self-Hosted User Login & Account Management (Email OTP + Apple + Google + GitHub)
+
+- **What changed**:
+  - **Shared Swift Auth Layer (`ios/VibeTransport/Sources/VibeTransport/Auth/{AuthModels,PKCE,EntitlementVerifier,AuthClient,AuthManager}.swift`, `BackendClient.swift`, `AuthClientTests.swift`)**: Added shared cross-platform (`iOS` + `macOS`) auth client, Keychain-backed `AuthManager` with single-flight refresh rotation & clean account-switch hooks, RFC 7636 PKCE + Apple SHA-256 nonce generator, and CryptoKit Ed25519 offline `EntitlementVerifier`.
+  - **iOS Native Auth & Account UI (`ios/App/Sources/Model/AuthPlatformBridge.swift`, `ios/App/Sources/Views/AccountViews.swift`, `AppModel.swift`, `HomeHubView.swift`, `VibeApp.swift`, `ios/App/App.entitlements`, `ios/App/project.yml`, `Localizable.xcstrings`)**: Added native `ASAuthorizationAppleIDProvider` + `ASWebAuthenticationSession` (`ninevibe://auth/callback`) bridge, non-blocking `IOSAuthSheetView` (Email 6-digit OTP primary + Apple + Google + GitHub), `Settings -> Account` (`IOSAccountSettingsPane` with profile edit, Phase 2 Plan & 3-Day Trial status card, linked sign-in methods link/unlink, active devices/sessions revocation, Sign Out, and mandatory Delete Account), top-bar account avatar button, `CFBundleURLTypes` (`ninevibe`), `com.apple.developer.applesignin` entitlement (`ios/App/App.entitlements`), +72 `zh-Hans` strings, bumped `MARKETING_VERSION` to `0.1.40` (`CURRENT_PROJECT_VERSION` `1`), and regenerated `9Vibe.xcodeproj` via XcodeGen (`2.46.0`). No forced login/paywall gate yet.
+- **Verified**:
+  - `(cd ios/VibeTransport && swift test)`: **394 tests executed, 15 skipped, 0 failures** (incl. **4/4 `AuthClientTests`** with live Swift↔Node auth & CryptoKit Ed25519 verification).
+  - `xcodebuild test -project ios/App/9Vibe.xcodeproj -scheme VibeApp -only-testing:VibeAppTests -destination 'platform=iOS Simulator,id=9CC6752B-A6EC-44ED-8FB6-1200FB14F644' -skipPackagePluginValidation` (with `App.entitlements` enabled): **178 tests executed, 1 skipped, 0 failures (`** TEST SUCCEEDED **`)**.
+  - Release archive (`generic/platform=iOS`, `CODE_SIGNING_ALLOWED=NO`) + cloud-signed TestFlight upload of **`0.1.40`** (with `com.apple.developer.applesignin` entitlement): **`Upload succeeded.` / `Uploaded VibeApp` / `** EXPORT SUCCEEDED **`**.
+- **NOT verified**: Apple post-upload TestFlight processing completion notice, visual simulator/device pass of `IOSAuthSheetView` & `IOSAccountSettingsPane`, `VibeAppUITests` full UI run, and live physical-iPhone Sign in with Apple / Google / GitHub / Email OTP sign-in against `https://9vibe.cc`.
+
+
+## 2026-11-30 — iOS Auth & Account Overhaul: Pre-Minted OAuth, Cached Avatars & 1:1 T3 Code Mobile UI + Official Logos
+
+- **What changed**:
+  - **Eliminated `about:blank` OAuth redirect stall (`ios/App/Sources/Views/AccountViews.swift`, `ios/App/Sources/Model/AuthPlatformBridge.swift`, `ios/VibeTransport/Sources/VibeTransport/Auth/{AuthClient,AuthManager}.swift`)**: Switched iOS Google/GitHub login to `prepareOAuthLoginAsync` (`POST /api/auth/oauth/:provider/start`) so `ASWebAuthenticationSession` opens directly at `accounts.google.com` / `github.com` instead of waiting on a `9vibe.cc` redirect hop; retained `activeAppleController` strongly during Sign in with Apple.
+  - **Cached user avatars (`ios/VibeTransport/Sources/VibeTransport/Auth/AuthAvatarCache.swift`, `AccountViews.swift`, `HomeHubView.swift`)**: Added `IOSUserAvatarView` backed by `AuthAvatarCache` and rendered real avatars in both `HomeHubView` top bar (`hub-account-button`) and `IOSAccountSettingsPane`.
+  - **1:1 T3 Code Mobile / Clerk UI + official logos (`AccountViews.swift`, `ios/App/Sources/Resources/Localizable.xcstrings`)**: Redesigned `IOSAuthSheetView` & `IOSAccountSettingsPane` using exact `reference/t3code/apps/mobile/clerk-theme.json` tokens and `T3ConnectProfilePage.tsx` flat `ClerkSectionHeader` / `ClerkRow` structure, exact vector Apple (`Icons.tsx`), 4-color Google G, and GitHub Octocat logos, 6-box segmented OTP input with `.oneTimeCode` autofill, top-placed dismissible error/success banners, pull-to-refresh, and +47 `zh-Hans` localizations.
+- **Verified**:
+  - `(cd ios/VibeTransport && swift test)`: **all passed, 0 failures** (incl. `AuthClientTests 4/4`).
+  - `xcodebuild test -project ios/App/9Vibe.xcodeproj -scheme VibeApp -destination 'platform=iOS Simulator,id=25547D9B-BEF2-4F59-928A-1E39FFFF7FA9' -only-testing:VibeAppTests -skipPackagePluginValidation`: **178 tests executed, 1 skipped, 0 failures (`** TEST SUCCEEDED **`)**.
+- **NOT verified**: Visual Simulator / physical-iPhone pass of the redesigned `IOSAuthSheetView` & `IOSAccountSettingsPane`, live Google/GitHub/Apple sign-in & account-merge flow on device, and TestFlight `0.1.41` archive/upload (ready on request).
+
+
+## 2026-11-30 — Fix OAuth Return After Password Login, Fix iOS Sign in with Apple Error 1000 & Release `0.1.41` TestFlight Upload
+
+- **What changed**:
+  - **Reliable OAuth return after username+password browser login (`ios/App/Sources/Model/AuthPlatformBridge.swift`, `VibeApp.swift`, `AppModel.swift`, `AccountViews.swift`)**: Converted `IOSAuthCoordinator` to a shared singleton racing `ASWebAuthenticationSession` + `.onOpenURL` (`ninevibe://auth/callback`) + PKCE-verified `POST /api/auth/oauth/poll`; added foreground pending-OAuth check in `VibeApp.swift` (`checkPendingOAuthOnForeground()`); if the user taps Cancel/Done on a stuck web auth sheet after finishing password/2FA sign-in, performs one `recoverCompletedOAuthViaPoll` check before returning `.cancelled`; removed `.onDisappear` auto-cancel from `IOSAuthSheetView` & `IOSAccountSettingsPane`.
+  - **Root cause & fix for iOS Sign in with Apple `AuthorizationError error 1000`**: `0.1.40` was archived with `CODE_SIGNING_ALLOWED=NO`, which caused Xcode to skip compiling `ios/App/App.entitlements` into the `.xcarchive`, so `xcodebuild -exportArchive` cloud-signed an IPA missing `com.apple.developer.applesignin` in its Mach-O code signature even though the App Store provisioning profile for `cc.9vibe.ios` had Sign in with Apple enabled. **Rule going forward**: always archive iOS releases WITH real code signing (`-allowProvisioningUpdates` + ASC API key, never `CODE_SIGNING_ALLOWED=NO`) whenever custom entitlements (`App.entitlements`) are used.
+  - **Release `0.1.41`**: Bumped `MARKETING_VERSION` to `0.1.41` (`CURRENT_PROJECT_VERSION` `1`) in `ios/App/project.yml` and regenerated `ios/App/9Vibe.xcodeproj` via XcodeGen (`2.46.0`, verified `CODE_SIGN_ENTITLEMENTS = App.entitlements`).
+- **Verified**:
+  - `(cd ios/VibeTransport && swift test)`: **all passed, 0 failures** (incl. `AuthClientTests 4/4` with `pollOAuthStatus`).
+  - `xcodebuild test -project ios/App/9Vibe.xcodeproj -scheme VibeApp -destination 'platform=iOS Simulator,id=25547D9B-BEF2-4F59-928A-1E39FFFF7FA9' -only-testing:VibeAppTests -skipPackagePluginValidation`: **178 tests executed, 1 skipped, 0 failures (`** TEST SUCCEEDED **`)**.
+  - Signed Release archive (`generic/platform=iOS`, `-allowProvisioningUpdates` + ASC API key, NO `CODE_SIGNING_ALLOWED=NO`) + local App Store `.ipa` export verification (`codesign -d --entitlements :- Payload/9Vibe.app`): confirmed final App Store-signed binary embeds `application-identifier = AQ63PRVMQC.cc.9vibe.ios`, **`com.apple.developer.applesignin = ["Default"]`**, `beta-reports-active = true`, `get-task-allow = false`, and `Info.plist` `CFBundleShortVersionString = 0.1.41` + `ninevibe` URL scheme.
+  - TestFlight upload (`xcodebuild -exportArchive` with `ios/App/ExportOptions-TestFlight.plist`): **`Upload succeeded.` / `Uploaded VibeApp` / `** EXPORT SUCCEEDED **`**.
+- **NOT verified**: Apple post-upload TestFlight processing completion notice, and live physical-iPhone installation/testing of `0.1.41` for Sign in with Apple and Google/GitHub password-login redirect return.
+
+
+## 2026-11-30 — Editorial Initial Welcome/Sign-In Screen, 2-Step Login->Connect Host Onboarding & Gating, T3 Code Grouped Settings, and Workspace Refresh Removal
+
+- **What changed**:
+  - **Removed Workspace top-right refresh button (`ios/App/Sources/Views/HomeHubView.swift`)**: Removed the dead/unnecessary `arrow.clockwise` (`hub-refresh`) button from `HomeHubView.topBar`.
+  - **Default initial Welcome & Sign-In screen (`ios/App/Sources/Views/IOSWelcomeAuthView.swift`, `VibeApp.swift`, `AccountViews.swift`)**:
+    - Made `IOSWelcomeAuthView` the default initial root screen on launch when signed out (adaptive warm obsidian `#141413` dark / warm alabaster `#FAF9F5` light canvas, centered 9-ray terracotta starburst + `9Vibe` serif wordmark, top-right subtle `Skip` / `跳过`, original continuous-line hero illustration with warm terracotta focal orb, editorial tagline `"AI workspace built for remote coding"` / `"为远程编程打造的 AI 工作区"`, full-width capsule provider pills for Google, Apple, and GitHub with dark glyphs on white pills via `AuthProviderGlyph.tintOverride`, dark outlined `Personal or work email` capsule transitioning smoothly into inline Email + 6-box OTP verification, and footer Terms of Service / Privacy Policy sheet).
+  - **2-step Login -> Connect Host onboarding & mandatory gating (`ios/App/Sources/AppModel.swift`, `HomeHubView.swift`, `DevLaunch.swift`)**:
+    - Added `shouldShowWelcomeAuth`, `canUseConnectedFeatures`, `hasSkippedAuthOnboarding`, `skipAuthOnboarding()`, `requireSignIn(reason:then:)`, `requestAddComputer()`, `completePostAuthTransition()`, and `signOutAndResetSession()` / `deleteAccountAndResetSession()`.
+    - Users can tap `Skip` (`跳过`) on the initial screen to browse the entire app (Workspace, Remote Desktop, Settings), while every live host action (`Add computer`, `Connect`, `Open canvas`, `Remote Desktop`, `Cloud Sync` enable/join) requires signing in first and chains cleanly into pairing/connecting right after login. After login, Workspace displays the 2-step progress strip (`1 Sign in -> 2 Connect computer`) guiding host connection; signing out disconnects live sessions and returns cleanly to the initial Welcome screen. `#if DEBUG` `DevLaunch` bypasses the welcome gate by default (`VIBE_DEV_SHOW_WELCOME=1` opts in) so existing host UI tests stay intact.
+  - **T3 Code-style grouped Settings (`ios/App/Sources/Views/T3SettingsViews.swift`, `AlertsSettingsPane.swift`, `HomeHubView.swift`, `VibeApp.swift`)**:
+    - Replaced the horizontal Settings pill strip with `T3SettingsRootView` modeled 1:1 on `reference/t3code/apps/mobile/src/features/settings/` (`SettingsRouteScreen.tsx`, `ListSection.tsx`, `ListRow.tsx`, `ListRowLayout.tsx`, `ListToggleRow.tsx`, `SettingsAboutRouteScreen.tsx`): dedicated `NavigationStack(path: $app.settingsPath)` (removed unused outer `NavigationStack` from `VibeApp.swift`), borderless `"Settings"` header + live search bar (`Search settings`), `24pt` continuous grouped cards (`Connections` -> `9Vibe Account` / `Computers` / `Notifications`; Preferences -> `Appearance` / `Terminal font` / `Cloud Sync`; `About`), monochrome SF Symbols, subtle right chevrons, native push sub-pages with hidden floating bottom dock while pushed, and legal sheets.
+  - **Localizations & project regeneration (`ios/App/Sources/Resources/Localizable.xcstrings`, `ios/App/9Vibe.xcodeproj`)**: Added 56 `zh-Hans` strings (updated OAuth pill labels to `使用 Google/Apple/GitHub 继续`), added `testWelcomeOnboardingSkipAndAuthGateChaining` in `ios/App/Tests/Stage8Tests.swift`, and regenerated `9Vibe.xcodeproj` with XcodeGen `2.46.0`.
+- **Verified**:
+  - `xcodebuild test -project ios/App/9Vibe.xcodeproj -scheme VibeApp -only-testing:VibeAppTests -destination 'platform=iOS Simulator,id=25547D9B-BEF2-4F59-928A-1E39FFFF7FA9' -skipPackagePluginValidation`: **179 tests executed, 1 skipped, 0 failures (`** TEST SUCCEEDED **`)**; 0 compiler warnings in all new files.
+  - Installed and visually verified live on `iPhone 17` (`9CC6752B-A6EC-44ED-8FB6-1200FB14F644`, `iOS 26.2`, `zh-Hans`) via `agent-device` + `device_screenshot`: initial Welcome/Sign-In screen (Dark), Skip -> Workspace 2-step guide with top-right refresh button removed (Dark), T3-style grouped Settings root (Dark & Light), native pushed Appearance sub-page with hidden floating dock (Dark), Canvas auth-gate modal with contextual lock reason pill (Light), and inline Email OTP entry step (Light).
+- **NOT verified**: Full `VibeAppUITests` end-to-end suite against a sandboxed host (note: `AppUITests` still references old `settings-tab-*` inline strip assumptions in a few test assertions), live physical-iPhone OAuth/Apple sign-in round-trip from the new `IOSWelcomeAuthView`, and Apple post-upload TestFlight processing completion notice.
+- **Release `0.1.42 (1)` TestFlight Upload (Verified 2026-11-30)**:
+  - Bumped `MARKETING_VERSION` to `0.1.42` (`CURRENT_PROJECT_VERSION` `1`) in `ios/App/project.yml` and regenerated `ios/App/9Vibe.xcodeproj` with XcodeGen `2.46.0`.
+  - Built signed Release archive (`generic/platform=iOS`, `-allowProvisioningUpdates` + ASC API key, NO `CODE_SIGNING_ALLOWED=NO`): **`** ARCHIVE SUCCEEDED **`**.
+  - Verified exported App Store-signed `.ipa` (`codesign -d --entitlements :- Payload/9Vibe.app` + `Info.plist`): `application-identifier = AQ63PRVMQC.cc.9vibe.ios`, **`com.apple.developer.applesignin = ["Default"]`**, `beta-reports-active = true`, `get-task-allow = false`, `CFBundleShortVersionString = 0.1.42 (1)`, URL scheme `ninevibe`.
+  - Uploaded via `xcodebuild -exportArchive` with `ios/App/ExportOptions-TestFlight.plist`: **`Upload succeeded.` / `Uploaded VibeApp` / `** EXPORT SUCCEEDED **`**.
+
+## 2026-12-01 — Pixel-Art Interactive Login Hero Animation (WebGL / Three.js, Zero Audio)
+
+- **Self-contained flat pixel-art login hero (`ios/App/Hero/`, `ios/App/Sources/Resources/LoginHero.html`)**:
+  - Built a calm, editorial, flat 2D pixel-art WebGL (Three.js 0.180.0) interactive background on a unified logical pixel grid (`CELL = 3` CSS px) with 4×4 Bayer ordered dithering, exact 90°/45° PCB circuit traces + solder vias, chamfered pixel-bevel keycap tiles carrying `24×24` `NearestFilter` pixel-art sprites of the 8 AI coding agents (`claude`, `kimi`, `openai`, `zai`, `claudecode`, `grok`, `antigravity`, `opencode`), and 9Vibe's 9-ray terracotta pixel hub chip.
+  - Pure function of a seamless **16-second idle loop** (`frame(0)` and `frame(16)` are byte-identical), adapting cleanly to Dark (`#141413`) and Light (`#FAF9F5`) welcome palettes with zero audio (`audio.js` removed) and zero network requests (`node ios/App/Hero/build.mjs` -> 557 KB bundled `LoginHero.html`).
+  - Interactive touch layer: tapping an agent tile triggers a pixel keycap bounce, brand-colour Bayer aura, pixel sparks, and an inbound data packet to the hub; tapping the center 9Vibe hub broadcasts outbound pixel packets along all 8 traces; dragging illuminates the pixel matrix with a Bayer-dithered trail and strums across agents; tapping empty space expands a stepped pixel diamond ripple.
+  - Adaptive DPR stepping, Low Power Mode cap, automatic pause when off-screen or leaving the landing step, and a calm still frame when iOS Reduce Motion is enabled.
+- **Native iOS welcome integration (`ios/App/Sources/Views/LoginHeroView.swift`, `IOSWelcomeAuthView.swift`, `ios/App/9Vibe.xcodeproj`)**:
+  - Added `LoginHeroView` + `LoginHeroController` (`WKWebView` wrapper with weak script-message proxy, native haptic bridge, non-blocking `isUserInteractionEnabled = false`, hidden scrollbars/accessibility elements, dynamic safe-area stage bounds, and automatic fallback to the static `WelcomeHeroArtwork` if WebGL fails).
+  - Forwarded `DragGesture(minimumDistance: 0)` from only the hero stage placeholder in `IOSWelcomeAuthView` to `window.vibeHero.pointer(...)` so all native login pills, Skip/Close/Back controls, and Terms/Privacy links stay 100% untouched. Regenerated `9Vibe.xcodeproj` via XcodeGen `2.46.0`.
+- **Verified**:
+  - WebKit headless frame check (`hero-shots`): `frame(0)` and `frame(16)` confirmed byte-identical (`cmp` exit 0); inspected dark and light rendered pixel contact sheets.
+  - `xcodebuild test -project ios/App/9Vibe.xcodeproj -scheme VibeApp -only-testing:VibeAppTests -destination 'platform=iOS Simulator,id=2F078D65-5011-4AC6-BC7B-3B4ECFE93005' -skipPackagePluginValidation`: **179 tests executed, 1 skipped, 0 failures (`** TEST SUCCEEDED **`)**.
+  - Installed and visually verified live on `iPhone 18 Pro` (`2F078D65-5011-4AC6-BC7B-3B4ECFE93005`, `iOS 27.2`, `zh-Hans`) via `agent-device`: dark mode, live light mode switch, interactive tap on Antigravity tile, OpenAI tile, and center 9Vibe hub (confirmed pixel keycap glow, pixel sparks, inbound packets, and stepped hub ripples), clean accessibility tree, and zero audio controls.
+- **NOT verified**: Physical-iPhone haptic feel and frame-time profiling under real Low Power Mode / iOS Reduce Motion toggle, and full `VibeAppUITests`.
+
+## 2026-12-01 — Minimalist Redesign of Connect-Computer Onboarding & Add Host Modal
+
+- **Connect-computer onboarding & remote desktop gate (`ios/App/Sources/Views/HomeHubView.swift`)**:
+  - Fixed inverted Light-mode surface hierarchy (`theme.swiftUISurfaceElevated` `#FFFFFF` elevated cards on tinted `theme.swiftUIBackground` canvas with `0.6pt` hairlines and subtle light ambient shadow across all 6 `AppThemePreset` palettes).
+  - Replaced stacked boxy cards and loud blue accents with a quiet floating capsule 2-step indicator (`Sign in` -> `Connect computer`), bespoke `HostLinkIllustrationView` (precision-line MacBook <-> iPhone encrypted link with central 9-ray spark badge and zero-MainActor-cost GPU-composited travelling pulse dot respecting Reduce Motion), centered editorial typography, high-contrast monochrome `Capsule()` primary CTA (`Add computer` / `Sign In / Sign Up`), single hairline-divided 3-row capability card, and a quiet single-row `Join Cloud Sync` surface card sitting cleanly above the floating bottom dock with zero overlap.
+  - Aligned `desktopBrowseGateView` and `signInRequiredListBanner` with the same elevated surface and monochrome capsule visual grammar.
+- **Add computer pairing sheet (`ios/App/Sources/Views/AddHostView.swift`)**:
+  - Refined modal header, monochrome elevated capsule mode switcher (`Pairing code` / `Address and key`), `22pt` elevated cards, capsule `Paste` / `Scan QR code` actions, and high-contrast monochrome `Capsule()` primary `Pair` / `Add` footer while keeping the top validation banner (`form-problem`) strictly above every input field and preserving all UI-test accessibility identifiers.
+- **Verified**:
+  - `xcodebuild test -project ios/App/9Vibe.xcodeproj -scheme VibeApp -only-testing:VibeAppTests -destination 'platform=iOS Simulator,id=2F078D65-5011-4AC6-BC7B-3B4ECFE93005' -skipPackagePluginValidation`: **179 tests executed, 1 skipped, 0 failures (`** TEST SUCCEEDED **`)**.
+  - Installed and visually verified live on `iPhone 18 Pro` (`2F078D65-5011-4AC6-BC7B-3B4ECFE93005`, `iOS 27.2`, `zh-Hans`) via `agent-device`: Connect-computer empty onboarding screen and `AddHostView` modal in both Light (`Day`) and Dark (`Night`) appearances, confirming clean elevation, zero bottom-dock overlap, and full accessibility tree intact.
+- **NOT verified**: Full `VibeAppUITests` suite against a sandboxed host, and visual inspection across all 5 secondary color presets (`T3 Chat`, `Grove`, `Ocean`, `Ember`, `Iris`) beyond code-level token parity.
+
+## 2026-12-01 — TAO (掏) Pocket-Pull Pixel Animation & Typewriter/Backspace Login Hero
+
+- **TAO pixel-art login hero storyboard & live typewriter/backspace engine (`ios/App/Hero/src/{score.js,pixelScenes.js,scene.js,main.js,config.js,preview.html}`, `ios/App/Hero/README.md`, `ios/App/Sources/Resources/LoginHero.html`)**:
+  - Upgraded the login hero to a seamless **21.6-second 6-beat** (`3.6 s` / beat, `frame(0)` == `frame(21.6)` byte-identical) bilingual (`zh` / `en`) pixel-art story highlighting the TAO（掏）lifestyle & core capabilities:
+    1. **Beat 01 (Signature TAO「掏」scene)**: handcrafted `56×26` `NearestFilter` pixel-art stitched denim/jacket pocket (`裤兜` with corner rivets & terracotta dashed seam) → phone peeks with alert ping → slides upward out of the pocket with motion lines & sparkles → screen wakes and beams wireless packets to the host computer (`掏出手机就能干活` / `算力在主机 自由在手里`).
+    2. **Beat 02 (`让 AI 写代码 / 你去享受生活`)**: live pixel code terminal + tactile `[ ✓ ]` approval keycap.
+    3. **Beat 03 (`10 秒点个确认 / 回来项目已跑通`)**: steaming pixel coffee cup + phone ping flipping to green checkmark.
+    4. **Beat 04 (`灵感随时发给 AI / 下车代码已写好`)**: gliding pixel bullet train on scrolling dashed tracks + prompt bubble.
+    5. **Beat 05 (`秒连远程桌面 / 窝在沙发巡检部署`)**: cozy pixel sofa under stars + floating remote monitor deploying `✓`.
+    6. **Beat 06 (`主机跑满算力 / 手机做轻量遥控器`)**: radiant 9-ray pixel hub + all 8 AI agent keycaps lighting up in sync.
+  - Built `createTypewriterCard()` for authentic **character-by-character typewriter entry → blinking terracotta pixel cursor hold → reverse character-by-character backspace deletion** that hands off smoothly into the next sentence with zero recentering jitter (left-anchored to final centered width) and on-demand redraws only when character count or cursor blink changes.
+  - Retained the persistent 8-keycap `24×24` `NearestFilter` interactive agent dock (`claude`, `kimi`, `openai`, `zai`, `claudecode`, `grok`, `antigravity`, `opencode`), 6-beat progress bar, tap/swipe beat navigation, agent keycap bounce & upward pixel packets, and finger drag dot-matrix trail.
+- **iOS integration (`ios/App/Sources/Views/LoginHeroView.swift`, `IOSWelcomeAuthView.swift`, `DevLaunch.swift`)**:
+  - Forwarded iOS preferred language (`zh` / `en`) from `LoginHeroView` into `__VIBE_HERO_CONFIG__`, refined the bottom anchor tagline weight/color in `IOSWelcomeAuthView` when the hero is active so the kinetic typewriter headlines own the focal hierarchy, and added `#if DEBUG` `--show-welcome` launch argument support in `DevLaunch.swift`.
+- **Verified**:
+  - WebKit headless frame verification (`hero-shots`): `frame(0)` and `frame(21.6)` confirmed byte-identical (`cmp` exit 0); inspected dark and light 6-frame typewriter/backspace + pocket-pull sequence sheets.
+  - `xcodebuild test -project ios/App/9Vibe.xcodeproj -scheme VibeApp -only-testing:VibeAppTests -destination 'platform=iOS Simulator,id=2F078D65-5011-4AC6-BC7B-3B4ECFE93005' -skipPackagePluginValidation`: **179 tests executed, 1 skipped, 0 failures (`** TEST SUCCEEDED **`)**.
+  - Installed and visually verified live on `iPhone 18 Pro` (`2F078D65-5011-4AC6-BC7B-3B4ECFE93005`, `iOS 27.2`, `zh-Hans`) via `agent-device --launch-args --show-welcome`: confirmed live stitched pocket-pull scene, live character-by-character typing with terracotta block cursor, tap-to-advance beat switching, and 8-agent pixel keycap dock.
+- **NOT verified**: Physical-iPhone haptic & Reduce Motion testing, English (`en`) simulator locale run, and full `VibeAppUITests` suite.
+- **Release `0.1.43 (1)` TestFlight Upload (Verified 2026-12-01)**:
+  - Bumped `MARKETING_VERSION` to `0.1.43` (`CURRENT_PROJECT_VERSION` `1`) in `ios/App/project.yml` and regenerated `ios/App/9Vibe.xcodeproj` with XcodeGen `2.46.0`.
+  - Built signed Release archive (`generic/platform=iOS`, `-allowProvisioningUpdates` + ASC API key `L3DBWXB3WM`, NO `CODE_SIGNING_ALLOWED=NO`): **`** ARCHIVE SUCCEEDED **`**.
+  - Verified archive bundle & signature: `LoginHero.html` (566 KB) bundled inside `9Vibe.app`, `application-identifier = AQ63PRVMQC.cc.9vibe.ios`, **`com.apple.developer.applesignin = ["Default"]`**.
+  - Uploaded via `xcodebuild -exportArchive` with `ios/App/ExportOptions-TestFlight.plist`: **`Upload succeeded.` / `Uploaded VibeApp` / `** EXPORT SUCCEEDED **`**.
+- **NOT verified**: Apple post-upload TestFlight processing completion notice and live physical-iPhone installation/testing of `0.1.43` from TestFlight.
+
+## 2026-12-01 — Minimalist Connection Waiting Animation & Instant Login Hero Start
+
+- **Minimalist remote-connection waiting animation (`ios/App/Sources/Views/PatientLoadingView.swift`, `RemoteDesktopView.swift`)**:
+  - Replaced the chunky blue `T3OrbitalSpinner` + neon comet `CalmProgressTrack` with an understated, editorial monochrome `MinimalConnectionMark` (elevated `swiftUISurfaceElevated` disc, whisper-thin hairline track, crisp monochrome `AngularGradient` precision sweep, gentle GPU-composited expanding signal ring, and rock-solid center SF Symbol) paired with a razor-thin `2pt` monochrome gliding shuttle hairline (`CalmProgressTrack`).
+  - Moved all spinner, ripple, and progress shuttle motion from 60Hz MainActor `TimelineView` redraws to 100% GPU CoreAnimation (zero MainActor overhead, native 120Hz ProMotion, respects Reduce Motion).
+  - Refined `RemoteDesktopView.loadingCard` to a serene `24pt` elevated translucent surface with `0.6pt` theme hairline border.
+- **Instant login hero start (`ios/App/Sources/Views/IOSWelcomeAuthView.swift`, `ios/App/Hero/src/index.html`, `ios/App/Hero/src/main.js`, `ios/App/Sources/Resources/LoginHero.html`)**:
+  - Removed the first-frame static `WelcomeHeroArtwork` flash on normal launch (now rendered strictly as a WebGL failure fallback when `heroFailed == true`), removed the redundant `700ms` CSS opacity fade in `index.html`, locked bottom tagline styling immediately to eliminate font-size jump, and started the hero clock at `0.16s` so the first visible frame launches directly into the TAO pocket-pull + typewriter animation.
+- **Verified**:
+  - `xcodebuild test -project ios/App/9Vibe.xcodeproj -scheme VibeApp -only-testing:VibeAppTests -destination 'platform=iOS Simulator,id=2F078D65-5011-4AC6-BC7B-3B4ECFE93005' -skipPackagePluginValidation`: **179 tests executed, 1 skipped, 0 failures (`** TEST SUCCEEDED **`)**.
+  - Installed and visually verified live on `iPhone 18 Pro` (`2F078D65-5011-4AC6-BC7B-3B4ECFE93005`, `iOS 27.2`, `zh-Hans`): confirmed zero first-frame static line-art flash and zero tagline jump on cold launch into `--show-welcome`.
+- **NOT verified**: Live screenshot of `PatientLoadingView` connected against a running sandboxed host, and physical-iPhone TestFlight release build for these changes.
+
+
+## 2026-12-01 — Cross-Platform TAO Brand Assets Integration (`tao-brand-assets-kit`)
+
+- **What changed**:
+  - **iOS (`ios/App/Sources/Resources/Assets.xcassets/`, `IOSWelcomeAuthView.swift`, `HomeHubView.swift`, `AccountViews.swift`)**:
+    - Replaced `AppIcon.appiconset/icon-1024.png` with `docs/brand/tao-brand-assets-kit/01_app_icons/ios-appstore-1024x1024-no-alpha.png` (`1024×1024`, `hasAlpha: no`).
+    - Added 6 single-scale vector SVG image sets (`preserves-vector-representation: true`) for explicit theme-aware contrast across all 6 `AppThemePreset` palettes: `TaoMarkDarkBg`, `TaoMarkLightBg`, `TaoHorizontalDarkBg`, `TaoHorizontalLightBg`, `TaoVerticalDarkBg`, and `TaoVerticalLightBg`.
+    - Replaced legacy `WelcomeBrandSpark` + `"9Vibe"` lockup in `IOSWelcomeAuthView.topBar`, `"9V"` circle + `"9vibe.cc"` in `HomeHubView.topBar`, 9-ray spark inside `HostLinkIllustrationView`'s center hub badge, and `"9V"` badge in `IOSAuthSheetView.headerSection` with crisp dark/light-matched TAO vector logos; removed dead `WelcomeBrandSpark`.
+  - **Web, Desktop (Tauri), & Host (`web/public/`, `web/app/`, `web/features/`, `desktop/src-tauri/icons/`, `host/ui/`, `host/cli/`, `host/extension/`, `MODIFICATIONS.md`)**:
+    - Replaced all Web favicons (`favicon.{ico,svg}`, `favicon-16x16.png`, `favicon-32x32.png`, `apple-touch-icon.png`), PWA/maskable icons (`icon-{192,512}.{png,svg}`, `maskable-{192,512}.png`), and added `web/public/brand/tao-{mark,horizontal}-{dark,light}.svg`; updated `web/app/layout.js`, `manifest.json`, `Navbar.js`, `Footer.js`, `web/app/login/page.js`, `SessionList.js`, and `web/app/admin/login/page.js` using `.dark`-aware SVG pairs with no clashing orange halo.
+    - Replaced all Desktop Tauri icons (`icon.icns` rebuilt via `iconutil` from `06_macos_dock`, `icon.ico`, `trayIcon.png`, `32x32`..`1024`, Windows Store MSIX tiles, `ios/*`, `android/mipmap-*` + `ic_launcher_background.xml` `#0F1015`).
+    - Replaced Host UI favicons (`host/ui/public/favicon.{ico,svg}`), added `host/ui/public/brand/*.svg`, integrated TAO mark/wordmark into `host/ui/src/screens/MainScreen.jsx` and `SettingsMenu.jsx`, updated `host/cli/utils/assets/trayIcon.ico` and `host/extension/icons/icon{16,48,128}.png`, and regenerated `MODIFICATIONS.md`.
+- **Verified**:
+  - `xcodebuild build-for-testing` & `test-without-building -only-testing:VibeAppTests` on `iPhone 18 Pro` (`2F078D65-5011-4AC6-BC7B-3B4ECFE93005`, `iOS 27.2`): **0 `actool` warnings**, **179 tests executed, 1 skipped, 0 failures (`** TEST EXECUTE SUCCEEDED **`)**.
+  - Installed and visually inspected live screenshots on `iPhone 18 Pro` via `agent-device`: Welcome screen (Dark & Light), Workspace/Connect-Computer Hub + `HostLinkIllustrationView` (Dark & Light), and iOS SpringBoard Home Screen `AppIcon`.
+  - ESLint on all 6 edited `web/` files: zero new errors.
+- **NOT verified**: Physical-iPhone SpringBoard / Spotlight / Dark & Tinted iOS 18 icon rendering, live Next.js / Host Vite browser rendering, Tauri Windows/Linux bundle builds, and `VibeAppUITests` against a sandboxed host.
+
+
+## 2026-12-01 — Two-Screen Guided Computer Onboarding & Pairing Flow Redesign (`AddHostView` + `HomeHubView`)
+
+- **What changed**:
+  - **Two-screen guided onboarding (`ios/App/Sources/Views/AddHostView.swift`)**:
+    - Redesigned `AddHostView` into a calm 3-mode guided flow (`Mode.code` default pairing, `Mode.installGuide` computer install guide, `Mode.manual` LAN/self-hosted relay) over a static GPU-rasterized TAO violet halftone dot-matrix wave (`OnboardingDotMatrixBackdrop`, `.drawingGroup()`, zero MainActor animation cost).
+    - **Pairing screen (`.code`)**: centered `TaoVerticalDarkBg`/`TaoVerticalLightBg` lockup + concise instruction, elevated dual-zone card with full-width primary high-contrast `Scan QR code` capsule (`scan-qr`), hairline divider, inline `XXXX-XXXXXX` monospaced capsule (`pair-code`) + 1-tap Paste icon + inline `Pair` capsule (`pair-confirm`), collapsible optional `Name (optional)` field (`pair-name`), and underlined `Haven't installed the computer app yet?` (`open-install-guide`) + `Address and key` links below the card.
+    - **Install TAO on computer guide (`.installGuide`)**: centered elevated card with `TaoMark` + `"Install TAO on your computer first"`, copyable `https://9vibe.cc/download` pill with instant `"Copied"` checkmark feedback (`copy-install-link`), 1-2-3 setup steps tailored to TAO's macOS/Windows menu bar & computer approval dialog, Remote Desktop Screen Recording & Accessibility hint, native iOS `ShareLink` primary CTA (`Send install link to computer` / `share-install-link`), and secondary `I've installed it, pair now` CTA (`install-guide-go-pair`).
+    - **Manual LAN / relay screen (`.manual`)**: preserves `form-problem` strictly above fields, `host-name`, `host-address`, `host-key`, `host-pinned-key`, `add-confirm`, and `Cancel` accessibility labels.
+  - **Workspace empty-state install entry (`ios/App/Sources/Views/HomeHubView.swift`)**: Added `"Haven't installed the computer app yet?"` (`workspace-guide-install`) directly beneath `Add computer` in `emptyComputersView`, opening `AddHostView(initialMode: .installGuide)` even before sign-in and chaining cleanly into `app.requestAddComputer()` when tapping `"I've installed it, pair now"`.
+  - **Localization (`ios/App/Sources/Resources/Localizable.xcstrings`)**: Added +16 Simplified Chinese (`zh-Hans`) strings (874 total entries).
+- **Verified**:
+  - `xcodebuild build-for-testing` & `test-without-building -only-testing:VibeAppTests` on `iPhone 18 Pro` (`2F078D65-5011-4AC6-BC7B-3B4ECFE93005`, `iOS 27.2`): **179 tests executed, 1 skipped, 0 failures (`** TEST EXECUTE SUCCEEDED **`)**.
+  - Installed and visually inspected all 3 onboarding surfaces in BOTH **Dark** and **Light** themes on `iPhone 18 Pro` via `agent-device`: Workspace empty onboarding (`tao-guide-hub-{dark,light}`), Pairing screen (`tao-guide-pair-{dark,light}`), and Install Computer Guide (`tao-guide-install-{dark,light}`), verifying smooth transition between Pairing <-> Install Guide.
+- **NOT verified**: Live iOS system `ShareLink` AirDrop / WeChat transfer on a physical iPhone, live QR scanning with camera, and full `VibeAppUITests` suite against a sandboxed host.
+
+
+## 2026-12-01 — Full-Project Product Rebrand to TAO（掏）+ "开掏！" Brand Touchpoints
+
+- **What changed**:
+  - **iOS (`ios/App/project.yml`, `ios/App/Info.plist`, `ios/App/9Vibe.xcodeproj`, `ios/App/Hero/src/{score.js,index.html}`, `LoginHero.html`, `Localizable.xcstrings`, and all iOS views)**:
+    - Updated `CFBundleDisplayName` to `TAO` and camera/LAN usage descriptions to `TAO ...`, regenerating `9Vibe.xcodeproj` & `Info.plist` via XcodeGen `2.46.0` (kept `PRODUCT_BUNDLE_IDENTIFIER = cc.9vibe.ios`, `ninevibe://` URL scheme, `https://9vibe.cc` domain, and wire/storage keys intact for backward compatibility until the TAO domain launches).
+    - Replaced all user-facing `"9Vibe"` UI strings, legal docs, permission notices, error messages, and terminal previews (`→ tao git:(main)`) with `TAO` across Swift sources and `Localizable.xcstrings`.
+    - Woven the signature **"开掏！"** ("Let's TAO!") brand touchpoints into key action moments: Login Hero Beat 1 (`"掏出手机，开掏！"` / `"算力在主机 自由在手里"`, rebuilt `LoginHero.html`), Install Computer Guide CTA (`"我已装好，开掏！"`), New Agent launch CTA in `NewTerminalSheet` (`engine != .terminal` -> `"Let's TAO!"` / `"开掏！"`), `IOSConversationView` composer placeholder (`"发条指令，开掏！(@ 文件 · # 技能 · / 命令)"`), and centered `TaoVertical` + `"掏出手机就能干活 · 开掏！"` header in `T3SettingsAboutPane`.
+  - **Cross-platform (`backend/auth/*`, `web/*` incl. all 23 locales & `manifest.json`, `host/ui/*` incl. all 23 locales, `host/cli/*`, `host/extension/manifest.json`, `desktop/src-tauri/*`, `MODIFICATIONS.md`, `docs/tao-domain-migration.md`)**:
+    - Rebranded all user-facing product names, HTML OAuth return pages, OTP emails (`TAO 验证码`), tray menus, window titles, browser titles, PWA manifests, and Chrome extension manifest (`TAO Bridge`) to `TAO` while preserving `9vibe.cc` domains and all internal protocol/storage/bundle identifiers.
+    - Created `docs/tao-domain-migration.md` documenting every file and external console setting to update once the new TAO domain is registered before official launch; regenerated `MODIFICATIONS.md`.
+- **Verified**:
+  - `xcodebuild build-for-testing` & `test-without-building -only-testing:VibeAppTests` on `iPhone 18 Pro` (`2F078D65-5011-4AC6-BC7B-3B4ECFE93005`, `iOS 27.2`): **179 tests executed, 1 skipped, 0 failures (`** TEST EXECUTE SUCCEEDED **`)**.
+  - `node --test backend/test/*.test.mjs`: **61/61 passed, 0 failures**.
+  - `node --check` & `JSON.parse` syntax verification across all 62 modified JS/JSON files: **OK**.
+  - Installed and visually verified live screenshots on `iPhone 18 Pro`: SpringBoard Home Screen icon label literally reads **`TAO`**, Welcome Login screen (`"掏出手机，开掏！"` + `"TAO 的服务条款"`), Install Computer Guide (`"我已装好，开掏！"`), Settings root (`"TAO 账号"`), and About sub-page (`TaoVertical` + `"掏出手机就能干活 · 开掏！"`).
+- **NOT verified**: Deploying the updated `backend/auth/` templates to the live `9vibe.cc` server, live TestFlight upload with `CFBundleDisplayName = TAO`, live `NewTerminalSheet` & `IOSConversationView` screenshots against a connected host, and Tauri Windows/Linux builds.
+
+
+## 2026-12-02 — 5-Point iOS UI & Onboarding Flow Polish
+
+- **What changed**:
+  - **Pixel-art onboarding step icons & Workspace start screen (`ios/App/Sources/Views/HomeHubView.swift`, `AddHostView.swift`, `Localizable.xcstrings`)**:
+    - Replaced the colored green/blue circles in `onboardingProgressStrip` with bespoke 7×7 pixel-art micro-tiles (`PixelOnboardingStepGlyph`: crisp monochrome pixel checkmark for completed steps, miniature TAO stepped arch + violet accent cube for the active step, and a 3-pixel dotted connector `▪ ▪ ▪`).
+    - Extracted shared `InstallTAOGuideCard` and promoted `"Install TAO on your computer first"` (`先在电脑上安装 TAO`) directly to the Workspace start screen (`emptyComputersView`) over `OnboardingDotMatrixBackdrop`. Tapping `"I'm ready, let's TAO!"` (`我已准备好，开掏！`), or tapping **Canvas (`画布`)** / **Remote Desktop (`远程桌面`)** on the floating dock while `app.profiles.isEmpty`, immediately pops up the QR scan & pairing sheet (`AddHostView`).
+  - **Settings icon & clean version string (`ios/App/Sources/Views/T3SettingsViews.swift`)**:
+    - Switched the `Computers` (`已绑定电脑`) row icon from heavy `desktopcomputer` to thin-stroke `laptopcomputer`.
+    - Removed the `(\(build))` suffix in `T3SettingsAboutPane.versionLabel` so About displays `0.1.43` instead of `0.1.43 (1)`.
+  - **Redesigned TAO Account screen (`ios/App/Sources/Views/AccountViews.swift`)**:
+    - Replaced legacy Clerk flat rows, blue primary fills, harsh status pills, and rectangular action tiles in `IOSAccountSettingsPane` with TAO's cohesive 24pt elevated card system (`theme.swiftUISurfaceElevated`), subtle hairline capsule tags/buttons, monochrome primary capsules, and removed the profile pencil edit button (`editingName` / `draftName` alert removed).
+- **Verified**:
+  - `xcodebuild build-for-testing` & `test-without-building -only-testing:VibeAppTests` on `iPhone 18 Pro` (`2F078D65-5011-4AC6-BC7B-3B4ECFE93005`, `iOS 27.2`): **179 tests executed, 1 skipped, 0 failures (`** TEST EXECUTE SUCCEEDED **`)**.
+  - Installed and interactively verified on `iPhone 18 Pro` via `agent-device`: Workspace start screen with pixel-art step glyphs & embedded install card, tapping `我已准备好，开掏！` / `画布` / `远程桌面` all open the QR pairing sheet, Settings `laptopcomputer` icon, redesigned `TAO 账号` page without pencil button, and About version cleanly showing `0.1.43`.
+- **NOT verified**: Light-mode pass of the redesigned `TAO 账号` screen and physical-device `ShareLink` transfer.
+
+
+## 2026-12-02 — Cloud Sync (`云同步`) Minimalist Monochrome Redesign
+
+- **What changed**:
+  - **Removed all blue accents & unified Cloud Sync cards (`ios/App/Sources/Views/HomeHubView.swift`)**:
+    - Redesigned `cloudSyncSettingsPane`, `cloudSyncCreateVaultCard`, `cloudSyncJoinVaultCard`, `cloudSyncEnabledCards`, and `cloudFeatureRow` to eliminate all blue `theme.swiftUIAccent` fills, icons, toggles, and feedback tints.
+    - Unified setup and enabled cards to TAO's `24pt` continuous rounded elevated card system (`theme.swiftUISurfaceElevated` + `0.6pt` hairline border + subtle light-mode shadow) on `theme.swiftUIBackground` with `20pt` horizontal inset.
+    - Replaced blue cloud logo & feature icons with a crisp `42×42` monochrome squircle (`lock.icloud`) and thin-stroke monochrome SF Symbols (`laptopcomputer`, `key`, `lock.shield`).
+    - Upgraded primary CTAs (`Enable Cloud Sync`, active `Join Sync Vault`, `Sync now`, prominent QR scanner circle) to high-contrast monochrome `Capsule()` / `Circle()` controls, and secondary actions (`Add computer`, `Copy key`, `Show QR`) to refined hairline `Capsule()` pills; syncing indicator dot & ready badge use subtle TAO violet (`#A15FFC` / `#8B46F6`).
+    - Preserved all 20 existing `cloud-sync-*` accessibility identifiers.
+- **Verified**:
+  - `xcodebuild build-for-testing` & `test-without-building -only-testing:VibeAppTests` on `iPhone 18 Pro` (`2F078D65-5011-4AC6-BC7B-3B4ECFE93005`, `iOS 27.2`): **179 tests executed, 1 skipped, 0 failures (`** TEST SUCCEEDED **`)**.
+  - Installed and visually verified the Cloud Sync setup page live in BOTH **Dark** and **Light** themes on `iPhone 18 Pro` via `agent-device`: zero blue accents, clean contrast, crisp `24pt` elevated cards and hairline capsules.
+- **NOT verified**: Live simulator screenshot of the enabled-vault (`cloudSyncEnabledCards`) state with an active synced vault, and `VibeAppUITests` against a live host.
+
+
+## 2026-12-02 — Release `0.1.44 (1)` TestFlight Upload (`TAO` Brand + Onboarding + UI Polish + Monochrome Cloud Sync)
+
+- **What changed**:
+  - Bumped `MARKETING_VERSION` to `0.1.44` (`CURRENT_PROJECT_VERSION` `1`) in `ios/App/project.yml` and regenerated `ios/App/9Vibe.xcodeproj` via XcodeGen (`2.46.0`), shipping the complete `TAO（掏）` product rebrand (`CFBundleDisplayName = TAO`, TAO AppIcon & vector brand assets, `"开掏！"` touchpoints), two-screen guided onboarding promoted onto the Workspace start screen, bespoke 7×7 pixel-art onboarding step icons, redesigned `TAO 账号` & monochrome `云同步` pages, and clean `0.1.44` version display.
+- **Verified**:
+  - `xcodebuild test-without-building -project ios/App/9Vibe.xcodeproj -scheme VibeApp -only-testing:VibeAppTests -destination 'platform=iOS Simulator,id=2F078D65-5011-4AC6-BC7B-3B4ECFE93005' -skipPackagePluginValidation`: **179 tests executed, 1 skipped, 0 failures (`** TEST EXECUTE SUCCEEDED **`)**.
+  - Built signed Release archive (`generic/platform=iOS`, `-allowProvisioningUpdates` + ASC API key `L3DBWXB3WM`, NO `CODE_SIGNING_ALLOWED=NO`): **`** ARCHIVE SUCCEEDED **`**.
+  - Verified archive bundle & entitlements: `LoginHero.html` (`566K`) and `Assets.car` (`121K`) bundled inside `9Vibe.app`, `CFBundleDisplayName = TAO`, `CFBundleShortVersionString = 0.1.44` (`1`), `application-identifier = AQ63PRVMQC.cc.9vibe.ios`, **`com.apple.developer.applesignin = ["Default"]`**.
+  - Exported & uploaded via `xcodebuild -exportArchive` with `ios/App/ExportOptions-TestFlight.plist`: **`Upload succeeded.` / `Uploaded VibeApp` / `** EXPORT SUCCEEDED **`**.
+- **NOT verified**: Apple post-upload TestFlight processing completion notice and live physical-iPhone installation/testing of `0.1.44` from TestFlight.
+
+## 2026-12-02 — Blank CLI (`Terminal`) Session Fix (iOS Client + Host Coordination)
+
+- **What changed**:
+  - Coordinated with the host `sessionMode.js` fix (relaunching bare-shell agent PTYs in place via `leaveUi` when switching to `"terminal"` mode):
+    - `ios/App/Sources/Model/IOSConversationModel.swift`: Added `detachStructuredAIForTerminalMode()` and `syncOnReturnFromTerminal()`.
+    - `ios/App/Sources/Model/HostSession.swift`: `setSessionMode(_:mode:)` drops any queued `pendingLaunchCommands[terminalID]` when switching to `"terminal"` so a CLI resume command is never double-typed.
+    - `ios/App/Sources/Model/WorkspaceModel.swift`: Added `ensureTerminalAgentReady(for blockID:)` and wired `setDisplayMode(.cli / .gui, for:)` to invoke `setSessionMode(tid, mode: "terminal")` / `syncOnReturnFromTerminal()`.
+    - `ios/App/Sources/Views/BlockView.swift`: Invokes `model.ensureTerminalAgentReady(for: block.id)` on `.onAppear`, `.onChange(of: pane.terminalID)`, and `.onChange(of: hidden)` when rendering `TerminalHost`.
+- **Verified**:
+  - `xcodebuild build-for-testing` & `test-without-building -only-testing:VibeAppTests` on `iPhone 18 Pro` (`2F078D65-5011-4AC6-BC7B-3B4ECFE93005`): **179 tests executed, 1 skipped, 0 failures (`** TEST EXECUTE SUCCEEDED **`)**.
+  - Host `conversationModes.test.mjs` + `sessionStability.test.mjs` + `aiSocket.test.mjs` + `macHostApi.test.mjs`: **4/4 files passed**.
+  - Restored `ios/VibeTransport/Package.resolved` and regenerated `9vibe/MODIFICATIONS.md`.
+- **NOT verified**: Live GUI <-> CLI toggle on a physical iPhone against the restarted host; not yet archived/uploaded to TestFlight (current TestFlight build remains `0.1.44 (1)`).
+
+
+## 2026-12-02 — Complete GUI Transcript Hydration & TUI Historical Conversation Display (Host + VibeTransport + iOS)
+
+- **What changed**:
+  - **Shared `VibeTransport` (`TerminalSession.swift`, `TerminalReplaySanitizer.swift`, `TerminalReplaySanitizerTests.swift`)**:
+    - Added `TerminalReplaySanitizer.sanitize(_:)` (modeled on `reference/t3code` `terminal/Manager.ts`: strips `ESC[3J`, CSI/DCS/OSC terminal queries, and closes dangling DEC 2026 `?2026h` blocks).
+    - Added `beforeIndex` request support and `startIndex` + `hasExplicitStartIndex` fields to `TerminalSession.SessionTranscript` for lossless backward cursor pagination.
+  - **iOS GUI Conversation Model (`ios/App/Sources/Model/IOSConversationModel.swift`, `HostSession.swift`, `ios/App/Tests/Stage8Tests.swift`, `WorkspaceModelTests.swift`)**:
+    - Raised `baseItemLimit` from `300` -> `600`, implemented cursor-based backward pagination (`beforeIndex`) while preserving already-loaded older pages across background `refresh()` ticks (with clean fallback on legacy hosts where `hasExplicitStartIndex == false`), added 3-chunk Structured AI auto-pull on attach, and brought `applyStructuredEvent` to full parity (`timestamp`, `status`, `diff`).
+  - **iOS Terminal (`ios/App/Sources/Terminal/TerminalHost.swift`)**:
+    - Delegated `HostTerminalView.sanitizeReplayForScrollback(_:)` to shared `TerminalReplaySanitizer.sanitize(_:)`.
+    - Paired with Host-side `joinSession` ANSI historical transcript preamble (`replay: true, modeRestore: true`) + bare-shell auto-resume (`ensureTerminalAgentRunning` + Codex `--no-alt-screen`) so **both** existing TestFlight `0.1.44` clients and new iOS builds immediately see historical conversation turns in TUI scrollback and launch idle bare-shell agent CLIs.
+- **Verified**:
+  - `xcodebuild test -project ios/App/9Vibe.xcodeproj -scheme VibeApp -destination 'platform=iOS Simulator,id=2F078D65-5011-4AC6-BC7B-3B4ECFE93005' -skipPackagePluginValidation -only-testing:VibeAppTests`: **180 tests executed, 1 skipped, 0 failures (`** TEST SUCCEEDED **`)**, including new `testConversationLoadOlderPaginatesByCursorAllTheWayToTurnOne`.
+  - `(cd ios/VibeTransport && swift test)`: **397 tests executed, 15 skipped, 0 failures** (including `TerminalReplaySanitizerTests`).
+  - Restored `ios/VibeTransport/Package.resolved` and regenerated `9vibe/MODIFICATIONS.md`.
+- **NOT verified**: Visual click-through on a physical iPhone or Simulator connected to the live host, and TestFlight `0.1.45` archive/upload (ready on request; note that all Host-side TUI history preamble, bare-shell auto-resume, Claude/Codex/Antigravity transcript recovery, and parallel tool matching fixes are already live for existing iOS `0.1.44` clients against the restarted Mac host).
+
+
+## 2026-12-02 — TAO Cloud Connect Auto-Connect & Mandatory First-Phone QR Gate (`VibeTransport` + `iOS`)
+
+- **What changed**:
+  - **Shared `VibeTransport` (`ios/VibeTransport/Sources/VibeTransport/{Endpoint.swift,Auth/CloudProofIdentity.swift,Auth/AuthModels.swift,Auth/AuthClient.swift,Auth/AuthManager.swift}`, `CloudConnectTests.swift`)**:
+    - Added persistent per-install CryptoKit Ed25519 `CloudProofIdentity` (`cloud.proof.ed25519.v1`) computing `publicKeyBase64`, `cnf.jkt` SHA-256 base64url thumbprint, and canonical `9vibe-cloud-redeem-v1` PoP signatures.
+    - Extended `Credentials` with `CloudBootstrap` for Socket.IO `auth.cloudBootstrap`, separated HTTP `403` into `AuthError.forbidden(_, code:)` so `first_qr_pairing_required` never triggers refresh-token rotation, and added `refreshHosts()`, `confirmQRPair(...)`, and `connectCloudHost(...)` on `AuthClient` & `AuthManager`.
+  - **iOS App (`ios/App/Sources/Model/HostSession.swift`, `AppModel.swift`, `VibeApp.swift`, `Views/HomeHubView.swift`, `Localizable.xcstrings`, `Tests/PairingTests.swift`)**:
+    - Updated `HostSession` to dial with `pendingCloudBootstrap` / `requestCloudBootstrap` before Keychain `TAIL` exists, persist the host-issued `TAIL` from `device:keyIssued` into Keychain (switching all subsequent reconnects to direct pinned-key TAIL auth), and fire `onQRPairingCompleted` when a QR pairing finishes.
+    - Wired `AppModel` so 1st-phone QR completion calls `auth.confirmQRPair(...)`; on sign-in, cold launch, and pull-to-refresh, `discoverAndAutoConnectCloudHosts()` fetches linked account computers and automatically connects any computer with `canAutoConnect == true`, while brand-new accounts (`canAutoConnect == false`) remain on the 1st-phone `InstallTAOGuideCard` -> QR scanner flow.
+    - Added monochrome `cloudAutoConnectingCard` and `cloudConnectableHostsCard` states in `HomeHubView.emptyComputersView` (+ 10 `zh-Hans` strings).
+- **Verified**:
+  - `(cd ios/VibeTransport && swift test --filter "CloudConnectTests|AuthClientTests|EndpointTests|HostConnectionTests|PairingFlowTests")`: **48/48 passed, 0 failures**.
+  - `xcodebuild test -project ios/App/9Vibe.xcodeproj -scheme VibeApp -destination "platform=iOS Simulator,id=2F078D65-5011-4AC6-BC7B-3B4ECFE93005" -only-testing:VibeAppTests/PairingTests -skipPackagePluginValidation`: **15/15 passed (`** TEST SUCCEEDED **`)**, including `testCloudBootstrapConnectsWithoutPreStoredTailAndSavesIssuedPermanentTail` and `testQRPairingFiresOnQRPairingCompletedWhenKeyIssued`.
+- **NOT verified**: Live two-device physical-iPhone sign-in test against `https://9vibe.cc` + signed-in Mac host, visual Simulator inspection of `cloudAutoConnectingCard` / `cloudConnectableHostsCard`, and TestFlight archive/upload for the new iOS build (ready whenever you want to cut `0.1.45`).
+
+
+## 2026-12-02 — Release `0.1.45 (1)` TestFlight Upload (TAO Cloud Connect + iPad Smart Delete Fix + 3-Simulator iOS 27 Pre-Release Gate)
+
+- **What changed**:
+  - **iPadOS Smart Insert/Delete fix (`ios/App/Sources/Views/LandscapeDesktopKeyboardView.swift`)**: Caught during mandatory iPad simulator testing (`WorkspaceModelTests.testLandscapeDraftControllerTracksCaretMidTextAndClearsCleanly`); disabled `smartInsertDeleteType = .no` on `LandscapeDraftController.textView` and `NoKeyboardTextView` so deleting selected code tokens on iPadOS never collapses adjacent spaces.
+  - **Mandatory 3-Simulator iOS 27 Pre-Release Gate (`AGENTS.md` / `CLAUDE.md`)**: Recorded the permanent rule that every future iOS release must pass `VibeAppTests` and simulator verification across all three installed **iOS 27** simulators (**iPhone**, **iPad**, and **iPhone Duo**) before archiving and uploading.
+  - **Release `0.1.45 (1)` (`ios/App/project.yml`, `ios/App/9Vibe.xcodeproj`)**: Bumped `MARKETING_VERSION` to `0.1.45` (`CURRENT_PROJECT_VERSION` `1`) and regenerated `9Vibe.xcodeproj` via XcodeGen (`2.46.0`), shipping TAO Cloud Connect (auto-connect after mandatory 1st-phone QR scan), full GUI/TUI transcript hydration & blank-CLI fixes, and the iPadOS draft-controller fix.
+- **Verified**:
+  - Full `VibeAppTests` suite across all three installed **iOS 27.2** simulators:
+    - `iPhone 18 Pro` (`2F078D65-5011-4AC6-BC7B-3B4ECFE93005`, `iOS 27.2`): **182 tests executed, 1 skipped, 0 failures (`** TEST EXECUTE SUCCEEDED **`)**.
+    - `iPad Pro 13-inch (M5)` (`923A4369-499D-4B39-B997-ECF9D762A2FF`, `iOS 27.2`): **182 tests executed, 1 skipped, 0 failures (`** TEST EXECUTE SUCCEEDED **`)**.
+    - `iPhone Duo` (`3E2DD194-EBD7-4C36-BB99-BF99188A86C6`, `iOS 27.2.iPhone19.4`): **182 tests executed, 1 skipped, 0 failures (`** TEST EXECUTE SUCCEEDED **`)**.
+  - Installed `0.1.45` on all three iOS 27.2 simulators and visually verified live launch screenshots on `iPhone 18 Pro` (live connected to Mac host) and `iPad Pro 13-inch (M5)` (TAO Welcome Hero), plus SpringBoard install confirmation on `iPhone Duo` (`agent-device open` on `iPhone Duo` was held by an external session `t3-7c79fba4b17860d4955b7736`).
+  - Signed Release archive (`generic/platform=iOS`, `-allowProvisioningUpdates` + ASC API key `L3DBWXB3WM`, NO `CODE_SIGNING_ALLOWED=NO`): **`** ARCHIVE SUCCEEDED **`**.
+  - Verified archive bundle & entitlements: `CFBundleDisplayName = TAO`, `CFBundleShortVersionString = 0.1.45` (`1`), `CFBundleIdentifier = cc.9vibe.ios`, `LoginHero.html` (`567K`), `Assets.car` (`121K`), `application-identifier = AQ63PRVMQC.cc.9vibe.ios`, **`com.apple.developer.applesignin = ["Default"]`**.
+  - Exported & uploaded via `xcodebuild -exportArchive` (`ios/App/ExportOptions-TestFlight.plist`): **`Upload succeeded.` / `Uploaded VibeApp` / `** EXPORT SUCCEEDED **`**.
+- **NOT verified**: Apple post-upload TestFlight processing completion notice, interactive `agent-device` UI drive on `iPhone Duo` (held by external session `t3-7c79fba4b17860d4955b7736`), and live physical-iPhone two-device Cloud Connect sign-in test of `0.1.45` from TestFlight.
+
+
+## 2026-12-02 — Cardless Remote Screen Loader, Filled Geometric Loader Everywhere & Cloud Connect QR-Flash Race Fixes
+
+- **What changed**:
+  - **Cardless Remote Desktop Loading Overlay (`ios/App/Sources/Views/RemoteDesktopView.swift`)**:
+    - Replaced the elevated material card (`loadingCard` + `PatientLoadingView`) on `.connecting`, `.stillWaiting`, and `.reconnecting` with `MinimalScreenLoadingOverlay` displaying only a single line of text (`"正在连接屏幕…"` / `"正在唤醒远程屏幕…"` / `"正在重新连接…"`) and one slim monochrome progress bar (`CalmProgressTrack`), keeping `desktop-status` accessibility intact.
+  - **Filled Geometric Morphing Loader (`ios/App/Sources/Views/PatientLoadingView.swift` + 15 iOS views)**:
+    - Added GPU-composited `TaoGeometricLoader`, updated `PatientLoadingView`'s `MinimalConnectionMark` to remove the circular sweep ring, and replaced all 39 indeterminate circular `ProgressView()` spinners across `ios/App/Sources/` (preserving determinate linear file-download `ProgressView(value:total:)`).
+  - **Cloud Connect Intermittent 2nd-Device QR Onboarding Flash Fix (`ios/App/Sources/AppModel.swift`, `ios/App/Sources/VibeApp.swift`, `ios/App/Sources/Views/HomeHubView.swift`, `ios/App/Sources/Resources/Localizable.xcstrings`)**:
+    - Synchronously armed `isAutoConnectingCloudHosts = true` in `completePostAuthTransition()` (when `auth.isSignedIn && profiles.isEmpty`) and in `VibeApp.live()` via `beginInitialCloudDiscoveryIfNeeded()` / `finishInitialCloudDiscoveryIfSignedOut()` so `InstallTAOGuideCard` can never flash for a frame before `auth.bootstrap()` or `discoverAndAutoConnectCloudHosts()` begins.
+    - Prevented deferred `requestAddComputer()` (`pendingAddComputerAfterAuth`) from popping `AddHostView` when signing into an already-paired account (`isAccountPreviouslyPaired`), added a single 600ms retry on transient `auth.refreshHosts()` failure, and added `cloudPreviouslyPairedWaitingCard` so already-paired accounts waiting for an offline Mac never fall back to first-time QR onboarding.
+  - **GUI History `(B` Fix (Host-side, live immediately for iOS)**: Host transcript recovery now resolves missing `conversationId`s via truncated session title and strips `ESC ( B` sequences so `① 定规格...` displays full history on iOS GUI as well.
+- **Verified**:
+  - Full `VibeAppTests` across all three installed **iOS 27.2** simulators:
+    - `iPhone 18 Pro` (`2F078D65-5011-4AC6-BC7B-3B4ECFE93005`, `iOS 27.2`): **182 tests executed, 1 skipped, 0 failures (`** TEST EXECUTE SUCCEEDED **`)**.
+    - `iPad Pro 13-inch (M5)` (`923A4369-499D-4B39-B997-ECF9D762A2FF`, `iOS 27.2`): **182 tests executed, 1 skipped, 0 failures (`** TEST EXECUTE SUCCEEDED **`)**.
+    - `iPhone Duo` (`3E2DD194-EBD7-4C36-BB99-BF99188A86C6`, `iOS 27.2.iPhone19.4`): **182 tests executed, 1 skipped, 0 failures (`** TEST EXECUTE SUCCEEDED **`)**.
+  - `(cd ios/VibeTransport && swift test)`: **all passed (0 failures)**.
+- **NOT verified**: Visual screenshot walkthrough of `MinimalScreenLoadingOverlay` and `TaoGeometricLoader` on Simulator / physical device, live two-device Cloud Connect sign-in stress test, and TestFlight `0.1.46` archive/upload (ready on request).
+
+
+## 2026-12-02 — Seamless Multi-Provider Model Switching & iPhone Duo Foldable Navigation / Flex Laptop Mode
+
+- **What changed**:
+  - **Seamless Multi-Provider Model Switching (`ios/App/Sources/Model/{HostSession.swift,IOSConversationModel.swift}`, `ios/App/Sources/Views/{AgentIconView.swift,IOSConversationView.swift,HomeHubView.swift,WorkspaceView.swift}`)**:
+    - Wired `availableProviders`, `agentsUsed`, live `sessionAgentChanged` updates, and `switchProvider(engine:modelId:reasoningEffort:)` on `IOSConversationModel`.
+    - Upgraded `IOSModelPickerSheet` to show `All` + per-provider logo filter chips across all locally configured host providers, unified search, and one-tap cross-provider switching inside any session window.
+    - Added `StackedAgentIconsView` to display overlapping stacked model logos on multi-provider sessions across `HomeHubView` and `WorkspaceView` tab pills.
+  - **iPhone Duo Foldable Posture Engine (`ios/App/Sources/Model/DuoPostureManager.swift`, `ios/App/Sources/VibeApp.swift`, `ios/App/Tests/DuoLayoutPolicyTests.swift`)**:
+    - Added `DuoPostureManager` observing official iOS 27.1+ `UIHingeInteraction` (`if #available(iOS 27.1, *)`) with `iPhone19,4` hardware detection, pre-callback aspect/width posture fallback, `#if DEBUG` `VIBE_DUO_POSTURE` override seam, and pure testable `DuoLayoutPolicy.resolve(...)`:
+      - Outer screen (`closed`, portrait & landscape): navigation bar moves to the **right-edge sidebar rail** (`.trailingRail`).
+      - Inner screen (`fullyOpen` & `partiallyOpen`): **right-edge sidebar rail** in landscape (`.trailingRail`), **bottom bar** in portrait (`.bottomBar`).
+      - Standard iPhone & iPad layouts remain unchanged.
+  - **iPhone Duo Inner Half-Folded Portrait Flex Laptop Mode (`ios/App/Sources/Views/DuoFlexComponents.swift`, `HomeHubView.swift`, `RemoteDesktopView.swift`, `IOSConversationView.swift`, `WorkspaceView.swift`, `BlockView.swift`)**:
+    - Added `DuoFlexSplitContainer` (locking an 18pt `DuoFlexHingeDivider` to the physical screen midpoint `screenMidY` to keep interactive content clear of the crease), `DuoFlexTrackpadDeck` (MacBook-style multi-touch trackpad + modifier bar + Left/Drag/Right click + keyboard toggle), and `DuoFlexTerminalKeysDeck` (2-row special keys + quick actions).
+    - Adapted every core surface for Flex Laptop Mode (upper screen = display/reading stage, lower screen = interactive control deck):
+      - `IOSConversationView`: upper conversation timeline + lower Command Deck (quick-action workstation strip, model picker, composer).
+      - `WorkspaceView`: upper terminal screen + lower `TerminalCommandBar` & `DuoFlexTerminalKeysDeck`.
+      - `RemoteDesktopView`: upper live Mac display + lower `DuoFlexTrackpadDeck` (and shifted landscape control rail to leading edge when `navigationRailOnTrailing == true`).
+      - `HomeHubView`: upper workspace/session/host preview + lower selector/switcher deck across `sessionsTab`, `desktopTab`, and `settingsTab`, with `58pt` trailing inset whenever the right navigation rail is active.
+    - Regenerated `ios/App/9Vibe.xcodeproj` with XcodeGen `2.46.0`.
+- **Verified**:
+  - Full `VibeAppTests` (including 7 new `DuoLayoutPolicyTests`) passed across the mandatory **3-simulator iOS 27.2 gate**:
+    - `iPhone 18 Pro` (`2F078D65-5011-4AC6-BC7B-3B4ECFE93005`, `iOS 27.2`): **189 executed, 1 skipped, 0 failures**.
+    - `iPad Pro 13-inch (M5)` (`923A4369-499D-4B39-B997-ECF9D762A2FF`, `iOS 27.2`): **189 executed, 1 skipped, 0 failures**.
+    - `iPhone Duo` (`3E2DD194-EBD7-4C36-BB99-BF99188A86C6`, `iOS 27.2.iPhone19.4`): **189 executed, 1 skipped, 0 failures**.
+  - `(cd ios/VibeTransport && swift test)`: **400/400 passed (15 skipped, 0 failures)**.
+  - Installed newly built Debug `9Vibe.app` onto all three booted iOS 27.2 simulators.
+- **NOT verified**: Interactive physical-hardware / live hinge-angle transition walkthrough on `iPhone Duo` (`agent-device` on the booted `iPhone Duo` simulator is currently held by external session `t3-7c79fba4b17860d4955b7736`), live end-to-end multi-provider LLM turn switching on iOS UI, and TestFlight release archive/upload (ready on request).
+
+
+## 2026-12-02 — Fix iOS Provider-Switch Refresh Race & Auto-Pull Full History on Switch
+
+- **What changed**:
+  - Updated `ios/App/Sources/Model/IOSConversationModel.swift` to mirror Mac fixes: added `switchingProvider` guard in `refresh()` (before and after `await session.fetchTranscript(...)`), auto-pulled earlier `aiHistory` chunks (up to 8 × 256 KB) inside `switchProvider(...)` so switching providers preserves full visible turns without truncating to a 32 KB tail, strengthened drawable-item blank-screen protection, and bumped `layoutResetNonce`.
+  - Updated `ios/App/Sources/Views/IOSConversationView.swift` to keep scroll position anchored cleanly on `conversation.layoutResetNonce` updates.
+- **Verified**:
+  - Mandatory 3-simulator **iOS 27.2** gate (`VibeAppTests`):
+    - `iPhone 18 Pro` (`2F078D65-5011-4AC6-BC7B-3B4ECFE93005`): **189 executed, 1 skipped, 0 failures**.
+    - `iPad Pro 13-inch (M5)` (`923A4369-499D-4B39-B997-ECF9D762A2FF`): **189 executed, 1 skipped, 0 failures**.
+    - `iPhone Duo` (`3E2DD194-EBD7-4C36-BB99-BF99188A86C6`): **189 executed, 1 skipped, 0 failures** (re-verified cleanly after Mac host restart).
+  - Installed updated Debug `9Vibe.app` onto all 3 simulators.
+- **NOT verified**: Live interactive multi-provider switching inside the iOS Simulator / physical iPhone GUI.
+
+
+## 2026-12-03 — iOS Zero-Latency Lazy Provider Switching, Real-Time Availability UI & Full 8-Engine Icon Parity
+
+- **What changed**:
+  - **Shared Transport (`ios/VibeTransport/Sources/VibeTransport/{RemoteAI.swift,Endpoint.swift}`)**: Extended `ProviderCatalog` with `available`, `status`, `authStatus`, `authLabel`, `unavailableReason`, `version`, `checkedAt`; added `parseProviderCatalogs`, `subscribeProvidersUpdated` (`ai:providersUpdated`), `CreateResult.lazy`, `sendPrompt(engine:model:effort:)`, and `HostError: LocalizedError`.
+  - **iOS Model & Views (`ios/App/Sources/Model/IOSConversationModel.swift`, `ios/App/Sources/Views/{AgentIconView.swift,HomeHubView.swift,IOSConversationView.swift}`)**:
+    - Added missing `.omp`, `.pi`, `.devin`, `.hermes` cases to `AgentKind` (achieving full 8-engine parity with host & Mac).
+    - Upgraded `IOSConversationModel` with `switchGeneration` coalescing, instant local unavailability rejection, zero-flicker `result.lazy` handling, complete error rollback (`agentsUsed`, `hasExplicitModelSelection`), `attachStructuredAI` switch guard, live `ai:providersUpdated` subscription, `options_changed` handling, and passing selected `engine`/`model`/`effort` in `ai:prompt`.
+    - Upgraded `IOSModelPickerSheet` to show dimmed unavailable provider chips with red indicator dots, inline unavailability/login instruction callout per section, disabled model rows & Enter/custom-submit guards for unavailable providers, and non-blocking catalog refresh on sheet open.
+- **Verified**:
+  - `xcodebuild build -project ios/App/9Vibe.xcodeproj -scheme VibeApp -destination 'generic/platform=iOS Simulator' -skipPackagePluginValidation CODE_SIGNING_ALLOWED=NO`: **`** BUILD SUCCEEDED **`**.
+  - `xcodebuild test -project ios/App/9Vibe.xcodeproj -scheme VibeApp -only-testing:VibeAppTests -destination 'platform=iOS Simulator,id=2F078D65-5011-4AC6-BC7B-3B4ECFE93005' -skipPackagePluginValidation` (`iPhone 18 Pro`, `iOS 27.2`): **189 tests executed, 1 skipped, 0 failures (`** TEST SUCCEEDED **`)**.
+  - `(cd ios/VibeTransport && swift test)`: **400 executed, 15 skipped, 0 failures**. Verified `ios/VibeTransport/Package.resolved` untouched.
+- **NOT verified**: Multi-simulator run on `iPad Pro` / `iPhone Duo`, live interactive model-picker sheet visual walkthrough against the reloaded host on iOS Simulator / physical iPhone, and TestFlight release upload.
+
+
+## 2026-12-03 — Fix iOS Cross-Provider History Retention, Raw PTY Guard & Selected-Model Anti-Revert
+
+- **What changed**:
+  - Updated `ios/App/Sources/Model/IOSConversationModel.swift` in lockstep with Mac `ConversationModel` and host fixes:
+    - Fixed the `"init"` event boolean bug (`(!isReplay || !hasExplicitModelSelection || ...)` -> `(!hasExplicitModelSelection || ...)`) and ignored stale live `"init"` events from superseded engines so switching models/providers never reverts a few seconds later.
+    - Added `userLockedUIMode`, blocked `refresh()` from replacing chat sessions with `source == .pty` terminal scrollback, restored persisted `allCat.activeEngine` on cold open, and hydrated archived `result.events` on lazy `switchProvider` if `items` had no chat turns yet.
+- **Verified**:
+  - `xcodebuild build-for-testing -project ios/App/9Vibe.xcodeproj -scheme VibeApp -destination 'platform=iOS Simulator,id=4DADF85F-B61D-46D9-8B67-9B35513371AF' -skipPackagePluginValidation`: **`** TEST BUILD SUCCEEDED **`** with **0 warnings** in `IOSConversationModel.swift` and `ios/VibeTransport/Package.resolved` clean.
+  - `(cd ios/VibeTransport && swift test)`: **400 executed, 15 skipped, 0 failures**.
+- **NOT verified**: Running full `VibeAppTests` across all 3 iOS 27.2 simulators (not archiving a TestFlight build in this turn) and interactive manual model switching inside the iOS Simulator UI.
+
+
+## 2026-12-03 (T3 Code Parity) — Dynamic Active-Provider & Selected-Model Top Sorting & Atomic Turn-Start Dispatch on iOS
+
+- **What changed**:
+  - Updated `ios/App/Sources/Views/IOSConversationView.swift` (`IOSModelPickerSheet.providerSections`) to apply the shared `RemoteAI.prioritizeProviders(...)` and `RemoteAI.prioritizeSelectedModel(...)` helpers from `VibeTransport`, dynamically moving the currently selected provider (chip + section) to index 0, other available providers next, unavailable providers last, and the selected model to row #1.
+  - Updated `ios/App/Sources/Model/IOSConversationModel.swift` (`sendPrompt()`) to mirror Mac `ConversationModel`: for UI-locked / cross-provider-switched sessions, set `isStructuredAI = true; source = .transcript` and dispatch directly to `session.ai.sendPrompt(...)` so the host materializes the target engine and injects full/delta handoff atomically in a single turn-start hop without redundant `ai:create` pre-spawning.
+- **Verified**:
+  - `(cd ios/VibeTransport && swift test)`: **all passed, 0 failures** (covering shared `RemoteAI.prioritizeProviders` / `RemoteAI.prioritizeSelectedModel`).
+  - `xcodebuild build-for-testing -project ios/App/9Vibe.xcodeproj -scheme VibeApp -destination 'platform=iOS Simulator,id=4DADF85F-B61D-46D9-8B67-9B35513371AF' -skipPackagePluginValidation`: **`** TEST BUILD SUCCEEDED **`** with `ios/VibeTransport/Package.resolved` clean.
+- **NOT verified**: Executing `VibeAppTests` across all 3 iOS 27.2 simulators or visually testing the reordered `IOSModelPickerSheet` and live multi-provider turns inside the iOS Simulator / physical iPhone UI.
+
+
+## 2026-12-03 (T3 Code 1:1 Model Picker with Favorites, Conversed-Only Stacked Logos & T3 Code Composer UI on iOS)
+
+- **What changed**:
+  - **Conversed-Only Stacked Agent Logos (`ios/App/Sources/Model/{IOSConversationModel.swift,HostSession.swift}`, `ios/App/Sources/Views/{AgentIconView.swift,BlockView.swift}`, `ios/App/Tests/DuoLayoutPolicyTests.swift`)**:
+    - Removed optimistic `agentsUsed` appends on provider switch in `IOSConversationModel.switchProvider` (appends only after `sendPrompt` succeeds or host confirms conversed `agentsUsed`), updated `AgentKind.resolveAll` to return ONLY conversed `agentsUsed` when non-empty (falling back to `agent` only for 0-turn sessions), persisted `agentsUsed` in `HostSessionSnapshotCache`, and upgraded `BlockView` terminal block headers to `StackedAgentIconsView`.
+  - **1:1 T3 Code Adaptive 3-Pane Model Picker with Host-Synced Favorites & Independent Thinking Level (`ios/App/Sources/Model/IOSConversationModel.swift`, `ios/App/Sources/Views/IOSConversationView.swift`)**:
+    - Wired host-synced `favoriteModels` (`ai:favorites` / `ai:favoritesUpdated` + `UserDefaults` cache) into `IOSConversationModel`.
+    - Replaced `IOSModelPickerSheet` with T3 Code's 3-pane adaptive picker: `48 pt` left vertical rail (`★` Favorites category tab pinned at top with right-edge T3 primary blue `3×22 pt` indicator pill + divider + provider logo tabs with dimmed unavailable indicators), search input (`搜索模型...`) with blue focus underline + scrollable model rows with inline checkmark and always-tappable `★`/`☆` star toggles (favorited models automatically float to the top above a divider), and an independent Thinking Level / Reasoning section (right `192 pt` column on iPad/regular width, docked T3 `max-sm:` stacked section on compact iPhone) without dismissing on model tap.
+  - **1:1 T3 Code Conversation Composer UI (`ios/App/Sources/Views/IOSConversationView.swift`)**:
+    - Rebuilt `composerCard`, `modelAndEffortTrigger`, `primaryActionButtons`, and bottom dock stack to replicate T3 Code's `ComposerSurface.tsx` / `ChatComposer.tsx` / `ThreadComposer.tsx`: floating `20 pt`-radius glass card (`.ultraThinMaterial` + elevated theme surface + `1 pt` outline + dark-mode top specular highlight + soft elevation shadow) over a subtle bottom gradient scrim, docked top `t3DockedNoticeBanner` for errors/notices, airy `16 pt` touch-ergonomic prompt editor (`px 16 pt`), clean bottom toolbar (`paperclip` attach + keyboard hide on left; T3 short model name + muted effort trigger pill + signature T3 primary blue `#2757E8`/`#4673FF` `34×34 pt` circular Send / red `#EF4444`/`#F15757` circular Stop button on right).
+- **Verified**:
+  - `(cd ios/VibeTransport && swift test)`: **all passed, 0 failures**.
+  - `xcodebuild build-for-testing -project ios/App/9Vibe.xcodeproj -scheme VibeApp -destination 'platform=iOS Simulator,id=4DADF85F-B61D-46D9-8B67-9B35513371AF' -skipPackagePluginValidation`: **`** TEST BUILD SUCCEEDED **`** with `ios/VibeTransport/Package.resolved` clean.
+  - `xcodebuild test-without-building -project ios/App/9Vibe.xcodeproj -scheme VibeApp -only-testing:VibeAppTests/DuoLayoutPolicyTests -destination 'platform=iOS Simulator,id=4DADF85F-B61D-46D9-8B67-9B35513371AF'`: **passed** (including updated `testAgentKindResolveAllDeduplicatesMultiModelSessions` verifying conversed-only stacking).
+- **NOT verified**: Running full `VibeAppTests` across all 3 iOS 27.2 simulators or visual screenshot inspection of the new T3 Code composer & 3-pane model picker sheet on iOS Simulator / physical iPhone.
+
+
+
+
+## 2026-12-03 — iPhone Duo Outer-Screen Vertical Control Region Docking, Content-Centered Animations & Remote-Desktop-Only Half-Folded Split
+
+- **What changed**:
+  - **iPhone Duo System Vertical Control Region (`ios/App/Sources/Model/DuoPostureManager.swift`, `ios/App/Sources/Views/HomeHubView.swift`, `ios/App/Tests/DuoLayoutPolicyTests.swift`)**:
+    - Added `DuoVerticalBarEdge`, `DuoVerticalBarMetrics`, and pure testable `DuoLayoutPolicy.resolveVerticalBarMetrics(...)` observing Apple's iOS 27.1+ `UITraitCollection.verticalBarEdge`, `UITraitCollection.systemTraitsAffectingVerticalBarEdge`, `window.safeAreaInsets`, and `reservedRegions(kind: .occlusion)` inside `DuoHingeObserverView` (plus SwiftUI `GeometryProxy.reservedRegions(kind: .occlusion)` fallback on the first frame).
+    - Moved `HomeHubView`'s vertical `floatingTabBar` (`44×44 pt` HIG targets) out of the left content area directly into iPhone Duo's dedicated right-edge (or leading-edge when flipped) vertical control region (`systemVerticalControlDock` over `.ignoresSafeArea()`), optically aligned to the camera cutout / vertical clock / Wi-Fi axis (`centerX = 418 pt` on the `466 × 678 pt` outer display, cleanly below the top status bar occlusion), while removing the redundant `58 pt` trailing content squeeze so left content spans the full `381.67 pt` safe content area.
+    - Scoped `HomeHubView.topBar` and `RemoteDesktopView.topBar` surface backgrounds to `ignoresSafeAreaEdges: .top` so no top-bar seam crosses into the right vertical control column behind the camera hole.
+  - **Content-Area-Centered Visual Animations (`ios/App/Sources/Views/{IOSWelcomeAuthView.swift,HomeHubView.swift,AddHostView.swift,RemoteDesktopView.swift}`)**:
+    - Changed `LoginHeroView` (`IOSWelcomeAuthView.swift`), `OnboardingDotMatrixBackdrop` (`HomeHubView.swift` & `AddHostView.swift`), and `MinimalScreenLoadingOverlay`'s dim backdrop (`RemoteDesktopView.swift`) from `.ignoresSafeArea()` to `.ignoresSafeArea(edges: .vertical)` so visual animations center inside the left content area (`centerX = 190.8 pt` on iPhone Duo outer screen) and never overlap or extend into the right vertical control region.
+  - **Remote-Desktop-Only Half-Folded Split (`ios/App/Sources/Views/{HomeHubView.swift,WorkspaceView.swift,IOSConversationView.swift,RemoteDesktopView.swift,DuoFlexComponents.swift}`)**:
+    - Removed `DuoFlexSplitContainer` / `isFlexLaptopMode` splitting (and dead duplicate upper/lower helper views + `DuoFlexTerminalKeysDeck`) from `HomeHubView.sessionsTab`, `HomeHubView.settingsTab`, `WorkspaceView`, and `IOSConversationView` so every non-Remote-Desktop page stays 100% identical to the flat unfolded layout with zero duplicated content.
+    - Retained and polished `DuoFlexSplitContainer` exclusively for `RemoteDesktopView` (standalone Remote Desktop tab and Canvas Remote Desktop block): upper half = unobstructed remote Mac display; crease divider aligns to Apple's iOS 27.1+ `reservedRegions(kind: .division)` (falling back to `screenMidY`); lower half = unified `topBar(inFlexLaptop: true)` + `DuoFlexTrackpadDeck` <-> `LandscapeDesktopKeyboardView` toggle with zero duplicate `keyRow`, fixed lowercase key names (`escape`/`tab`/`left`/`down`/`up`/`right`/`enter`/`space`), and `controlShortcuts`-aware `⌘`/`⌃` shortcuts.
+- **Verified**:
+  - Full `VibeAppTests` on `iPhone Duo` (`3E2DD194-EBD7-4C36-BB99-BF99188A86C6`, `iOS 27.2.iPhone19.4`): **190 tests executed, 1 skipped (device-only file protection test), 0 failures (`** TEST SUCCEEDED **`)**, including all 8 `DuoLayoutPolicyTests` (with new `testVerticalBarMetricsResolvesDuoOuterTrailingControlRegionAndOcclusionAxis`).
+  - Installed freshly built `9Vibe.app` on the live `iPhone Duo` simulator and visually verified via `device_screenshot` & interactive `agent-device` taps:
+    - Welcome screen (`IOSWelcomeAuthView`): `LoginHeroView` pixel animation is dead-centered in the left content area (`0...381.67 pt`), matching the TAO logo and login pills, with zero overlap into the right vertical control region.
+    - `HomeHubView` (`Sessions` & `Settings`): left content fills the full `381.67 pt` area (full `https://9vibe.cc/download` visible, clean top-bar boundary beside the camera cutout), and the 4-tab vertical dock sits inside the right vertical control region directly beneath the `12:38` clock & Wi-Fi arc; tapping Settings (`418, 485`) inside the vertical control region switches tabs cleanly on the first tap.
+  - Confirmed `ios/VibeTransport/Package.resolved` is untouched.
+- **NOT verified**: Live inner-screen half-folded (`UIHinge.Status.partiallyOpen`) visual screenshot on physical iPhone Duo hardware (Simulator CLI has no hinge-fold posture switch; `RemoteDesktopView` half-folded split & `.division` alignment verified via code audit + `DuoLayoutPolicyTests`), running `VibeAppTests` on `iPhone 18 Pro` / `iPad Pro 13-inch (M5)` (not cutting a TestFlight release in this turn), and live connected Remote Desktop session interaction in half-folded mode.
+
+
+## 2026-12-03 — Release `0.1.46 (1)` TestFlight Upload (iPhone Duo Adaptation + T3 Code Model Picker/Composer + Cross-Provider Handoff Parity)
+
+- **What changed**:
+  - Bumped `MARKETING_VERSION` to `0.1.46` (`CURRENT_PROJECT_VERSION` `"1"`) in `ios/App/project.yml` and regenerated `ios/App/9Vibe.xcodeproj` via XcodeGen (`2.46.0`), shipping the iPhone Duo outer-screen vertical control region & Remote-Desktop-only half-folded split, T3 Code 3-pane model picker with host-synced favorites, conversed-only `agentsUsed` stacked logos, T3 Code glass composer UI, lazy cross-provider switching, and cardless loader / `TaoGeometricLoader` polish.
+- **Verified**:
+  - `xcodebuild build-for-testing` & `test-without-building -only-testing:VibeAppTests` (`-skipPackagePluginValidation`) across all three installed **iOS 27.2** simulators:
+    - `iPhone 18 Pro` (`2F078D65-5011-4AC6-BC7B-3B4ECFE93005`, `iOS 27.2`): **190 tests executed, 1 skipped, 0 failures (`** TEST EXECUTE SUCCEEDED **`)**.
+    - `iPad Pro 13-inch (M5)` (`923A4369-499D-4B39-B997-ECF9D762A2FF`, `iOS 27.2`): **190 tests executed, 1 skipped, 0 failures (`** TEST EXECUTE SUCCEEDED **`)**.
+    - `iPhone Duo` (`3E2DD194-EBD7-4C36-BB99-BF99188A86C6`, `iOS 27.2.iPhone19.4`): **190 tests executed, 1 skipped, 0 failures (`** TEST EXECUTE SUCCEEDED **`)**.
+  - Installed `0.1.46 (1)` onto all three booted iOS 27.2 simulators (`xcrun simctl install`) and captured `device_screenshot` confirming fresh SpringBoard install badges (`• TAO`) across iPhone 18 Pro (`1206×2622`), iPad Pro 13-inch M5 (`2064×2752`), and unfolded iPhone Duo (`2007×2853`).
+  - Built signed Release archive (`/tmp/TAO-0.1.46.xcarchive`, `generic/platform=iOS`, `-allowProvisioningUpdates`, ASC API key `L3DBWXB3WM`, no `CODE_SIGNING_ALLOWED=NO`): **`** ARCHIVE SUCCEEDED **`**.
+  - Verified archive bundle & entitlements: `CFBundleDisplayName = TAO`, `CFBundleShortVersionString = 0.1.46`, `CFBundleVersion = 1`, `CFBundleIdentifier = cc.9vibe.ios`, `Assets.car` (`121K`), `LoginHero.html` (`567K`), `Authority=Apple Development: Created via API (L3DBWXB3WM)`, `TeamIdentifier=AQ63PRVMQC`, `application-identifier = AQ63PRVMQC.cc.9vibe.ios`, **`com.apple.developer.applesignin = ["Default"]`**.
+  - Exported & uploaded to App Store Connect TestFlight via `xcodebuild -exportArchive` (`ios/App/ExportOptions-TestFlight.plist`, Issuer ID `not recorded in the repo`, Key ID `not recorded in the repo`): **`Progress 100%: Upload succeeded.` / `Uploaded VibeApp` / `** EXPORT SUCCEEDED **`**.
+  - Confirmed `ios/VibeTransport/Package.resolved` and `ios/App/9Vibe.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved` remain clean.
+- **NOT verified**:
+  - Apple post-upload TestFlight processing completion notice and live physical iPhone / iPhone Duo TestFlight installation of `0.1.46 (1)`.
+  - Interactive `agent-device open` launch on `iPhone 18 Pro` / `iPad Pro` after installing `0.1.46` (`DEVICE_IN_USE` held by sessions `t3-28a3a02d79ae73d710b9f254` and `t3-2092edec82040c0b4ebad082`), and live hardware inner-screen half-folded Remote Desktop interaction.
+
+## 2026-12-03 — Conversation pane width, visible history and latest-message positioning
+
+- The timeline uses the measured pane width. Opening or revealing a conversation and sending a prompt restore bottom following. Content and viewport height changes keep the latest row visible as replies wrap. Scrolling up, following a citation or paging back allows reading earlier messages.
+- Polls and manual refresh preserve displayed chat during an empty transcript response. Attaching with an empty replay preserves displayed rows and their IDs before the next live event. An explicit conversation reset still clears them.
+- Verified on iPhone 18 Pro with `xcodebuild test -project ios/App/9Vibe.xcodeproj -scheme VibeApp -destination 'platform=iOS Simulator,id=2F078D65-5011-4AC6-BC7B-3B4ECFE93005' -skipPackagePluginValidation -parallel-testing-enabled NO -only-testing:VibeAppTests`. Of 192 tests, 191 passed and one skipped. A hosted SwiftUI test measured the scroll viewport and latest text bounds in a 280 pt pane after loading 80 messages, sending a long CJK prompt and receiving a growing reply over FakeWire. A second test exercised empty refresh, attach, live append and reset. The existing terminal reconnect test now awaits completion of both pane joins before injecting output.
+- Physical devices, production sessions and TestFlight distribution were outside this run.
+
+## 2026-12-03 — Release preparation for `0.1.47 (1)`
+
+- Set the marketing version to `0.1.47` and regenerated the Xcode project with XcodeGen 2.46.0.
+- Fixed a timing dependency in the single-pane reconnect test by waiting for the acknowledged join to reset the sink before asserting the reset count.
+- `VibeAppTests` completed on iPhone 18 Pro, iPad Pro 13-inch (M5), and iPhone Duo. Each run reported 192 tests, 1 device-only skip, and 0 failures.
+- Installed the build on the existing iPhone 18 Pro, iPad Pro 13-inch (M5), and iPhone Duo simulators. On all three, app launch returned `DEVICE_IN_USE` after a 10-second retry because another device session held the simulator. Launch and visual checks, release signing, archive creation, and TestFlight upload are pending.
+- After the user reported releasing the simulators, reopened the same three devices in T3 and retried `agent-device open cc.9vibe.ios --relaunch --wait 10000`. All three still reported `DEVICE_IN_USE` with the same holding sessions. Verified the signing setup and checked that both iOS SwiftPM lockfiles are unchanged.
+- After the user shut down the three simulators, `device_open` booted the same instances. All three app launches again returned `DEVICE_IN_USE` with the same holding sessions after the 10-second retry. The required launch and visual checks are still pending, so no archive or upload was started.
+
+## 2026-12-03 — TestFlight internal upload of `0.1.47 (1)`
+
+- After the old device sessions ended, launched the installed build with `agent-device open cc.9vibe.ios --relaunch` on the existing iPhone 18 Pro, iPad Pro 13-inch (M5), and iPhone Duo. Verified the welcome screen on each with `device_screenshot`.
+- `VibeAppTests` passed on all three devices using `xcodebuild test-without-building -only-testing:VibeAppTests`. Each run reported 191 passed, one device-only skip, and zero failures.
+- `xcodebuild archive` for `generic/platform=iOS` succeeded with App Store Connect signing credentials. Verified the signed app has bundle ID `cc.9vibe.ios`, version `0.1.47 (1)`, and the `com.apple.developer.applesignin` entitlement with `Default`. Both iOS `Package.resolved` files are clean.
+- `xcodebuild -exportArchive` using `ios/App/ExportOptions-TestFlight.plist` reported `Upload succeeded` and `EXPORT SUCCEEDED` at 19:36 JST. The export targets TestFlight internal testing.
+- App Store Connect confirmed processing state `VALID` for build ID `afdac3b1-adcf-46e9-b82d-6e7c973b3e6d`. The internal TestFlight status is `MISSING_EXPORT_COMPLIANCE`. Previous builds 0.1.43–0.1.46 are in beta testing and have no linked encryption declaration to reuse. The account holder must complete the export-compliance questions for this build, as specified in `ios/App/project.yml`. Physical-device installation remains unverified.
+
+## 2026-12-03 — Conversation overflow fix and TestFlight build 0.1.48 (1)
+
+- The workspace status bar shared its minimum width with the canvas. In a 375 pt window, sending “你是什么模型” and receiving the working status moved the composer's edges from x = −18.3…393.7 to x = −48.7…424. The status bar now takes the available viewport width and scrolls its controls horizontally when they exceed it.
+- Added a regression test that mounts the session and workspace with a folder, two profiles and multiple tabs. It sends the short Chinese prompt, delivers an agent status event, and measures the text and composer against the hosting view. The previous layout failed seven assertions. With the fix the composer spans x = 12…363 both before and during the turn. The assistant text starts at x = 18 and the user's text ends at x = 348.
+- Ran `xcodebuild test-without-building -only-testing:VibeAppTests -parallel-testing-enabled NO` on the existing iPhone 18 Pro, iPad Pro 13-inch (M5) and iPhone Duo. Each passed 192 tests, skipped the device-only file protection test, and reported zero failures. Installed and launched 0.1.48 (1) on all three and inspected the welcome screens.
+- On iPhone Duo, sent “你是什么模型” through the composer against a local fixture and received a Chinese Markdown reply. During the active turn, the left replies, right bubbles, copy/cite controls and composer stayed inside the visible content area with the keyboard dismissed.
+- Verified the signed archive, bundle ID `cc.9vibe.ios`, version 0.1.48 (1), and Sign in with Apple entitlement. Xcode reported `Upload succeeded` at 22:46 JST. App Store Connect confirmed build ID `5a8fa594-e853-4283-b044-82901b8c9949`, processing state `VALID`, and internal state `IN_BETA_TESTING` in the existing internal group `test`. Verification used simulators.

@@ -70,3 +70,80 @@ NOT verified: from a phone or from mainland China (this Mac's network layer fake
 - Not run under load; `node:sqlite` is marked experimental by Node.
 - The relay (`backend/relay/`, `docs/relay-design.md`) runs inside this backend. A host that publishes the backend's own origin is reached through it; the signaling WebSocket and TURN are still not served.
 - The routes' module-level caches (10 s tunnel cache) live in one process only: run exactly one backend process per database.
+
+## Phase 1 Self-hosted User Authentication & Entitlement Skeleton (2026-11-30)
+- **Added (`backend/schema/002_auth_and_billing.sql`, `backend/auth/tokens.js`, `backend/auth/mailer.js`, `backend/auth/providers.js`, `backend/auth/authRoutes.js`, `backend/createBackend.js`, `backend/cleanup.js`, `backend/constants.js`, `backend/deploy/backend.env.example`, `shared/tools/deploy-backend.sh`)** — zero changes under `web/`:
+  - **4 sign-in providers**: Email 6-digit OTP (primary, Resend HTTP API or webhook adapter, 45 s cooldown, 5-attempt lockout, HMAC-SHA256 hashed codes), Sign in with Apple (native RS256 JWKS verification against `appleid.apple.com`, audience + SHA-256 nonce check), Google OAuth 2.0 + double-PKCE, and GitHub OAuth 2.0 + double-PKCE (verified-only email merge to prevent pre-account takeover; strict `ninevibe://auth/callback` & loopback redirect allowlist).
+  - **Sessions & tokens**: Ed25519-signed short-lived JWT access tokens (15 min) + single-use opaque refresh tokens (90 days, SHA-256 hashed) with family replay/reuse revocation, multi-device session listing/revocation, identity linking/unlinking (refuses unlinking last method), host `apiKeyHead` binding (`user_hosts`), and Apple-compliant permanent account deletion (`DELETE /api/auth/account` with `confirm: "DELETE"`).
+  - **Phase 2 billing/entitlement skeleton**: `billing_customers`, `entitlements`, and `billing_events` tables pre-designed for Apple StoreKit 2, Creem (3-day free trial), and Alipay, plus Ed25519-signed `entitlementToken` (24h offline-verifiable JWT) returned on login/refresh/`GET /api/me`. Gating flags (`requireAuth`, `requireSubscription`) remain `false` for now.
+- **Verified (2026-11-30)**:
+  - `node backend/test/auth.test.mjs` (**4/4**), `backend.test.mjs` (**12/12**), `hardening.test.mjs` (**10/10**), `vault.test.mjs` (**2/2**), `relay.test.mjs` (**25/25**); `npx eslint` on all backend files (**0 errors, 0 warnings**).
+  - Live Swift↔Node interop via `(cd ios/VibeTransport && swift test)` (`AuthClientTests` **4/4**, total **394 executed, 15 skipped, 0 failures**), including CryptoKit Ed25519 verification of backend-issued `entitlementToken`.
+- **Deployed & verified live on `https://9vibe.cc` (2026-11-30)**:
+  - Configured `/etc/9vibe/backend.env` (`root:vibe`, mode `640`, secrets kept strictly outside git) with `AUTH_ISSUER`, `RESEND_API_KEY`, `AUTH_EMAIL_FROM`, `APPLE_AUTH_CLIENT_IDS=cc.9vibe.ios,cc.9vibe.mac`, `GOOGLE_CLIENT_ID`/`GOOGLE_CLIENT_SECRET`, and `GITHUB_CLIENT_ID`/`GITHUB_CLIENT_SECRET`.
+  - Deployed via `shared/tools/deploy-backend.sh` (staging on Hong Kong Linux server passed `hardening` **10/10**, `relay` **25/25**, `vault` **2/2**, `auth` **4/4**; `9vibe-backend.service` `active`, `/api/health` 200).
+  - Verified live HTTPS endpoints: `GET https://9vibe.cc/api/auth/providers` returns `{"emailOtp":true,"apple":true,"google":true,"github":true}` + persisted Ed25519 `entitlementPublicKey`; `GET /api/auth/oauth/google/start` and `/github/start` return `HTTP/2 302` to `accounts.google.com` and `github.com` with S256 PKCE; `GET /api/me` refuses unauthenticated requests (`401`); `POST /api/auth/apple` refuses malformed tokens (`400`); `node shared/tools/backend-live-check.mjs https://9vibe.cc` passed **13/13**.
+- **NOT verified**: Sending a live Resend OTP email to a real inbox (confirming DNS verification of `auth@9vibe.cc` in Resend), completing an interactive Google/GitHub browser OAuth sign-in round-trip, and verifying a live Apple `identityToken` minted on physical hardware.
+
+
+## 2026-11-30 — Avatar Caching/Serving, Pre-Minted JSON OAuth Start & Safe Verified Account Merge
+
+- **What changed**:
+  - **Avatar caching & self-hosted serving (`backend/schema/003_user_avatar_cache.sql`, `backend/auth/authRoutes.js`)**: Added `avatar_blob`, `avatar_mime`, and `avatar_updated_at` on `users`; added `ensureUserAvatarCached()` (best-effort HTTPS download with 6 s timeout, 512 KB cap, image MIME allowlist, private-host SSRF block) called on OAuth login/link, Apple/Email verify, and lazily on `GET /api/me` for existing users; added `GET /api/auth/avatar/:userId` with `ETag`, `304 Not Modified`, and `Cache-Control: public, max-age=86400`; updated `serializeUser` to return `${issuer}/api/auth/avatar/:userId?v=...` when cached.
+  - **Pre-minted OAuth start (`POST /api/auth/oauth/:provider/start`)**: Added JSON `POST` mode alongside existing `GET` redirect so macOS (with `http://127.0.0.1:<port>/callback`) and iOS obtain direct `accounts.google.com` / `github.com` `authorizeUrl`s before opening the browser, eliminating `about:blank` redirect stalls.
+  - **Safe verified account merge (`resolveOrLinkIdentity`, `handleEmailStart`)**: When a signed-in user interactively authenticates another provider (`google`, `github`, `apple`, or `email_otp`) that was previously attached to a separate account, atomically reassigns the verified identity (refusing `409` only when both accounts have live active/trialing subscriptions), preserves earliest `trial_used_at`, migrates `user_hosts`/non-conflicting `entitlements`/`billing_customers`, backfills `display_name`/`avatar_url`/`avatar_blob`/`email`, revokes sessions on orphaned duplicate accounts, and marks them `status = 'merged'`.
+- **Verified**:
+  - `node --test backend/test/auth.test.mjs backend/test/backend.test.mjs backend/test/hardening.test.mjs backend/test/vault.test.mjs backend/test/relay.test.mjs`: **54/54 passed** (incl. new test covering `POST` loopback OAuth start, cached avatar `ETag`/`304`, multi-provider account merge preserving `trial_used_at` + hosts + avatar, and dual-paid `409` guard); `npx eslint backend/`: 0 errors.
+  - Deployed live to `https://9vibe.cc` via `sh shared/tools/deploy-backend.sh` (staging tests `hardening 10/10`, `relay 25/25`, `vault 2/2`, `auth 5/5`; service `active`; `backend-live-check.mjs`: **13/13 passed**); verified live `POST /api/auth/oauth/{google,github}/start` with loopback `redirectUri` returns direct Google/GitHub `authorizeUrl` JSON.
+- **NOT verified**: Interactive browser OAuth merge of the existing live test users on `9vibe.cc` and live upstream Google/GitHub avatar fetch latency from Hong Kong to real user accounts.
+
+
+## 2026-11-30 — Triple-Delivery OAuth Polling (`POST /api/auth/oauth/poll`), Desktop HTTPS Bridge & Non-Blocking Callback Avatars
+
+- **What changed**:
+  - **PKCE-verified OAuth polling (`backend/schema/004_oauth_poll_result.sql`, `backend/constants.js`, `backend/auth/authRoutes.js`)**: Added `result_code`, `result_error`, and `result_error_description` on `oauth_states` (with `client_state, created_at` index), raised `AUTH_OAUTH_STATE_TTL_MS` to 15 min and `AUTH_OAUTH_CODE_TTL_MS` to 5 min for slow password/2FA browser logins, added `AUTH_POLL_IP_LIMIT` (`600 / 15m`), and added `POST /api/auth/oauth/poll` (verifies `codeVerifier` against `client_challenge` S256 before returning `{ status: "pending" | "ready" | "consumed" | "error" | "expired", code?, mode?, provider?, error?, errorDescription? }`).
+  - **Non-blocking callback & Desktop HTTPS bridge (`backend/auth/authRoutes.js`)**: `handleOAuthCallback` now records `result_code`/`result_error` on `oauth_states` and kicks off avatar caching non-blockingly in the callback (still awaited during `handleOAuthExchange`) so redirect stays instant. For macOS loopback callbacks (`http://127.0.0.1:<port>/callback`), instead of a bare `302` that breaks under local proxies or leaves the browser on an untitled page, the server now serves a T3-styled HTTPS bridge page on `https://9vibe.cc` that posts to the loopback listener (`fetch(..., { mode: "no-cors", keepalive: true })`), auto-triggers `ninevibe://auth/callback?...` to foreground 9Vibe via LaunchServices, provides a manual `"Return to 9Vibe / 返回 9Vibe"` button, and attempts `window.close()`.
+- **Verified**:
+  - `node --test backend/test/auth.test.mjs backend/test/backend.test.mjs backend/test/hardening.test.mjs backend/test/vault.test.mjs backend/test/relay.test.mjs`: **54/54 passed**; `npx eslint backend/`: 0 errors.
+  - Deployed live to `https://9vibe.cc` via `sh shared/tools/deploy-backend.sh` (staging tests `hardening 10/10`, `relay 25/25`, `vault 2/2`, `auth 5/5`; `9vibe-backend.service` `active`; `node shared/tools/backend-live-check.mjs https://9vibe.cc`: **13/13 passed**).
+- **NOT verified**: Live password + 2FA browser OAuth login round-trip through Google/GitHub back to physical macOS/iOS devices under real proxy software (e.g. Clash/Surge).
+
+
+## 2026-12-02 — TAO Cloud Connect Broker (T3-Code-Style DPoP Minting + 1st-Phone-QR Gate)
+
+- **What changed**:
+  - **Schema (`backend/schema/005_cloud_connect.sql`)**: Added `users.first_mobile_paired_at` and `user_hosts.first_qr_paired_at` (preserved across account merges in `resolveOrLinkIdentity`).
+  - **Relay Control-Leg RPC (`backend/relay/hub.js`, `backend/createBackend.js`, `backend/constants.js`)**: Added `hub.requestCloudMint(apiHead, proof, timeoutMs)` forwarding `{ t: "cloudMint", reqId, proof }` over the host's Ed25519-authenticated `/relay/host` WebSocket and resolving `{ t: "cloudMintResult", reqId, status, body }` with per-host pending cap (`16`) and clean teardown on disconnect/replace/shutdown; kept `RELAY_CONTROL_MAX_PAYLOAD` at 4 KB (`cloudMintResult` is < 800 B).
+  - **Trusted-Broker Endpoints (`backend/auth/tokens.js`, `backend/auth/authRoutes.js`, `backend/test/cloudConnect.test.mjs`, `shared/tools/deploy-backend.sh`)**:
+    - Exposed `cloudMintPublicKey` in `GET /api/auth/providers`.
+    - Added `GET /api/me/hosts` returning `{ ok, firstMobilePairedAt, hosts }` with live `online` presence (`hub.presence` + `sessions`), `firstQrPairedAt`, `canAutoConnect`, and pinned `hostKeys`.
+    - Enhanced `POST /api/me/hosts` to accept optional host-signed `hostProof` (`9vibe-cloud-link-v1`) + `hasPairedPhone: true` (verifying against `sessions.hostPublicKey`) so Macs that already QR-paired a phone unlock account auto-connect automatically.
+    - Added `POST /api/me/hosts/:head/confirm-qr-pair` (called after the 1st phone completes QR pairing) to unlock `first_qr_paired_at` & `users.first_mobile_paired_at`.
+    - Added `POST /api/me/hosts/:head/connect`: enforces account ownership + mandatory 1st-phone QR gate (`403 first_qr_pairing_required` until unlocked), signs short-lived (120s) DPoP-bound `9vibe-cloud-mint-req+jwt` (`cnf.jkt = sha256Base64Url(clientPublicKey)`), reaches the host over Relay RPC (or anti-SSRF non-self-loop `https://` fallback for `cloudflared`), verifies the host's signed `9vibe-cloud-mint-res+jwt` against `sessions.hostPublicKey`, and returns single-use `bootstrapToken` + `hostKeys` + `tunnelUrl` without ever handling permanent host `TAIL`.
+- **Verified**:
+  - Local backend tests: `node --test backend/test/{cloudConnect,auth,relay,vault,hardening,backend}.test.mjs` — **57/57 passed, 0 failures**.
+  - Production deploy via `sh shared/tools/deploy-backend.sh` to `https://9vibe.cc`: staging passed **hardening (10/10), relay (25/25), vault (2/2), auth (5/5), cloudConnect (3/3)**, `9vibe-backend.service` restarted `active`.
+  - Live verification: `GET https://9vibe.cc/api/auth/providers` returns `cloudMintPublicKey`, and `node shared/tools/backend-live-check.mjs https://9vibe.cc` passed **13/13 checks**.
+- **NOT verified**: Live production round-trip between a signed-in physical iPhone (2nd device) and a signed-in Mac over `https://9vibe.cc` (verified end-to-end against real `createBackend` + real `relayClient` + real host `/api/cloud/mint` in `host/test/cloudConnect.test.mjs`).
+
+
+## 2026-12-02 — Monochrome Pixel-Art TAO Browser OAuth Completion Page Redesign
+
+- **What changed**:
+  - Redesigned `sendDesktopBridgeHtml` and `sendOAuthErrorHtml` in `backend/auth/authRoutes.js`: removed the blue gradient banner, blue button, and all legacy `9Vibe` branding in favor of a monochrome minimalist pixel-art TAO aesthetic (subtle dot-matrix grid, crisp inline pixel TAO emblem & checkmark/alert SVGs, status pill, bilingual copy `"登录授权已完成"` / `"Authorization complete"`, high-contrast monochrome capsule CTA `"返回 TAO · 开掏！"`), supporting both Light and Dark `prefers-color-scheme`.
+- **Verified**:
+  - Visually verified Light & Dark rendered previews (`728×522`) via `html_preview`.
+  - Local `node --test backend/test/{cloudConnect,auth,relay,vault,hardening,backend}.test.mjs`: **57/57 passed**.
+  - Deployed live to `https://9vibe.cc` via `sh shared/tools/deploy-backend.sh` (remote server tests: `hardening 10/10`, `relay 25/25`, `vault 2/2`, `auth 5/5`, `cloudConnect 3/3`, `9vibe-backend active`, `{"status":"ok"}`), followed by `node shared/tools/backend-live-check.mjs https://9vibe.cc`: **13/13 checks passed**.
+- **NOT verified**: Live desktop browser OAuth redirect tab in Safari/Chrome against production `https://9vibe.cc`.
+
+
+## 2026-12-02 — Authentic TAO Brand Lockup on Browser OAuth Completion Page
+
+- **What changed**:
+  - Replaced the placeholder `[T]` pixel SVG on the browser OAuth completion & error pages (`backend/auth/authRoutes.js`) with `TAO_BRAND_LOCKUP_SVG` extracted verbatim from `docs/brand/tao-brand-assets-kit/02_in_app_ui/tao-horizontal-for-{light,dark}-bg.svg` (stepping pixel blocks with purple accent `--tao-spark`: `#8b46f6` light / `#a15ffc` dark, `--tao-ink`: `#14151b` light / `#ffffff` dark) and updated the `<link rel="icon">` SVG favicon (`TAO_FAVICON_DATA_URI`) to match.
+- **Verified**:
+  - Visually verified both Light and Dark renders via `html_preview`.
+  - `node --test backend/test/{cloudConnect,auth,relay,vault,hardening,backend}.test.mjs`: **57/57 passed**.
+  - Deployed live to `https://9vibe.cc` via `sh shared/tools/deploy-backend.sh` (`9vibe-backend.service` `active`) and verified `node shared/tools/backend-live-check.mjs https://9vibe.cc` (**13/13 checks passed**) plus `curl -sS "https://9vibe.cc/api/auth/oauth/google/callback?error=access_denied"` confirming `brand-lockup`, `tao-spark`, `#8b46f6`, and `#a15ffc` live in production.
+- **NOT verified**: Interactive OAuth browser redirect tab in Safari/Chrome against production `https://9vibe.cc`.

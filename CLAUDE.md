@@ -17,6 +17,13 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 npm workspaces: `host`, `web`, `gitbook`, `desktop`. `ios/` is Swift packages plus an Xcode project.
 
+## Session workflow (all models & agents)
+
+`AGENTS.md` is a symlink to this file (`CLAUDE.md`) so Claude Code, Codex, Antigravity/Gemini, and other agents all load the same instructions automatically.
+
+- **Before making changes**: read this file and the relevant progress/status doc under `docs/` (`docs/ios-app.md` for iOS, `docs/mac-app.md` for macOS, `docs/backend-selfhost.md` for backend, `shared/protocol.md` for wire protocol).
+- **Before finishing a task**: record the completed changes and what was verified vs. not verified (exact commands/counts) in the relevant progress doc (`docs/ios-app.md`, `docs/mac-app.md`, etc.), and regenerate `MODIFICATIONS.md` whenever upstream-derived files (`host/`, `web/`, `desktop/`) were modified.
+
 ## Never run the host unsandboxed
 
 A host started with plain `npm run host:dev` or `node host/index.js` acts on the real machine:
@@ -95,6 +102,7 @@ Host and web suites are not all green, and were not upstream either: `docs/dev-s
 - Third-party Swift packages are pinned exactly in `ios/App/9Vibe.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved`. An app build rewrites `ios/VibeTransport/Package.resolved`; restore it before committing.
 - `-skipPackagePluginValidation` is needed for SwiftTerm's build plugin. SwiftTerm also needs Apple's Metal Toolchain component.
 - Keychain tests need a code-signed build (ad hoc is enough), so do not pass `CODE_SIGNING_ALLOWED=NO` for them.
+- **Mandatory iOS pre-release gate**: Before every TestFlight / App Store release, run `VibeAppTests` AND install/launch/visually verify the build on all three installed **iOS 27** simulators — **iPhone** (e.g. `iPhone 18 Pro`), **iPad** (e.g. `iPad Pro 13-inch (M5)`), and **iPhone Duo** (`iPhone Duo`). Only archive and upload after all three pass cleanly. Always archive WITH real code signing (`-allowProvisioningUpdates` + ASC API key, never `CODE_SIGNING_ALLOWED=NO`) so `App.entitlements` (including `com.apple.developer.applesignin`) is embedded in the signed binary.
 - New files under `ios/App/Sources` or `ios/App/Tests` are not in the committed `.xcodeproj` until it is regenerated with XcodeGen (build 2.46.0 as in `docs/ios-app.md`, then check the workspace `Package.resolved` is unchanged). New files inside a Swift package need nothing. If the app build says a type from a package "cannot be found in scope" although the package compiled it, the module copy in DerivedData `Build/Products` is stale: `xcodebuild clean` once.
 
 ## Architecture

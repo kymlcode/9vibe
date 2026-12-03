@@ -130,3 +130,8 @@ The screen content differed between runs (a moving area of the desktop), so the 
 - Three mutants of the new tests stay green by design: the outer "stopping" checks before `grab` (it re-checks itself, so the outer ones are defence in depth), and "purge ignores the file owner" (needs a file owned by another user inside a directory owned by us; not creatable without root).
 - The TMPDIR of a third kind (not `os.tmpdir()`, not `/private/tmp`) is not searched for leftovers.
 - The host's CPU load on a busy screen beyond a changing area of the desktop, the phone-side experience over the relay, and a locked screen / display asleep.
+
+## 2026-12-03 — Local Host restart
+
+- Sent `SIGTERM` to the Host listening on `127.0.0.1:2308`. The existing supervisor started PID `228` in place of PID `60717`.
+- Verified `/api/health` returned `ok`, all eight session IDs were preserved, and the PTY daemon remained at PID `13770`. Interactive terminal input was not part of the restart check.
