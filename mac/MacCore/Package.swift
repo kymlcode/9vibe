@@ -8,7 +8,7 @@ let package = Package(
     platforms: [.macOS(.v14)],
     products: [.library(name: "MacCore", targets: ["MacCore"])],
     targets: [
-        .target(name: "MacCore"),
+        .target(name: "MacCore", resources: [.process("ThemeResources")]),
         .testTarget(name: "MacCoreTests", dependencies: ["MacCore"]),
     ]
 )

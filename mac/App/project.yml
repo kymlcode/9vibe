@@ -1,6 +1,6 @@
 # Source of truth for the Mac app's Xcode project. Regenerate with:
 #   <xcodegen> generate --spec mac/App/project.yml --project mac/App --project-root mac/App
-# (XcodeGen 2.46.0, same as ios/App). The logic lives in ../MacCore (swift test); this target only draws it.
+# (XcodeGen 2.46.0, same as ios/App). The logic lives in ../MacCore and ../WorkbenchCore (swift test); this target only draws it.
 name: 9VibeMac
 
 options:
@@ -15,11 +15,20 @@ settings:
   base:
     SWIFT_VERSION: "5.0"
     CURRENT_PROJECT_VERSION: "1"
-    MARKETING_VERSION: "0.1.0"
+    MARKETING_VERSION: "0.2.0"
 
 packages:
   MacCore:
     path: ../MacCore
+  WorkbenchCore:
+    path: ../WorkbenchCore
+  VibeTransport:
+    path: ../../ios/VibeTransport
+  VibeProtocol:
+    path: ../../ios/VibeProtocol
+  SwiftTerm:
+    url: https://github.com/migueldeicaza/SwiftTerm
+    exactVersion: 1.20.0
 
 targets:
   NineVibeMac:
@@ -28,11 +37,23 @@ targets:
     sources:
       - path: Sources
       - path: Resources
+      # Platform-neutral (CoreGraphics + ImageIO): the remote desktop tile compositor shared with the iOS app.
+      - path: ../../ios/App/Sources/Model/DesktopRenderer.swift
+        group: Shared
+      # Identical self-contained pixel-art WebGL login hero animation shared with the iOS app.
+      - path: ../../ios/App/Sources/Resources/LoginHero.html
+        group: Shared
+        buildPhase: resources
     dependencies:
       - package: MacCore
+      - package: WorkbenchCore
+      - package: VibeTransport
+        product: VibeTransport
+      - package: VibeProtocol
+      - package: SwiftTerm
     settings:
       base:
-        PRODUCT_NAME: 9Vibe
+        PRODUCT_NAME: TAO
         PRODUCT_MODULE_NAME: NineVibeMac
         PRODUCT_BUNDLE_IDENTIFIER: cc.9vibe.mac
         DEVELOPMENT_TEAM: AQ63PRVMQC
@@ -46,15 +67,30 @@ targets:
         INFOPLIST_FILE: Info.plist
         GENERATE_INFOPLIST_FILE: NO
         ENABLE_USER_SCRIPT_SANDBOXING: YES
+      configs:
+        Debug: {}
+        Release:
+          # Prevent Xcode from injecting com.apple.security.get-task-allow into Release builds:
+          # with get-task-allow present, macOS TCC pins Accessibility permission to the exact binary CDHash
+          # instead of the Apple Development Designated Requirement, revoking mouse/keyboard control on rebuilds.
+          CODE_SIGN_INJECT_BASE_ENTITLEMENTS: NO
     info:
       path: Info.plist
       properties:
-        CFBundleDisplayName: 9Vibe
+        CFBundleDisplayName: TAO
+        CFBundleName: TAO
+        LSHasLocalizedDisplayName: true
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         CFBundleLocalizations: [en, zh-Hans]
-        LSUIElement: true
+        LSUIElement: false
         LSApplicationCategoryType: public.app-category.developer-tools
         LSMinimumSystemVersion: "14.0"
         # Shown if macOS asks the app to control System Events (the host checks the two permissions through osascript).
-        NSAppleEventsUsageDescription: 9Vibe checks whether Screen Recording and Accessibility are on, so your phone can see and control this Mac.
+        NSAppleEventsUsageDescription: TAO checks whether Screen Recording and Accessibility are on, so your phone can see and control this Mac.
+        # The workbench reaches other computers on the local network directly when their address is a LAN one.
+        NSLocalNetworkUsageDescription: TAO connects to your other computers on this network to show their agents and screens.
+        CFBundleURLTypes:
+          - CFBundleTypeRole: Editor
+            CFBundleURLName: cc.9vibe.mac.auth
+            CFBundleURLSchemes: [ninevibe]

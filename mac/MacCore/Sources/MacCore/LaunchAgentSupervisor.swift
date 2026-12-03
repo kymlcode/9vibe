@@ -30,11 +30,15 @@ public struct LaunchAgentSupervisor: Sendable {
 
     /// Generates the watchdog LaunchAgent property list XML for `appBundlePath`.
     /// Every `intervalSeconds` (default 15s) and at login (`RunAtLoad`), launchd checks whether the user manually quit;
-    /// if not and `9Vibe` is not running, it relaunches the app silently in the background (`open -g`).
+    /// if not and the app is not running, it relaunches silently in the background (`open -g ... --args --background`).
     public func plistData(appBundlePath: String, intervalSeconds: Int = 15) throws -> Data {
         let escapedBundle = Self.shellSingleQuote(appBundlePath)
         let escapedStop = Self.shellSingleQuote(manualStopURL.path)
-        let script = "[ -f \(escapedStop) ] || pgrep -f '/9Vibe.app/Contents/MacOS/9Vibe' >/dev/null 2>&1 || /usr/bin/open -g \(escapedBundle)"
+        let bundleURL = URL(fileURLWithPath: appBundlePath)
+        let appName = bundleURL.deletingPathExtension().lastPathComponent
+        let bundleFile = bundleURL.lastPathComponent
+        let execPattern = Self.shellSingleQuote("/\(bundleFile)/Contents/MacOS/\(appName)")
+        let script = "[ -f \(escapedStop) ] || pgrep -f \(execPattern) >/dev/null 2>&1 || /usr/bin/open -g \(escapedBundle) --args --background"
         let dict: [String: Any] = [
             "Label": Self.label,
             "ProgramArguments": ["/bin/sh", "-c", script],

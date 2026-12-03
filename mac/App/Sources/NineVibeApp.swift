@@ -1,4 +1,5 @@
 import AppKit
+import MacCore
 import SwiftUI
 
 @main
@@ -10,9 +11,28 @@ struct NineVibeApp: App {
         MenuBarExtra {
             MenuContent(model: model)
         } label: {
-            Image(systemName: model.menuSymbol)
+            menuBarLabel
         }
         .menuBarExtraStyle(.window)
+    }
+
+    @ViewBuilder
+    private var menuBarLabel: some View {
+        switch model.phase {
+        case .running:
+            if model.pending.isEmpty {
+                Image("TaoMenuBarActive")
+                    .renderingMode(.original)
+            } else {
+                Image(systemName: "exclamationmark.circle.fill")
+            }
+        case .starting, .checking, .stopped:
+            Image("TaoMenuBarTemplate")
+                .renderingMode(.template)
+                .opacity(0.45)
+        case .problem:
+            Image(systemName: "exclamationmark.triangle")
+        }
     }
 }
 
@@ -33,20 +53,48 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
         }
         // Prevent macOS Sudden/Automatic Termination from quietly closing our menu bar host supervisor.
-        ProcessInfo.processInfo.disableAutomaticTermination("9Vibe keeps the local host permanently running")
+        ProcessInfo.processInfo.disableAutomaticTermination("TAO keeps the local host permanently running")
         ProcessInfo.processInfo.disableSuddenTermination()
         Task { @MainActor in
+            DesktopAppearancePanel.applyMode()
             HostModel.shared.begin()
-            // A crowded menu bar can hide the icon (a notch Mac with many menu bar apps), so the same panel opens as a window too:
-            // from the menu, from the Dock-less app being opened again, and with --window.
-            if CommandLine.arguments.contains("--window") { MainWindow.show() }
+            HostModel.shared.refreshShellEnvironmentCache()
+            // Clicking the TAO app icon always opens the desktop Workbench window first.
+            // Only explicit `--background` launches (from the LaunchAgent watchdog) stay menu-bar-only.
+            let args = CommandLine.arguments
+            if args.contains("--show-welcome") {
+                WorkbenchModel.shared.isPreviewingWelcome = true
+            }
+            if args.contains("--show-pairing") {
+                WorkbenchModel.shared.isPreviewingPostLoginPairing = true
+            }
+            if args.contains("--background") {
+                NSApp.setActivationPolicy(.accessory)
+            } else if args.contains("--window") {
+                MainWindow.show()
+            } else {
+                WorkbenchWindow.show()
+            }
         }
     }
 
-    /// Opening the app again (double-click in Finder, `open`) while it runs shows the window.
+    /// Opening the app again (double-click in Finder, `open`, Spotlight, the Dock icon) opens the workbench.
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
-        Task { @MainActor in MainWindow.show() }
+        Task { @MainActor in WorkbenchWindow.show() }
         return true
+    }
+
+    /// Handles `ninevibe://auth/callback?...` and `ninevibe://auth/open` returned from browser OAuth tabs.
+    func application(_ application: NSApplication, open urls: [URL]) {
+        for url in urls {
+            guard url.scheme?.lowercased() == "ninevibe" else { continue }
+            Task { @MainActor in
+                MacAuthCoordinator.bringAppToFront()
+                if url.host?.lowercased() == "auth" && (url.path == "/callback" || url.path.isEmpty) {
+                    await WorkbenchModel.shared.handleIncomingAuthCallbackURL(url)
+                }
+            }
+        }
     }
 
     /// Quitting stops the host this app started (and only that one), then quits.
@@ -59,18 +107,36 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 }
 
 @MainActor
+@Observable
+final class DashboardNavigation {
+    static let shared = DashboardNavigation()
+    var selectedSection: DashboardSection = .overview
+}
+
+@MainActor
 enum MainWindow {
     private static var window: NSWindow?
 
-    static func show() {
+    static var isVisible: Bool { window?.isVisible ?? false }
+
+    static func show(section: DashboardSection? = nil) {
+        if let section {
+            DashboardNavigation.shared.selectedSection = section
+        }
         if window == nil {
-            let w = NSWindow(contentViewController: NSHostingController(rootView: MenuContent(model: HostModel.shared)))
-            w.title = "9Vibe"
-            w.styleMask = [.titled, .closable, .miniaturizable]
+            let root = DashboardWindowView(model: HostModel.shared, nav: DashboardNavigation.shared)
+            let controller = NSHostingController(rootView: root)
+            let w = NSWindow(contentViewController: controller)
+            w.title = "TAO"
+            w.styleMask = [.titled, .closable, .miniaturizable, .resizable]
+            w.setContentSize(NSSize(width: 860, height: 600))
+            w.minSize = NSSize(width: 720, height: 500)
+            w.toolbarStyle = .unified
             w.isReleasedWhenClosed = false
             w.center()
             window = w
         }
+        NSApp.setActivationPolicy(.regular)
         NSApp.activate(ignoringOtherApps: true)
         window?.makeKeyAndOrderFront(nil)
     }

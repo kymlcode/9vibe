@@ -18,7 +18,7 @@ struct LaunchAgentSupervisorTests {
         let (sup, root) = try makeTempSupervisor()
         defer { try? FileManager.default.removeItem(at: root) }
 
-        let appPath = "/Applications/My 9Vibe's App/9Vibe.app"
+        let appPath = "/Applications/My TAO's App/TAO.app"
         let data = try sup.plistData(appBundlePath: appPath, intervalSeconds: 15)
         let parsed = try PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any]
         #expect(parsed?["Label"] as? String == LaunchAgentSupervisor.label)
@@ -31,7 +31,8 @@ struct LaunchAgentSupervisorTests {
         #expect(args[0] == "/bin/sh")
         #expect(args[1] == "-c")
         #expect(args[2].contains("manual-stop"))
-        #expect(args[2].contains("/usr/bin/open -g '/Applications/My 9Vibe'\\''s App/9Vibe.app'"))
+        #expect(args[2].contains("'/TAO.app/Contents/MacOS/TAO'"))
+        #expect(args[2].contains("/usr/bin/open -g '/Applications/My TAO'\\''s App/TAO.app' --args --background"))
     }
 
     @Test("enable writes plist and clears manual-stop; disable marks manual-stop and removes plist")

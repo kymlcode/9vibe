@@ -27,8 +27,19 @@ final class HostModel {
 
     private(set) var phase: Phase = .checking
     private(set) var state: HostState?
+    private(set) var hostVersion: String?
     private(set) var pending: [PendingDevice] = []
     private(set) var approved: [ApprovedDevice] = []
+    private(set) var rejected: [RejectedDevice] = []
+    private(set) var connections: [ActiveConnection] = []
+    private(set) var sessions: [HostSessionItem] = []
+    private(set) var systemStats: SystemStats?
+    private(set) var sleepInhibit: SleepInhibitState?
+    private(set) var remoteEnabled = true
+    private(set) var logs: [String] = []
+    private(set) var quotaSnapshot: QuotaSnapshot?
+    private(set) var quotaLoading = false
+    private(set) var quotaError: String?
     private(set) var refusal: StartRefusal?
     private(set) var node: NodeInstall?
     private(set) var hostRoot: String?
@@ -38,6 +49,7 @@ final class HostModel {
     private(set) var screenRecordingGranted = false
     private(set) var accessibilityGranted = false
     private(set) var launchAtLogin = false
+    private(set) var actionMessage: String?
 
     var startAtOpen: Bool {
         get { UserDefaults.standard.object(forKey: "startAtOpen") as? Bool ?? true }
@@ -68,7 +80,48 @@ final class HostModel {
     private var desiredRunning = false
     /// True ONLY when the user explicitly clicked Stop or Quit.
     private var userExplicitlyStopped = false
-    private var consecutiveFailures = 0
+    private(set) var consecutiveFailures = 0
+
+    var isRunning: Bool {
+        if case .running = phase { return true }
+        return false
+    }
+
+    /// The host failed to start several times in a row: show the recovery card (copy log, open log, retry).
+    var needsRecovery: Bool { consecutiveFailures >= 3 && !isRunning }
+
+    /// The app's environment with the user's login-shell PATH merged in (a Dock/Finder launch has launchd's bare PATH, so
+    /// the host would miss git, Homebrew and the agent CLIs). Reads the cache only (never blocks on the shell); the cache
+    /// is refreshed in the background at launch and after each start.
+    func loginShellEnvironment() -> [String: String] {
+        let base = ProcessInfo.processInfo.environment
+        refreshShellEnvironmentCache()
+        guard let login = ShellEnvironment.cached(at: shellEnvCacheURL) else { return base }
+        return ShellEnvironment.apply(login, to: base)
+    }
+
+    private var shellEnvCacheURL: URL { URL(fileURLWithPath: "\(home)/.9vibe/shell-env-cache.json") }
+
+    func refreshShellEnvironmentCache() {
+        let shell = ProcessInfo.processInfo.environment["SHELL"] ?? "/bin/zsh"
+        let cache = shellEnvCacheURL
+        Task.detached(priority: .utility) {
+            if let fresh = ShellEnvironment.capture(shell: shell) { ShellEnvironment.store(fresh, at: cache) }
+        }
+    }
+
+    /// Copies the last part of the host log (for a bug report from the recovery card).
+    func copyRecentLog() {
+        let text = (try? String(contentsOf: logURL, encoding: .utf8)) ?? ""
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(String(text.suffix(20_000)), forType: .string)
+        flashAction(String(localized: "Copied the host log"))
+    }
+
+    func retryAfterRecovery() {
+        consecutiveFailures = 0
+        start()
+    }
     /// Consecutive 1-second poll ticks where our child PID is alive yet `/api/health` fails (catches hung/frozen Node processes).
     private var unhealthyRunningTicks = 0
     private var wasHealthyOnce = false
@@ -78,6 +131,10 @@ final class HostModel {
     private var workspaceObservers: [NSObjectProtocol] = []
     private var distributedObservers: [NSObjectProtocol] = []
     private var lastTickDate = Date()
+    private var slowPollCounter = 0
+    private var lastSessionStatuses: [String: String] = [:]
+    private var hasHydratedSessions = false
+    private var actionMessageTask: Task<Void, Never>?
 
     var logURL: URL { process.logURL }
 
@@ -99,6 +156,7 @@ final class HostModel {
             desiredRunning = true
         }
         refreshPermissions()
+        MacNotificationManager.shared.installIfPossible()
         installWakeObservers()
         installNetworkMonitor()
         updateSleepAssertion()
@@ -205,7 +263,7 @@ final class HostModel {
         if shouldHold && sleepActivity == nil {
             sleepActivity = ProcessInfo.processInfo.beginActivity(
                 options: [.idleSystemSleepDisabled, .userInitiated, .suddenTerminationDisabled, .automaticTerminationDisabled],
-                reason: "Keep 9Vibe host permanently reachable from paired phones"
+                reason: "Keep TAO host permanently reachable from paired phones"
             )
         } else if !shouldHold {
             releaseSleepAssertion()
@@ -268,12 +326,17 @@ final class HostModel {
             restartTask?.cancel()
             restartTask = nil
             updateSleepAssertion()
+            let wasRunning = isRunning
             if case .running(let a) = phase, a == attached {} else { phase = .running(attached: attached); refusal = nil }
             await refreshHostData()
+            if !wasRunning {
+                WorkbenchModel.shared.onHostBecameHealthy()
+            }
             await offerApproval()
             return
         }
-        state = nil; pending = []; approved = []
+        state = nil; pending = []; approved = []; rejected = []; connections = []; sessions = []; systemStats = nil
+        hasHydratedSessions = false; lastSessionStatuses = [:]
         if process.isRunning {
             phase = .starting
             if desiredRunning && keepAlwaysRunning {
@@ -313,11 +376,115 @@ final class HostModel {
         if first && startAtOpen && !userExplicitlyStopped { start() }
     }
 
-    private func refreshHostData() async {
-        if let s = try? await api.state() { state = s }
-        if let p = try? await api.pending() { pending = p }
-        if let a = try? await api.approved() { approved = a }
-        if let on = try? await api.autoApprove() { autoApprove = on }
+    func refreshHostData(includeSlow: Bool = false) async {
+        async let st = try? api.state()
+        async let p = try? api.pending()
+        async let a = try? api.approved()
+        async let c = try? api.connections()
+        async let s = try? api.sessions()
+
+        let (stVal, pVal, aVal, cVal, sVal) = await (st, p, a, c, s)
+        if let val = pVal { pending = val }
+        if let val = aVal {
+            let prevIds = Set(approved.map(\.deviceId))
+            let nextIds = Set(val.map(\.deviceId))
+            approved = val
+            if prevIds != nextIds {
+                WorkbenchModel.shared.onHostApprovedDevicesChanged()
+            }
+        }
+        if let val = cVal { connections = val }
+        if let val = sVal { applySessionsUpdate(val) }
+        if let val = stVal { state = val }
+
+        slowPollCounter += 1
+        if includeSlow || slowPollCounter == 1 || slowPollCounter % 3 == 0 {
+            async let rej = try? api.rejected()
+            async let auto = try? api.autoApprove()
+            async let rem = try? api.remoteEnabled()
+            async let sleep = try? api.sleepInhibit()
+            async let stats = try? api.systemStats()
+            async let ver = try? api.version()
+
+            if let val = await rej { rejected = val }
+            if let val = await auto { autoApprove = val }
+            if let val = await rem { remoteEnabled = val }
+            if let val = await sleep { sleepInhibit = val }
+            if let val = await stats { systemStats = val }
+            if let val = await ver { hostVersion = val }
+        }
+    }
+
+    private func applySessionsUpdate(_ next: [HostSessionItem]) {
+        let shouldNotify = hasHydratedSessions
+        hasHydratedSessions = true
+        var nextMap: [String: String] = [:]
+        for item in next {
+            let cur = item.normalizedStatus
+            nextMap[item.id] = cur
+            if shouldNotify, let prev = lastSessionStatuses[item.id], prev != cur,
+               !WorkbenchModel.shared.isViewingThisMac(terminalID: item.id) {
+                MacNotificationManager.shared.notifyTransition(session: item, previous: prev, next: cur)
+            }
+        }
+        lastSessionStatuses = nextMap
+        sessions = next
+    }
+
+    func refreshLogs() async {
+        if let lines = try? await api.logs(lines: 250) {
+            logs = lines
+        }
+    }
+
+    func clearLogs() {
+        Task {
+            try? await api.clearLogs()
+            await refreshLogs()
+            flashAction(String(localized: "Logs cleared"))
+        }
+    }
+
+    func refreshQuota() async {
+        quotaLoading = true
+        quotaError = nil
+        defer { quotaLoading = false }
+        do {
+            let snap = try await api.quota()
+            quotaSnapshot = snap
+            if !snap.success {
+                quotaError = snap.error ?? String(localized: "Could not read AI quota.")
+            }
+        } catch HostAPIError.badStatus(404) {
+            quotaError = String(localized: "Restart the host to enable live AI quota tracking.")
+        } catch {
+            quotaError = String(localized: "Could not reach the host for AI quota.")
+        }
+    }
+
+    func flashAction(_ text: String) {
+        actionMessage = text
+        actionMessageTask?.cancel()
+        actionMessageTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: 2_500_000_000)
+            guard !Task.isCancelled else { return }
+            self?.actionMessage = nil
+        }
+    }
+
+    func restartOwnedHost() {
+        if case .running(let attached) = phase, attached {
+            flashAction(String(localized: "Host was started in a terminal — restart it from that terminal."))
+            return
+        }
+        Task {
+            let proc = process
+            if proc.isRunning {
+                phase = .starting
+                await Task.detached { _ = proc.stop(grace: 3) }.value
+            }
+            start()
+        }
     }
 
     func refreshPermissions() {
@@ -334,7 +501,8 @@ final class HostModel {
         restartTask = nil
         updateSleepAssertion()
         syncWatchdogAgent()
-        node = NodeLocator.find(home: home, pathEnv: ProcessInfo.processInfo.environment["PATH"] ?? "")
+        let launchEnv = loginShellEnvironment()
+        node = NodeLocator.find(home: home, pathEnv: launchEnv["PATH"] ?? "")
         let listening = PortProbe.isListening(port: HostEnvironment.port)
         Task {
             let healthy = listening ? await api.isHealthy() : false
@@ -362,7 +530,7 @@ final class HostModel {
             refusal = nil
             if healthy { return }                       // a host is already there: the poll attaches to it
             guard let node, let hostRoot else { return }
-            let env = HostEnvironment.make(base: ProcessInfo.processInfo.environment, home: home)
+            let env = HostEnvironment.make(base: launchEnv, home: home)
             do {
                 unhealthyRunningTicks = 0
                 wasHealthyOnce = false
@@ -411,7 +579,7 @@ final class HostModel {
         let panel = NSOpenPanel()
         panel.canChooseDirectories = true
         panel.canChooseFiles = false
-        panel.message = String(localized: "Choose the 9Vibe folder (the one that contains \"host\")")
+        panel.message = String(localized: "Choose the TAO folder (the one that contains \"host\")")
         NSApp.activate(ignoringOtherApps: true)
         guard panel.runModal() == .OK, let url = panel.url else { return }
         guard HostLocator.isHostRoot(url.path) else {
@@ -435,12 +603,97 @@ final class HostModel {
     }
 
     func remove(_ device: ApprovedDevice) {
-        Task { try? await api.remove(deviceId: device.deviceId); await refreshHostData() }
+        Task { try? await api.remove(deviceId: device.deviceId); await refreshHostData(includeSlow: true) }
+    }
+
+    func disconnect(_ device: ApprovedDevice) {
+        Task {
+            try? await api.disconnect(deviceId: device.deviceId)
+            await refreshHostData(includeSlow: true)
+            flashAction(String(localized: "Disconnected device"))
+        }
+    }
+
+    func renameDevice(_ device: ApprovedDevice, to label: String) {
+        let trimmed = label.trimmingCharacters(in: .whitespacesAndNewlines)
+        Task {
+            try? await api.setDeviceLabel(deviceId: device.deviceId, label: trimmed)
+            await refreshHostData(includeSlow: true)
+        }
+    }
+
+    func approvePending(_ device: PendingDevice) {
+        Task { try? await api.approve(socketId: device.socketId); await refreshHostData(includeSlow: true) }
+    }
+
+    func rejectPending(_ device: PendingDevice) {
+        Task { try? await api.reject(socketId: device.socketId); await refreshHostData(includeSlow: true) }
+    }
+
+    func approveRejected(_ device: RejectedDevice) {
+        Task { try? await api.approveRejected(deviceId: device.deviceId); await refreshHostData(includeSlow: true) }
+    }
+
+    func clearRejected(_ device: RejectedDevice) {
+        Task { try? await api.clearRejected(deviceId: device.deviceId); await refreshHostData(includeSlow: true) }
+    }
+
+    func setAutoApprove(_ enabled: Bool) {
+        Task {
+            if let val = try? await api.setAutoApprove(enabled) { autoApprove = val }
+            await refreshHostData(includeSlow: true)
+        }
+    }
+
+    func setDesktopEnabled(_ enabled: Bool) {
+        Task {
+            _ = try? await api.setDesktopEnabled(enabled)
+            await refreshHostData(includeSlow: true)
+        }
+    }
+
+    func setRemoteEnabled(_ enabled: Bool) {
+        Task {
+            if let val = try? await api.setRemoteEnabled(enabled) { remoteEnabled = val }
+            await refreshHostData(includeSlow: true)
+        }
+    }
+
+    func setSleepInhibitMode(_ mode: String) {
+        Task {
+            if let updated = try? await api.setSleepInhibit(mode: mode) { sleepInhibit = updated }
+        }
+    }
+
+    func deleteSession(_ session: HostSessionItem) {
+        Task {
+            try? await api.deleteSession(sessionId: session.id)
+            await refreshHostData(includeSlow: true)
+        }
+    }
+
+    func activeConnections(for deviceId: String) -> [ActiveConnection] {
+        connections.filter { $0.deviceId == deviceId }
+    }
+
+    var agentActivityCounts: (working: Int, blocked: Int, done: Int) {
+        var working = 0, blocked = 0, done = 0
+        for s in sessions {
+            switch s.normalizedStatus {
+            case "working": working += 1
+            case "blocked": blocked += 1
+            case "done": done += 1
+            default: break
+            }
+        }
+        return (working, blocked, done)
     }
 
     /// A phone is asking to come in. Always a deliberate answer: Deny is the default button and nothing is approved by timing out.
     private func offerApproval() async {
-        guard !approvalOpen, let first = pending.first else { return }
+        // The workbench pairing this Mac answers its own prompt (see WorkbenchModel.pairThisMac); only while it is pairing.
+        let ownDevice = WorkbenchModel.shared.ownDeviceAwaitingApproval
+        guard !approvalOpen, let first = pending.first(where: { $0.deviceId != ownDevice }) else { return }
         approvalOpen = true
         defer { approvalOpen = false }
         let alert = NSAlert()

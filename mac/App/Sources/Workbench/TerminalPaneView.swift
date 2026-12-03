@@ -1,0 +1,285 @@
+import AppKit
+import SwiftTerm
+import SwiftUI
+import VibeTransport
+import WorkbenchCore
+
+/// Custom `SwiftTerm.TerminalView` subclass enabling reliable `⌘C` / `⌘V` / `⌘A` (independent of
+/// `MenuBarExtra` main-menu swaps), smart `Ctrl+C` selection copy (copies selected text to clipboard when
+/// a selection is active; sends `\x03` SIGINT to the PTY when nothing is selected), and right-click context menu.
+final class WorkbenchTerminalView: TerminalView {
+    private var keyMonitor: Any?
+
+    deinit {
+        if let keyMonitor {
+            NSEvent.removeMonitor(keyMonitor)
+        }
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if window != nil {
+            installKeyMonitorIfNeeded()
+        } else if let keyMonitor {
+            NSEvent.removeMonitor(keyMonitor)
+            self.keyMonitor = nil
+        }
+    }
+
+    private func installKeyMonitorIfNeeded() {
+        guard keyMonitor == nil else { return }
+        keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            guard let self, let win = self.window, event.window === win, win.firstResponder === self else {
+                return event
+            }
+            if self.handleControlCopyPasteShortcut(event) {
+                return nil
+            }
+            return event
+        }
+    }
+
+    private func copySelectedTextIfAvailable() -> Bool {
+        guard let selected = getSelection(), !selected.isEmpty else { return false }
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(selected, forType: .string)
+        return true
+    }
+
+    private func handleControlCopyPasteShortcut(_ event: NSEvent) -> Bool {
+        let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+        let chars = event.charactersIgnoringModifiers?.lowercased()
+        // Smart Ctrl+C: when text is selected inside the terminal, copy to clipboard instead of sending SIGINT!
+        if flags == .control, chars == "c" {
+            if copySelectedTextIfAvailable() {
+                selectNone()
+                return true
+            }
+        }
+        if flags == [.control, .shift], chars == "c" {
+            if !copySelectedTextIfAvailable() {
+                copy(self)
+            }
+            return true
+        }
+        if flags == [.control, .shift], chars == "v" {
+            paste(self)
+            return true
+        }
+        return false
+    }
+
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        if handleControlCopyPasteShortcut(event) {
+            return true
+        }
+        let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+        if flags == .command || flags == [.command, .shift] {
+            switch event.charactersIgnoringModifiers?.lowercased() {
+            case "c":
+                if !copySelectedTextIfAvailable() {
+                    copy(self)
+                }
+                return true
+            case "v":
+                paste(self)
+                return true
+            case "a":
+                selectAll(self)
+                return true
+            default:
+                break
+            }
+        }
+        return super.performKeyEquivalent(with: event)
+    }
+
+    override func menu(for event: NSEvent) -> NSMenu? {
+        let m = NSMenu()
+        let copyItem = NSMenuItem(title: String(localized: "Copy"), action: #selector(copySelectionFromMenu(_:)), keyEquivalent: "c")
+        copyItem.target = self
+        copyItem.isEnabled = (getSelection()?.isEmpty == false)
+        m.addItem(copyItem)
+
+        let pasteItem = NSMenuItem(title: String(localized: "Paste"), action: #selector(paste(_:)), keyEquivalent: "v")
+        pasteItem.target = self
+        m.addItem(pasteItem)
+
+        m.addItem(.separator())
+
+        let selectAllItem = NSMenuItem(title: String(localized: "Select All"), action: #selector(selectAll(_:)), keyEquivalent: "a")
+        selectAllItem.target = self
+        m.addItem(selectAllItem)
+        return m
+    }
+
+    @objc private func copySelectionFromMenu(_ sender: Any?) {
+        if !copySelectedTextIfAvailable() {
+            copy(self)
+        }
+    }
+}
+
+/// Padded AppKit container so SwiftTerm text never hugs the pane's left/right/top/bottom edges.
+final class TerminalPaddedContainerView: NSView {
+    let terminalView: WorkbenchTerminalView
+    var contentInsets: NSEdgeInsets
+
+    init(terminalView: WorkbenchTerminalView, contentInsets: NSEdgeInsets, backgroundColor: NSColor) {
+        self.terminalView = terminalView
+        self.contentInsets = contentInsets
+        super.init(frame: NSRect(x: 0, y: 0, width: 800, height: 500))
+        wantsLayer = true
+        layer?.backgroundColor = backgroundColor.cgColor
+        addSubview(terminalView)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    override func layout() {
+        super.layout()
+        let insetRect = NSRect(
+            x: contentInsets.left,
+            y: contentInsets.bottom,
+            width: max(40, bounds.width - contentInsets.left - contentInsets.right),
+            height: max(40, bounds.height - contentInsets.top - contentInsets.bottom)
+        )
+        if terminalView.frame != insetRect {
+            terminalView.frame = insetRect
+        }
+    }
+}
+
+/// The raw terminal of a session (SwiftTerm, AppKit), joined live: replay on attach, output as it comes, keystrokes and
+/// resizes back to the host. The same PTY the conversation view types into.
+struct TerminalPaneView: NSViewRepresentable {
+    let session: ComputerSession
+    let terminalID: String
+
+    func makeCoordinator() -> Coordinator { Coordinator(session: session, terminalID: terminalID) }
+
+    func makeNSView(context: Context) -> TerminalPaddedContainerView {
+        let bgColor = NSColor(calibratedRed: 0.08, green: 0.09, blue: 0.11, alpha: 1)
+        let view = WorkbenchTerminalView(frame: NSRect(x: 0, y: 0, width: 800, height: 500),
+                                         font: NSFont.monospacedSystemFont(ofSize: 12.5, weight: .regular))
+        view.terminalDelegate = context.coordinator
+        view.optionAsMetaKey = true
+        view.getTerminal().changeHistorySize(50_000)
+        view.nativeBackgroundColor = bgColor
+        view.nativeForegroundColor = NSColor(calibratedWhite: 0.9, alpha: 1)
+        context.coordinator.view = view
+        let container = TerminalPaddedContainerView(
+            terminalView: view,
+            contentInsets: NSEdgeInsets(top: 10, left: 16, bottom: 10, right: 16),
+            backgroundColor: bgColor
+        )
+        DispatchQueue.main.async { context.coordinator.bindIfReady() }
+        return container
+    }
+
+    func updateNSView(_ nsView: TerminalPaddedContainerView, context: Context) {}
+
+    static func dismantleNSView(_ nsView: TerminalPaddedContainerView, coordinator: Coordinator) {
+        coordinator.detach()
+    }
+
+    @MainActor
+    final class Coordinator: NSObject, @preconcurrency TerminalViewDelegate {
+        let session: ComputerSession
+        let terminalID: String
+        weak var view: TerminalView?
+        private var terminal: TerminalSession?
+        private var joined = false
+        private var replaying = false
+        private var lastSize: (Int, Int)?
+
+        init(session: ComputerSession, terminalID: String) {
+            self.session = session
+            self.terminalID = terminalID
+        }
+
+        func bindIfReady() {
+            guard terminal == nil, let view, let t = session.makeTerminalSession(terminalID) else { return }
+            terminal = t
+            t.onReset = { [weak self] in
+                self?.view?.feed(text: "\u{1b}c")
+            }
+            t.onData = { [weak self] data in
+                self?.view?.feed(byteArray: ArraySlice([UInt8](data)))
+            }
+            t.onReplayData = { [weak self] data in
+                guard let self else { return }
+                self.replaying = true
+                self.view?.feed(byteArray: ArraySlice([UInt8](Self.sanitize(data))))
+                self.replaying = false
+            }
+            t.onHistoryReplay = { [weak self] data in
+                guard let self else { return }
+                self.replaying = true
+                self.view?.feed(text: "\u{1b}c")
+                self.view?.feed(byteArray: ArraySlice([UInt8](Self.sanitize(data))))
+                self.replaying = false
+            }
+            let term = view.getTerminal()
+            let cols = max(20, term.cols), rows = max(4, term.rows)
+            lastSize = (cols, rows)
+            Task { [weak self] in
+                let info = try? await t.join(cols: cols, rows: rows)
+                guard let self else { return }
+                self.joined = true
+                // Automatically hydrate the full earlier scrollback on Mac desktop whenever the PTY daemon
+                // holds more than the initial 256 KB join tail (so Mac TUI never silently clips at 256 KB).
+                if let info, info.total > info.replaySize, t.hasMoreHistory {
+                    _ = try? await t.requestOlderHistory(loadAll: true)
+                }
+            }
+        }
+
+        func detach() {
+            terminal?.detach()
+            terminal = nil
+            joined = false
+        }
+
+        /// Sanitizes replayed terminal scrollback via the shared T3-Code-modeled sanitizer: strips `ESC[3J`,
+        /// terminal query sequences (`DSR`/`CPR`/`DA`/`DECRQM`/`XTVERSION`/Kitty `?u`/`DCS`/`OSC 10-12`),
+        /// and closes unterminated DEC 2026 synchronized-output frames.
+        static func sanitize(_ data: Data) -> Data {
+            TerminalReplaySanitizer.sanitize(data)
+        }
+
+        // MARK: TerminalViewDelegate
+
+        func sizeChanged(source: TerminalView, newCols: Int, newRows: Int) {
+            guard newCols >= 10, newRows >= 2 else { return }
+            if let last = lastSize, last == (newCols, newRows) { return }
+            lastSize = (newCols, newRows)
+            if joined { try? terminal?.resize(cols: newCols, rows: newRows) }
+        }
+
+        func setTerminalTitle(source: TerminalView, title: String) {}
+        func hostCurrentDirectoryUpdate(source: TerminalView, directory: String?) {}
+
+        func send(source: TerminalView, data: ArraySlice<UInt8>) {
+            guard !replaying else { return }                 // answers to queries inside old output
+            try? session.sendInput(String(decoding: Data(data), as: UTF8.self), to: terminalID)
+        }
+
+        func scrolled(source: TerminalView, position: Double) {}
+
+        func requestOpenLink(source: TerminalView, link: String, params: [String: String]) {
+            guard let url = URL(string: link), ["http", "https"].contains(url.scheme?.lowercased() ?? "") else { return }
+            NSWorkspace.shared.open(url)
+        }
+
+        func bell(source: TerminalView) { NSSound.beep() }
+        func clipboardCopy(source: TerminalView, content: Data) {
+            guard let text = String(data: content, encoding: .utf8), !text.isEmpty else { return }
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(text, forType: .string)
+        }
+        func iTermContent(source: TerminalView, content: ArraySlice<UInt8>) {}
+        func rangeChanged(source: TerminalView, startY: Int, endY: Int) {}
+    }
+}
