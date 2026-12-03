@@ -16,6 +16,8 @@ import { attachmentMeta } from "./aiAttachment.js";
 import { getLastOutputAt, touchOutput, OUTPUT_LIVE_WINDOW_MS } from "../terminal/statusManager.js";
 import { TURN_END_EVENTS } from "./aiStatus.js";
 import { saveAiPreference } from "./models.js";
+import { mergeUnifiedEvents, clearProviderHandoff, recordTurnInterrupted, isForeignProviderConversation } from "./providerHandoff.js";
+import { requeueInFlightForSession } from "./agentCollab.js";
 import { PATHS } from "../../lib/constants.js";
 import { createLogger } from "../../lib/logger.js";
 
@@ -27,6 +29,20 @@ const stripAnsi = (text) => String(text || "").replace(ANSI_RE, "");
 
 // Engines whose CLI the daemon owns, and each engine's doctor command — both declared
 // in the adapter registry (adapters/index.js).
+
+// Keep only events strictly before the N-th (0-based) user_message so a pre-flush transcript read never resurrects rewound turns.
+function trimEventsToUserTurns(events, maxUserTurns) {
+  if (!Array.isArray(events) || !Number.isInteger(maxUserTurns) || maxUserTurns < 0) return events;
+  if (maxUserTurns === 0) return [];
+  let seen = 0;
+  for (let i = 0; i < events.length; i++) {
+    if (events[i]?.event === "user_message") {
+      if (seen === maxUserTurns) return events.slice(0, i);
+      seen++;
+    }
+  }
+  return events;
+}
 
 // Spawns only the doctor command itself — never an AI session.
 export async function runEngineDoctor(engine, cwd, mock = false) {
@@ -276,7 +292,11 @@ export class AiSession {
     this.goalReading = null;
     this.goalKey = null;
 
-    const snap = loadSessionSnapshot(id, engine);
+    const forceFresh = options.forceFresh === true;
+    if (forceFresh) {
+      try { fs.unlinkSync(aiSnapshotFile(id, engine)); } catch {}
+    }
+    const snap = forceFresh ? null : loadSessionSnapshot(id, engine);
     // Caller options win; snapshot picks survive the restart that lost this RAM copy.
     this.options = { ...(snap?.options || {}), ...options };
     // Byte offset into the append-only transcript; a first read starts at the file's current end, not zero.
@@ -289,12 +309,19 @@ export class AiSession {
     this.consumedEpoch = snap?.consumedEpoch ?? null;
     this.ready = null;
     // cliSessionId is client-supplied and becomes CLI argv, so it is validated like `resume` — a leading "-" would be read as a flag.
+    const explicitFresh = forceFresh || options.cliSessionId === null;
     const requestedId = typeof options.cliSessionId === "string" && RESUME_ID_RE.test(options.cliSessionId)
       ? options.cliSessionId
       : null;
-    const bindId = snap?.threadId || snap?.cliSessionId || requestedId || options.threadId || options.sessionId || null;
+    const rawBindId = explicitFresh
+      ? null
+      : (requestedId || snap?.threadId || snap?.cliSessionId || options.threadId || options.sessionId || null);
+    // T3 Code ProviderThread invariant: NEVER bind a native ID already owned by a different engine!
+    const bindId = (rawBindId && !isForeignProviderConversation(id, engine, rawBindId)) ? rawBindId : null;
     this.threadId = engine === AI_ENGINES.CODEX ? bindId : null;
     this.cliSessionId = engine === AI_ENGINES.CODEX ? null : bindId;
+    this._turnAssistantText = "";
+    this._turnTools = [];
     // Rebuilt from the CLI's own store below — the snapshot no longer carries the log.
     this.history = [];
     // One read of the store answers both the log and the harness's own session state —
@@ -303,7 +330,13 @@ export class AiSession {
     if (bindId) {
       const rebuilt = this._rebuildFromStore(bindId);
       restoredState = rebuilt.state;
-      if (rebuilt.events) this.history = mergeCarried(cliEventsOf(this.history), rebuilt.events);
+      const unified = mergeUnifiedEvents(this.id, this.engine, rebuilt.events || []);
+      if (unified.length > 0) this.history = renumber(capLog(mergeCarried(cliEventsOf(this.history), unified)));
+    } else {
+      // Newly materialized provider on a switched session: immediately seed archived turns
+      // from previous providers so `publicSession(session)` / `ai:create` never drops history!
+      const archivedOnly = mergeUnifiedEvents(this.id, this.engine, []);
+      if (archivedOnly.length > 0) this.history = renumber(capLog(archivedOnly));
     }
     // Restored async rows have no live watchdog left; settle them or they spin forever.
     this._settleRestoredAsync();
@@ -397,7 +430,8 @@ export class AiSession {
     if (!daemonClient.isConnected()) return;
     try {
       const saved = await daemonClient.kvGet(kvKey(this.id));
-      if (!saved) return;
+      // Never leak a previous provider's conversation ID/model/effort across a provider switch.
+      if (!saved || (saved.engine && saved.engine !== this.engine)) return;
       if (saved.lastPrompt && !this.lastPrompt) {
         this.lastPrompt = saved.lastPrompt;
       }
@@ -418,8 +452,16 @@ export class AiSession {
         this.effort = saved.effort;
       }
       if (saved.cwd && !this.cwd) this.cwd = saved.cwd;
-      if (saved.cliSessionId && !this.cliSessionId) this.cliSessionId = saved.cliSessionId;
-      if (saved.threadId && !this.threadId) this.threadId = saved.threadId;
+      const explicitFresh = this.options.forceFresh === true || this.options.cliSessionId === null;
+      if (!explicitFresh) {
+        if (this.engine === AI_ENGINES.CODEX) {
+          if (saved.threadId && !this.threadId && !isForeignProviderConversation(this.id, this.engine, saved.threadId)) {
+            this.threadId = saved.threadId;
+          }
+        } else if (saved.cliSessionId && !this.cliSessionId && !isForeignProviderConversation(this.id, this.engine, saved.cliSessionId)) {
+          this.cliSessionId = saved.cliSessionId;
+        }
+      }
       if (saved.asleep) this.asleep = true;
       if (saved.options) this.options = { ...saved.options, ...this.options };
       if (Array.isArray(saved.carried) && saved.carried.length) {
@@ -607,26 +649,85 @@ export class AiSession {
 
   // Rebuild and reset every client before the hydrate is answered, so the ack's window covers everything.
   refreshFromStore() {
-    if (!this.cliSessionId) return false;
-    const { events: log } = this._rebuildFromStore(this.cliSessionId);
+    const storeId = this.cliSessionId || this.threadId;
+    if (!storeId) return false;
+    if (this._rewindExpectedTurns === 0) {
+      this._adoptLog([]);
+      return true;
+    }
+    let { events: log } = this._rebuildFromStore(storeId, this._rewindLeafOverride || null);
     if (!log) return false;
+    if (Number.isInteger(this._rewindExpectedTurns) && this._rewindExpectedTurns > 0) {
+      log = trimEventsToUserTurns(log, this._rewindExpectedTurns);
+    }
     this._adoptLog(log);
     return true;
   }
 
   // A rewind shortened the CLI's own store; rebuild + reset or clients keep rendering the discarded turns.
-  reloadFromStore(leafOverride = null) {
-    if (!this.cliSessionId) return false;
+  reloadFromStore(leafOverride = null, expectedUserTurns = null) {
+    const storeId = this.cliSessionId || this.threadId;
+    this._rewindLeafOverride = leafOverride || null;
+    this._rewindExpectedTurns = Number.isInteger(expectedUserTurns) && expectedUserTurns >= 0 ? expectedUserTurns : null;
+    if (this._rewindExpectedTurns === 0) {
+      this._adoptLog([]);
+      return true;
+    }
+    if (!storeId) {
+      if (this._rewindExpectedTurns !== null) {
+        const currentCli = (this.history || []).filter((e) => !isCarriedRecord(e) && e.event !== "init");
+        this._adoptLog(trimEventsToUserTurns(currentCli, this._rewindExpectedTurns));
+        return true;
+      }
+      return false;
+    }
     // Without leafOverride the file is read in the ~50ms before the CLI writes the new pointer, so the pre-cut branch comes back.
-    const { events: log } = this._rebuildFromStore(this.cliSessionId, leafOverride);
-    if (!log) return false;
+    let { events: log } = this._rebuildFromStore(storeId, leafOverride);
+    if (!log) {
+      if (this._rewindExpectedTurns !== null) {
+        const currentCli = (this.history || []).filter((e) => !isCarriedRecord(e) && e.event !== "init");
+        this._adoptLog(trimEventsToUserTurns(currentCli, this._rewindExpectedTurns));
+        return true;
+      }
+      return false;
+    }
+    if (this._rewindExpectedTurns !== null) {
+      log = trimEventsToUserTurns(log, this._rewindExpectedTurns);
+    }
     this._adoptLog(log);
     return true;
   }
 
+  // Wakes a sleeping/idle-killed persistent adapter (Codex app-server or Claude stream-json) before a rewind RPC.
+  async ensureStartedForRewind() {
+    if (this.destroyed) return;
+    if (this.ready) await this.ready.catch(() => {});
+    if (this.engine === AI_ENGINES.CODEX) {
+      if (!this.adapter?.appServer?.rpc || !this.adapter?.activeThreadId || this.asleep) {
+        this.asleep = false;
+        const resumeId = this.threadId || this.cliSessionId || this.adapter?.activeThreadId || null;
+        if (resumeId && this.adapter?.start) {
+          await this.adapter.start(this.permissionMode || "default", resumeId).catch(() => {});
+        }
+      }
+      return;
+    }
+    if (this.engine === AI_ENGINES.CLAUDE && (this.asleep || !this.adapter?.rpc)) {
+      this.asleep = false;
+      await this.ensureProcAlive?.().catch(() => {});
+      if (!this.adapter?.rpc && this.adapter?.start) {
+        const fetch = await this.adapter.start(this.permissionMode || "default", this.cliSessionId).catch(() => null);
+        if (fetch) this._replay(fetch);
+      }
+    }
+  }
+
   _adoptLog(events) {
+    // Preserve archived cross-provider segments ahead of the current CLI transcript so
+    // switching providers never erases earlier turns on reload/refresh.
+    const unified = mergeUnifiedEvents(this.id, this.engine, events);
     // Replace with what the transcript reconstructs, but carry the harness-only records across at their old positions — never re-emit them.
-    const merged = mergeCarried(cliEventsOf(this.history), events);
+    const merged = mergeCarried(cliEventsOf(this.history), unified);
     // From 1, and the counter restarts — else the next live event carries the dead log's seq and is dropped.
     const log = renumber(capLog(merged));
     this.seqCounter = log.length;
@@ -641,13 +742,32 @@ export class AiSession {
       taskRecords: this.taskRecords(),
       queue: this.getQueue(),
       ...this.turnState()
-    });
+    }, undefined, this.logEpoch, this.engine);
     for (const ev of replay) {
       // replay: true marks history so the status mirror stands down; the pane still consumes each one.
-      this.onEvent?.(this.id, ev.event, { ...ev.data, replay: true }, ev.seq);
+      this.onEvent?.(this.id, ev.event, { ...ev.data, replay: true }, ev.seq, this.logEpoch, this.engine);
     }
     this.flushSaveSnapshot();
     return log;
+  }
+
+  // Seed archived turns from earlier providers into a newly switched/restored AiSession
+  // without losing any current-provider history already loaded.
+  seedUnifiedHistory({ fromEngine = null, toEngine = null, model = null, emitSwitchNotice = false } = {}) {
+    const current = (this.history || []).filter((e) => !e?._archivedSegment && !e?.data?._archivedSegment && e.event !== "init");
+    const merged = mergeUnifiedEvents(this.id, this.engine, current);
+    if (emitSwitchNotice && fromEngine && toEngine && fromEngine !== toEngine) {
+      merged.push({
+        event: "provider_switched",
+        data: { fromEngine, toEngine, model: model || this.model || "" },
+        timestamp: Date.now()
+      });
+    }
+    if (merged.length === 0) return false;
+    const log = renumber(capLog(merged));
+    this.seqCounter = log.length;
+    this.history = log;
+    return true;
   }
 
   // The CLI's own transcript is not bounded by the daemon's buffer, so a gap is recoverable from it.
@@ -731,21 +851,34 @@ export class AiSession {
     // The CLI reset its own conversation (/clear elsewhere, plan-mode exit, fresh-session):
     // rebind and rewind — the process already lives on, so no rebuild.
     if (event === "cli_reset") {
+      this._rewindLeafOverride = null;
+      this._rewindExpectedTurns = null;
       this._resetConversation({ conversationId: data?.conversationId || null });
       return;
+    }
+    if (event === "user_message" && !data?.replay) {
+      this._rewindLeafOverride = null;
+      this._rewindExpectedTurns = null;
     }
     // A record the harness itself does not keep is not history — see LIVE_ONLY_CLI_SUBTYPES.
     if (record && event === "cli_event" && LIVE_ONLY_CLI_SUBTYPES.has(data?.subtype)) record = false;
     if (record && event === "cli_event" && LIVE_ONLY_CLI_TYPES.has(data?.type)) record = false;
     if (event === "init") {
-      if (data?.threadId) this.threadId = data.threadId;
-      // A DIFFERENT conversation drops the byte offset — it indexes one transcript file; the same id keeps it.
-      if (data?.sessionId && data.sessionId !== this.cliSessionId) {
-        this.attachmentOffset = null;
-        // Drop the old conversation's title too, or the tab keeps it after /clear.
-        this.threadTitle = "";
+      if (this.engine === AI_ENGINES.CODEX) {
+        if (data?.threadId && !isForeignProviderConversation(this.id, this.engine, data.threadId)) {
+          this.threadId = data.threadId;
+        }
+      } else {
+        // A DIFFERENT conversation drops the byte offset — it indexes one transcript file; the same id keeps it.
+        if (data?.sessionId && !isForeignProviderConversation(this.id, this.engine, data.sessionId)) {
+          if (data.sessionId !== this.cliSessionId) {
+            this.attachmentOffset = null;
+            // Drop the old conversation's title too, or the tab keeps it after /clear.
+            this.threadTitle = "";
+          }
+          this.cliSessionId = data.sessionId;
+        }
       }
-      if (data?.sessionId) this.cliSessionId = data.sessionId;
       // Only a real model id may be remembered — a human label sent back as -m 404s the provider.
       if (data?.model && !MODEL_LABELS.has(data.model)) this.model = data.model;
       if (data?.effort) this.effort = data.effort;
@@ -771,12 +904,34 @@ export class AiSession {
     if (event === "user_message") {
       this.turnStartedAt = now;
       this.lastTurnMs = 0;
+      this._turnAssistantText = "";
+      this._turnTools = [];
       // A prompt wakes a sleeping pane; the respawn itself is _startManaged's.
       this.asleep = false;
+    } else if (event === "delta" && typeof data?.text === "string" && data.text) {
+      if ((this._turnAssistantText?.length || 0) < 8000) {
+        this._turnAssistantText = `${this._turnAssistantText || ""}${data.text}`;
+      }
+    } else if ((event === "tool_start" || event === "tool_use") && data?.name) {
+      if (!Array.isArray(this._turnTools)) this._turnTools = [];
+      if (this._turnTools.length < 12) this._turnTools.push(String(data.name));
     } else if (TURN_END_EVENTS.has(event)) {
       if (this.turnStartedAt) this.lastTurnMs = now - this.turnStartedAt;
       // Copied, not mutated — capEvent may hand back the adapter's own object.
       data = { ...data, turnMs: this.lastTurnMs };
+      if (
+        this.isTurnRunning &&
+        !this.destroyed &&
+        (event === "exit" || (event === "turn_complete" && data?.subtype === "exit"))
+      ) {
+        const reason = data?.error || (data?.code != null ? `${this.engine} exited (code ${data.code})` : `${this.engine} exited unexpectedly`);
+        recordTurnInterrupted(this.id, {
+          engine: this.engine,
+          reason,
+          partialAssistantText: this._turnAssistantText || ""
+        });
+        requeueInFlightForSession(this.id, reason);
+      }
     }
     const childEvent = CHILD_EVENTS[event];
     const wire = data?.parentToolUseId && childEvent ? { event: childEvent, data } : { event, data };
@@ -800,7 +955,7 @@ export class AiSession {
     // Unrecorded events carry no seq — the client's watermark only knows recorded ones.
     // Chats have no PTY, so without this stamp the idle watchdog sees every turn as stalled from birth.
     touchOutput(this.id);
-    this.onEvent?.(this.id, wire.event, data, seq, this.logEpoch);
+    this.onEvent?.(this.id, wire.event, data, seq, this.logEpoch, this.engine);
     if (record) this.scheduleSaveSnapshot();
 
     // The CLI's own task-end record settles the async row and disarms its clock (keyed by tool_use_id).
@@ -852,7 +1007,7 @@ export class AiSession {
   }
 
   emitQueueUpdate() {
-    this.onEvent?.(this.id, "queue_update", { queue: this.getQueue() });
+    this.onEvent?.(this.id, "queue_update", { queue: this.getQueue() }, undefined, this.logEpoch, this.engine);
   }
 
   removeQueueItem(id) {
@@ -1092,13 +1247,13 @@ export class AiSession {
       // Empty and stated — silence keeps the old task set drawn.
       taskRecords: [],
       lastTurnMs: 0, isTurnRunning: false, elapsedMs: 0
-    });
-    this.onEvent?.(this.id, "init", init);
+    }, undefined, this.logEpoch, this.engine);
+    this.onEvent?.(this.id, "init", init, undefined, this.logEpoch, this.engine);
     this.clearQueue();
     this.flushSaveSnapshot();
   }
 
-  sendPrompt(prompt, attachments = null) {
+  sendPrompt(prompt, attachments = null, { wirePrompt = null } = {}) {
     // /clear is a host-side reset, not a message.
     if (String(prompt).trim() === "/clear") {
       // Refused mid-turn — rebuilding the adapter would kill the turn on screen.
@@ -1106,6 +1261,7 @@ export class AiSession {
         this.emitNormalized("error", { message: "Turn is still running — stop it before /clear." });
         return;
       }
+      clearProviderHandoff(this.id);
       this._resetConversation({ rebuildProcess: true });
       return;
     }
@@ -1123,6 +1279,7 @@ export class AiSession {
       return { queued: true, item };
     }
 
+    const effectivePrompt = (typeof wirePrompt === "string" && wirePrompt.trim()) ? wirePrompt : prompt;
     this.lastPrompt = prompt;
     if (this.options.mock) {
       this.isTurnRunning = true;
@@ -1134,7 +1291,7 @@ export class AiSession {
     }
     // The adapter's busy-check first — a refused prompt must not log a turn nothing will answer.
     try {
-      this.adapter?.sendPrompt(prompt, attachments);
+      this.adapter?.sendPrompt(effectivePrompt, attachments);
     } catch (err) {
       this.emitNormalized("prompt_refused", { text: prompt, reason: String(err?.message || err) });
       if (this.promptQueue?.length) this._drainQueue();
@@ -1145,7 +1302,7 @@ export class AiSession {
     this._saveKvState(true);
     // A new prompt skips every open gate — only the host can answer a request the CLI holds.
     this.skipOpenGates();
-    // Names only — the base64 never rides the replay log.
+    // Names only — the base64 never rides the replay log. Keep display text clean (without inline handoff XML).
     this.emitNormalized("user_message", { text: prompt, attachments: attachmentMeta(attachments) });
   }
 
@@ -1216,9 +1373,9 @@ export class AiSession {
     this.options = { ...this.options, ...rest };
     // The session copy is what the snapshot stores.
     if (rest?.mode) this.permissionMode = rest.mode;
-    if (rest?.effort) this.effort = rest.effort;
+    if (typeof rest?.effort === "string") this.effort = rest.effort;
     if (rest?.model) this.model = rest.model;
-    if (rest?.model || rest?.effort) {
+    if (rest?.model || typeof rest?.effort === "string") {
       saveAiPreference(this.engine, { model: this.model, effort: this.effort });
     }
     // Resuming moves the session's own id, so a reload keeps talking to the resumed conversation.
@@ -1265,6 +1422,11 @@ export class AiSession {
     if (rest?.mode || rest?.effort || rest?.model || resume) {
       this._saveKvState();
       this.flushSaveSnapshot();
+      this.emitNormalized("options_changed", {
+        model: this.model || "",
+        effort: this.effort || "",
+        mode: this.permissionMode || ""
+      }, false);
     }
   }
 
@@ -1387,7 +1549,10 @@ export class AiSession {
     }
     const file = aiSnapshotFile(this.id, this.engine);
     const drop = () => { try { fs.unlinkSync(file); } catch {} };
-    if (stopped?.then) stopped.then(drop, drop);
-    else drop();
+    if (stopped?.then) {
+      return stopped.then(drop, drop);
+    }
+    drop();
+    return Promise.resolve();
   }
 }

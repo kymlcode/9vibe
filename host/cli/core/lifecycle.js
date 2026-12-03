@@ -33,6 +33,19 @@ export function killProcessOnPort(port) {
   } catch {}
 }
 
+export async function isHealthyHostRunning(port = SERVER_PORT) {
+  try {
+    const res = await fetch(`http://127.0.0.1:${port}/api/health`, {
+      signal: AbortSignal.timeout(1500),
+    });
+    if (!res.ok) return false;
+    const body = await res.json().catch(() => null);
+    return body?.status === "ok";
+  } catch {
+    return false;
+  }
+}
+
 export function startServerWithRestart(onReady, onServerCrash, onRestarted) {
   let currentProcess = null;
   let isShuttingDown = false;
@@ -40,6 +53,7 @@ export function startServerWithRestart(onReady, onServerCrash, onRestarted) {
   let isFirstStart = true;
   let failCount = 0;
   let healthyTimer = null;
+  let ownsPort = false;
 
   const spawnServer = () => {
     if (isFirstStart) {
@@ -58,6 +72,7 @@ export function startServerWithRestart(onReady, onServerCrash, onRestarted) {
     const spawnEnv = { ...process.env, PORT: String(SERVER_PORT) };
     if (!useDevServer) delete spawnEnv.VIBE9_ENV;
 
+    ownsPort = false;
     currentProcess = spawn(NODE_BIN, [serverPath], {
       // Neutral cwd (#42): the install dir must stay renamable — Windows pins a
       // process's cwd, so children inheriting dist/ block `npm i -g` with EBUSY.
@@ -69,9 +84,12 @@ export function startServerWithRestart(onReady, onServerCrash, onRestarted) {
     });
 
     if (healthyTimer) clearTimeout(healthyTimer);
-    healthyTimer = setTimeout(() => { failCount = 0; }, SERVER_HEALTHY_RESET_MS);
+    healthyTimer = setTimeout(() => {
+      failCount = 0;
+      ownsPort = true;
+    }, SERVER_HEALTHY_RESET_MS);
 
-    currentProcess.on("exit", (code, signal) => {
+    currentProcess.on("exit", async (code, signal) => {
       if (healthyTimer) { clearTimeout(healthyTimer); healthyTimer = null; }
       if (isShuttingDown) return;
 
@@ -84,6 +102,16 @@ export function startServerWithRestart(onReady, onServerCrash, onRestarted) {
       }
 
       logger.error(`Server exited unexpectedly (code: ${code}, signal: ${signal})`);
+      ownsPort = false;
+      // If another supervisor (e.g. a newly launched TAO.app) already took over port 2308,
+      // exit cleanly instead of crash-looping forever against EADDRINUSE.
+      if (await isHealthyHostRunning(SERVER_PORT)) {
+        logger.warn(`Another healthy TAO server is already listening on port ${SERVER_PORT} — stopping duplicate supervisor`);
+        isShuttingDown = true;
+        process.exit(0);
+        return;
+      }
+
       failCount++;
       const delay = computeDelay(RETRY_CONFIG.server, failCount);
       logger.warn(`Restarting server in ${delay}ms (fail#${failCount})`);
@@ -92,7 +120,17 @@ export function startServerWithRestart(onReady, onServerCrash, onRestarted) {
         onServerCrash();
       }
 
-      setTimeout(() => { spawnServer(); onRestarted?.(); }, delay);
+      setTimeout(async () => {
+        if (isShuttingDown) return;
+        if (await isHealthyHostRunning(SERVER_PORT)) {
+          logger.warn(`Another healthy TAO server is already listening on port ${SERVER_PORT} — stopping duplicate supervisor`);
+          isShuttingDown = true;
+          process.exit(0);
+          return;
+        }
+        spawnServer();
+        onRestarted?.();
+      }, delay);
     });
 
     currentProcess.on("error", (err) => {
@@ -106,6 +144,7 @@ export function startServerWithRestart(onReady, onServerCrash, onRestarted) {
 
   return {
     getProcess: () => currentProcess,
+    ownsServer: () => ownsPort,
     shutdown: () => {
       isShuttingDown = true;
       if (!currentProcess) return;
@@ -139,20 +178,23 @@ export function restartServer(serverManager) {
 }
 
 export function shutdownAll({ serverManager, tunnelProcess, exit = true, code = 0 } = {}) {
+  const ownsServer = serverManager?.ownsServer ? serverManager.ownsServer() : true;
   try { stopTunnelHealthWatchdog(); } catch {}
   try { serverManager?.shutdown?.(); } catch {}
   try { tunnelProcess?.kill?.(); } catch {}
-  try { killCloudflared(); } catch {}
-  try { killTray(); } catch {}
-  try { killProcessOnPort(SERVER_PORT); } catch {}
-  try { resetRestartCounter(); } catch {}
-  try { clearState(); } catch {}
-  try { clearPid("agent"); } catch {}
-  try { clearPid("cloudflared"); } catch {}
+  if (ownsServer) {
+    try { killCloudflared(); } catch {}
+    try { killTray(); } catch {}
+    try { killProcessOnPort(SERVER_PORT); } catch {}
+    try { resetRestartCounter(); } catch {}
+    try { clearState(); } catch {}
+    try { clearPid("agent"); } catch {}
+    try { clearPid("cloudflared"); } catch {}
+  }
   // Final "offline" beat before exit — never shortens the usual flush window,
   // only extends it (bounded) while the beat is in flight; if it never lands,
   // the Worker's grace window catches up.
-  const goodbye = stopSessionHeartbeat({ offline: true });
+  const goodbye = ownsServer ? stopSessionHeartbeat({ offline: true }) : null;
   if (exit) {
     const flush = new Promise((r) => setTimeout(r, SHUTDOWN_EXIT_DELAY_MS));
     const beat = goodbye
@@ -187,7 +229,7 @@ export function setupExitHandler(serverManager, tunnelProcess) {
   const onSignal = (sig) => {
     if (shuttingDown) return;
     shuttingDown = true;
-    logger.info(`Stopping 9Vibe (${sig})...`);
+    logger.info(`Stopping TAO (${sig})...`);
     shutdownAll({ serverManager, tunnelProcess });
     logger.info("Server stopped");
   };
@@ -216,7 +258,7 @@ export function setupExitHandler(serverManager, tunnelProcess) {
   process.on("uncaughtException", (err) => {
     logger.error(`Uncaught exception: ${err?.stack || err?.message || err}`);
     if (isRecoverableHostError(err)) {
-      logger.warn("Survived recoverable error — keeping 9Vibe host running");
+      logger.warn("Survived recoverable error — keeping TAO host running");
       return;
     }
     onSignal("uncaughtException");
@@ -225,7 +267,7 @@ export function setupExitHandler(serverManager, tunnelProcess) {
   process.on("unhandledRejection", (err) => {
     logger.error(`Unhandled rejection: ${err?.stack || err?.message || err}`);
     if (isRecoverableHostError(err)) {
-      logger.warn("Survived recoverable rejection — keeping 9Vibe host running");
+      logger.warn("Survived recoverable rejection — keeping TAO host running");
       return;
     }
     // Log unhandled promise rejections without tearing down an otherwise healthy host.

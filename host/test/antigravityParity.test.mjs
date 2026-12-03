@@ -78,8 +78,11 @@ await test("`agy models` becomes the host catalog", () => {
   process.env.PATH = `${bin}:${prevPath}`;
   try {
     const options = listAntigravityModelOptions();
-    assert.deepEqual(options.map((o) => o.id), ["gemini-3.8-flash-high", "gemini-3.1-pro-low", "claude-sonnet-4-6"]);
-    assert.deepEqual(options.map((o) => o.label), ["Gemini 3.8 Flash (High)", "Gemini 3.1 Pro (Low)", "Claude Sonnet 4.6 (Thinking)"]);
+    assert.deepEqual(options.map((o) => o.id), ["gemini-3.8-flash", "gemini-3.1-pro", "claude-sonnet-4-6"]);
+    assert.deepEqual(options.map((o) => o.label), ["Gemini 3.8 Flash", "Gemini 3.1 Pro", "Claude Sonnet 4.6 (Thinking)"]);
+    assert.deepEqual(options[0].efforts, ["high"]);
+    assert.deepEqual(options[1].efforts, ["low"]);
+    assert.deepEqual(options[2].efforts, []);
     assert.ok(options.every((o) => o.label && o.short));
   } finally {
     process.env.PATH = prevPath;

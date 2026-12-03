@@ -65,7 +65,25 @@ const DIFF_TOOL_SET = new Set(DIFF_TOOL_NAMES);
 export const textOf = (record) => {
   const content = record?.message?.content;
   if (typeof content === "string") return content;
-  if (Array.isArray(content)) return content.find((c) => c.type === "text")?.text || "";
+  if (Array.isArray(content)) {
+    const textBlocks = content
+      .filter((c) => c?.type === "text" && typeof c.text === "string" && c.text.trim().length > 0)
+      .map((c) => c.text);
+    if (textBlocks.length === 1) return textBlocks[0];
+    if (textBlocks.length > 1) {
+      // If a user message carries both harness/reminder blocks and typed text, keep the typed blocks
+      // instead of letting a leading injected block hide or drop the real prompt.
+      const realBlocks = textBlocks.filter((t) => !isInjectedTurn(t));
+      return (realBlocks.length > 0 ? realBlocks : textBlocks).join("\n");
+    }
+    // Preserve image-only user messages that contain image blocks without accompanying text.
+    const imageCount = content.filter((c) => c?.type === "image").length;
+    if (imageCount > 0) {
+      return imageCount === 1
+        ? "[Image]"
+        : Array.from({ length: imageCount }, (_, i) => `[Image #${i + 1}]`).join(" ");
+    }
+  }
   return "";
 };
 export const isTypedTurn = (record) => {
@@ -100,9 +118,20 @@ export function readTranscript(file) {
   return { lines, records };
 }
 
+const normalizePromptPrefix = (text) => String(text || "").replace(/\s+/g, " ").trim();
+
+function promptMatchesLastPrompt(turnText, lastPromptText) {
+  const a = normalizePromptPrefix(turnText);
+  const b = normalizePromptPrefix(lastPromptText);
+  if (!a || !b) return false;
+  const n = Math.min(48, a.length, b.length);
+  return n > 0 && a.slice(0, n) === b.slice(0, n);
+}
+
 // A rewind only moves the leafUuid pointer and leaves dropped turns in the file, and the live branch can be non-contiguous — so keep the parentUuid chain, never a line range.
 function liveTurns(records, leafOverride = null) {
   let leaf = leafOverride;
+  let lastPromptText = "";
   // leafOverride: the CLI answers a rewind ~50ms before it flushes the new last-prompt — read as-if-written in that window.
   let lastPointer = -1;
   const byUuid = new Map();
@@ -111,7 +140,13 @@ function liveTurns(records, leafOverride = null) {
   for (let index = 0; index < records.length; index++) {
     const d = records[index];
     if (!d) continue;
-    if (d.type === "last-prompt" && d.leafUuid) { if (!leafOverride) leaf = d.leafUuid; lastPointer = index; }
+    if (d.type === "last-prompt" && d.leafUuid) {
+      if (!leafOverride) {
+        leaf = d.leafUuid;
+        lastPromptText = typeof d.lastPrompt === "string" ? d.lastPrompt : "";
+      }
+      lastPointer = index;
+    }
     if (!d.uuid) continue;
     byUuid.set(d.uuid, d);
     at.set(d.uuid, index);
@@ -119,12 +154,72 @@ function liveTurns(records, leafOverride = null) {
   }
   if (!leaf || !turns.length) return null;
 
-  const onBranch = new Set();
-  for (let cur = leaf; cur && byUuid.has(cur) && !onBranch.has(cur); ) {
-    onBranch.add(cur);
-    cur = byUuid.get(cur).parentUuid;
-  }
+  const traceBranch = (startLeaf) => {
+    const chain = new Set();
+    for (let cur = startLeaf; cur && byUuid.has(cur) && !chain.has(cur); ) {
+      chain.add(cur);
+      const node = byUuid.get(cur);
+      cur = node.parentUuid || node.logicalParentUuid || null;
+    }
+    return chain;
+  };
+
+  const descendsFrom = (nodeUuid, ancestorUuid) => {
+    if (!nodeUuid || !ancestorUuid) return false;
+    const seen = new Set();
+    for (let cur = nodeUuid; cur && byUuid.has(cur) && !seen.has(cur); ) {
+      if (cur === ancestorUuid) return true;
+      seen.add(cur);
+      const node = byUuid.get(cur);
+      cur = node.parentUuid || node.logicalParentUuid || null;
+    }
+    return false;
+  };
+
+  let onBranch = traceBranch(leaf);
   if (!onBranch.size) return null;
+
+  // Heal stale `last-prompt` pointers: Claude CLI occasionally flushes a trailing `last-prompt`
+  // whose `lastPrompt` text names a newer descendant turn while its `leafUuid` still points at an
+  // earlier ancestor (dropping real turns at the tail). Only advance when `lastPrompt` does NOT
+  // match the latest turn on `leaf`'s chain AND DOES match a descendant turn — real rewinds match
+  // the rewound turn on `leaf`'s chain and stay untouched.
+  if (!leafOverride && lastPromptText) {
+    let latestOnBranchTurn = null;
+    for (let i = turns.length - 1; i >= 0; i--) {
+      if (onBranch.has(turns[i])) { latestOnBranchTurn = turns[i]; break; }
+    }
+    const leafMatchesPrompt = latestOnBranchTurn
+      ? promptMatchesLastPrompt(textOf(byUuid.get(latestOnBranchTurn)), lastPromptText)
+      : false;
+    if (!leafMatchesPrompt) {
+      let matchedDescendantTurn = null;
+      for (let i = turns.length - 1; i >= 0; i--) {
+        const u = turns[i];
+        if (onBranch.has(u)) continue;
+        if (promptMatchesLastPrompt(textOf(byUuid.get(u)), lastPromptText) && descendsFrom(u, leaf)) {
+          matchedDescendantTurn = u;
+          break;
+        }
+      }
+      if (matchedDescendantTurn) {
+        let bestLeaf = matchedDescendantTurn;
+        for (let i = records.length - 1; i >= 0; i--) {
+          const r = records[i];
+          if (!r?.uuid || r.isSidechain) continue;
+          if (descendsFrom(r.uuid, matchedDescendantTurn)) {
+            bestLeaf = r.uuid;
+            break;
+          }
+        }
+        const healed = traceBranch(bestLeaf);
+        if (healed.size > onBranch.size) {
+          leaf = bestLeaf;
+          onBranch = healed;
+        }
+      }
+    }
+  }
 
   // Outside the pointer's reach, believe the file: turns above a compaction and below the newest last-prompt stay live — but an override speaks for everything below it.
   let firstReached = Infinity;
@@ -313,9 +408,20 @@ function buildClaudeEvents(resolved, records, live, startSeq) {
       }
     };
 
+    const parseTs = (raw) => {
+      if (typeof raw === "number" && Number.isFinite(raw)) return raw;
+      if (typeof raw === "string" && raw) {
+        const ms = Date.parse(raw);
+        if (Number.isFinite(ms)) return ms;
+      }
+      return undefined;
+    };
+
     for (const d of records) {
       if (!d) continue;
       try {
+        const recTs = parseTs(d.timestamp);
+        const tsField = recTs !== undefined ? { timestamp: recTs } : {};
         // A dropped turn takes its answer with it; the cuts interleave, so follow the turns, not one cut point.
         if (live && isTypedTurn(d)) cut = !live.has(d.uuid);
         if (cut) continue;
@@ -329,7 +435,7 @@ function buildClaudeEvents(resolved, records, live, startSeq) {
           // Through textOf: a typed turn may be a plain string, and .find on a string throws.
           const text = textOf(d);
           if (text && !isInjectedTurn(text)) {
-            events.push({ seq: seq++, event: "user_message", data: { text } });
+            events.push({ seq: seq++, ...tsField, event: "user_message", data: { text } });
           }
           // A tool result is a `user` record too, and only ever the array form.
           const content = Array.isArray(d.message.content) ? d.message.content : [];
@@ -348,6 +454,7 @@ function buildClaudeEvents(resolved, records, live, startSeq) {
             const async = isError ? null : asyncHandle(output, call?.name || "");
             events.push({
               seq: seq++,
+              ...tsField,
               ...toolResult({
                 id: tr.tool_use_id,
                 // The result carries only the id — the name comes from the call it answers.
@@ -414,19 +521,19 @@ function buildClaudeEvents(resolved, records, live, startSeq) {
           const parent = d.parent_tool_use_id || "";
           for (const item of d.message.content || []) {
             if (item.type === "thinking" && item.thinking && !parent) {
-              events.push({ seq: seq++, event: "thinking", data: { text: item.thinking } });
+              events.push({ seq: seq++, ...tsField, event: "thinking", data: { text: item.thinking } });
             } else if (item.type === "tool_use") {
               // Held for its result: the diff is built from this call's input — the result carries only the id.
               toolCalls.set(item.id, { name: item.name, input: item.input });
               const start = toolStart({ id: item.id, name: item.name, input: item.input, parentToolUseId: parent || null });
               if (parent) start.event = "tool_child";
-              events.push({ seq: seq++, ...start });
+              events.push({ seq: seq++, ...tsField, ...start });
               if (!parent) launchedIds.add(item.id);
             } else if (item.type === "text" && item.text && !parent) {
-              events.push({ seq: seq++, event: "delta", data: { text: item.text } });
+              events.push({ seq: seq++, ...tsField, event: "delta", data: { text: item.text } });
             }
           }
-          if (!parent) events.push({ seq: seq++, event: "turn_complete", data: { stats: {} } });
+          if (!parent) events.push({ seq: seq++, ...tsField, event: "turn_complete", data: { stats: {} } });
         }
       } catch {}
     }

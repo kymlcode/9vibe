@@ -1,5 +1,6 @@
 // The host's side of the relay (docs/relay-design.md): one authenticated control leg to the backend, and for each client the
 // backend announces, a bridge between a data leg to the backend and the host's own Socket.IO on loopback.
+import http from "node:http";
 import net from "node:net";
 import WebSocket from "ws";
 import { createLogger } from "../../lib/logger.js";
@@ -183,6 +184,8 @@ export function createRelayClient({ relayUrl, localPort, getHead, sign, timing =
         logger.info("relay control leg is up");
       } else if (msg.t === "open") {
         openBridge(msg);
+      } else if (msg.t === "cloudMint") {
+        forwardCloudMint(ws, msg);
       }
     });
     ws.on("error", (e) => {
@@ -237,6 +240,55 @@ export function createRelayClient({ relayUrl, localPort, getHead, sign, timing =
     local.on("close", (code, reason) => { if (!done && !stopped) logger.debug(`bridge: local leg closed first (${code} ${reason.toString().replace(/\s+/g, " ")})`); finish(code, reason.toString()); });
     upstream.on("error", () => upstream.terminate());
     local.on("error", () => local.terminate());
+  }
+
+  function forwardCloudMint(ws, { reqId, proof }) {
+    if (typeof reqId !== "string" || !/^[0-9a-f]{16,64}$/.test(reqId)) return;
+    const reply = (status, body, error = null) => {
+      if (control !== ws || stopped) return;
+      safeSend(ws, JSON.stringify({
+        t: "cloudMintResult",
+        reqId,
+        status,
+        ...(body && typeof body === "object" ? { body } : {}),
+        ...(error ? { error } : {}),
+      }));
+    };
+    if (typeof proof !== "string" || !proof || proof.length > 4096) {
+      return reply(400, { error: "Invalid cloudMint proof", code: "invalid_proof" });
+    }
+    const payload = Buffer.from(JSON.stringify({ proof }), "utf8");
+    const req = http.request({
+      hostname: "127.0.0.1",
+      port: localPort,
+      path: "/api/cloud/mint",
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "Content-Length": String(payload.length),
+      },
+      timeout: 8500,
+    }, (res) => {
+      const chunks = [];
+      let bytes = 0;
+      res.on("data", (chunk) => {
+        bytes += chunk.length;
+        if (bytes <= 8192) chunks.push(chunk);
+      });
+      res.on("end", () => {
+        let parsed = null;
+        try { parsed = JSON.parse(Buffer.concat(chunks).toString("utf8")); } catch {}
+        reply(res.statusCode || 500, parsed, parsed?.error || null);
+      });
+    });
+    req.on("timeout", () => {
+      req.destroy(new Error("local cloud mint timed out"));
+    });
+    req.on("error", (err) => {
+      logger.warn(`cloudMint local forward failed: ${err?.message || err}`);
+      reply(503, { error: "Local host server unavailable", code: "host_local_unavailable" }, "Local host server unavailable");
+    });
+    req.end(payload);
   }
 
   // Follow the key AND detect OS sleep/wake clock jumps:

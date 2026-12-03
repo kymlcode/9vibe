@@ -95,6 +95,22 @@ function toRepoRelative(repoPath, file) {
   return rel.split(path.sep).join("/");
 }
 
+// Resolve an untracked/discard target strictly inside repoPath; reject traversal, symlinks, pipes, and oversized files.
+export function safeRepoRegularFile(repoPath, relFile) {
+  if (!repoPath || !relFile || typeof relFile !== "string" || relFile.includes("\0")) return null;
+  const root = path.resolve(repoPath);
+  const full = path.resolve(root, relFile);
+  if (full !== root && !full.startsWith(root + path.sep)) return null;
+  if (isSensitivePath(full)) return null;
+  try {
+    const stat = fs.lstatSync(full);
+    if (!stat.isFile() || stat.size > MAX_FILE_SIZE) return null;
+    return full;
+  } catch {
+    return null;
+  }
+}
+
 // A diff too large to render is truncated with a visible marker — never dropped, which
 // the UI would show as "no changes".
 function capDiff(diff) {
@@ -151,8 +167,8 @@ export function setupGitHandlers(socket) {
         const stats = diffStats[filePath] || { added: 0, deleted: 0 };
         if (status === "?") {
           try {
-            const fullPath = path.join(repoPath, filePath);
-            if (fs.existsSync(fullPath) && !isBinaryFile(filePath) && !isSensitivePath(fullPath)) {
+            const fullPath = safeRepoRegularFile(repoPath, filePath);
+            if (fullPath && !isBinaryFile(filePath)) {
               const content = fs.readFileSync(fullPath, "utf-8");
               stats.added = content.split("\n").length;
               stats.deleted = 0;
@@ -235,8 +251,8 @@ export function setupGitHandlers(socket) {
       const file = toRepoRelative(repoPath, rawFile);
 
       if (file && status === "?") {
-        const filePath = path.join(repoPath, file);
-        if (fs.existsSync(filePath) && !isSensitivePath(filePath)) {
+        const filePath = safeRepoRegularFile(repoPath, file);
+        if (filePath && !isBinaryFile(file)) {
           const content = fs.readFileSync(filePath, "utf-8");
           const lines = content.split("\n");
           diff = `diff --git a/${file} b/${file}\nnew file mode 100644\n--- /dev/null\n+++ b/${file}\n@@ -0,0 +1,${lines.length} @@\n${lines.map(l => `+${l}`).join("\n")}`;
@@ -252,15 +268,12 @@ export function setupGitHandlers(socket) {
           .map(line => line.substring(3));
 
         for (const untrackedFile of untrackedFiles) {
-          const filePath = path.join(repoPath, untrackedFile);
-          if (fs.existsSync(filePath) && !isBinaryFile(untrackedFile) && !isSensitivePath(filePath)) {
+          const filePath = safeRepoRegularFile(repoPath, untrackedFile);
+          if (filePath && !isBinaryFile(untrackedFile)) {
             try {
-              const stat = fs.statSync(filePath);
-              if (stat.size <= MAX_FILE_SIZE) {
-                const content = fs.readFileSync(filePath, "utf-8");
-                const lines = content.split("\n");
-                diff += `\ndiff --git a/${untrackedFile} b/${untrackedFile}\nnew file mode 100644\n--- /dev/null\n+++ b/${untrackedFile}\n@@ -0,0 +1,${lines.length} @@\n${lines.map(l => `+${l}`).join("\n")}`;
-              }
+              const content = fs.readFileSync(filePath, "utf-8");
+              const lines = content.split("\n");
+              diff += `\ndiff --git a/${untrackedFile} b/${untrackedFile}\nnew file mode 100644\n--- /dev/null\n+++ b/${untrackedFile}\n@@ -0,0 +1,${lines.length} @@\n${lines.map(l => `+${l}`).join("\n")}`;
             } catch {}
           }
         }
@@ -417,14 +430,17 @@ export function setupGitHandlers(socket) {
 
   socket.on("gitDiscard", ({ repoPath, file, status }, callback) => {
     try {
-      if (!file) return callback({ success: false, error: "No file specified" });
-      const filePath = path.join(repoPath, file);
-
+      if (!file || !repoPath) return callback({ success: false, error: "No file specified" });
+      const root = path.resolve(repoPath);
+      const filePath = path.resolve(root, file);
+      if (filePath !== root && !filePath.startsWith(root + path.sep)) {
+        return callback({ success: false, error: "Access denied" });
+      }
       if (isSensitivePath(filePath)) return callback({ success: false, error: "Access denied" });
 
       if (status === "?") {
         if (fs.existsSync(filePath)) {
-          const stat = fs.statSync(filePath);
+          const stat = fs.lstatSync(filePath);
           stat.isDirectory() ? fs.rmSync(filePath, { recursive: true }) : fs.unlinkSync(filePath);
         }
       } else if (status === "A") {

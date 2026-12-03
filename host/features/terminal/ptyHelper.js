@@ -3,11 +3,13 @@ import os from "os";
 import fs from "fs";
 import path from "path";
 import { conversationMetadata, getSessionAgent } from "./statusManager.js";
+import { engineFromAgent } from "./conversationModes.js";
+import { getSessionAgentsUsed } from "../ai/providerHandoff.js";
 import { PATHS } from "../../lib/constants.js";
 // Definition lives in constants.js — the daemon needs it without this module's
 // agent-side deps. Imported rather than bare-re-exported: the mkdir below needs the
 // binding in scope, and `export ... from` creates none.
-import { UPLOAD_DIR } from "./constants.js";
+import { UPLOAD_DIR, stripHostEnv } from "./constants.js";
 
 export { UPLOAD_DIR };
 
@@ -37,11 +39,7 @@ export function buildShellEnv() {
   const home = os.homedir();
   const user = os.userInfo().username;
   const shell = getDefaultShell();
-  const env = { ...process.env };
-  // Don't leak 9vibe's internals (PORT=2308, dev flags) into user shells
-  delete env.PORT;
-  delete env.NODE_ENV;
-  delete env.VIBE9_ENV;
+  const env = stripHostEnv({ ...process.env });
 
   Object.assign(env, {
     HOME: home,
@@ -50,6 +48,7 @@ export function buildShellEnv() {
     SHELL: shell,
     TERM: "xterm-256color",
     COLORTERM: "truecolor",
+    CLICOLOR: "1",
     LANG: "en_US.UTF-8",
     LC_ALL: "en_US.UTF-8",
     LC_CTYPE: "en_US.UTF-8",
@@ -128,15 +127,39 @@ export function listSavedBufferSessions() {
 // Session metadata persistence
 // ============================================
 
-export function loadSessionMetadata() {
+// Write JSON atomically via temp file + rename so concurrent readers never observe a truncated file.
+function writeJsonAtomic(filePath, value) {
+  const dir = path.dirname(filePath);
+  if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
+  const suffix = `${process.pid}.${Date.now()}.${Math.random().toString(36).slice(2, 8)}`;
+  const tmpFile = `${filePath}.${suffix}.tmp`;
   try {
-    if (fs.existsSync(SESSION_METADATA_FILE)) {
-      return JSON.parse(fs.readFileSync(SESSION_METADATA_FILE, "utf8"));
+    fs.writeFileSync(tmpFile, JSON.stringify(value, null, 2), "utf8");
+    fs.renameSync(tmpFile, filePath);
+  } catch (err) {
+    try { if (fs.existsSync(tmpFile)) fs.unlinkSync(tmpFile); } catch {}
+    throw err;
+  }
+}
+
+export function loadSessionMetadataResult() {
+  if (!fs.existsSync(SESSION_METADATA_FILE)) {
+    return { ok: true, exists: false, metadata: {} };
+  }
+  try {
+    const parsed = JSON.parse(fs.readFileSync(SESSION_METADATA_FILE, "utf8"));
+    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+      return { ok: true, exists: true, metadata: parsed };
     }
+    return { ok: false, exists: true, metadata: {} };
   } catch (error) {
     console.log("⚠️  Failed to load session metadata:", error.message);
+    return { ok: false, exists: true, metadata: {} };
   }
-  return {};
+}
+
+export function loadSessionMetadata() {
+  return loadSessionMetadataResult().metadata;
 }
 
 // Serialize a single session to its metadata record. Exported for testing.
@@ -146,6 +169,18 @@ export function buildSessionMetadata(session, sessionId) {
   // The agent CLI and conversation this terminal is running: the PTY survives
   // an agent restart, so the link to its chat has to survive with it.
   const conv = sessionId ? conversationMetadata(sessionId) : null;
+  const finalAgent = session.agent || (sessionId ? getSessionAgent(sessionId) : null) || conv?.agent || null;
+  const finalEngine = finalAgent ? (engineFromAgent(finalAgent) || finalAgent) : null;
+  const convId = conv?.conversationId || session.conversationId || null;
+  const convEngine = conv?.conversationId
+    ? (engineFromAgent(conv.agent) || conv.agent || null)
+    : (session.conversationEngine || finalEngine || null);
+  const agentsUsed = getSessionAgentsUsed(sessionId, [
+    session.agentsUsed,
+    session.agent,
+    sessionId ? getSessionAgent(sessionId) : null,
+    conv?.agent
+  ]);
   return {
     name: session.name,
     // Whether the name is still ours to change: an auto-named terminal follows
@@ -159,10 +194,13 @@ export function buildSessionMetadata(session, sessionId) {
     cols: session.lastCols ?? session.cols ?? null,
     rows: session.lastRows ?? session.rows ?? null,
     ...(conv || {}),
+    ...(convId && !conv?.conversationId ? { conversationId: convId } : {}),
+    ...(convId && convEngine && convEngine !== finalEngine ? { conversationEngine: convEngine } : {}),
     // Last, and the SURFACE outranks the engine the conversation runs on: the pane
     // picks chat vs terminal by this string, so a chat written back as its bare
     // engine (conversationMetadata's `agent`) reopens as an ordinary terminal.
-    agent: session.agent || (sessionId ? getSessionAgent(sessionId) : null) || conv?.agent || null,
+    agent: finalAgent,
+    ...(agentsUsed.length > 0 ? { agentsUsed } : {})
   };
 }
 
@@ -170,9 +208,7 @@ export function buildSessionMetadata(session, sessionId) {
 // runs before the live session map exists.
 export function saveSessionMetadataRaw(metadata) {
   try {
-    const dir = path.dirname(SESSION_METADATA_FILE);
-    if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
-    fs.writeFileSync(SESSION_METADATA_FILE, JSON.stringify(metadata, null, 2), "utf8");
+    writeJsonAtomic(SESSION_METADATA_FILE, metadata);
   } catch (error) {
     console.log("⚠️  Failed to save session metadata:", error.message);
   }
@@ -184,9 +220,7 @@ export function saveSessionMetadata(sessions) {
     for (const [id, session] of sessions) {
       metadata[id] = buildSessionMetadata(session, id);
     }
-    const dir = path.dirname(SESSION_METADATA_FILE);
-    if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
-    fs.writeFileSync(SESSION_METADATA_FILE, JSON.stringify(metadata, null, 2), "utf8");
+    writeJsonAtomic(SESSION_METADATA_FILE, metadata);
   } catch (error) {
     console.log("⚠️  Failed to save session metadata:", error.message);
   }
@@ -211,10 +245,8 @@ export function loadGroups() {
 
 export function saveGroups(groups, sessionGroups, sessionOrder = []) {
   try {
-    const dir = path.dirname(GROUPS_FILE);
-    if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
     const data = { groups: Array.from(groups.values()), sessionGroups, sessionOrder };
-    fs.writeFileSync(GROUPS_FILE, JSON.stringify(data, null, 2), "utf8");
+    writeJsonAtomic(GROUPS_FILE, data);
   } catch (error) {
     console.log("⚠️  Failed to save groups:", error.message);
   }
@@ -243,10 +275,8 @@ export function loadWorkspaces() {
 
 export function saveWorkspaces(workspaces, sessionWorkspaces, sessionOrder = []) {
   try {
-    const dir = path.dirname(WORKSPACES_FILE);
-    if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
     const data = { workspaces: Array.from(workspaces.values()), sessionWorkspaces, sessionOrder };
-    fs.writeFileSync(WORKSPACES_FILE, JSON.stringify(data, null, 2), "utf8");
+    writeJsonAtomic(WORKSPACES_FILE, data);
   } catch (error) {
     console.log("⚠️  Failed to save workspaces:", error.message);
   }
@@ -278,8 +308,7 @@ export function saveSessionNote(sessionId, text) {
     const value = typeof text === "string" ? text : "";
     // Hard cap: reject oversized payload rather than truncate silently.
     if (Buffer.byteLength(value, "utf8") > MAX_NOTE_BYTES) return false;
-    if (!fs.existsSync(NOTES_DIR)) fs.mkdirSync(NOTES_DIR, { recursive: true });
-    fs.writeFileSync(notePath(sessionId), JSON.stringify({ text: value }), "utf8");
+    writeJsonAtomic(notePath(sessionId), { text: value });
     return true;
   } catch (error) {
     console.log("⚠️  Failed to save note:", error.message);

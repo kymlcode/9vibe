@@ -38,6 +38,7 @@ import {
 import { broadcastServerInfo, setConnectCheckHandler } from "./features/terminal/terminalSocket.js";
 import { UPDATE } from "./cli/config.js";
 import { handleOneTimeKey, handleRegenerate, handleSignalingRetry } from "./api/key.js";
+import { handleCloudLinkGet, handleCloudLinkPost, handleCloudLinkDelete, handleCloudDeviceApprovalPost, handleCloudMintPost } from "./api/cloud.js";
 import { handleApprove, handleReject, handlePending, handleApproved, handleRemove, handleDisconnect, handleRejected, handleApproveRejected, handleClearRejected, handleGetAutoApprove, handleSetAutoApprove, handleSetLabel } from "./api/device.js";
 import { handleNotifyPost, handleNotifyGet } from "./api/notify.js";
 import { handleMcpPost } from "./api/mcp.js";
@@ -45,7 +46,17 @@ import { handleSleepInhibitGet, handleSleepInhibitPost } from "./api/sleepInhibi
 import { handleRemoteEnabledGet, handleRemoteEnabledPost } from "./api/remote.js";
 import { handleDesktopUnlockGet, handleDesktopUnlockInstall, handleDesktopUnlockType, handleDesktopUnlockUninstall } from "./api/desktopUnlock.js";
 import { handleSessionsList, handleSessionDelete } from "./api/sessions.js";
+import {
+  handleAiProvidersGet,
+  handleCollabAgentsGet,
+  handleCollabInboxGet,
+  handleCollabTurnsGet,
+  handleCollabSendPost,
+  handleCollabAckPost
+} from "./api/collab.js";
+import { startProviderHealthMonitor, stopProviderHealthMonitor } from "./features/ai/providerHealth.js";
 import { handleSystemStats } from "./api/system.js";
+import { getQuotaSnapshot } from "./features/quotaTracker/quotaTrackerSocket.js";
 import * as sleepInhibitor from "./lib/sleepInhibitor.js";
 import { loadSettings, loadKey } from "./cli/utils/state.js";
 import { REMOTE_CONFIG } from "./features/remote/REMOTE_CONFIG.js";
@@ -256,11 +267,19 @@ const ROUTES = [
   { path: "/api/ui/shutdown",      method: "POST", handler: handleShutdown },
   { path: "/api/update",           method: "POST", handler: handleUpdate },
   { path: "/api/system/stats",     method: "GET",  handler: handleSystemStats },
+  { path: "/api/quota",            method: "GET",  handler: async (req, res) => jsonOk(res, await getQuotaSnapshot()) },
 
   // Key management (localhost-only)
   { path: "/api/key/one-time",     method: "POST", handler: handleOneTimeKey },
   { path: "/api/key/regenerate",   method: "POST", handler: handleRegenerate },
   { path: "/api/signaling/retry",  method: "POST", handler: handleSignalingRetry },
+
+  // Cloud Connect (localhost-only link management; /api/cloud/mint is public and authenticated by Relay Ed25519 JWT)
+  { path: "/api/cloud/link",            method: "GET",    handler: handleCloudLinkGet },
+  { path: "/api/cloud/link",            method: "POST",   handler: handleCloudLinkPost },
+  { path: "/api/cloud/link",            method: "DELETE", handler: handleCloudLinkDelete },
+  { path: "/api/cloud/device-approval", method: "POST",   handler: handleCloudDeviceApprovalPost },
+  { path: "/api/cloud/mint",            method: "POST",   public: true, handler: handleCloudMintPost },
 
   // Device approval (localhost-only)
   { path: "/api/device/approve",        method: "POST", handler: handleApprove },
@@ -296,6 +315,12 @@ const ROUTES = [
   { path: "/api/desktop-unlock/type",    method: "POST", handler: handleDesktopUnlockType },
   { path: "/api/sessions",         method: "GET",  handler: handleSessionsList },
   { path: "/api/sessions/delete",  method: "POST", handler: handleSessionDelete },
+  { path: "/api/ai/providers",     method: "GET",  handler: handleAiProvidersGet },
+  { path: "/api/collab/agents",    method: "GET",  handler: handleCollabAgentsGet },
+  { path: "/api/collab/inbox",     method: "GET",  handler: handleCollabInboxGet },
+  { path: "/api/collab/turns",     method: "GET",  handler: handleCollabTurnsGet },
+  { path: "/api/collab/send",      method: "POST", handler: handleCollabSendPost },
+  { path: "/api/collab/ack",       method: "POST", handler: handleCollabAckPost },
   { path: "/api/codespace/stop",   method: "POST", handler: handleCodespaceStop },
 
   // Proxy session management (tunnel-accessible, requires API key)
@@ -348,13 +373,6 @@ export async function startServer() {
     if (settings.sleepInhibit === false) mode = "none"; // legacy off → do not block sleep
     else mode = REMOTE_CONFIG.sleepInhibit?.defaultMode || "never";
   }
-  sleepInhibitor.setMode(mode);
-  // Startup does NOT touch the desktop-unlock worker: no build, no spawn, no
-  // stop, no UAC. The AtStartup scheduled task restores the worker after every
-  // reboot, and install() rebuilds when the user toggles On — the only two
-  // moments where touching it is warranted.
-  await initializeTerminal();
-  startViteDev();
 
   // Static file fallback: Agent UI by default, Web Workspace on /workspace* & /_next*
   const staticFallback = (req, res, { pathname }) => {
@@ -449,11 +467,46 @@ export async function startServer() {
 
   const router = createRouter(ROUTES, { fallback: staticFallback });
 
+  let serverReady = false;
   // CORS is decided inside the router, where the route's public flag is known —
   // a private route must not grant a cross-origin page the right to read it.
   const server = createServer(async (req, res) => {
+    if (!serverReady) {
+      res.writeHead(503, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ status: "starting" }));
+      return;
+    }
     await router(req, res);
   });
+
+  // Bind the HTTP port FIRST before touching ptyDaemon, session metadata, Vite, or
+  // global signaling so a duplicate host process fails fast on EADDRINUSE with zero
+  // side effects on live sessions or remote connections.
+  server.on("error", (err) => {
+    logger.error(`HTTP server error: ${err?.message || err}`);
+    if (err?.code === "EADDRINUSE") process.exit(1);
+  });
+
+  const bindHost = process.env.VIBE9_BIND_HOST || undefined;
+  await new Promise((resolve, reject) => {
+    const onBindErr = (err) => reject(err);
+    server.once("error", onBindErr);
+    const onBound = () => {
+      server.off("error", onBindErr);
+      if (bindHost) logger.info(`listening on ${bindHost}:${port} only`);
+      resolve();
+    };
+    if (bindHost) server.listen(port, bindHost, onBound);
+    else server.listen(port, onBound);
+  });
+
+  sleepInhibitor.setMode(mode);
+  // Startup does NOT touch the desktop-unlock worker: no build, no spawn, no
+  // stop, no UAC. The AtStartup scheduled task restores the worker after every
+  // reboot, and install() rebuilds when the user toggles On — the only two
+  // moments where touching it is warranted.
+  await initializeTerminal();
+  startViteDev();
 
   generateLocalToken();
   loadUiState();
@@ -470,30 +523,15 @@ export async function startServer() {
   attachBrowserRelay(server, port);
 
   await startTransportServer(server);
+  startProviderHealthMonitor();
+  serverReady = true;
 
-  // listen() reports bind failures (EADDRINUSE) via "error", not the callback —
-  // without this they surface as uncaughtException. Exit so the CLI restarts us.
-  server.on("error", (err) => {
-    logger.error(`HTTP server error: ${err?.message || err}`);
-    if (err?.code === "EADDRINUSE") process.exit(1);
-  });
-
-  // BIND_HOST unset = every interface (what upstream always did: a phone on the same Wi-Fi must be able to reach the
-  // host). The `hostname` constant above and the AGENT_BIND_HOST line in .env.example were never wired to listen().
-  // Set VIBE9_BIND_HOST=127.0.0.1 to answer this machine only (test sandboxes do).
-  const bindHost = process.env.VIBE9_BIND_HOST || undefined;
-  const onListening = (err) => {
-    if (err) throw err;
-    if (bindHost) logger.info(`listening on ${bindHost}:${port} only`);
-    const version = typeof __CLI_VERSION__ !== "undefined"
-      ? __CLI_VERSION__
-      : JSON.parse(readFileSync(join(__dirname, "..", "package.json"), "utf8")).version;
-    checkForUpdate(version);
-    setInterval(() => checkForUpdate(version), UPDATE.checkIntervalMs);
-    setConnectCheckHandler(() => checkForUpdateOnConnect(version));
-  };
-  if (bindHost) server.listen(port, bindHost, onListening);
-  else server.listen(port, onListening);
+  const version = typeof __CLI_VERSION__ !== "undefined"
+    ? __CLI_VERSION__
+    : JSON.parse(readFileSync(join(__dirname, "..", "package.json"), "utf8")).version;
+  checkForUpdate(version);
+  setInterval(() => checkForUpdate(version), UPDATE.checkIntervalMs);
+  setConnectCheckHandler(() => checkForUpdateOnConnect(version));
 
   // Graceful shutdown
   let isShuttingDown = false;
@@ -501,6 +539,7 @@ export async function startServer() {
     if (isShuttingDown) return;
     isShuttingDown = true;
     sleepInhibitor.stop();
+    stopProviderHealthMonitor();
     logger.info(`🛑 Received ${signal}, shutting down gracefully...`);
     const forceExit = setTimeout(() => { logger.error("⚠️  Forced exit"); process.exit(1); }, 5000);
     try {

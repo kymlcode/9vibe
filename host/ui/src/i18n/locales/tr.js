@@ -50,7 +50,7 @@ export default {
     documentation: "Belgeler",
     reset: "Tüneli Sıfırla ve İstemcileri Yeniden Bağla",
     resetShort: "Sıfırla",
-    shutdown: "9Vibe'u Kapat (sunucuyu durdur, tüneli kapat, çık)",
+    shutdown: "TAO'u Kapat (sunucuyu durdur, tüneli kapat, çık)",
     shutdownShort: "Kapat",
     lightMode: "Açık Moda Geç",
     darkMode: "Koyu Moda Geç",

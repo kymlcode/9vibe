@@ -217,6 +217,7 @@ function handleMessage(message) {
         enc: data.enc,
         // replay:true marks join-replay packets for alt-screen mode sequencing.
         replay: data.replay === true,
+        modeRestore: data.modeRestore === true,
         data: data.enc === "b64" ? data.data : Buffer.from(data.data, "base64")
       });
       break;
@@ -338,11 +339,16 @@ async function startDaemon() {
     logFd = "ignore";
   }
 
+  const daemonEnv = nodeSpawnEnv();
+  // Host tray wrapper sets NO_COLOR=1 for non-TTY logs; never pass it down to the PTY daemon.
+  delete daemonEnv.NO_COLOR;
+  delete daemonEnv.NODE_DISABLE_COLORS;
+
   const daemon = spawn(NODE_BIN, [script], {
     detached: true,
     stdio: ["ignore", logFd, logFd],
     cwd: cwd,
-    env: nodeSpawnEnv(),
+    env: daemonEnv,
   });
 
   daemon.unref();

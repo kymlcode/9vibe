@@ -2,10 +2,11 @@ import * as daemonClient from "../ptyDaemonClient.js";
 import { UPLOAD_DIR, saveSessionMetadata } from "../ptyHelper.js";
 import { getConversation, setSessionAgent, setConversationId, setLastPrompt, touchInput } from "../statusManager.js";
 import { agentIdFromLaunchLine, parseResumeLine } from "../agentCatalog.js";
-import { resumeCommand } from "../agentHistory.js";
+import { buildInteractiveResumeCommand } from "../sessionMode.js";
 import { engineFromAgent } from "../conversationModes.js";
 import { RESIZE_MIN_COLS, RESIZE_MIN_ROWS, RESIZE_MAX_COLS, RESIZE_MAX_ROWS, RESIZE_SHRINK_SETTLE_MS } from "../constants.js";
 import { setClipboardFromFile } from "../../../lib/clipboardSystem.js";
+import { captureGitCheckpoint, listGitCheckpoints } from "../../ai/gitCheckpoint.js";
 import fs from "fs";
 import path from "path";
 
@@ -20,7 +21,7 @@ const CLEAR_LINE = process.platform === "win32" ? "\x1b" : "\x05\x15";
 const INPUT_LINE_CAP = 256;
 const inputLines = new Map(); // sessionId -> partial line since last Enter
 
-function evalLaunchLine(sessionId, line) {
+function evalLaunchLine(sessionId, line, session = null) {
   // A typed resume line carries the conversation id verbatim — recorded on the
   // spot, before any hook fires (and for CLIs whose hooks report no id at all).
   const resumed = parseResumeLine(line);
@@ -35,13 +36,23 @@ function evalLaunchLine(sessionId, line) {
   // only prompt signal that exists without a hook. setLastPrompt drops it when
   // no agent is running and when the text isn't clean.
   setLastPrompt(sessionId, line);
+  const trimmed = String(line || "").trim();
+  const cwd = session?.cwd || session?.workspacePath || null;
+  if (trimmed && !trimmed.startsWith("/") && cwd && (session?.agent || getConversation(sessionId))) {
+    listGitCheckpoints(cwd, sessionId)
+      .then((cps) => {
+        const nextIdx = cps.length > 0 ? cps[cps.length - 1].turnIndex + 1 : 0;
+        return captureGitCheckpoint(cwd, sessionId, nextIdx);
+      })
+      .catch(() => {});
+  }
 }
 
-function trackLaunchLine(sessionId, data) {
+function trackLaunchLine(sessionId, data, session = null) {
   if (typeof data !== "string" || !data) return;
   const line = (inputLines.get(sessionId) || "") + data;
   if (data.includes("\r") || data.includes("\n")) {
-    for (const part of line.split(/\r\n|\r|\n/)) evalLaunchLine(sessionId, part);
+    for (const part of line.split(/\r\n|\r|\n/)) evalLaunchLine(sessionId, part, session);
     inputLines.delete(sessionId);
   } else {
     inputLines.set(sessionId, line.slice(-INPUT_LINE_CAP));
@@ -90,7 +101,7 @@ export function setupInputHandlers(socket, sessions) {
     const session = sessions.get(sessionId);
     if (!session) return;
     touchInput(sessionId);
-    trackLaunchLine(sessionId, data);
+    trackLaunchLine(sessionId, data, session);
     if (session.daemon && daemonClient.isConnected()) return daemonClient.sendInput(sessionId, data);
     if (session.pty) session.pty.write(Buffer.isBuffer(data) ? data.toString("utf-8") : data);
   });
@@ -106,6 +117,8 @@ export function setupInputHandlers(socket, sessions) {
 
     // Any newer size supersedes a shrink still waiting out its window.
     clearShrink(sessionId);
+    // Skip redundant same-size resizes so cold-start joins never trigger duplicate SIGWINCH redraws.
+    if (cols === session.lastCols && rows === session.lastRows) return;
     if (cols >= (session.lastCols ?? 0)) return applyResize(sessions, sessionId, cols, rows);
 
     // Narrower than current: hold it. A transient dip (panel slide, soft keyboard)
@@ -127,13 +140,14 @@ export function setupInputHandlers(socket, sessions) {
     const conv = getConversation(sessionId);
     // The engine, not the surface: a chat session records "claude-ui", and resumeCommand
     // only knows engine ids — it would answer null and the CLI would exit unrecovered.
-    const line = conv && resumeCommand(engineFromAgent(conv.agent), conv.id, true);
+    const line = conv && buildInteractiveResumeCommand(engineFromAgent(conv.agent), conv.id, true);
     if (!line) return;
     const send = (data) => {
       if (session.daemon && daemonClient.isConnected()) return daemonClient.sendInput(sessionId, data);
       if (session.pty) session.pty.write(data);
     };
-    send("\x03\x03"); // Ctrl+C x2 — exit the running TUI
+    send("\x03");
+    setTimeout(() => send("\x03"), 180); // Ctrl+C x2 as separate writes — exit the running TUI
     // Clear any leaked terminal responses or dirty chars on the prompt before typing resume line
     setTimeout(() => send(`${CLEAR_LINE}${line}\r`), RESUME_EXIT_MS);
   });

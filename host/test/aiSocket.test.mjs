@@ -205,6 +205,41 @@ await test("an event kept out of the log carries no seq", () => {
   assert.equal(socket.emitted.at(-1).data.seq, undefined);
 });
 
+await test("ai:options persists per-session model on PTY session and ai:models / ai:create honor it", async () => {
+  const socket = new MockSocket();
+  const bus = new MockBus();
+  const manager = new AiManager();
+  setupAiHandlers(socket, bus, manager);
+
+  const optRes = await socket.trigger("ai:options", {
+    sessionId: "pty-persist-1",
+    engine: AI_ENGINES.CLAUDE,
+    options: { model: "claude-opus-4-6", effort: "high" }
+  });
+  assert.equal(optRes.ok, true);
+  assert.equal(optRes.model, "claude-opus-4-6");
+  assert.equal(optRes.effort, "high");
+
+  const modelsRes = await socket.trigger("ai:models", {
+    engine: AI_ENGINES.CLAUDE,
+    sessionId: "pty-persist-1"
+  });
+  assert.equal(modelsRes.ok, true);
+  assert.equal(modelsRes.sessionModel, "claude-opus-4-6");
+  assert.equal(modelsRes.sessionEffort, "high");
+  assert.ok(Array.isArray(modelsRes.modelOptions) && modelsRes.modelOptions.length > 0);
+
+  const createRes = await socket.trigger("ai:create", {
+    sessionId: "pty-persist-1",
+    engine: AI_ENGINES.CLAUDE,
+    cwd: "/tmp",
+    mock: true
+  });
+  assert.equal(createRes.ok, true);
+  assert.equal(manager.getSession("pty-persist-1").options.model, "claude-opus-4-6");
+  assert.equal(manager.getSession("pty-persist-1").options.effort, "high");
+});
+
 if (fail > 0) {
   console.error(`\nTests failed: ${fail}/${pass + fail}`);
   process.exit(1);

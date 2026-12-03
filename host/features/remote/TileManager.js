@@ -52,6 +52,7 @@ export class TileManager {
     this.dpiScale = 1;
     this.captureWidth = 0;
     this.captureHeight = 0;
+    this.cursorCaptured = false;
     // Output scale applied post-capture (downscale before tiling). 1 = native.
     this.scaleFactor = REMOTE_CONFIG.pipeline.outputScale || 1;
     this.compressionQuality = REMOTE_CONFIG.pipeline.jpegQuality;
@@ -228,7 +229,8 @@ export class TileManager {
       buffer: result.buffer,
       width: result.width,
       height: result.height,
-      channels: result.channels
+      channels: result.channels,
+      cursorCaptured: Boolean(result.cursorCaptured)
     };
   }
 
@@ -278,6 +280,11 @@ export class TileManager {
       tCaptureEnd = this.metrics.now();
 
       let dimensionsChanged = false;
+      const nextCursorCaptured = Boolean(screenData.cursorCaptured);
+      if (nextCursorCaptured !== this.cursorCaptured) {
+        this.cursorCaptured = nextCursorCaptured;
+        dimensionsChanged = true;
+      }
       if (screenData.width > 0 && screenData.height > 0 && (screenData.width !== this.scaledWidth || screenData.height !== this.scaledHeight)) {
         this.scaledWidth = screenData.width;
         this.scaledHeight = screenData.height;
@@ -737,7 +744,8 @@ export class TileManager {
       tileCount: this.totalTiles,
       scaleFactor: this.scaleFactor,
       originalWidth: this.screenWidth,
-      originalHeight: this.screenHeight
+      originalHeight: this.screenHeight,
+      cursorCaptured: this.cursorCaptured
     };
   }
 

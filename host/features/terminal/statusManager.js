@@ -6,7 +6,7 @@
 // alongside the session metadata and replayed on boot.
 
 import { SESSION_ID_RE, isShellProcess, agentIdFromProcess } from "./agentCatalog.js";
-import { setConversationMode, modeFromAgent } from "./conversationModes.js";
+import { setConversationMode, modeFromAgent, engineFromAgent } from "./conversationModes.js";
 
 export const STATES = Object.freeze({
   IDLE: "idle",
@@ -88,10 +88,19 @@ export function setConversationId(sessionId, agent, id, source = "hook") {
   if (!sessionId || !agent || !id || id === sessionId) return;
   const rank = CONVERSATION_SOURCE_RANK[source] || 0;
   if (!rank) return;
+  const currentSurface = sessionAgents.get(sessionId);
+  const nextEngine = engineFromAgent(agent) || agent;
+  // While a session is in structured Chat UI mode (`*-ui`), never let a background PTY
+  // hook/prompt for a DIFFERENT engine overwrite the UI session's active conversation!
+  if (currentSurface && modeFromAgent(currentSurface) === "ui" && modeFromAgent(agent) !== "ui"
+      && engineFromAgent(currentSurface) !== nextEngine) {
+    return;
+  }
   const prev = conversations.get(sessionId);
+  const prevEngine = prev ? (engineFromAgent(prev.agent) || prev.agent) : null;
   // A weaker source may not overrule a stronger one about the same CLI — but a
   // different CLI is not a disagreement, it means the terminal moved on.
-  if (prev && prev.agent === agent && rank < (CONVERSATION_SOURCE_RANK[prev.source] || 0)) return;
+  if (prev && prevEngine === nextEngine && rank < (CONVERSATION_SOURCE_RANK[prev.source] || 0)) return;
   // Nothing learned: same CLI, same conversation, same confidence. A change of
   // source alone still counts — a guess later confirmed by a hook must reach
   // disk as confirmed, or the restart replays it as proof it never was.
@@ -140,13 +149,28 @@ const agentChangeCallbacks = new Set();
 // Set while a shell reading is being confirmed — see onProcessChange.
 const pendingShellClear = new Set();
 
-export function setSessionAgent(sessionId, agentId) {
+export function setSessionAgent(sessionId, agentId, options = {}) {
   if (!sessionId || !agentId || sessionAgents.get(sessionId) === agentId) return;
+  const currentSurface = sessionAgents.get(sessionId);
+  // While a session is in structured Chat UI mode (`*-ui`), NEVER let bare PTY process/title/input
+  // detections (`agentId` without `-ui`, e.g. an idle `agy` or `codex` TUI still open in the background
+  // PTY) downgrade or hijack the UI session's chosen provider! Only an explicit `setSessionMode(..., "cli")`
+  // (`forceSurfaceSwitch: true`) or another `*-ui` surface may replace a `*-ui` session.
+  if (!options?.forceSurfaceSwitch && currentSurface && modeFromAgent(currentSurface) === "ui" && modeFromAgent(agentId) !== "ui") {
+    return;
+  }
   sessionAgents.set(sessionId, agentId);
-  // A different CLI is now running here, so whatever chat the last one held is
-  // not open in this terminal any more.
+  // A different CLI engine is now running here, so whatever chat the last one held is
+  // not open in this terminal any more. Switching surface (`claude` <-> `claude-ui`) keeps the chat!
   const prev = conversations.get(sessionId);
-  if (prev && prev.agent !== agentId) { conversations.delete(sessionId); lastPrompts.delete(sessionId); }
+  const prevEngine = prev ? (engineFromAgent(prev.agent) || prev.agent) : null;
+  const nextEngine = engineFromAgent(agentId) || agentId;
+  if (prev && prevEngine !== nextEngine) {
+    conversations.delete(sessionId);
+    lastPrompts.delete(sessionId);
+  } else if (prev && prev.agent !== agentId) {
+    conversations.set(sessionId, { ...prev, agent: agentId });
+  }
   // Persisted alongside the conversation: a CLI whose hooks report no id is
   // known only by this, and the fallbacks all key off knowing which agent runs.
   persistConversation(sessionId);
@@ -184,6 +208,13 @@ function isWithinClaimGrace(sessionId) {
 export function onProcessChange(sessionId, procName) {
   if (!sessionId || !procName) return null;
   if (isShellProcess(procName)) {
+    // In structured Chat UI mode (`*-ui`), the AI runs in `AiSession` while the underlying PTY
+    // intentionally rests at a shell prompt (`zsh`) — never treat that shell as an exited TUI!
+    const surface = getSessionAgent(sessionId) || getConversation(sessionId)?.agent;
+    if (surface && modeFromAgent(surface) === "ui") {
+      pendingShellClear.delete(sessionId);
+      return null;
+    }
     // Do not wipe a freshly claimed resume session while the new shell is still launching the CLI.
     if (isWithinClaimGrace(sessionId)) return null;
     const status = getStatus(sessionId);
@@ -223,6 +254,8 @@ export function onProcessChange(sessionId, procName) {
  */
 export function confirmShellClear(sessionId, procName) {
   if (!sessionId || !pendingShellClear.has(sessionId)) return null;
+  const surface = getSessionAgent(sessionId) || getConversation(sessionId)?.agent;
+  if (surface && modeFromAgent(surface) === "ui") { pendingShellClear.delete(sessionId); return null; }
   if (isWithinClaimGrace(sessionId)) { pendingShellClear.delete(sessionId); return null; }
   if (!procName || !isShellProcess(procName)) { pendingShellClear.delete(sessionId); return null; }
   clearSessionAgent(sessionId);
@@ -295,13 +328,19 @@ export function restoreConversation(sessionId, metadata) {
 }
 
 function replayConversation(sessionId, agent, metadata) {
-  setSessionAgent(sessionId, agent);
+  setSessionAgent(sessionId, agent, { forceSurfaceSwitch: true });
   const id = metadata.conversationId;
   const idOk = agent === "tmux" ? (typeof id === "string" && TMUX_SESSION_RE.test(id)) : (typeof id === "string" && SESSION_ID_RE.test(id));
   if (!id || id === sessionId || !idOk) return;
-  // An older agent persisted no source. Restoring it as a hook would launder a
-  // guess into proof and then lock out the live hook that could correct it, so
-  // an unlabelled id comes back at the weakest confidence.
+  // Never bind a persisted `conversationId` from one engine onto a different surface engine
+  // (e.g. when the user lazily switched `codex` -> `antigravity-ui` before restarting).
+  const targetEngine = engineFromAgent(agent) || agent;
+  const recordedConvEngine = metadata.conversationEngine
+    ? (engineFromAgent(metadata.conversationEngine) || metadata.conversationEngine)
+    : null;
+  if (recordedConvEngine && recordedConvEngine !== targetEngine) {
+    return;
+  }
   setConversationId(sessionId, agent, id, metadata.conversationSource || "prompt");
 }
 

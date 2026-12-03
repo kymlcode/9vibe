@@ -42,7 +42,7 @@ export function getBannerText(currentVersion, latestVersion = null) {
     "",
     C.orange + "╔" + "═".repeat(inner) + "╗" + C.reset,
     line(),
-    center(`🚀  9Vibe v${currentVersion}`, (s) => C.bold + C.orange + s + C.reset),
+    center(`🚀  TAO v${currentVersion}`, (s) => C.bold + C.orange + s + C.reset),
     center("Remote terminal access from anywhere", (s) => C.dim + s + C.reset),
     line(),
   ];

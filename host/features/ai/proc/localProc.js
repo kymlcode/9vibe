@@ -60,5 +60,41 @@ export class LocalProc {
   write(text) { return Boolean(this.child?.stdin?.writable) && (this.child.stdin.write(String(text)), true); }
   closeStdin() { try { this.child?.stdin?.end(); } catch {} }
   signal(sig = "SIGINT") { try { this.child?.kill(sig); } catch {} }
-  async stop() { try { this.child?.kill("SIGINT"); } catch {} }
+  async stop(timeoutMs = 2000) {
+    const child = this.child;
+    if (!child) return;
+    if (child.exitCode !== null || child.signalCode !== null) return;
+    this.closeStdin();
+    try { child.kill("SIGINT"); } catch {}
+    await new Promise((resolve) => {
+      let settled = false;
+      let termTimer = null;
+      let killTimer = null;
+      let capTimer = null;
+      const done = () => {
+        if (settled) return;
+        settled = true;
+        if (termTimer) clearTimeout(termTimer);
+        if (killTimer) clearTimeout(killTimer);
+        if (capTimer) clearTimeout(capTimer);
+        resolve();
+      };
+      child.once("close", done);
+      child.once("exit", done);
+      termTimer = setTimeout(() => {
+        if (child.exitCode === null && child.signalCode === null) {
+          try { child.kill("SIGTERM"); } catch {}
+        }
+      }, 400);
+      termTimer.unref?.();
+      killTimer = setTimeout(() => {
+        if (child.exitCode === null && child.signalCode === null) {
+          try { child.kill("SIGKILL"); } catch {}
+        }
+      }, Math.min(1400, Math.max(600, timeoutMs - 400)));
+      killTimer.unref?.();
+      capTimer = setTimeout(done, Math.max(800, timeoutMs));
+      capTimer.unref?.();
+    });
+  }
 }

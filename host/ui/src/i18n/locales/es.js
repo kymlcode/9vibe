@@ -50,7 +50,7 @@ export default {
     documentation: "Documentación",
     reset: "Restablecer túnel y reconectar clientes",
     resetShort: "Restablecer",
-    shutdown: "Cerrar 9Vibe (detener servidor, cerrar túnel, salir)",
+    shutdown: "Cerrar TAO (detener servidor, cerrar túnel, salir)",
     shutdownShort: "Cerrar",
     lightMode: "Cambiar a modo claro",
     darkMode: "Cambiar a modo oscuro",

@@ -56,7 +56,7 @@ export async function launchBackground() {
 
   openBrowser(uiUrl);
   const pidStr = bgPid ? ` (PID: ${bgPid})` : "";
-  console.log(chalk.green(`\n🌐 9Vibe running at ${uiUrl}${pidStr}`));
+  console.log(chalk.green(`\n🌐 TAO running at ${uiUrl}${pidStr}`));
   console.log(chalk.gray(`💡 Log: ${logPath}\n`));
   await new Promise((r) => setTimeout(r, DELAYS.bgSpawnFlushMs));
   process.exit(0);

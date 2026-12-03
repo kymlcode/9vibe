@@ -24,9 +24,15 @@ export const AI_SOCKET_EVENTS = {
   STOP_TASK: "ai:stopTask",
   RESTART: "ai:restart",
   OPTIONS: "ai:options",
+  ALL_MODELS: "ai:allModels",
+  PROVIDERS_UPDATED: "ai:providersUpdated",
+  FAVORITES: "ai:favorites",
+  FAVORITES_UPDATED: "ai:favoritesUpdated",
+  SWITCH_PROVIDER: "ai:switchProvider",
   DESTROY: "ai:destroy",
   LIST: "ai:list",
   REWIND: "ai:rewind",
+  HISTORY: "ai:history",
   SINCE: "aiSince",
   FILES: "ai:files",
   DOCTOR: "ai:doctor",
@@ -57,7 +63,10 @@ export const AI_REPLAY_WIDEN_BYTES = 48 * 1024;
 // Budget for a missing-range patch (aiSince) — twice the replay window; past this the client resyncs whole.
 export const AI_SINCE_MAX_BYTES = 64 * 1024;
 
-export const AI_MAX_EVENTS = 5000;
+// Upper bound when a desktop client explicitly asks for larger scroll-up history chunks.
+export const AI_HISTORY_MAX_BYTES = 256 * 1024;
+
+export const AI_MAX_EVENTS = 20000;
 // Cap on single tool result output to prevent overflowing replay budget.
 export const AI_MAX_TOOL_OUTPUT = 16 * 1024;
 

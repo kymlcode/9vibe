@@ -96,13 +96,23 @@ function runScreencapture({ execFile, binary, args, timeoutMs, killGraceMs, umas
   });
 }
 
+function resolveExistingTempDir() {
+  const candidate = os.tmpdir();
+  try {
+    if (candidate && fsSync.existsSync(candidate) && fsSync.statSync(candidate).isDirectory()) return candidate;
+  } catch {}
+  return fsSync.existsSync("/private/tmp") ? "/private/tmp" : "/tmp";
+}
+
 export function createMacCapture(deps = {}) {
   const config = deps.config ?? REMOTE_CONFIG.pipeline.macCapture;
   const inputFormat = deps.inputFormat ?? REMOTE_CONFIG.pipeline.inputFormat;
   const execFile = deps.execFile ?? nodeExecFile;
   const decode = deps.decode ?? decodeToRgba;
   const log = deps.log ?? remoteLog;
-  const tmpRoot = deps.tmpdir ?? os.tmpdir();
+  const hasExplicitTmp = Object.hasOwn(deps, "tmpdir") && deps.tmpdir !== undefined;
+  const getTmpRoot = () => (hasExplicitTmp ? deps.tmpdir : resolveExistingTempDir());
+  const tmpRoot = getTmpRoot();
   const now = deps.now ?? (() => Date.now());
   const umask = deps.umask ?? ((mask) => process.umask(mask));
   const uid = deps.uid ?? process.getuid?.();
@@ -234,7 +244,7 @@ export function createMacCapture(deps = {}) {
       }
     }
     // RAM disk: a 0700 mount point. Disk: a fresh mkdtemp dir (0700) per capture, PNG so it stays small.
-    const dir = lease ? lease.dir : await fs.mkdtemp(path.join(tmpRoot, config.tempDirPrefix));
+    const dir = lease ? lease.dir : await fs.mkdtemp(path.join(getTmpRoot(), config.tempDirPrefix));
     if (!lease) inflightDirs.add(dir);
     const format = lease ? config.imageFormat : config.diskImageFormat;
     // A unique name per capture: a child that outlives its timeout cannot write into the next capture's file.

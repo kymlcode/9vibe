@@ -88,16 +88,19 @@ export async function scaleImageBuffer(input, filePath) {
 
 function searchFilesRecursive(dir, query, results, maxResults = 50) {
   if (results.length >= maxResults) return;
+  if (isSensitivePath(dir)) return;
   try {
     for (const name of fs.readdirSync(dir)) {
       if (results.length >= maxResults) return;
       if (name.startsWith(".") || isIgnoredDir(name)) continue;
       const fullPath = path.join(dir, name);
+      if (isSensitivePath(fullPath)) continue;
       try {
-        const stat = fs.statSync(fullPath);
+        const stat = fs.lstatSync(fullPath);
+        if (stat.isSymbolicLink()) continue;
         if (stat.isDirectory()) {
           searchFilesRecursive(fullPath, query, results, maxResults);
-        } else if (name.toLowerCase().includes(query.toLowerCase())) {
+        } else if (stat.isFile() && name.toLowerCase().includes(query.toLowerCase())) {
           results.push({ name, path: fullPath, type: isBinaryFile(name) ? "binary" : "file", size: stat.size, sizeFormatted: formatSize(stat.size) });
         }
       } catch {}
@@ -289,6 +292,7 @@ export function setupFileHandlers(socket) {
     try {
       if (!query || query.length < 2) return callback({ success: true, files: [] });
       const resolvedPath = (workspace || os.homedir()).replace(/^~/, os.homedir());
+      if (isSensitivePath(resolvedPath)) return callback({ success: false, error: "Access denied" });
       if (!fs.existsSync(resolvedPath)) return callback({ success: false, error: "Workspace not found" });
 
       const results = [];
@@ -452,6 +456,7 @@ export function setupFileHandlers(socket) {
     try {
       if (!query) return callback({ success: true, results: [] });
       const resolvedPath = (workspace || os.homedir()).replace(/^~/, os.homedir());
+      if (isSensitivePath(resolvedPath)) return callback({ success: false, error: "Access denied" });
       if (!fs.existsSync(resolvedPath)) return callback({ success: false, error: "Workspace not found" });
 
       // Fast path: ripgrep when installed (gitignore-aware, seconds instead of minutes).

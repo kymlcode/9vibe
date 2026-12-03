@@ -6,6 +6,7 @@ import { fetchClaudeQuota } from "./fetchers/claudeFetcher.js";
 import { fetchCodexQuota } from "./fetchers/codexFetcher.js";
 import { fetchKimiQuota } from "./fetchers/kimiFetcher.js";
 import { fetchGrokQuota } from "./fetchers/grokFetcher.js";
+import { scanUsageSummary } from "./usageScanner.js";
 
 const FETCHERS = {
   claude: fetchClaudeQuota,
@@ -27,22 +28,37 @@ async function fetchAll() {
   return Object.fromEntries(entries);
 }
 
+export async function getQuotaSnapshot() {
+  const now = Date.now();
+  if (cache.result && now - cache.ts < QUOTA_TTL_MS) {
+    return { success: true, providers: cache.result, cachedAt: cache.ts };
+  }
+  if (!cache.pending) {
+    cache.pending = fetchAll()
+      .then((result) => { cache = { ts: Date.now(), result, pending: null }; return result; })
+      .catch(() => { cache.pending = null; return {}; });
+  }
+  try {
+    const providers = await cache.pending;
+    return { success: true, providers, cachedAt: cache.ts };
+  } catch (e) {
+    return { success: false, error: e?.message || "quota fetch failed" };
+  }
+}
+
 export function setupQuotaTrackerHandlers(socket) {
   socket.on("quota:get", async (_payload, callback) => {
-    const now = Date.now();
-    if (cache.result && now - cache.ts < QUOTA_TTL_MS) {
-      return callback?.({ success: true, providers: cache.result, cachedAt: cache.ts });
-    }
-    if (!cache.pending) {
-      cache.pending = fetchAll()
-        .then((result) => { cache = { ts: Date.now(), result, pending: null }; return result; })
-        .catch(() => { cache.pending = null; return {}; });
-    }
+    callback?.(await getQuotaSnapshot());
+  });
+
+  socket.on("usage:get", async (payload, callback) => {
     try {
-      const providers = await cache.pending;
-      callback?.({ success: true, providers, cachedAt: cache.ts });
+      const windowDays = Number(payload?.windowDays) || 7;
+      const force = Boolean(payload?.force);
+      const summary = scanUsageSummary({ windowDays, force });
+      callback?.(summary);
     } catch (e) {
-      callback?.({ success: false, error: e?.message || "quota fetch failed" });
+      callback?.({ success: false, error: e?.message || "usage scan failed" });
     }
   });
 }

@@ -7,7 +7,7 @@ import path from "path";
 import os from "os";
 import { spawn } from "child_process";
 import pty from "node-pty";
-import { resolveShell, buildShellArgs, DAEMON_VERSION } from "./constants.js";
+import { resolveShell, buildShellArgs, DAEMON_VERSION, stripHostEnv } from "./constants.js";
 import { createRouter } from "./daemonRouter.js";
 import { createKvStore, kvRoutes } from "./daemonKv.js";
 import { takeBufferTail, takeBufferRange, bufferTotal } from "./bufferSlice.js";
@@ -24,25 +24,50 @@ const PID_FILE = path.join(SOCKET_DIR, "pids", "ptyDaemon.pid");
 const sessions = new Map();
 const clients = new Set();
 
-const MAX_BUFFER_SIZE = 2 * 1024 * 1024;
+const MAX_BUFFER_SIZE = 8 * 1024 * 1024;
 const JOIN_REPLAY_SIZE = 256 * 1024;
 const HISTORY_CHUNK_SIZE = 256 * 1024;
 const MAX_LOG_SIZE = 5 * 1024 * 1024;
 
 // Buffer storage = Buffer[] (byte-accurate) to keep total/have consistent across multibyte/ANSI.
 const RESTORE_MODES = ["1049", "1047", "1000", "1002", "1003", "1006", "1015", "1005"];
-const DEC_PRIVATE_RE = /\x1b\[\?([0-9;]+)([hl])/g;
+const ALT_SCREEN_MODES = new Set(["1049", "1047", "47"]);
+const ALT_SCREEN_IN_STREAM_RE = /\x1b\[\?(?:[0-9;]*;)?(?:1049|1047|47)(?:;[0-9;]*)?[hl]/;
+const MODE_TOKEN_RE = /\x1bc|\x1b\[\?([0-9;]+)([hl])/g;
+const PLAIN_SHELL_NAMES = new Set(["zsh", "bash", "sh", "fish", "dash", "ksh", "tcsh", "csh", "cmd.exe", "powershell.exe", "pwsh", "pwsh.exe"]);
 
-function applyModes(modes, data) {
-  if (typeof data !== "string") data = String(data);
-  for (const m of data.matchAll(DEC_PRIVATE_RE)) {
+function applyModes(modes, data, prevTail = "") {
+  const combined = (prevTail || "") + (typeof data === "string" ? data : String(data));
+  MODE_TOKEN_RE.lastIndex = 0;
+  for (const m of combined.matchAll(MODE_TOKEN_RE)) {
+    if (m[0] === "\x1bc") {
+      modes.clear();
+      continue;
+    }
     const set = m[2] === "h";
-    for (const n of m[1].split(";")) modes[set ? "add" : "delete"](`?${n}`);
+    for (const n of m[1].split(";")) {
+      if (!set && ALT_SCREEN_MODES.has(n)) {
+        modes.delete("?1049");
+        modes.delete("?1047");
+        modes.delete("?47");
+      } else {
+        modes[set ? "add" : "delete"](`?${n}`);
+      }
+    }
   }
+  // Preserve an incomplete trailing ESC / DEC-private sequence so chunk splits never drop ?1049l or RIS.
+  const lastEsc = combined.lastIndexOf("\x1b");
+  if (lastEsc !== -1 && combined.length - lastEsc <= 32) {
+    const frag = combined.slice(lastEsc);
+    if (frag === "\x1b" || frag === "\x1b[" || /^\x1b\[\?[0-9;]*$/.test(frag)) {
+      return frag;
+    }
+  }
+  return "";
 }
 
-function restoreSeq(modes) {
-  const active = RESTORE_MODES.filter((n) => modes.has(`?${n}`));
+function restoreSeq(modes, { includeAltScreen = true } = {}) {
+  const active = RESTORE_MODES.filter((n) => (includeAltScreen || !ALT_SCREEN_MODES.has(n)) && modes.has(`?${n}`));
   return active.length ? `\x1b[?${active.join(";")}h` : "";
 }
 
@@ -93,12 +118,11 @@ function buildShellEnv(shellPath) {
     ...process.env,
     TERM: "xterm-256color",
     COLORTERM: "truecolor",
+    CLICOLOR: "1",
     LANG: process.env.LANG || "en_US.UTF-8"
   };
-  // Don't leak agent internals (PORT, NODE_ENV, VIBE9_ENV) into user shells.
-  delete env.PORT;
-  delete env.NODE_ENV;
-  delete env.VIBE9_ENV;
+  // Don't leak agent internals or host non-TTY NO_COLOR suppression into user shells.
+  stripHostEnv(env);
 
   const isZsh = shellPath.includes("zsh");
   const isBash = shellPath.includes("bash");
@@ -175,11 +199,9 @@ function createProc(procId, { bin, args = [], cwd, env, windowsVerbatimArguments
   const existing = procs.get(procId);
   if (existing && !existing.exited) return { success: false, error: "Process already running" };
 
-  // Strip host internals so agent CLIs see a clean env like a user shell.
-  const procEnv = { ...process.env, ...(env || {}) };
-  delete procEnv.PORT;
-  delete procEnv.NODE_ENV;
-  delete procEnv.VIBE9_ENV;
+  // Strip host internals and host NO_COLOR before applying caller-provided overrides.
+  const procEnv = stripHostEnv({ ...process.env });
+  if (env) Object.assign(procEnv, env);
 
   const child = spawn(bin, args, {
     cwd: cwd && fs.existsSync(cwd) ? cwd : getDefaultCwd(),
@@ -356,6 +378,9 @@ function createSession(sessionId, name, cols = 80, rows = 24, shellId = null, cw
       pty: ptyProcess,
       buffer: [],
       modes: new Set(),
+      modeTail: "",
+      cols,
+      rows,
       name,
       createdAt: Date.now(),
       cwd,
@@ -364,6 +389,7 @@ function createSession(sessionId, name, cols = 80, rows = 24, shellId = null, cw
       zdotDir,
       pending: null,
       flushScheduled: false,
+      flushOutputNow: null,
       procTimer: null,
       foregroundProcess: getSessionForegroundProcess({ pty: ptyProcess }) || shellConfig.id
     };
@@ -381,10 +407,11 @@ function createSession(sessionId, name, cols = 80, rows = 24, shellId = null, cw
         data: Buffer.from(pending).toString("base64")
       });
     };
+    session.flushOutputNow = flushOutput;
 
     ptyProcess.onData((data) => {
       session.buffer.push(Buffer.from(data, "utf-8"));
-      applyModes(session.modes, data);
+      session.modeTail = applyModes(session.modes, data, session.modeTail);
       // Track live cwd from OSC 7 escape sequence.
       const osc7 = data.match(/\x1b\]7;file:\/\/[^/]*([^\x07\x1b]*)/);
       if (osc7) {
@@ -446,6 +473,12 @@ function checkSessionForegroundProcess(session, sessionId) {
   if (proc && proc !== session.foregroundProcess) {
     const prev = session.foregroundProcess;
     session.foregroundProcess = proc;
+    // Returning to a bare login shell clears stale alt-screen flags left behind by a crashed/killed TUI.
+    if (PLAIN_SHELL_NAMES.has(proc.toLowerCase())) {
+      session.modes.delete("?1049");
+      session.modes.delete("?1047");
+      session.modes.delete("?47");
+    }
     if (prev !== null) {
       broadcast({
         type: "processChange",
@@ -487,13 +520,26 @@ const terminalRoutes = {
   joinSession: (m, { send: s }) => {
     const session = sessions.get(m.sessionId);
     if (!session) return { success: false, error: "Session not found" };
+    // Flush any same-tick pending live bytes BEFORE taking the replay snapshot so those bytes are
+    // never delivered twice (once inside replay and again on the next setImmediate flush).
+    session.flushOutputNow?.();
     const client = m.client;
-    // Restore terminal modes before history replay so alt-screen/mouse modes persist.
-    const restore = restoreSeq(session.modes);
-    if (restore) {
-      s(client, { type: "output", sessionId: m.sessionId, enc: "b64", replay: true, data: Buffer.from(restore).toString("base64") });
-    }
     const history = takeBufferTail(session.buffer, JOIN_REPLAY_SIZE);
+    // Only prepend alt-screen mode restore if the replayed tail does NOT already contain an alt-screen
+    // toggle — otherwise earlier main-screen lines inside `history` would be dumped into the zero-scrollback
+    // alternate buffer instead of normal scrollback.
+    const historyHasAltToggle = Boolean(history && history.length && ALT_SCREEN_IN_STREAM_RE.test(history.toString("latin1")));
+    const restore = restoreSeq(session.modes, { includeAltScreen: !historyHasAltToggle });
+    if (restore) {
+      s(client, {
+        type: "output",
+        sessionId: m.sessionId,
+        enc: "b64",
+        replay: true,
+        modeRestore: true,
+        data: Buffer.from(restore).toString("base64")
+      });
+    }
     if (history && history.length) {
       s(client, { type: "output", sessionId: m.sessionId, enc: "b64", replay: true, data: history.toString("base64") });
     }
@@ -516,15 +562,16 @@ const terminalRoutes = {
     const have = Math.max(0, Math.min(m.have || 0, total));
     const remaining = total - have;
     const chunkLen = Math.min(HISTORY_CHUNK_SIZE, remaining);
-    const { prefix, extra = 0 } = chunkLen > 0 ? takeBufferRange(session.buffer, have, chunkLen) : { prefix: Buffer.alloc(0), extra: 0 };
+    const { prefix } = chunkLen > 0 ? takeBufferRange(session.buffer, have, chunkLen) : { prefix: Buffer.alloc(0) };
+    const prefixLen = prefix ? prefix.length : 0;
     return {
       success: true,
       sessionId: m.sessionId,
       enc: "b64",
-      prefix: prefix && prefix.length ? prefix.toString("base64") : "",
-      prefixLen: prefix ? prefix.length : 0,
+      prefix: prefixLen ? prefix.toString("base64") : "",
+      prefixLen,
       total,
-      remaining: Math.max(0, remaining - chunkLen)
+      remaining: Math.max(0, remaining - (prefixLen || chunkLen))
     };
   },
 
@@ -543,8 +590,11 @@ const terminalRoutes = {
   resize: (m) => {
     const session = sessions.get(m.sessionId);
     if (!session?.pty) return {};
+    if (session.cols === m.cols && session.rows === m.rows) return {};
     try {
       session.pty.resize(m.cols, m.rows);
+      session.cols = m.cols;
+      session.rows = m.rows;
     } catch (e) {
     }
     return {};

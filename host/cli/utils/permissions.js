@@ -46,3 +46,17 @@ export function openPermissionPane(type) {
   const url = PERM_URLS[type];
   if (url && process.platform === "darwin") exec(`open "${url}"`, () => {});
 }
+
+/**
+ * Trigger macOS's native Accessibility trust prompt for the parent app / process
+ * AND open System Settings -> Privacy & Security -> Accessibility.
+ */
+export function requestAccessibilityPrompt() {
+  if (process.platform !== "darwin") return;
+  execFile("osascript", [
+    "-e", 'use framework "ApplicationServices"',
+    "-e", `set checkOptions to current application's NSDictionary's dictionaryWithObject:(true) forKey:("AXTrustedCheckOptionPrompt" as string)`,
+    "-e", "return current application's AXIsProcessTrustedWithOptions(checkOptions) as boolean",
+  ], { timeout: 3000 }, () => {});
+  openPermissionPane("accessibility");
+}

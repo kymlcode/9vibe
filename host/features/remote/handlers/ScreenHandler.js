@@ -28,22 +28,45 @@ export function encodeTilesBatch(tiles, timestamp) {
 
 import { remoteLog } from "../utils/remoteLog.js";
 import { REMOTE_CONFIG } from "../REMOTE_CONFIG.js";
-import { pushUiLog } from "../../../api/ui.js";
+import { pushUiLog, getPermissions, refreshPermissionsAsync, triggerFastPermissionPoll } from "../../../api/ui.js";
+import { requestAccessibilityPrompt } from "../../../cli/utils/permissions.js";
 
 export class ScreenHandler {
-  constructor(resourceManager, robot) {
+  constructor(resourceManager, robot, options = {}) {
     this.resourceManager = resourceManager;
     this.robot = robot;
+    this.onMonitorSelected = typeof options.onMonitorSelected === "function" ? options.onMonitorSelected : null;
+  }
+
+  _enrichDimensions(dims) {
+    const perms = getPermissions();
+    const inputControlAllowed = process.platform !== "darwin" || Boolean(perms?.accessibility);
+    return { ...dims, inputControlAllowed };
+  }
+
+  _applyRequestedMonitor(socket, clientData, requestedIndex) {
+    if (!clientData?.monitorManager || !Number.isInteger(requestedIndex)) return false;
+    if (requestedIndex === clientData.monitorManager.getActiveIndex()) {
+      this.onMonitorSelected?.(socket, requestedIndex);
+      return false;
+    }
+    if (!clientData.monitorManager.setActive(requestedIndex)) return false;
+    const entry = clientData.monitorManager.getActive();
+    if (!entry) return false;
+    clientData.tileManager.setMonitor(entry.mon);
+    this.onMonitorSelected?.(socket, entry.index);
+    return true;
   }
 
   setupScreenHandlers(socket, requireAuth, protocol) {
     socket.on("select_monitor", requireAuth(async (data) => {
       const clientData = this.resourceManager.getClient(socket.id);
       if (!clientData?.monitorManager) return;
-      const index = typeof data?.index === "number" ? data.index : null;
+      const index = typeof data?.index === "number" && Number.isInteger(data.index) ? data.index : null;
       if (index === null || !clientData.monitorManager.setActive(index)) return;
       const entry = clientData.monitorManager.getActive();
       if (!entry) return;
+      this.onMonitorSelected?.(socket, entry.index);
 
       try {
         // Switch the TileManager to the new monitor: this recomputes the tile
@@ -54,7 +77,7 @@ export class ScreenHandler {
         // swap its canvas before the first tiles of this monitor arrive. Dimensions
         // come straight from metadata (no capture) so this can't fail mid-switch.
         const tm = clientData.tileManager;
-        protocol.emit("screen-dimensions", {
+        protocol.emit("screen-dimensions", this._enrichDimensions({
           width: tm.scaledWidth,
           height: tm.scaledHeight,
           tileWidth: tm.tileSize,
@@ -62,8 +85,9 @@ export class ScreenHandler {
           tileCount: tm.totalTiles,
           scaleFactor: tm.scaleFactor,
           originalWidth: tm.screenWidth,
-          originalHeight: tm.screenHeight
-        });
+          originalHeight: tm.screenHeight,
+          cursorCaptured: Boolean(tm.cursorCaptured)
+        }));
         protocol.emit("frame_meta", {
           monitorIndex: entry.index,
           captureW: entry.w,
@@ -157,10 +181,14 @@ export class ScreenHandler {
       }
 
       try {
+        if (typeof data?.monitorIndex === "number" && Number.isInteger(data.monitorIndex)) {
+          this._applyRequestedMonitor(socket, clientData, data.monitorIndex);
+        }
         // Reset tile hashes so server sends a full frame on restart
         clientData.tileManager.lastTileChecksums.clear();
+        refreshPermissionsAsync().catch(() => {});
         const dimensions = await clientData.tileManager.getScreenDimensions();
-        protocol.emit("screen-dimensions", dimensions);
+        protocol.emit("screen-dimensions", this._enrichDimensions(dimensions));
       } catch (err) {
         remoteLog.error("Get dimensions error:", err);
       }
@@ -189,7 +217,7 @@ export class ScreenHandler {
 
             if (result.dimensionsChanged && socket.connected) {
               const tm = clientData.tileManager;
-              protocol.emit("screen-dimensions", {
+              protocol.emit("screen-dimensions", this._enrichDimensions({
                 width: tm.scaledWidth,
                 height: tm.scaledHeight,
                 tileWidth: tm.tileSize,
@@ -197,8 +225,9 @@ export class ScreenHandler {
                 tileCount: tm.totalTiles,
                 scaleFactor: tm.scaleFactor,
                 originalWidth: tm.screenWidth,
-                originalHeight: tm.screenHeight
-              });
+                originalHeight: tm.screenHeight,
+                cursorCaptured: Boolean(tm.cursorCaptured)
+              }));
             }
 
             if (result.tiles.length > 0 && socket.connected) {
@@ -289,7 +318,7 @@ export class ScreenHandler {
       }
     }));
 
-    socket.on("get-screen-dimensions", requireAuth(async () => {
+    socket.on("get-screen-dimensions", requireAuth(async (data) => {
       const clientData = this.resourceManager.getClient(socket.id);
       if (!clientData) return;
       try {
@@ -298,24 +327,30 @@ export class ScreenHandler {
         // caches them on first moveMouse and never re-reads — robotjs#678).
         // Cheap; called on every remote-desktop open.
         this.robot?.updateScreenMetrics?.();
+        refreshPermissionsAsync().catch(() => {});
+        // Refresh monitors BEFORE reading dimensions so plug/unplug + requested monitorIndex
+        // both take effect before Frame 1 / dimensions are emitted.
+        if (clientData.monitorManager) {
+          const changed = clientData.monitorManager.refresh();
+          const switched = typeof data?.monitorIndex === "number" && Number.isInteger(data.monitorIndex)
+            ? this._applyRequestedMonitor(socket, clientData, data.monitorIndex)
+            : false;
+          // Monitor set changed since last open → the TileManager's pinned
+          // node-screenshots handle is stale (corrupt/throwing → black canvas).
+          // Re-pin to the active monitor so the next frame is fresh.
+          if (changed && !switched) {
+            const entry = clientData.monitorManager.getActive();
+            if (entry) clientData.tileManager.setMonitor(entry.mon);
+          }
+        }
         const dimensions = await clientData.tileManager.getScreenDimensions();
-        protocol.emit("screen-dimensions", dimensions);
+        protocol.emit("screen-dimensions", this._enrichDimensions(dimensions));
         // Re-send monitor list: the initial "monitors" emit on socket setup
         // races the client's listener registration (client opens the remote UI
         // after connect), so the first event is lost and the switcher never
         // renders. get-screen-dimensions is emitted on every mount, so
         // piggyback here to guarantee the list reaches an active listener.
-        // refresh() re-detects displays first, so plug/unplug after connect
-        // shows up without restarting the agent.
         if (clientData.monitorManager) {
-          const changed = clientData.monitorManager.refresh();
-          // Monitor set changed since last open → the TileManager's pinned
-          // node-screenshots handle is stale (corrupt/throwing → black canvas).
-          // Re-pin to the (possibly new) active monitor so the next frame is fresh.
-          if (changed) {
-            const entry = clientData.monitorManager.getActive();
-            if (entry) clientData.tileManager.setMonitor(entry.mon);
-          }
           protocol.emit("monitors", {
             list: clientData.monitorManager.list(),
             activeIndex: clientData.monitorManager.getActiveIndex()
@@ -331,6 +366,11 @@ export class ScreenHandler {
       const clientData = this.resourceManager.getClient(socket.id);
       if (!clientData) return;
       clientData.idleFrameCount = 0;
+    }));
+
+    socket.on("request-accessibility", requireAuth(() => {
+      requestAccessibilityPrompt();
+      triggerFastPermissionPoll();
     }));
 
     socket.on("set-focus", requireAuth((data) => {

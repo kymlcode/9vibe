@@ -64,12 +64,22 @@ const defaultIsAlive = (pid) => {
 
 const code = (err) => String(err?.code ?? err?.name ?? "error");
 
+function resolveExistingTempDir() {
+  const candidate = os.tmpdir();
+  try {
+    if (candidate && fs.existsSync(candidate) && fs.statSync(candidate).isDirectory()) return candidate;
+  } catch {}
+  return fs.existsSync("/private/tmp") ? "/private/tmp" : "/tmp";
+}
+
 // config: REMOTE_CONFIG.pipeline.macCapture.ramDisk. deps are for tests.
 export function createRamDiskStore(config, deps = {}) {
   const exec = deps.exec ?? defaultExec;
   const spawnSync = deps.spawnSync ?? defaultSpawnSync;
   const log = deps.log ?? remoteLog;
-  const tmpRoot = deps.tmpdir ?? os.tmpdir();
+  const hasExplicitTmp = Object.hasOwn(deps, "tmpdir") && deps.tmpdir !== undefined;
+  const getTmpRoot = () => (hasExplicitTmp ? deps.tmpdir : resolveExistingTempDir());
+  const tmpRoot = getTmpRoot();
   const hub = deps.hub ?? getShutdownHub();
   const isAlive = deps.isAlive ?? defaultIsAlive;
   const now = deps.now ?? (() => Date.now());
@@ -271,7 +281,7 @@ export function createRamDiskStore(config, deps = {}) {
 
   async function runSetup(abort) {
     const check = () => { if (abort.flag || hub.isShuttingDown()) throw new Error("setup aborted"); };
-    const root = fs.realpathSync(tmpRoot);
+    const root = fs.realpathSync(getTmpRoot());
     const sectors = Math.round((config.sizeMb * 1024 * 1024) / config.sectorBytes) + random(config.sectorJitter);
     const mountPoint = fs.mkdtempSync(path.join(root, `${config.mountPrefix}${pid}-`));
     const entry = { image: `${RAM_IMAGE_PREFIX}${sectors}`, mountPoint, stateFile: `${mountPoint}${config.stateSuffix}`, root, dev: null, attachPending: false };

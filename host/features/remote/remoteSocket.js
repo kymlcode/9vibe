@@ -7,6 +7,7 @@ import * as desktopBridge from "../../lib/desktopBridge.js";
 import { REMOTE_CONFIG } from "./REMOTE_CONFIG.js";
 import { readClipboardText } from "./utils/clipboard.js";
 import { inputPipeline } from "./handlers/InputPipeline.js";
+import { setPermissionsChangeHandler } from "../../api/ui.js";
 
 const logger = createLogger("remote");
 
@@ -62,6 +63,27 @@ let resourceManager = null;
 let mouseHandler = null;
 let keyboardHandler = null;
 let screenHandler = null;
+let nativeScrollSender = null;
+
+// Remember each device's last chosen monitor index across reconnects and tab switches (bounded LRU).
+const MAX_REMEMBERED_DEVICES = 64;
+const lastMonitorByDevice = new Map();
+
+function deviceMonitorKey(socket) {
+  const id = socket?.data?.auth?.deviceId ?? socket?.handshake?.auth?.deviceId;
+  return typeof id === "string" && id !== "" ? id : "__default__";
+}
+
+function rememberDeviceMonitor(socket, index) {
+  if (!Number.isInteger(index) || index < 0) return;
+  const key = deviceMonitorKey(socket);
+  lastMonitorByDevice.delete(key);
+  lastMonitorByDevice.set(key, index);
+  while (lastMonitorByDevice.size > MAX_REMEMBERED_DEVICES) {
+    const oldest = lastMonitorByDevice.keys().next().value;
+    lastMonitorByDevice.delete(oldest);
+  }
+}
 
 // Multi-monitor + multi-DPI: robotjs is DPI-unaware, so mouse coords on a
 // non-primary display or any scaled display come out wrong. Make the agent
@@ -98,6 +120,12 @@ async function loadRemoteModules() {
     TileManager = TM; ResourceManager = RM;
     MouseHandler = MH; KeyboardHandler = KH; ScreenHandler = SH;
     MonitorManager = MM;
+    if (process.platform === "darwin") {
+      try {
+        const { postMacTrackpadScroll } = await import("./utils/macScroll.js");
+        nativeScrollSender = postMacTrackpadScroll;
+      } catch {}
+    }
     await enablePerMonitorDpiAwareness();
     robot.setMouseDelay(2);
     robot.setKeyboardDelay(2);
@@ -129,10 +157,31 @@ export async function setupRemoteHandlers(socket, apiKey) {
 
   if (!resourceManager) {
     resourceManager = new ResourceManager();
-    mouseHandler = new MouseHandler(robot, resourceManager);
+    mouseHandler = new MouseHandler(robot, resourceManager, undefined, { scrollSender: nativeScrollSender });
     keyboardHandler = new KeyboardHandler(robot, resourceManager);
-    screenHandler = new ScreenHandler(resourceManager, robot);
+    screenHandler = new ScreenHandler(resourceManager, robot, { onMonitorSelected: rememberDeviceMonitor });
     resourceManager.startResourceMonitoring();
+    setPermissionsChangeHandler((perms) => {
+      if (!resourceManager?.clients) return;
+      const inputControlAllowed = process.platform !== "darwin" || Boolean(perms?.accessibility);
+      for (const cd of resourceManager.clients.values()) {
+        const tm = cd?.tileManager;
+        const proto = cd?._protocol || cd?.protocol;
+        if (!tm || !proto || tm.scaledWidth <= 0 || tm.scaledHeight <= 0) continue;
+        proto.emit("screen-dimensions", {
+          width: tm.scaledWidth,
+          height: tm.scaledHeight,
+          tileWidth: tm.tileSize,
+          tileHeight: tm.tileSize,
+          tileCount: tm.totalTiles,
+          scaleFactor: tm.scaleFactor,
+          originalWidth: tm.screenWidth,
+          originalHeight: tm.screenHeight,
+          cursorCaptured: Boolean(tm.cursorCaptured),
+          inputControlAllowed,
+        });
+      }
+    });
   }
 
   // Reuse connection-level PM created in transport/server.js
@@ -148,6 +197,12 @@ export async function setupRemoteHandlers(socket, apiKey) {
   // virtual-desktop coords differ, so it keeps the legacy single-display path.
   const useMultiMonitor = process.platform === "win32" || process.platform === "darwin";
   const monitorManager = useMultiMonitor ? new MonitorManager() : null;
+  if (monitorManager) {
+    const savedMonitor = lastMonitorByDevice.get(deviceMonitorKey(socket));
+    if (typeof savedMonitor === "number") {
+      monitorManager.setActive(savedMonitor);
+    }
+  }
   const activeEntry = monitorManager?.getActive();
   const tileManager = new TileManager(robot, activeEntry ? { monitor: activeEntry.mon } : {});
   resourceManager.addClient(socket.id, {

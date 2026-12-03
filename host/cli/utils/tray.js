@@ -66,23 +66,23 @@ function buildTooltip() {
     : "Idle";
   const url = `http://localhost:${port}`;
   // Windows tray tooltip limit is ~127 chars; keep it compact but informative
-  return `9Vibe • ${status}\nLocal: ${url}\nRight-click to open / quit`;
+  return `TAO • ${status}\nLocal: ${url}\nRight-click to open / quit`;
 }
 
 function buildMenu() {
   const { port, tunnelUrl } = trayState;
   const isWin = process.platform === "win32";
   const statusLine = tunnelUrl
-    ? `9Vibe (Port ${port}) • Tunnel ON`
-    : `9Vibe (Port ${port}) • Local only`;
+    ? `TAO (Port ${port}) • Tunnel ON`
+    : `TAO (Port ${port}) • Local only`;
   return {
     icon: getIconBase64(),
-    title: isWin ? `9Vibe - Port ${port}` : "",
+    title: isWin ? `TAO - Port ${port}` : "",
     tooltip: buildTooltip(),
     items: [
       { title: statusLine, tooltip: tunnelUrl || `http://localhost:${port}`, checked: false, enabled: false },
       { title: "Open Web UI", tooltip: `Open http://localhost:${port} in your browser`, checked: false, enabled: true },
-      { title: "Shutdown", tooltip: "Stop 9Vibe server, tunnel and quit", checked: false, enabled: true },
+      { title: "Shutdown", tooltip: "Stop TAO server, tunnel and quit", checked: false, enabled: true },
     ],
   };
 }
@@ -113,7 +113,7 @@ function initWinTray({ port, onQuit, onOpenUI }) {
       "powershell.exe",
       ["-NoProfile", "-ExecutionPolicy", "Bypass", "-WindowStyle", "Hidden",
         "-InputFormat", "Text", "-OutputFormat", "Text",
-        "-File", scriptPath, "-IconPath", iconPath, "-Tooltip", `9Vibe - Port ${port}`],
+        "-File", scriptPath, "-IconPath", iconPath, "-Tooltip", `TAO - Port ${port}`],
       { windowsHide: true, stdio: ["pipe", "pipe", "pipe"] }
     );
   } catch { return null; }
@@ -242,7 +242,7 @@ export function killTray() {
  * Silent fail if the platform tool isn't available.
  * @param {{ title?: string, message: string }} opts
  */
-export function showTrayNotification({ title = "9Vibe", message }) {
+export function showTrayNotification({ title = "TAO", message }) {
   const platform = process.platform;
   if (!message) return;
 
@@ -260,7 +260,7 @@ export function showTrayNotification({ title = "9Vibe", message }) {
         .replace(/'/g, "&apos;")
         .replace(/"/g, "&quot;");
     const escPs = (s) => String(s).replace(/'/g, "''");
-    const appId = "9Vibe";
+    const appId = "TAO";
     const toastXml =
       `<toast><visual><binding template="ToastText02">` +
       `<text id="1">${esc(title)}</text>` +

@@ -24,10 +24,10 @@ export class AiManager {
   // `seq` is the position this event has in the session's replay log. It has to reach the
   // client: without it the client's "already applied" gate never fires, so a replayed turn
   // and the live copy of it both land — the same prompt drawn twice.
-  broadcastEvent(sessionId, event, data, seq) {
+  broadcastEvent(sessionId, event, data, seq, epoch, engine) {
     for (const listener of this.eventListeners) {
       try {
-        listener(sessionId, event, data, seq);
+        listener(sessionId, event, data, seq, epoch, engine);
       } catch {}
     }
   }
@@ -52,7 +52,13 @@ export class AiManager {
       engine,
       cwd,
       options,
-      onEvent: (sId, event, data, seq) => this.broadcastEvent(sId, event, data, seq)
+      // Fence events by live session instance so a dying/destroyed session can never
+      // bleed events into a newly created replacement session on the same sessionId.
+      onEvent: (sId, event, data, seq, epoch, eng) => {
+        const current = this.sessions.get(sId);
+        if (current && current !== session) return;
+        this.broadcastEvent(sId, event, data, seq, epoch, eng || engine);
+      }
     });
 
     this.sessions.set(sessionId, session);
@@ -75,6 +81,28 @@ export class AiManager {
     if (!session) return false;
     this.sessions.delete(sessionId);
     session.destroy();
+    return true;
+  }
+
+  /**
+   * Like `destroySession`, but awaits the underlying adapter/process stop (bounded by `timeoutMs`)
+   * so replacement sessions (e.g. Codex app-server) never race a dying writer on the same thread.
+   */
+  async destroySessionAsync(sessionId, timeoutMs = 2500) {
+    const session = this.sessions.get(sessionId);
+    if (!session) return false;
+    this.sessions.delete(sessionId);
+    let timer;
+    const stopPromise = Promise.resolve(session.destroy()).catch(() => {});
+    const capPromise = new Promise((resolve) => {
+      timer = setTimeout(resolve, timeoutMs);
+      timer.unref?.();
+    });
+    try {
+      await Promise.race([stopPromise, capPromise]);
+    } finally {
+      clearTimeout(timer);
+    }
     return true;
   }
 

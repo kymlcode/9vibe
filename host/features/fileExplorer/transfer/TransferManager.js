@@ -184,19 +184,27 @@ export class TransferManager {
   // Static raster images take the scaled branch instead: the client decodes the
   // bytes into a full-resolution bitmap, and a modern photo is more RAM than a
   // phone's web process is allowed — WebKit kills the page.
-  startStreamMedia({ filePath }, cb) {
+  startStreamMedia({ filePath, raw = false, flow = false } = {}, cb) {
     try {
       if (isSensitivePath(filePath)) return cb?.({ success: false, error: "Access denied" });
       if (!fs.existsSync(filePath)) return cb?.({ success: false, error: "Not found" });
       const stat = fs.statSync(filePath);
       if (!stat.isFile()) return cb?.({ success: false, error: "Not a file" });
-      if (isStreamScalableImage(filePath)) return this._startScaledImage(filePath, stat, cb);
+      if (!raw && isStreamScalableImage(filePath)) return this._startScaledImage(filePath, stat, cb);
       if (stat.size > FILE_TRANSFER.maxStreamMediaSize) {
         return cb?.({ success: false, error: `File too large (max ${FILE_TRANSFER.maxStreamMediaSize} bytes)` });
       }
       const streamId = _idSeq++;
-      cb?.({ success: true, streamId, size: stat.size, mime: getMimeType(filePath) });
-      this._streamDownload(streamId, filePath, stat.size);
+      const flowControlled = flow === true;
+      cb?.({
+        success: true,
+        streamId,
+        size: stat.size,
+        fileName: path.basename(filePath),
+        mime: getMimeType(filePath),
+        ...(flowControlled ? { flow: true } : {}),
+      });
+      this._streamDownload(streamId, filePath, stat.size, flowControlled);
     } catch (e) {
       cb?.({ success: false, error: e.message });
     }

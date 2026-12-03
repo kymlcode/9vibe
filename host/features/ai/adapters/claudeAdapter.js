@@ -5,6 +5,7 @@ import { stageAttachment } from "../aiAttachment.js";
 import { LocalProc } from "../proc/localProc.js";
 import { decodeLine } from "../proc/daemonProc.js";
 import { claudeBin } from "../constants.js";
+import { reportProviderRuntimeAuthFailure } from "../providerHealth.js";
 
 // A rewind of a long session is not instant; timeout is opt-in — see JsonRpcClient.request.
 const REWIND_CONTROL_TIMEOUT_MS = 60000;
@@ -85,6 +86,7 @@ export class ClaudeAdapter {
     this.pendingRequests = new Map();
     this.toolCalls = new Map();
     this.turnStreamedText = "";
+    this.turnStreamedThinking = "";
     this.stats = { totalCost: 0, inputTokens: 0, outputTokens: 0, cacheReadInputTokens: 0, cacheCreationInputTokens: 0, contextWindow: 0 };
     // Set when OUR interrupt went out: the CLI's `result` echo of it must not end a newer turn; consumed by the echo, never by a prompt.
     this._interrupted = false;
@@ -96,11 +98,14 @@ export class ClaudeAdapter {
     this._initializedThisSpawn = false;
     // A prompt held across the respawn so a second refusal cannot start a second rebuild.
     this._respawning = false;
+    this._started = false;
+    this._nonJsonTail = [];
   }
 
   /** Returns lines emitted before handlers were in place, for the caller to parse first. */
   async start(mode = "default", resumeSessionId = null) {
     this._reset(mode);
+    this._started = true;
     // keepStdin: every later turn and answer rides this same pipe — closing it ends the conversation at birth.
     return await this.proc.start({ bin: claudeBin(), args: this._args(mode, resumeSessionId), cwd: this.cwd, env: getExtendedEnv({ hostSessionId: this.hostSessionId }), keepStdin: true });
   }
@@ -134,8 +139,10 @@ export class ClaudeAdapter {
     this.pendingRequests.clear();
     this.toolCalls.clear();
     this.turnStreamedText = "";
+    this.turnStreamedThinking = "";
     this.resumeRejected = false;
     this._initializedThisSpawn = false;
+    this._nonJsonTail = [];
     // Cleared: a respawn replays old `result` records that would be eaten as an unanswered interrupt's echo.
     this._interrupted = false;
     // Bind before start(): a line can arrive while start() is still awaiting.
@@ -196,7 +203,7 @@ export class ClaudeAdapter {
     // Reasoning effort is a spawn-time flag, so changing it needs a restart.
     if (effort && effort !== this.effort) { this.effort = effort; restartNeeded = true; }
     if (resume && resume !== this.metadata.sessionId) { this.metadata.sessionId = resume; restartNeeded = true; }
-    if (restartNeeded) {
+    if (restartNeeded && (this._started || this.proc?.child)) {
       // stop() must not clear the line hook — start() rebinds it right after, and a gap holds every new line.
       await this.proc.stop();
       this.isTurnRunning = false;
@@ -216,6 +223,11 @@ export class ClaudeAdapter {
     if (!String(line).trim()) return;
     let data;
     try { data = JSON.parse(line); } catch {
+      const text = String(line).trim();
+      if (text) {
+        this._nonJsonTail.push(text);
+        if (this._nonJsonTail.length > 8) this._nonJsonTail.shift();
+      }
       this.onEvent?.("ansi", { chunk: line + "\r\n" });
       return;
     }
@@ -239,6 +251,14 @@ export class ClaudeAdapter {
     // Only a FAILED pre-init exit proves the resume id was refused — a clean one emits nothing before the first prompt.
     if (this.metadata.sessionId && !this._initializedThisSpawn && (code || error)) {
       this.resumeRejected = true;
+    }
+    if (!this._initializedThisSpawn && (code || error)) {
+      const diag = [error, ...this._nonJsonTail].filter(Boolean).join(" ").trim();
+      if (/not authenticated|auth login|invalid api key|unauthorized|401|please log in|sign in/i.test(diag)) {
+        const msg = "Claude Code is not authenticated. Run `claude auth login` and try again.";
+        reportProviderRuntimeAuthFailure("claude", msg);
+        this.onEvent?.("error", { message: msg, authError: true });
+      }
     }
     this.onEvent?.("exit", { code, error });
   }
@@ -288,8 +308,12 @@ export class ClaudeAdapter {
         this.turnStreamedText += text;
         this.onEvent?.("delta", { text });
       } else if (event?.type === "content_block_delta" && event.delta?.type === "thinking_delta") {
-        this.isTurnRunning = true;
-        this.onEvent?.("thinking", { text: event.delta.thinking });
+        const thinking = event.delta.thinking || "";
+        if (thinking) {
+          this.isTurnRunning = true;
+          this.turnStreamedThinking += thinking;
+          this.onEvent?.("thinking", { text: thinking });
+        }
       } else if (event?.usage?.input_tokens) {
         // Per-step usage is the window's current fill; result.usage sums every step and overstates it.
         const u = event.usage;
@@ -353,6 +377,7 @@ export class ClaudeAdapter {
       }
 
       this.turnStreamedText = "";
+      this.turnStreamedThinking = "";
       // `error_during_execution` with empty `result` is the CLI reporting an INTERRUPT, not a failure — a real failure names itself in `result`.
       const failed = Boolean(data.is_error) && !(data.subtype === "error_during_execution" && !String(data.result || "").trim());
       this.onEvent?.("turn_complete", {
@@ -370,7 +395,20 @@ export class ClaudeAdapter {
       const contents = msg.content || [];
       let rendered = false;
       for (const item of contents) {
-        if (item.type === "tool_use") {
+        if (item.type === "thinking") {
+          const thinkText = item.thinking || item.text || "";
+          if (thinkText) {
+            rendered = true;
+            if (!this.turnStreamedThinking) {
+              this.turnStreamedThinking = thinkText;
+              this.onEvent?.("thinking", { text: thinkText });
+            } else if (thinkText.length > this.turnStreamedThinking.length && thinkText.startsWith(this.turnStreamedThinking)) {
+              const remaining = thinkText.slice(this.turnStreamedThinking.length);
+              this.turnStreamedThinking = thinkText;
+              this.onEvent?.("thinking", { text: remaining });
+            }
+          }
+        } else if (item.type === "tool_use") {
           rendered = true;
           // Kept for the diff: `tool_result` carries only the id, not the name/input.
           this.toolCalls.set(item.id, { name: item.name, input: item.input });

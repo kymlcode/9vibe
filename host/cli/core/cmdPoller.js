@@ -186,9 +186,9 @@ async function handleRegenerate() {
 
 function handleShutdown(getActiveTunnel, setActiveTunnel) {
   cancelActiveBgTunnel();
-  logger.info("Shutting down 9Vibe completely...");
+  logger.info("Shutting down TAO completely...");
   const tunnel = getActiveTunnel();
   setActiveTunnel(null);
   shutdownAll({ tunnelProcess: tunnel });
-  logger.info("9Vibe stopped");
+  logger.info("TAO stopped");
 }

@@ -36,9 +36,10 @@ export class Connection extends EventEmitter {
     return true;
   }
 
-  detach(id) {
+  detach(id, expectedCarrier = null) {
     const carrier = this._carriers.get(id);
     if (!carrier) return false;
+    if (expectedCarrier && carrier !== expectedCarrier) return false;
     this._detachOne(id, carrier);
     return true;
   }

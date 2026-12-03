@@ -37,8 +37,11 @@ import {
   markDeviceRejected,
   updateRejectedSocket,
   clearRejectedDevice,
-  loadAutoApprove
+  loadAutoApprove,
+  markTailProven,
+  setDeviceLabel
 } from "../lib/deviceApproval.js";
+import { redeemCloudBootstrap, trustCloudThumbprint } from "../lib/cloudConnect.js";
 import { admissionGate, submitTailProof, noteTailFailure, presentedTailOf, finishTailRejection, handleTailProof, verdictStateOf, onTailProven, clearProofWaiters, PROOF_DEADLINE, verifyKeyTail } from "../lib/deviceAuth.js";
 import { openSealedTail } from "../lib/hostKey.js";
 import { ADMISSION, DEVICE_GATE, TAIL_VERDICT, TAIL_REJECT_REASON, CHANNELS } from "../lib/transportConstants.js";
@@ -193,12 +196,15 @@ async function setupSocketFeatures(socket) {
 }
 
 function issueKeyToPairedDevice(socket) {
-  if (!authOf(socket)?.tempKey) return;
+  if (!authOf(socket)?.tempKey && !socket.data?.cloudBootstrap) return;
+  if (socket.data.keyIssuedSent) return;
   const tail = tailOf(loadApiKey() || "");
   if (!tail) return;
   onClientReady(socket, () => {
+    if (socket.data.keyIssuedSent || !socket.connected) return;
+    socket.data.keyIssuedSent = true;
     verdictEmit(socket, "device:keyIssued", { tail });
-    logger.info(`key issued to paired device=${authOf(socket)?.deviceId?.slice(0, 8)}`);
+    logger.info(`key issued to paired device=${authOf(socket)?.deviceId?.slice(0, 8)} via=${socket.data?.cloudBootstrap ? "cloud" : "qr"}`);
   });
 }
 
@@ -586,6 +592,19 @@ async function buildRtcSession(peerId, deviceId) {
   announceAdmitted(socket);
 }
 
+function rememberCloudTrustForDevice(deviceId) {
+  if (!ioInstance || !deviceId) return;
+  const keyHead = headOf(loadApiKey() || "");
+  for (const socket of ioInstance.sockets.sockets.values()) {
+    if (authOf(socket)?.deviceId !== deviceId) continue;
+    const cb = socket.data?.cloudBootstrap;
+    if (!cb) continue;
+    trustCloudThumbprint(cb.thumbprint, { deviceId, label: cb.deviceName });
+    if (cb.deviceName) setDeviceLabel(deviceId, cb.deviceName);
+    if (keyHead) markTailProven(deviceId, keyHead);
+  }
+}
+
 /** Approve a pending device — one path for both carriers (resolvePending handles stale modal ids). */
 export function approveSocketDevice(socketId) {
   if (!ioInstance) return false;
@@ -603,6 +622,7 @@ export function approveSocketDevice(socketId) {
   }
 
   approveDevice(pending.deviceId);
+  rememberCloudTrustForDevice(pending.deviceId);
   clearRejectedDevice(pending.deviceId);
   pushUiLog(`Device approved: ${pending.deviceId.slice(0, 8)}...`);
 
@@ -615,6 +635,7 @@ export function approveRejectedDevice(deviceId) {
   if (!ioInstance || !deviceId) return false;
 
   approveDevice(deviceId);
+  rememberCloudTrustForDevice(deviceId);
   clearRejectedDevice(deviceId);
   pushUiLog(`Device approved from pending: ${deviceId.slice(0, 8)}...`);
 
@@ -864,14 +885,52 @@ export async function startTransportServer(server) {
       // A dropped carrier is a switch, not a departure, while another carrier is up.
       const conn = socket.data?.conn;
       if (conn) {
-        conn.detach("ws");
-        if (!conn.connected) conn.close("carrier-gone");
+        const wsCarrier = socket.data?.protocol?._adapters?.get("ws") || null;
+        if (wsCarrier) {
+          if (conn.detach("ws", wsCarrier) && !conn.connected) {
+            conn.close("carrier-gone");
+          }
+        } else if (!conn.connected) {
+          conn.close("carrier-gone");
+        }
       }
       const pm = socket.data?.protocol;
       pushUiLogDebug(`Client disconnected: ${ip} (${reason}) pm=${pm?._deviceId?.slice(0, 12) || "none"} remoteAttached=${!!socket.data?.remoteAttached}`);
       // PM cleanup is deferred to remoteSocket's grace timer when remote was attached.
       if (pm && !socket.data?.remoteAttached) disposeProtocol(pm);
     });
+
+    // TAO Cloud Connect: redeem a single-use DPoP-bound bootstrap token minted via the trusted broker.
+    // Permanent host TAIL is never sent through the cloud — it is issued directly after PoP verification here.
+    const cloudBootstrapAuth = authOf(socket)?.cloudBootstrap;
+    if (cloudBootstrapAuth && !socket.data.cloudBootstrap) {
+      const redeemed = redeemCloudBootstrap({ deviceId, cloudBootstrap: cloudBootstrapAuth });
+      if (!redeemed.ok) {
+        logger.warn(`cloud bootstrap rejected (${redeemed.reason}): device=${deviceId?.slice(0, 8) ?? "none"}`);
+        socket.data.tailReject = {
+          reason: TAIL_REJECT_REASON.mismatch,
+          penaltyMs: noteTailFailure(headOf(loadApiKey() || "")),
+        };
+        rejectDeviceTail(socket, deviceId, TAIL_REJECT_REASON.mismatch);
+        return;
+      }
+      socket.data.provenDevice = true;
+      socket.data.cloudBootstrap = redeemed;
+      const keyHead = headOf(loadApiKey() || "");
+      if (!redeemed.requiresApproval) {
+        approveDevice(deviceId);
+        if (redeemed.deviceName) setDeviceLabel(deviceId, redeemed.deviceName);
+        if (keyHead) markTailProven(deviceId, keyHead);
+        trustCloudThumbprint(redeemed.thumbprint, { deviceId, label: redeemed.deviceName });
+        clearRejectedDevice(deviceId);
+        pushUiEvent("deviceApproval", { action: "refresh" });
+        logger.info(`cloud connect admitted device=${deviceId?.slice(0, 8)} (auto-approved via trusted broker)`);
+        pushUiLog(`Cloud Connect device admitted: ${redeemed.deviceName || deviceId?.slice(0, 8)}`);
+      } else {
+        logger.info(`cloud connect verified PoP for device=${deviceId?.slice(0, 8)}; awaiting host approval`);
+        pushUiLog(`Cloud Connect device requires approval: ${redeemed.deviceName || deviceId?.slice(0, 8)}`);
+      }
+    }
 
     // Re-runnable for the offer grace wait; synchronous so nothing slips between decide and act.
     const route = () => {

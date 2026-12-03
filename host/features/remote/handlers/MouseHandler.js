@@ -8,14 +8,17 @@ const log = createLogger("cursorShape");
 
 const BUTTONS = new Set(["left", "right", "middle"]);
 const DIRECTIONS = new Set(["up", "down", "left", "right"]);
-// One wheel step is 60; a client may ask for a few at once, not millions.
+const SCROLL_PHASES = new Set(["none", "began", "changed", "ended", "cancelled", "mayBegin"]);
+const MOMENTUM_PHASES = new Set(["none", "begin", "continue", "end"]);
+// Clamp per-event pixel delta so a malformed payload cannot inject absurd scroll jumps.
 const MAX_SCROLL_AMOUNT = 1000;
 
 export class MouseHandler {
-  constructor(robot, resourceManager, pipeline = inputPipeline) {
+  constructor(robot, resourceManager, pipeline = inputPipeline, options = {}) {
     this.robot = robot;
     this.resourceManager = resourceManager;
     this.pipeline = pipeline;
+    this.scrollSender = typeof options.scrollSender === "function" ? options.scrollSender : null;
     this.lastMouseMove = 0;
     // The one button that is down, if any: { button, owner, socket }. The pointer is shared by every connected device, so
     // a held button belongs to ONE device (`owner`) and to the connection that PRESSED it (`socket`, an instance: ids
@@ -228,27 +231,52 @@ export class MouseHandler {
 
     socket.on("scroll", requireAuth((data) => {
       if (!isPlainObject(data)) return;
-      const direction = data.direction;
-      if (!DIRECTIONS.has(direction)) return;
-      const requested = data.amount === undefined ? 60 : finiteNumber(data.amount);
-      if (requested === null) return;
-      const amount = Math.max(-MAX_SCROLL_AMOUNT, Math.min(MAX_SCROLL_AMOUNT, requested));
-      const horizontal = data.horizontal === true;
+      const hasTrackpadDeltas = data.deltaX !== undefined || data.deltaY !== undefined;
+      let deltaX = 0;
+      let deltaY = 0;
+      let continuous = false;
+      let phase = "none";
+      let momentumPhase = "none";
+
+      if (hasTrackpadDeltas) {
+        const dx = data.deltaX === undefined ? 0 : finiteNumber(data.deltaX);
+        const dy = data.deltaY === undefined ? 0 : finiteNumber(data.deltaY);
+        if (dx === null || dy === null) return;
+        deltaX = Math.max(-MAX_SCROLL_AMOUNT, Math.min(MAX_SCROLL_AMOUNT, dx));
+        deltaY = Math.max(-MAX_SCROLL_AMOUNT, Math.min(MAX_SCROLL_AMOUNT, dy));
+        continuous = data.continuous === true;
+        if (typeof data.phase === "string" && SCROLL_PHASES.has(data.phase)) phase = data.phase;
+        if (typeof data.momentumPhase === "string" && MOMENTUM_PHASES.has(data.momentumPhase)) momentumPhase = data.momentumPhase;
+      } else {
+        const direction = data.direction;
+        if (!DIRECTIONS.has(direction)) return;
+        const requested = data.amount === undefined ? 60 : finiteNumber(data.amount);
+        if (requested === null) return;
+        const amount = Math.max(-MAX_SCROLL_AMOUNT, Math.min(MAX_SCROLL_AMOUNT, requested));
+        const horizontal = data.horizontal === true;
+        if (horizontal || direction === "left" || direction === "right") {
+          deltaX = direction === "right" ? amount : -amount;
+        } else {
+          deltaY = direction === "down" ? -amount : amount;
+        }
+      }
+
       this._submit(socket, () => {
         try {
           const clientData = this.resourceManager.getClient(socket.id);
           if (!clientData) return;
 
-          let scrollX = 0;
-          let scrollY = 0;
+          const sentNative = continuous && this.scrollSender
+            ? this.scrollSender({ deltaX, deltaY, phase, momentumPhase })
+            : false;
 
-          if (horizontal || direction === "left" || direction === "right") {
-            scrollX = direction === "right" ? amount : -amount;
-          } else {
-            scrollY = direction === "down" ? -amount : amount;
+          if (!sentNative) {
+            const rx = Math.round(deltaX);
+            const ry = Math.round(deltaY);
+            if (rx !== 0 || ry !== 0) {
+              robot.scrollMouse(rx, ry);
+            }
           }
-
-          robot.scrollMouse(scrollX, scrollY);
 
           // Reset idle counter to speed up streaming after scroll
           clientData.idleFrameCount = 0;

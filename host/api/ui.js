@@ -202,6 +202,33 @@ export function isRemoteReady() {
 let onRemoteReadyChange = null;
 export function setRemoteReadyChangeHandler(fn) { onRemoteReadyChange = fn; }
 
+let onPermissionsChange = null;
+export function setPermissionsChangeHandler(fn) { onPermissionsChange = fn; }
+
+let fastPermTimer = null;
+let fastPermUntil = 0;
+
+export function triggerFastPermissionPoll(durationMs = PERMISSION_POLL_FAST_DURATION || 30000) {
+  if (process.platform !== "darwin") return;
+  fastPermUntil = Math.max(fastPermUntil, Date.now() + durationMs);
+  if (fastPermTimer) return;
+  fastPermTimer = setInterval(async () => {
+    try {
+      const p = await refreshPermissionsAsync();
+      if ((p.screenRecording && p.accessibility) || Date.now() >= fastPermUntil) {
+        clearInterval(fastPermTimer);
+        fastPermTimer = null;
+      }
+    } catch {
+      if (Date.now() >= fastPermUntil) {
+        clearInterval(fastPermTimer);
+        fastPermTimer = null;
+      }
+    }
+  }, PERMISSION_POLL_FAST_MS || 1000);
+  fastPermTimer.unref?.();
+}
+
 export async function refreshPermissionsAsync() {
   const p = await checkPermissions();
   const prev = cachedPermissions;
@@ -220,7 +247,10 @@ export async function refreshPermissionsAsync() {
     saveDesktopState();
   }
   const changed = prev.screenRecording !== p.screenRecording || prev.accessibility !== p.accessibility;
-  if (changed) pushUiEvent("permissions", { ...cachedPermissions, desktopEnabled });
+  if (changed) {
+    pushUiEvent("permissions", { ...cachedPermissions, desktopEnabled });
+    onPermissionsChange?.(cachedPermissions);
+  }
   if (isRemoteReady() !== prevReady) onRemoteReadyChange?.();
   return p;
 }

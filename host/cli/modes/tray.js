@@ -17,7 +17,7 @@ export async function startTrayMode() {
   if (await isServerRunning()) {
     await new Promise((r) => setTimeout(r, DELAYS.guestRecheckMs));
     if (await isServerRunning()) {
-      console.log(`\n🌐 9Vibe already running at http://localhost:${SERVER_PORT}`);
+      console.log(`\n🌐 TAO already running at http://localhost:${SERVER_PORT}`);
       return;
     }
   }
@@ -69,7 +69,7 @@ export async function startTrayMode() {
 
   if (tray) {
     showTrayNotification({
-      title: "9Vibe is running",
+      title: "TAO is running",
       message: `Open ${uiUrl} or use the tray icon to manage.`,
     });
   }

@@ -6,22 +6,33 @@ import { createLogger } from "../../../lib/logger.js";
 
 const capsLogger = createLogger("terminal");
 import { detectAgentClis, agentRenameCommand, agentIdFromProcess, isShellProcess } from "../agentCatalog.js";
-import { listAgentSessions, matchLiveSessions, conversationTitle, deleteAgentSession, searchAgentSessions, getConversationUpdatedAt, resumeCommand, clearHistoryCache } from "../agentHistory.js";
+import { listAgentSessions, matchLiveSessions, conversationTitle, deleteAgentSession, searchAgentSessions, getConversationUpdatedAt, clearHistoryCache } from "../agentHistory.js";
 import { getLiveConversations, forgetSession, claimResumedConversation, getConversation, getSessionAgent, setSessionAgent, getStatus, getLastOutputAt, getLastInputAt, STATES } from "../statusManager.js";
-import { setSessionMode, sendTerminalInput, CLEAR_LINE } from "../sessionMode.js";
-import { engineFromAgent } from "../conversationModes.js";
+import { setSessionMode, resolveSessionConversation, sendTerminalInput, ensureTerminalAgentRunning, buildInteractiveResumeCommand, CLEAR_LINE } from "../sessionMode.js";
+import { sanitizeTerminalReplayBuffer } from "../terminalReplaySanitizer.js";
+import { ptyBufferHasConversationHistory, renderTranscriptForTerminal } from "../terminalHistoryRenderer.js";
+import { engineFromAgent, modeFromAgent } from "../conversationModes.js";
 import { isCodespaces } from "../codespaceManager.js";
 import { broadcast } from "../../../transport/broadcast.js";
 import { isSensitivePath } from "../../fileExplorer/pathGuard.js";
 import { currentSeq, getGap, clearSession } from "../seqStore.js";
 import { globalAiManager } from "../../ai/aiManager.js";
+import { recoverFromTranscript, readLatestSessionModel } from "../../ai/transcript.js";
+import {
+  normalizeEngineId,
+  loadProviderHandoff,
+  getSessionAgentsUsed,
+  mergeUnifiedEvents,
+  clearProviderHandoff
+} from "../../ai/providerHandoff.js";
+import { getSessionModelSelection, resolveDefaultModel, resolveDefaultEffort } from "../../ai/models.js";
 import { queueSkillInstall } from "../../browserUse/skill.js";
 import { aiHistoryChunk } from "../../ai/aiEventSlice.js";
-import { AI_REPLAY_BYTES } from "../../ai/constants.js";
+import { AI_REPLAY_BYTES, AI_HISTORY_MAX_BYTES } from "../../ai/constants.js";
 import fs from "fs";
 import path from "path";
 
-const MAX_BUFFER = 2 * 1024 * 1024;
+const MAX_BUFFER = 8 * 1024 * 1024;
 const JOIN_REPLAY_SIZE = 256 * 1024; // 256KB tail on join — keep join latency low
 const PERSISTENCE_MODE = "daemon";
 const RESPAWN_DEFAULT_COLS = 80;
@@ -59,13 +70,42 @@ function fitName(title) {
   return text.length > SESSION_NAME_MAX ? `${text.slice(0, SESSION_NAME_MAX - 1)}\u2026` : text;
 }
 
-// Live terminals shaped for matchLiveSessions: conversation/prompt signals plus
-// start time and cwd for the correlation fallbacks.
+// Live terminals shaped for matchLiveSessions: merges statusManager, live AiSession, and persisted
+// session metadata so open workspace windows (both PTY and `*-ui` GUI) always tag their history row.
 function liveHistoryRows(sessions) {
-  return getLiveConversations().map((l) => {
+  const bySession = new Map();
+  for (const l of getLiveConversations()) {
     const session = sessions.get(l.sessionId);
-    return { ...l, startedAt: session?.createdAt || null, cwd: session?.cwd || session?.workspacePath || null };
-  });
+    const ai = globalAiManager.getSession(l.sessionId);
+    bySession.set(l.sessionId, {
+      ...l,
+      agent: l.agent || ai?.engine || session?.agent || null,
+      conversationId: l.conversationId || ai?.cliSessionId || ai?.threadId || session?.conversationId || null,
+      title: (!isAutoNamed(session) ? session?.name : (ai?.threadTitle || session?.name)) || "",
+      isGenericName: AUTO_NAME_RE.test(session?.name || ""),
+      startedAt: session?.createdAt || null,
+      cwd: session?.cwd || session?.workspacePath || null,
+      workspacePath: session?.workspacePath || null
+    });
+  }
+  for (const [sessionId, session] of sessions.entries()) {
+    if (bySession.has(sessionId)) continue;
+    const ai = globalAiManager.getSession(sessionId);
+    const agent = getSessionAgent(sessionId) || ai?.engine || session?.agent || null;
+    const conversationId = getConversation(sessionId)?.id || ai?.cliSessionId || ai?.threadId || session?.conversationId || null;
+    if (!agent && !conversationId) continue;
+    bySession.set(sessionId, {
+      sessionId,
+      agent,
+      conversationId,
+      title: ai?.threadTitle || session?.name || "",
+      isGenericName: AUTO_NAME_RE.test(session?.name || ""),
+      startedAt: session?.createdAt || null,
+      cwd: session?.cwd || session?.workspacePath || null,
+      workspacePath: session?.workspacePath || null
+    });
+  }
+  return [...bySession.values()];
 }
 
 async function nameOneSession(io, sessions, sessionId) {
@@ -205,6 +245,237 @@ function attachPtyListeners(ptyProcess, sessionId, sessionData, io, sessions) {
   });
 }
 
+const TRANSCRIPT_MAX_BYTES = 1024 * 1024;
+const TRANSCRIPT_EXTENDED_MAX_BYTES = 4 * 1024 * 1024;
+const TRANSCRIPT_DEFAULT_ITEMS = 600;
+const TRANSCRIPT_MAX_ITEMS = 20000;
+const TRANSCRIPT_PTY_MAX_CHUNKS = 32;
+const TRANSCRIPT_THINKING_MAX_CHARS = 12000;
+const TRANSCRIPT_DETAIL_MAX_CHARS = 4000;
+
+// Strip ANSI escape sequences and collapse spinner carriage-returns into readable text.
+export function stripTerminalAnsi(raw) {
+  if (!raw) return "";
+  let text = String(raw);
+  // Strip OSC (ESC ] ... BEL/ST), DCS/APC/PM (ESC P/_/^ ... ST), CSI (ESC [ ... final),
+  // ECMA-48 nF charset/mode sequences (e.g. ESC ( B, ESC ) 0, ESC # 8), and 2-byte ESC sequences.
+  text = text
+    .replace(/\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)/g, "")
+    .replace(/\x1b[P_^][\s\S]*?\x1b\\/g, "")
+    .replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, "")
+    .replace(/\x1b[ -/]+[0-~]/g, "")
+    .replace(/\x1b[@-Z\\-_]/g, "");
+  // Normalize CRLF -> LF, then resolve bare CR overwrites per line so progress spinners collapse cleanly.
+  text = text.replace(/\r\n/g, "\n");
+  const outLines = [];
+  for (const line of text.split("\n")) {
+    const resolved = line.includes("\r") ? line.split("\r").pop() : line;
+    const cleaned = resolved.replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/g, "");
+    outLines.push(cleaned);
+  }
+  // Collapse runs of >2 blank lines while preserving intentional paragraph breaks.
+  const compacted = [];
+  let blanks = 0;
+  for (const line of outLines) {
+    if (!line.trim()) {
+      blanks++;
+      if (blanks <= 2) compacted.push("");
+    } else {
+      blanks = 0;
+      compacted.push(line);
+    }
+  }
+  return compacted.join("\n").trim();
+}
+
+function summarizeToolInput(input) {
+  if (!input || typeof input !== "object") return "";
+  const candidate = input.command || input.file_path || input.path || input.Path || input.CommandLine || input.query || input.pattern || input.url;
+  if (typeof candidate === "string" && candidate.trim()) return candidate.trim().slice(0, 320);
+  try {
+    const json = JSON.stringify(input);
+    return json && json !== "{}" ? json.slice(0, 320) : "";
+  } catch {
+    return "";
+  }
+}
+
+const STRUCTURED_PROGRESS_TOOLS = new Set([
+  "todowrite",
+  "todo_write",
+  "todo_list",
+  "todo",
+  "taskcreate",
+  "task_create",
+  "taskupdate",
+  "task_update",
+  "update_plan",
+  "update_steps",
+  "exitplanmode",
+  "write_plan"
+]);
+
+function extractTimestampMs(ev) {
+  const raw = ev?.timestamp ?? ev?.data?.timestamp;
+  if (typeof raw === "number" && Number.isFinite(raw)) return raw;
+  if (typeof raw === "string" && raw) {
+    const ms = Date.parse(raw);
+    if (Number.isFinite(ms)) return ms;
+  }
+  return undefined;
+}
+
+// Compact recovered AI transcript events into clean display items bounded by size and count.
+// Supports optional cursor pagination via `beforeIndex` so clients can load arbitrarily large
+// histories all the way back to Turn 1 without hitting single-payload byte ceilings.
+export function buildTranscriptItems(events, maxItems = TRANSCRIPT_DEFAULT_ITEMS, beforeIndex = null) {
+  if (!Array.isArray(events) || events.length === 0) {
+    return { items: [], totalCount: 0, startIndex: 0, truncated: false };
+  }
+  const rawItems = [];
+  const toolById = new Map();
+  let assistantBuf = "";
+  let assistantTs;
+  const flushAssistant = () => {
+    const trimmed = assistantBuf.trim();
+    const ts = assistantTs;
+    assistantBuf = "";
+    assistantTs = undefined;
+    if (trimmed) rawItems.push({ role: "assistant", text: trimmed, ...(ts !== undefined ? { timestamp: ts } : {}) });
+  };
+
+  for (const ev of events) {
+    if (!ev || !ev.event) continue;
+    const d = ev.data || {};
+    const ts = extractTimestampMs(ev);
+    const tsObj = ts !== undefined ? { timestamp: ts } : {};
+    if (ev.event === "user_message") {
+      flushAssistant();
+      const text = String(d.text || "").trim();
+      if (text) rawItems.push({ role: "user", text, ...tsObj });
+    } else if (ev.event === "delta") {
+      if (typeof d.text === "string" && d.text) {
+        if (!assistantBuf && ts !== undefined) assistantTs = ts;
+        assistantBuf += d.text;
+      }
+    } else if (ev.event === "turn_complete") {
+      flushAssistant();
+    } else if (ev.event === "thinking") {
+      flushAssistant();
+      const text = String(d.text || "").trim();
+      if (text) {
+        const last = rawItems[rawItems.length - 1];
+        if (last && last.role === "thinking") {
+          const merged = `${last.text}\n\n${text}`;
+          last.text = merged.slice(0, TRANSCRIPT_THINKING_MAX_CHARS);
+        } else {
+          rawItems.push({ role: "thinking", text: text.slice(0, TRANSCRIPT_THINKING_MAX_CHARS), ...tsObj });
+        }
+      }
+    } else if (ev.event === "tool_start" || ev.event === "tool_use" || ev.event === "tool_child") {
+      flushAssistant();
+      const callId = typeof d.id === "string" && d.id ? d.id : null;
+      const title = String(d.name || "tool");
+      const summary = summarizeToolInput(d.input);
+      let rawInput;
+      if (STRUCTURED_PROGRESS_TOOLS.has(title.toLowerCase()) && d.input && typeof d.input === "object") {
+        try {
+          const json = JSON.stringify(d.input);
+          if (json && json.length <= 16384) rawInput = json;
+        } catch {}
+      }
+      if (callId && toolById.has(callId)) {
+        const existing = toolById.get(callId);
+        if (summary && !existing.text) existing.text = summary;
+        if (rawInput && !existing.rawInput) existing.rawInput = rawInput;
+      } else {
+        const item = {
+          role: "tool",
+          title,
+          text: summary,
+          status: "done",
+          ...tsObj,
+          ...(rawInput ? { rawInput } : {})
+        };
+        if (callId) toolById.set(callId, item);
+        rawItems.push(item);
+      }
+    } else if (ev.event === "tool_result" || ev.event === "tool_result_child") {
+      const callId = typeof d.id === "string" && d.id ? d.id : null;
+      const output = String(d.error || d.output || "").trim();
+      const isErr = Boolean(d.error) || d.status === "error";
+      const target = (callId && toolById.get(callId))
+        || (rawItems[rawItems.length - 1]?.role === "tool" ? rawItems[rawItems.length - 1] : null);
+      if (target) {
+        if (isErr) target.status = "error";
+        else if (d.status) target.status = String(d.status);
+        if (output && !target.detail) target.detail = output.slice(0, TRANSCRIPT_DETAIL_MAX_CHARS);
+      } else if (output) {
+        rawItems.push({
+          role: "tool",
+          title: String(d.name || "tool"),
+          text: output.slice(0, TRANSCRIPT_DETAIL_MAX_CHARS),
+          status: isErr ? "error" : "done",
+          ...tsObj
+        });
+      }
+    } else if (ev.event === "diff") {
+      const diffBody = String(d.patch || d.content || "").trim();
+      const file = String(d.file || "").trim();
+      if (diffBody) {
+        const last = rawItems[rawItems.length - 1];
+        if (last && last.role === "tool") {
+          const combined = last.detail ? `${last.detail}\n\n${diffBody}` : diffBody;
+          last.detail = combined.slice(0, TRANSCRIPT_DETAIL_MAX_CHARS);
+        } else {
+          rawItems.push({
+            role: "tool",
+            title: "Diff",
+            text: file || "File change",
+            detail: diffBody.slice(0, TRANSCRIPT_DETAIL_MAX_CHARS),
+            status: "done",
+            ...tsObj
+          });
+        }
+      }
+    } else if (ev.event === "error" || ev.event === "prompt_refused") {
+      flushAssistant();
+      const msg = String(d.message || d.reason || "").trim();
+      if (msg) {
+        rawItems.push({ role: "terminal", title: "Error", text: msg.slice(0, TRANSCRIPT_DETAIL_MAX_CHARS), ...tsObj });
+      }
+    }
+  }
+  flushAssistant();
+
+  const totalCount = rawItems.length;
+  const endIndex = Number.isInteger(beforeIndex) && beforeIndex >= 0 && beforeIndex < totalCount
+    ? beforeIndex
+    : totalCount;
+  const cap = Number.isFinite(maxItems) && maxItems > 0 ? Math.min(maxItems, TRANSCRIPT_MAX_ITEMS) : TRANSCRIPT_DEFAULT_ITEMS;
+  const maxBytes = cap > 600 ? TRANSCRIPT_EXTENDED_MAX_BYTES : TRANSCRIPT_MAX_BYTES;
+  const sliceStart = Math.max(0, endIndex - cap);
+  const sliced = rawItems.slice(sliceStart, endIndex);
+
+  // Enforce a UTF-8 byte ceiling from the tail of the requested page so huge transcripts never stall mobile sockets.
+  let bytes = 0;
+  const bounded = [];
+  for (let i = sliced.length - 1; i >= 0; i--) {
+    const item = sliced[i];
+    const sz = Buffer.byteLength(item.text || "", "utf8") + Buffer.byteLength(item.detail || "", "utf8") + 64;
+    if (bounded.length > 0 && bytes + sz > maxBytes) {
+      break;
+    }
+    bytes += sz;
+    bounded.push(item);
+  }
+  bounded.reverse();
+  const startIndex = sliceStart + (sliced.length - bounded.length);
+  const truncated = startIndex > 0;
+  return { items: bounded, totalCount, startIndex, truncated };
+}
+
+// Read full conversation history (AI disk transcript when available, else full 2MB daemon log).
 export function setupSessionHandlers(socket, io, sessions, workspaces, sessionWorkspaces, sessionOrder = [], joiningSockets = null) {
   const persist = () => saveWorkspaces(workspaces, sessionWorkspaces, sessionOrder);
   const trackJoinSocket = (sessionId) => {
@@ -244,6 +515,7 @@ export function setupSessionHandlers(socket, io, sessions, workspaces, sessionWo
     sessions.delete(sessionId);
     clearSession(sessionId); // drop seq counter + gap ring
     forgetSession(sessionId);
+    clearProviderHandoff(sessionId);
     if (sessionWorkspaces[sessionId]) { delete sessionWorkspaces[sessionId]; persist(); }
     deleteSessionNote(sessionId);
     saveSessionMetadata(sessions);
@@ -254,15 +526,19 @@ export function setupSessionHandlers(socket, io, sessions, workspaces, sessionWo
   socket.on("getSessions", async (callback) => {
     capsLogger.info("[diag] getSessions arrived (socket ready to answer)");
     try {
-      // Fetch live cwd for daemon sessions concurrently so cold start scales cleanly with many tabs.
+      // Refresh live daemon cwds in ONE batched listSessions IPC call instead of N per-session round-trips.
       const useDaemon = PERSISTENCE_MODE === "daemon" && daemonClient.isConnected();
-      const entries = [...sessions.entries()];
-      const list = await Promise.all(entries.map(async ([id, session]) => {
-        let cwd = session.cwd;
-        if (useDaemon && session.daemon) {
-          const liveCwd = await daemonClient.getSessionCwd(id);
-          if (liveCwd) { cwd = liveCwd; if (session.cwd !== liveCwd) session.cwd = liveCwd; }
+      const liveCwdById = new Map();
+      if (useDaemon && sessions.size > 0) {
+        const daemonList = await daemonClient.listSessions().catch(() => []);
+        for (const row of daemonList) {
+          if (row?.id && row?.cwd) liveCwdById.set(row.id, row.cwd);
         }
+      }
+      const list = [...sessions.entries()].map(([id, session]) => {
+        let cwd = session.cwd;
+        const liveCwd = liveCwdById.get(id);
+        if (liveCwd) { cwd = liveCwd; if (session.cwd !== liveCwd) session.cwd = liveCwd; }
         const workspaceId = sessionWorkspaces[id] || null;
         return {
           id, name: session.name, createdAt: session.createdAt, restored: session.restored || false,
@@ -272,9 +548,10 @@ export function setupSessionHandlers(socket, io, sessions, workspaces, sessionWo
           // workspace. cwd above is the live one, for display only.
           workspacePath: session.workspacePath || workspaces.get(workspaceId)?.path || null,
           groupId: workspaceId, // legacy field, drop at 2.6
-          agent: session.agent || getSessionAgent(id) || null
+          agent: session.agent || getSessionAgent(id) || null,
+          agentsUsed: getSessionAgentsUsed(id, [session.agentsUsed, session.agent, getSessionAgent(id)])
         };
-      }));
+      });
       // Sort by persisted order; unranked ids (new sessions) fall to the end, stable
       const rank = new Map(sessionOrder.map((id, i) => [id, i]));
       list.sort((a, b) => (rank.has(a.id) ? rank.get(a.id) : Infinity) - (rank.has(b.id) ? rank.get(b.id) : Infinity));
@@ -453,10 +730,14 @@ export function setupSessionHandlers(socket, io, sessions, workspaces, sessionWo
 
   const syncExternalConversationIfStale = async (sessionId, session, { force = false } = {}) => {
     if (!session) return false;
+    // Never touch PTY input while Structured AI (`*-ui`) owns the session or while `leaveUi` is handing off!
+    if ((session.agent || getSessionAgent(sessionId) || "").endsWith("-ui")) return false;
+    if (globalAiManager.getSession(sessionId)) return false;
+    if (session.transitioningToTerminalUntil && Date.now() < session.transitioningToTerminalUntil) return false;
     const conv = getConversation(sessionId);
     if (!conv || !conv.id || conv.agent === "tmux") return false;
     const engine = engineFromAgent(conv.agent) || conv.agent;
-    const line = resumeCommand(engine, conv.id);
+    const line = buildInteractiveResumeCommand(engine, conv.id, true);
     if (!line) return false;
 
     const now = Date.now();
@@ -492,17 +773,24 @@ export function setupSessionHandlers(socket, io, sessions, workspaces, sessionWo
       return true;
     }
 
-    // Exit stale TUI cleanly (Ctrl+C x2), wait briefly until shell prompt returns, then re-launch resume command.
-    sendTerminalInput(sessionId, session, "\x03\x03");
+    // Exit stale TUI cleanly (Ctrl+C x2), wait until shell prompt actually returns, then re-launch resume command.
+    sendTerminalInput(sessionId, session, "\x03");
+    setTimeout(() => sendTerminalInput(sessionId, session, "\x03"), 180);
     (async () => {
-      const deadline = Date.now() + 1800;
+      const deadline = Date.now() + 2000;
+      let returnedToShell = false;
       while (Date.now() < deadline) {
-        await new Promise((r) => setTimeout(r, 200));
+        await new Promise((r) => setTimeout(r, 150));
         if (!sessions.has(sessionId)) return;
         const curFg = await readForeground();
-        if (isShellProcess(curFg)) break;
+        if (isShellProcess(curFg)) {
+          returnedToShell = true;
+          break;
+        }
       }
-      if (!sessions.has(sessionId)) return;
+      // Never inject `${line}\r` into a TUI that refused to exit!
+      if (!returnedToShell || !sessions.has(sessionId)) return;
+      if ((session.agent || getSessionAgent(sessionId) || "").endsWith("-ui")) return;
       session.lastExternalSyncAt = Date.now();
       sendTerminalInput(sessionId, session, `${CLEAR_LINE}${line}\r`);
     })().catch(() => {});
@@ -631,6 +919,49 @@ export function setupSessionHandlers(socket, io, sessions, workspaces, sessionWo
     }
   });
 
+  // Build an ANSI-formatted conversation history preamble from the authoritative on-disk transcript
+  // whenever the live PTY buffer does not already contain those conversation turns (e.g. bare shell
+  // before CLI resume, newly resumed `agy`/`claude`/`codex`, or after a daemon respawn).
+  const buildTerminalHistoryPreamble = async (sessionId, session, rawPtySample) => {
+    try {
+      if (!session) return null;
+      const hadConvId = Boolean(session.conversationId);
+      const conv = await resolveSessionConversation(sessionId, sessions);
+      if (!hadConvId && session.conversationId) {
+        saveSessionMetadata(sessions);
+      }
+      if (!conv?.id || conv.agent === "tmux") return null;
+      const engine = engineFromAgent(conv.agent) || conv.agent;
+      const cwd = session.cwd || session.workspacePath || null;
+      const events = recoverFromTranscript(engine, cwd, conv.id, null, { full: true, maxEvents: 40000 });
+      if (!Array.isArray(events) || events.length === 0) return null;
+      const { items, totalCount } = buildTranscriptItems(events, TRANSCRIPT_MAX_ITEMS);
+      if (!items.length) return null;
+      if (rawPtySample && rawPtySample.length > 0 && ptyBufferHasConversationHistory(rawPtySample, items)) {
+        return null;
+      }
+      const rendered = renderTranscriptForTerminal(items, {
+        agent: engine,
+        title: session.name || "",
+        totalCount
+      });
+      return rendered ? Buffer.from(rendered, "utf8") : null;
+    } catch {
+      return null;
+    }
+  };
+
+  const emitReplayPreamble = (sessionId, preambleBuf) => {
+    if (!preambleBuf || !preambleBuf.length) return;
+    const seq = currentSeq(sessionId);
+    for (let off = 0; off < preambleBuf.length; off += OUTPUT_SLICE_BYTES) {
+      const piece = preambleBuf.subarray(off, off + OUTPUT_SLICE_BYTES);
+      // Marked `modeRestore: true` so clients render it directly ahead of PTY replay in scrollback
+      // without skewing daemon `replaySize` / `requestHistory` byte-offset accounting.
+      socket.emit("output", { sessionId, enc: "bin", data: piece, replay: true, modeRestore: true, seq });
+    }
+  };
+
   socket.on("joinSession", async (payload, callback) => {
     // Accept {sessionId, cols, rows} or legacy bare sessionId; use client size for respawned PTY.
     const sessionId = typeof payload === "string" ? payload : payload?.sessionId;
@@ -678,6 +1009,14 @@ export function setupSessionHandlers(socket, io, sessions, workspaces, sessionWo
           session.lastRows = rows;
           saveSessionMetadata(sessions);
         }
+        // Peek the live PTY tail so we can prepend an ANSI-formatted historical transcript into
+        // scrollback when the PTY buffer sits at bare shell or a CLI that omits prior turns.
+        const sample = await daemonClient.requestHistory(sessionId, 0).catch(() => null);
+        const sampleBuf = sample?.prefix ? Buffer.from(sample.prefix, "base64") : Buffer.alloc(0);
+        const preambleBuf = await buildTerminalHistoryPreamble(sessionId, session, sampleBuf);
+        if (preambleBuf) {
+          emitReplayPreamble(sessionId, preambleBuf);
+        }
         const releaseJoin = trackJoinSocket(sessionId);
         let result;
         try {
@@ -685,18 +1024,32 @@ export function setupSessionHandlers(socket, io, sessions, workspaces, sessionWo
         } finally {
           releaseJoin();
         }
-        // Apply client viewport dimensions immediately on join so newly created/resumed CLIs render at real screen size.
-        if (Number.isInteger(joinCols) && Number.isInteger(joinRows) &&
-            joinCols >= RESPAWN_MIN_COLS && joinRows >= RESPAWN_MIN_ROWS &&
-            (joinCols !== session.lastCols || joinRows !== session.lastRows)) {
+        // Apply client viewport dimensions only when they actually changed so cold-start rejoins at the
+        // same phone width never send a spurious SIGWINCH redraw storm on top of the replayed scrollback.
+        const sizeChanged = Number.isInteger(joinCols) && Number.isInteger(joinRows) &&
+          joinCols >= RESPAWN_MIN_COLS && joinRows >= RESPAWN_MIN_ROWS &&
+          (joinCols !== session.lastCols || joinRows !== session.lastRows);
+        // Ack IMMEDIATELY after replay is emitted — never stall cold-start join behind disk transcript
+        // freshness checks or delayed resize redraws.
+        const ackSeq = currentSeq(sessionId);
+        if (result.cwd && result.cwd !== session.cwd) { session.cwd = result.cwd; saveSessionMetadata(sessions); }
+        callback({ success: result.success, name: session.name, cwd: result.cwd || session.cwd, total: result.total || 0, replaySize: result.replaySize || 0, seq: ackSeq, syncingExternal: false, error: result.error });
+        if (sizeChanged) {
           daemonClient.resizeSession(sessionId, joinCols, joinRows);
           session.lastCols = joinCols;
           session.lastRows = joinRows;
+          saveSessionMetadata(sessions);
         }
-        // Persist live cwd (user may have cd'd) — agent is source of truth
-        if (result.cwd && result.cwd !== session.cwd) { session.cwd = result.cwd; saveSessionMetadata(sessions); }
-        const syncingExternal = await syncExternalConversationIfStale(sessionId, session).catch(() => false);
-        callback({ success: result.success, name: session.name, cwd: result.cwd || session.cwd, total: result.total || 0, replaySize: result.replaySize || 0, seq: currentSeq(sessionId), syncingExternal, error: result.error });
+        setImmediate(async () => {
+          try {
+            // Immediately resume idle bare-shell agent PTYs (fixes all restored/GUI-first sessions
+            // on both Mac and iOS clients without requiring an external transcript timestamp bump).
+            const res = await ensureTerminalAgentRunning(sessionId, session, { sessions, io });
+            if (!res?.launched) {
+              await syncExternalConversationIfStale(sessionId, session);
+            }
+          } catch {}
+        });
       } catch (e) {
         callback({ success: false, error: e.message });
       }
@@ -725,13 +1078,23 @@ export function setupSessionHandlers(socket, io, sessions, workspaces, sessionWo
       }
     }
 
-    if (session.buffer?.length > 0) {
+    const rawTail = session.buffer?.length > 0
+      ? sanitizeTerminalReplayBuffer(Buffer.from(takeBufferTail(session.buffer, JOIN_REPLAY_SIZE), "utf-8"))
+      : Buffer.alloc(0);
+    const preambleBuf = await buildTerminalHistoryPreamble(sessionId, session, rawTail);
+    if (preambleBuf) {
+      emitReplayPreamble(sessionId, preambleBuf);
+    }
+    if (rawTail.length > 0) {
       // enc:"bin" routes it through the send door's capability check like every
       // other output — a legacy peer gets b64 there instead of a raw Buffer.
-      socket.emit("output", { sessionId, enc: "bin", data: Buffer.from(takeBufferTail(session.buffer, JOIN_REPLAY_SIZE), "utf-8") });
+      socket.emit("output", { sessionId, enc: "bin", data: rawTail });
     }
     // Return current live seq so client can resync lastSeq after reset+replay.
     callback({ success: true, name: session.name, cwd: session.cwd, seq: currentSeq(sessionId) });
+    setImmediate(() => {
+      ensureTerminalAgentRunning(sessionId, session, { sessions, io }).catch(() => {});
+    });
   });
 
   // Handle client capability announcement (fragOut, fragCtl) and reply with server caps.
@@ -751,16 +1114,24 @@ export function setupSessionHandlers(socket, io, sessions, workspaces, sessionWo
       const result = await daemonClient.requestHistory(sessionId, have || 0);
       if (!result.success) return callback?.({ success: false, error: result.error });
       if (result.prefix) {
+        let raw = sanitizeTerminalReplayBuffer(Buffer.from(result.prefix, "base64"));
+        // When the client reaches the very oldest byte of the daemon buffer, keep the formatted
+        // conversation transcript at the top if the daemon scrollback does not already contain it.
+        if (!result.remaining || result.remaining <= 0) {
+          const preambleBuf = await buildTerminalHistoryPreamble(sessionId, session, raw);
+          if (preambleBuf) {
+            raw = Buffer.concat([preambleBuf, raw]);
+          }
+        }
         // Slice into SCTP-safe fragments with part markers for clients supporting fragOut.
         if (socket.data?.fragOut) {
-          const raw = Buffer.from(result.prefix, "base64");
           const parts = Math.max(1, Math.ceil(raw.length / OUTPUT_SLICE_BYTES));
           for (let part = 0; part < parts; part++) {
             const piece = raw.subarray(part * OUTPUT_SLICE_BYTES, (part + 1) * OUTPUT_SLICE_BYTES);
             socket.emit("output", { sessionId, enc: "bin", isHistoryPrefix: true, part, parts, data: piece });
           }
         } else {
-          socket.emit("output", { sessionId, enc: "b64", isHistoryPrefix: true, data: result.prefix });
+          socket.emit("output", { sessionId, enc: "b64", isHistoryPrefix: true, data: raw.toString("base64") });
         }
       }
       callback?.({ success: true, prefixLen: result.prefixLen || 0, total: result.total || 0, remaining: result.remaining || 0 });
@@ -771,11 +1142,14 @@ export function setupSessionHandlers(socket, io, sessions, workspaces, sessionWo
 
   // Scroll-up history fetch for the chat pane: the events older than the oldest seq
   // the client holds. Same one-socket-only contract as requestHistory above.
-  socket.on("aiHistory", ({ sessionId, before } = {}, callback) => {
+  socket.on("aiHistory", ({ sessionId, before, maxBytes } = {}, callback) => {
     try {
       const session = globalAiManager.getSession(sessionId);
       if (!session) return callback?.({ success: false, error: "Session not found" });
-      const { events, hasMore } = aiHistoryChunk(session.history, before || 0, AI_REPLAY_BYTES);
+      const budget = Number.isFinite(maxBytes) && maxBytes > 0
+        ? Math.min(Math.max(maxBytes, AI_REPLAY_BYTES), AI_HISTORY_MAX_BYTES)
+        : AI_REPLAY_BYTES;
+      const { events, hasMore } = aiHistoryChunk(session.history, before || 0, budget);
       callback?.({ success: true, events, hasMore });
     } catch (e) {
       callback?.({ success: false, error: e.message });
@@ -821,6 +1195,230 @@ export function setupSessionHandlers(socket, io, sessions, workspaces, sessionWo
       broadcast(io, "session-renamed", { sessionId, name });
       saveSessionMetadata(sessions);
       callback({ success: true });
+    } catch (error) {
+      callback({ success: false, error: error.message });
+    }
+  });
+
+  // Fast conversation history reader: returns tail (or cursor-paginated slice via `beforeIndex`) of on-disk AI
+  // transcript (Claude, Codex, Antigravity, OpenCode, etc.) + real active model/effort, or bounded daemon PTY log.
+  socket.on("getSessionTranscript", async ({ sessionId, maxItems, beforeIndex } = {}, callback) => {
+    if (typeof callback !== "function") return;
+    const session = sessions.get(sessionId);
+    if (!session) return callback({ success: false, error: "Session not found" });
+    try {
+      const cwd = session.cwd || session.workspacePath || null;
+      const limit = Number.isFinite(maxItems) && maxItems > 0 ? maxItems : TRANSCRIPT_DEFAULT_ITEMS;
+      const cursor = Number.isInteger(beforeIndex) && beforeIndex >= 0 ? beforeIndex : null;
+      const savedSel = getSessionModelSelection(sessionId);
+      const liveAi = globalAiManager.getSession(sessionId);
+
+      const surface = getSessionAgent(sessionId) || session.agent || "";
+      const isUiMode = modeFromAgent(surface) === "ui";
+      const handoff = loadProviderHandoff(sessionId);
+      const selectedEngine = normalizeEngineId(savedSel?.engine || handoff?.activeEngine || surface) || null;
+
+      const resolveModelAndEffort = (targetEng, diskConvId = null) => {
+        const fromDisk = (targetEng && diskConvId) ? readLatestSessionModel(targetEng, cwd, diskConvId) : { model: null, effort: null };
+        const selMatches = Boolean(savedSel && (!savedSel.engine || normalizeEngineId(savedSel.engine) === targetEng));
+        const model = (selMatches ? savedSel?.model : null)
+          || (liveAi && normalizeEngineId(liveAi.engine) === targetEng ? liveAi.model : null)
+          || fromDisk.model
+          || (targetEng && targetEng !== "antigravity" ? resolveDefaultModel(targetEng) : "")
+          || null;
+        const effort = (selMatches ? savedSel?.effort : null)
+          || (liveAi && normalizeEngineId(liveAi.engine) === targetEng ? liveAi.effort : null)
+          || fromDisk.effort
+          || (targetEng ? resolveDefaultEffort(targetEng) : "")
+          || null;
+        return { model, effort };
+      };
+
+      const hadConvId = Boolean(session.conversationId);
+      // 1. Resolve conversation for the currently selected engine first (never pairing another engine's UUID!).
+      const conv = await resolveSessionConversation(sessionId, sessions, selectedEngine);
+      if (!hadConvId && session.conversationId) {
+        saveSessionMetadata(sessions);
+      }
+      const agentsUsed = getSessionAgentsUsed(sessionId, [
+        session.agentsUsed,
+        surface,
+        selectedEngine,
+        conv?.agent
+      ]);
+      if (conv && conv.id && conv.agent !== "tmux") {
+        const convEngine = engineFromAgent(conv.agent) || conv.agent;
+        const displayEngine = selectedEngine || convEngine;
+        // Always recover the full transcript event stream (with mtime/size cache) so buildTranscriptItems
+        // computes the exact totalCount + startIndex + truncated flag instead of prematurely clipping at 200 raw events.
+        const rawEvents = recoverFromTranscript(convEngine, cwd, conv.id, null, { full: true, maxEvents: 40000 }) || [];
+        const events = mergeUnifiedEvents(sessionId, convEngine, rawEvents);
+        const { model, effort } = resolveModelAndEffort(displayEngine, displayEngine === convEngine ? conv.id : null);
+        if (Array.isArray(events) && events.length > 0) {
+          const { items, totalCount, startIndex, truncated } = buildTranscriptItems(events, limit, cursor);
+          if (items.length > 0) {
+            return callback({
+              success: true,
+              source: "transcript",
+              agent: displayEngine,
+              agentsUsed,
+              model,
+              effort,
+              title: session.name,
+              totalCount,
+              startIndex,
+              truncated,
+              items
+            });
+          }
+        }
+      }
+
+      // 2. If this session switched providers before the new provider has written its first turn to disk,
+      // serve the archived cross-provider timeline (+ any live in-memory history) so the user never sees a blank chat!
+      const liveForSelected = (liveAi && (!selectedEngine || normalizeEngineId(liveAi.engine) === selectedEngine))
+        ? (liveAi.history || [])
+        : [];
+      let archivedOnly = mergeUnifiedEvents(sessionId, selectedEngine, liveForSelected);
+      if (archivedOnly.length === 0 && liveAi?.history?.length) {
+        archivedOnly = mergeUnifiedEvents(sessionId, normalizeEngineId(liveAi.engine), liveAi.history);
+      }
+      if (archivedOnly.length > 0) {
+        const displayEngine = selectedEngine || normalizeEngineId(liveAi?.engine) || engineFromAgent(surface) || null;
+        const { model, effort } = resolveModelAndEffort(displayEngine, null);
+        const { items, totalCount, startIndex, truncated } = buildTranscriptItems(archivedOnly, limit, cursor);
+        if (items.length > 0) {
+          return callback({
+            success: true,
+            source: "transcript",
+            agent: displayEngine || session.agent || null,
+            agentsUsed,
+            model,
+            effort,
+            title: session.name,
+            totalCount,
+            startIndex,
+            truncated,
+            items
+          });
+        }
+      }
+
+      // 3. Fallback for sessions switched across providers before archival or holding a persisted
+      // `conversationId` / `providerConversations` entry from an earlier engine: locate the true
+      // owning engine on disk and return its conversation under the newly selected provider!
+      const anyConv = selectedEngine ? await resolveSessionConversation(sessionId, sessions, null) : null;
+      const priorCandidates = [];
+      if (anyConv?.id && anyConv.agent !== "tmux") {
+        priorCandidates.push({ engine: engineFromAgent(anyConv.agent) || anyConv.agent, id: anyConv.id });
+      }
+      if (handoff?.providerConversations) {
+        for (const [eng, cid] of Object.entries(handoff.providerConversations).reverse()) {
+          if (cid && !priorCandidates.some((c) => c.engine === eng && c.id === cid)) {
+            priorCandidates.push({ engine: eng, id: cid });
+          }
+        }
+      }
+      for (const cand of priorCandidates) {
+        const priorRaw = recoverFromTranscript(cand.engine, cwd, cand.id, null, { full: true, maxEvents: 40000 }) || [];
+        if (priorRaw.length === 0) continue;
+        const merged = mergeUnifiedEvents(sessionId, cand.engine, priorRaw);
+        const { items, totalCount, startIndex, truncated } = buildTranscriptItems(merged, limit, cursor);
+        if (items.length === 0) continue;
+        const displayEngine = selectedEngine || cand.engine;
+        const { model, effort } = resolveModelAndEffort(displayEngine, displayEngine === cand.engine ? cand.id : null);
+        return callback({
+          success: true,
+          source: "transcript",
+          agent: displayEngine,
+          agentsUsed: getSessionAgentsUsed(sessionId, [agentsUsed, cand.engine]),
+          model,
+          effort,
+          title: session.name,
+          totalCount,
+          startIndex,
+          truncated,
+          items
+        });
+      }
+
+      // 4. Structured Chat UI sessions (`*-ui`) NEVER dump raw PTY terminal scrollback (such as CLI
+      // welcome banners or shell prompts) into the Chat timeline when 0 messages have been sent yet!
+      if (isUiMode) {
+        const displayEngine = selectedEngine || engineFromAgent(surface) || surface || null;
+        const { model, effort } = resolveModelAndEffort(displayEngine, null);
+        return callback({
+          success: true,
+          source: "transcript",
+          agent: displayEngine,
+          agentsUsed,
+          model,
+          effort,
+          title: session.name,
+          totalCount: 0,
+          startIndex: 0,
+          truncated: false,
+          items: []
+        });
+      }
+
+      // Fallback (terminal-mode sessions only): collect recent daemon PTY tail (capped to 4 chunks for sub-20ms sidebar switching).
+      const engine = selectedEngine || engineFromAgent(surface) || null;
+      const { model, effort } = resolveModelAndEffort(engine, null);
+
+      let rawText = "";
+      if (session.daemon && daemonClient.isConnected()) {
+        const chunks = [];
+        let have = 0;
+        const maxChunks = limit > 600 ? TRANSCRIPT_PTY_MAX_CHUNKS : Math.min(TRANSCRIPT_PTY_MAX_CHUNKS, 4);
+        for (let step = 0; step < maxChunks; step++) {
+          const res = await daemonClient.requestHistory(sessionId, have);
+          if (!res?.success || !res.prefix || !res.prefixLen) break;
+          chunks.unshift(Buffer.from(res.prefix, "base64"));
+          have += res.prefixLen;
+          if (!res.remaining || res.remaining <= 0) break;
+        }
+        rawText = chunks.length ? Buffer.concat(chunks).toString("utf8") : "";
+      } else if (session.buffer?.length) {
+        rawText = session.buffer.join("");
+      }
+
+      const clean = stripTerminalAnsi(rawText);
+      if (!clean) {
+        return callback({ success: true, source: "pty", agent: session.agent || null, model, effort, title: session.name, totalCount: 0, truncated: false, items: [] });
+      }
+      const lines = clean.split("\n");
+      const BLOCK_LINES = 80;
+      const items = [];
+      for (let i = 0; i < lines.length; i += BLOCK_LINES) {
+        const block = lines.slice(i, i + BLOCK_LINES).join("\n");
+        if (block.trim()) items.push({ role: "terminal", text: block });
+      }
+      // Cap total UTF-8 size from tail to stay well inside socket limits.
+      const ptyMaxBytes = limit > 600 ? TRANSCRIPT_EXTENDED_MAX_BYTES : TRANSCRIPT_MAX_BYTES;
+      let bytes = 0;
+      const bounded = [];
+      let truncated = false;
+      for (let i = items.length - 1; i >= 0; i--) {
+        const sz = Buffer.byteLength(items[i].text, "utf8") + 32;
+        if (bounded.length > 0 && bytes + sz > ptyMaxBytes) { truncated = true; break; }
+        bytes += sz;
+        bounded.push(items[i]);
+      }
+      bounded.reverse();
+      const ptyStartIndex = Math.max(0, items.length - bounded.length);
+      callback({
+        success: true,
+        source: "pty",
+        agent: session.agent || null,
+        model,
+        effort,
+        title: session.name,
+        totalCount: items.length,
+        startIndex: ptyStartIndex,
+        truncated: ptyStartIndex > 0,
+        items: bounded
+      });
     } catch (error) {
       callback({ success: false, error: error.message });
     }

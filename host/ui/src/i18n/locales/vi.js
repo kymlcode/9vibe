@@ -53,7 +53,7 @@ export default {
     documentation: "Tài liệu",
     reset: "Khởi động lại tunnel và kết nối lại thiết bị",
     resetShort: "Khởi động lại",
-    shutdown: "Thoát 9Vibe (dừng máy chủ, đóng tunnel và thoát)",
+    shutdown: "Thoát TAO (dừng máy chủ, đóng tunnel và thoát)",
     shutdownShort: "Thoát",
     lightMode: "Chuyển sang giao diện sáng",
     darkMode: "Chuyển sang giao diện tối",

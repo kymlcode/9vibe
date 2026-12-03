@@ -7,7 +7,7 @@ import { LocalProc } from "../proc/localProc.js";
 import * as daemonClient from "../../terminal/ptyDaemonClient.js";
 import { readCodexFileChanges, readCodexParsedCommands } from "../transcript.js";
 import { codexItemEvents, isCodexFileChange, isCodexToolItem } from "../codexItems.js";
-import { CodexAppServer } from "../proc/codexAppServer.js";
+import { CodexAppServer, isUnresumableThreadError } from "../proc/codexAppServer.js";
 import { spawnArgsFor, BLOCKED_TEXT_RE, MODE_LABELS, nextModeUp } from "../codexSettings.js";
 import { createLogger } from "../../../lib/logger.js";
 
@@ -269,13 +269,29 @@ export class CodexAdapter {
     started?.commit?.((line) => this.appServer?.rpc?.feed(line));
     diag("carrier committed");
 
+    this.resumeFallbackUsed = false;
     const threadId = await this.appServer.start().then(
       (id) => { diag(`handshake OK thread=${id}`); return id; },
-      (err) => { diag(`handshake FAILED: ${err.message}`); throw err; }
+      async (err) => {
+        if (this.activeThreadId && isUnresumableThreadError(err)) {
+          diag(`thread/resume unresumable (${err.message}); falling back in-process to thread/start`);
+          this.setThreadId(null);
+          this.resumeFallbackUsed = true;
+          const freshId = await this.appServer.startFreshThread();
+          diag(`fresh thread/start OK thread=${freshId}`);
+          return freshId;
+        }
+        diag(`handshake FAILED: ${err.message}`);
+        throw err;
+      }
     );
     this.setThreadId(threadId);
     this._bind();
-    this.onEvent?.("init", { ...this.metadata, permissionMode: this.permissionMode });
+    this.onEvent?.("init", {
+      ...this.metadata,
+      permissionMode: this.permissionMode,
+      ...(this.resumeFallbackUsed ? { resumeFallbackUsed: true } : {})
+    });
     return null;
   }
 
@@ -453,12 +469,27 @@ export class CodexAdapter {
     }
 
     // ONE shared mapping (codexItems.js) opens and closes cards — a replayed card and a live one are the same object.
-    if (type === "item.started" || type === "item.completed") {
+    if (type === "item.started" || type === "item.updated" || type === "item.completed") {
       const item = event.item;
       if (!isCodexToolItem(item?.type)) {
+        if (item?.type === "reasoning") {
+          const text = String(item.text || "").trim();
+          if (text) {
+            if (!this._execReasoningById) this._execReasoningById = new Map();
+            const key = item.id || "__reasoning__";
+            const prev = this._execReasoningById.get(key) || "";
+            if (!prev) {
+              this._execReasoningById.set(key, text);
+              this.onEvent?.("thinking", { text });
+            } else if (text.length > prev.length && text.startsWith(prev)) {
+              this._execReasoningById.set(key, text);
+              this.onEvent?.("thinking", { text: text.slice(prev.length) });
+            }
+          }
+          return;
+        }
         if (type !== "item.completed") return;
-        if (item?.type === "reasoning") this.onEvent?.("thinking", { text: item.text || "" });
-        else if (item?.type === "agent_message") {
+        if (item?.type === "agent_message") {
           this.onEvent?.("delta", { text: item.text || "" });
           // A refusal under a narrow sandbox arrives only as prose. Surface it as a
           // card that offers the mode that would allow the action.

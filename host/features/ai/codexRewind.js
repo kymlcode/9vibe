@@ -27,7 +27,7 @@ const TURNS_TIMEOUT_MS = 15000;
  * `itemsView: "summary"` is deliberate: the dialog needs each turn's id and the prompt a
  * person typed to name it, and `full` walks every item of every turn in the thread.
  */
-export async function listRewindPoints(session, { turns = 50 } = {}) {
+export async function listRewindPoints(session, { turns = 500 } = {}) {
   const rpc = session?.adapter?.appServer?.rpc;
   const threadId = session?.adapter?.activeThreadId;
   if (!rpc || !threadId) return [];

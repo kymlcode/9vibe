@@ -1,5 +1,14 @@
 // Daemon protocol/code version — bump when daemon behavior changes.
-export const DAEMON_VERSION = "74";
+export const DAEMON_VERSION = "75";
+
+// Env keys that belong to the host/tray wrapper rather than interactive user shells.
+// macOS app launches set NO_COLOR=1 for non-TTY host logs, which would strip ANSI colors from CLIs inside PTYs.
+export const HOST_ONLY_ENV_KEYS = ["PORT", "NODE_ENV", "VIBE9_ENV", "NO_COLOR", "NODE_DISABLE_COLORS"];
+
+export function stripHostEnv(env) {
+  for (const key of HOST_ONLY_ENV_KEYS) delete env[key];
+  return env;
+}
 
 // Staging directory for pasted/attached files before handing to CLI.
 export const UPLOAD_DIR = "/tmp/9vibe-uploads";

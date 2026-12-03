@@ -474,12 +474,61 @@ function promptsMatch(rowText, liveText) {
   return rowText.startsWith(liveText) || liveText.startsWith(rowText);
 }
 
-const LAUNCH_SKEW_MS = 0;
+const LAUNCH_SKEW_MS = 2000;
+
+const GENERIC_AGENT_TITLES = new Set([
+  "claude", "claude code", "codex", "antigravity", "opencode", "cursor",
+  "grok", "gemini", "gemini cli", "kimi", "kimi code", "omp", "pi",
+  "devin", "hermes", "terminal", "shell", "zsh", "bash", "fish"
+]);
+
+function isMeaningfulLiveTitle(raw) {
+  const norm = normalizePrompt(raw);
+  if (!norm || norm.length < 4) return false;
+  if (GENERIC_AGENT_TITLES.has(norm)) return false;
+  if (/^(term|terminal|session)\s*\d*$/i.test(norm)) return false;
+  return true;
+}
+
+function titlesMatch(rowTitleNorm, liveTitleRaw) {
+  if (!rowTitleNorm || !isMeaningfulLiveTitle(liveTitleRaw)) return false;
+  const liveNorm = normalizePrompt(liveTitleRaw).replace(/(?:\u2026|\.{3})$/, "").trim();
+  const rowClean = rowTitleNorm.replace(/(?:\u2026|\.{3})$/, "").trim();
+  if (!liveNorm || !rowClean) return false;
+  if (rowClean === liveNorm) return true;
+  if (rowClean.length >= 14 && liveNorm.length >= 14) {
+    return rowClean.startsWith(liveNorm) || liveNorm.startsWith(rowClean);
+  }
+  return false;
+}
+
+function normalizePath(p) {
+  if (typeof p !== "string" || !p.trim()) return "";
+  return safeRealpath(p.trim());
+}
+
+function liveMatchesRowCwd(live, row) {
+  if (!row.cwd) return true;
+  const target = normalizePath(row.cwd);
+  if (!target) return true;
+  for (const candidate of [live.cwd, live.workspacePath]) {
+    const norm = normalizePath(candidate);
+    if (!norm) continue;
+    if (norm === target || norm.startsWith(target + path.sep) || target.startsWith(norm + path.sep)) {
+      return true;
+    }
+  }
+  return false;
+}
+
 export function matchLiveSessions(rows, liveTerminals = []) {
   const claimed = new Set();
   const byId = new Map();
   for (const live of liveTerminals) {
-    if (live?.conversationId) byId.set(`${engineFromAgent(live.agent)}:${live.conversationId}`, live.sessionId);
+    if (live?.conversationId) {
+      const eng = engineFromAgent(live.agent) || live.agent;
+      if (eng) byId.set(`${eng}:${live.conversationId}`, live.sessionId);
+    }
   }
 
   const tagged = rows.map((row) => {
@@ -489,26 +538,32 @@ export function matchLiveSessions(rows, liveTerminals = []) {
     return { ...row, openSessionId, ...(mode ? { mode } : {}) };
   });
 
+  // Pass 2: prompt or non-generic session title match (disambiguates multiple open sessions in the same folder)
   for (const row of tagged) {
     if (row.openSessionId) continue;
     const rowText = normalizePrompt(row.title);
     if (!rowText) continue;
-    const candidates = liveTerminals.filter(
-      (live) => engineFromAgent(live.agent) === row.agent && !claimed.has(live.sessionId) &&
-        promptsMatch(rowText, normalizePrompt(live.prompt))
-    );
+    const candidates = liveTerminals.filter((live) => {
+      const eng = engineFromAgent(live.agent) || live.agent;
+      if (eng !== row.agent || claimed.has(live.sessionId)) return false;
+      if (!liveMatchesRowCwd(live, row)) return false;
+      return promptsMatch(rowText, normalizePrompt(live.prompt))
+        || (!live.isGenericName && titlesMatch(rowText, live.title));
+    });
     if (candidates.length === 1) {
       row.openSessionId = candidates[0].sessionId;
       claimed.add(row.openSessionId);
     }
   }
 
+  // Pass 3: single unclaimed terminal of the same engine started before/at transcript update in the same workspace
   for (const row of tagged) {
     if (row.openSessionId || !row.cwd) continue;
-    const candidates = liveTerminals.filter(
-      (live) => engineFromAgent(live.agent) === row.agent && !claimed.has(live.sessionId) &&
-        live.startedAt && live.cwd === row.cwd && row.updatedAt >= live.startedAt - LAUNCH_SKEW_MS
-    );
+    const candidates = liveTerminals.filter((live) => {
+      const eng = engineFromAgent(live.agent) || live.agent;
+      return eng === row.agent && !claimed.has(live.sessionId) &&
+        live.startedAt && liveMatchesRowCwd(live, row) && row.updatedAt >= live.startedAt;
+    });
     if (candidates.length === 1) {
       row.openSessionId = candidates[0].sessionId;
       claimed.add(row.openSessionId);

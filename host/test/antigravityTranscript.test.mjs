@@ -14,7 +14,7 @@ const test = (name, fn) => {
   catch (err) { fail++; console.error(`  ✗ ${name}\n    ${err.message}`); }
 };
 
-const { recoverFromAntigravityTranscript } = await import("../features/ai/transcript.js");
+const { recoverFromAntigravityTranscript, recoverBundleFromTranscript } = await import("../features/ai/transcript.js");
 
 console.log("Running Antigravity transcript tests...");
 
@@ -74,6 +74,47 @@ test("the headless note never shows in the replayed user bubble", () => {
   const events = recoverFromAntigravityTranscript("/tmp", sessionId2);
   const user = events.find((e) => e.event === "user_message");
   assert.equal(user.data.text, "hello there");
+});
+
+test("long multi-turn transcripts (>1500 raw events) recover all turns with full: true and hit mtime/size cache", () => {
+  const sessionId3 = "aaaa1111-bbbb-2222-cccc-333333333333";
+  const logsDir3 = path.join(root, "brain", sessionId3, ".system_generated", "logs");
+  fs.mkdirSync(logsDir3, { recursive: true });
+  const rows = [];
+  let stepIdx = 0;
+  for (let turn = 1; turn <= 12; turn++) {
+    rows.push({ step_index: stepIdx++, type: "USER_INPUT", status: "DONE", content: `turn-${turn}-question` });
+    for (let tool = 0; tool < 65; tool++) {
+      rows.push({
+        step_index: stepIdx++,
+        type: "PLANNER_RESPONSE",
+        status: "DONE",
+        tool_calls: [{ name: "read_file", args: { Path: `"/tmp/f-${turn}-${tool}.txt"` } }]
+      });
+      rows.push({
+        step_index: stepIdx++,
+        type: "GENERIC",
+        status: "DONE",
+        content: `contents-${turn}-${tool}`
+      });
+    }
+    rows.push({ step_index: stepIdx++, type: "PLANNER_RESPONSE", status: "DONE", content: `turn-${turn}-answer` });
+  }
+  fs.writeFileSync(path.join(logsDir3, "transcript.jsonl"), rows.map((r) => JSON.stringify(r)).join("\n"));
+
+  const fullEvents = recoverFromAntigravityTranscript("/tmp", sessionId3, { full: true, maxEvents: 40000 });
+  const userTurns = fullEvents.filter((e) => e.event === "user_message");
+  assert.equal(userTurns.length, 12, "all 12 user turns must survive >1500 raw tool events");
+  assert.equal(userTurns[0].data.text, "turn-1-question");
+  assert.equal(userTurns[11].data.text, "turn-12-question");
+
+  // Second call hits the mtime/size cache cleanly without mutating sequence numbers.
+  const cachedEvents = recoverFromAntigravityTranscript("/tmp", sessionId3, { full: true, maxEvents: 40000 });
+  assert.equal(cachedEvents.length, fullEvents.length);
+  assert.equal(cachedEvents[0].seq, 1);
+
+  const bundle = recoverBundleFromTranscript("antigravity", "/tmp", sessionId3);
+  assert.equal(bundle.events.filter((e) => e.event === "user_message").length, 12);
 });
 
 fs.rmSync(root, { recursive: true, force: true });

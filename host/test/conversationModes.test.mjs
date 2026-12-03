@@ -45,5 +45,33 @@ const [matched] = matchLiveSessions(rows, live);
 assert.equal(matched.openSessionId, "sess-a");
 assert.equal(matched.mode, "ui");
 
+// Switching to terminal mode when a non-`-ui` agent session sits at bare `zsh` must relaunch
+// its resume command in the PTY, while leaving an already-running CLI TUI untouched.
+const { setSessionMode } = await import("../features/terminal/sessionMode.js");
+const writes = [];
+const mockPty = { process: "zsh", write: (data) => writes.push(data) };
+const sessions = new Map([
+  ["sess-bare", { pty: mockPty, agent: "claude", conversationId: "conv-resume-1", cwd: "/tmp" }]
+]);
+const first = await setSessionMode("sess-bare", MODE.TERMINAL, { sessions, io: null });
+assert.equal(first.success, true);
+assert.equal(first.launched, true);
+assert.equal(writes.length, 1);
+assert.ok(writes[0].includes("claude --resume conv-resume-1"), `expected resume command, got ${writes[0]}`);
+
+// Rapid repeat during transition window must not duplicate the command.
+const repeat = await setSessionMode("sess-bare", MODE.TERMINAL, { sessions, io: null });
+assert.equal(repeat.success, true);
+assert.equal(repeat.launched, false);
+assert.equal(writes.length, 1);
+
+// Once the agent TUI owns the foreground process, setSessionMode("terminal") must leave it untouched.
+sessions.get("sess-bare").transitioningToTerminalUntil = 0;
+mockPty.process = "claude";
+const running = await setSessionMode("sess-bare", MODE.TERMINAL, { sessions, io: null });
+assert.equal(running.success, true);
+assert.equal(running.launched, false);
+assert.equal(writes.length, 1);
+
 fs.rmSync(tmp, { recursive: true, force: true });
 console.log("conversationModes: ok");

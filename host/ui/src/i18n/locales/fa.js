@@ -50,7 +50,7 @@ export default {
     documentation: "مستندات",
     reset: "بازنشانی تونل و بازاتصال کلاینت‌ها",
     resetShort: "بازنشانی",
-    shutdown: "خاموش کردن 9Vibe (توقف سرور، بستن تونل، خروج)",
+    shutdown: "خاموش کردن TAO (توقف سرور، بستن تونل، خروج)",
     shutdownShort: "خاموش",
     lightMode: "تغییر به حالت روشن",
     darkMode: "تغییر به حالت تاریک",

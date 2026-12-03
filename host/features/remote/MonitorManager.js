@@ -1,8 +1,11 @@
-// Multi-monitor registry. Stable identity via name+dims+pos (m.id() changes per run).
+// Multi-monitor registry. Stable identity via raw name+dims+pos (m.id() changes per run).
 import { Monitor } from "node-screenshots";
+import { resolveDisplayNames } from "./utils/displayNames.js";
 
 export class MonitorManager {
-  constructor() {
+  constructor(options = {}) {
+    this._listMonitors = options.listMonitors || (() => Monitor.all());
+    this._resolveNames = options.resolveNames || resolveDisplayNames;
     this._list = [];
     this._activeIndex = 0;
     this._byIdentity = new Map();
@@ -14,22 +17,25 @@ export class MonitorManager {
   }
 
   // Re-enumerate monitors. Returns true if the set changed since the last call
-  // (identity = name+dims+pos+scale), so callers can re-pin stale capture handles.
+  // (identity = raw name+dims+pos+scale), so callers can re-pin stale capture handles.
   refresh() {
     let all = [];
     try {
-      all = Monitor.all();
+      all = this._listMonitors();
     } catch (err) {
       return false;
     }
+    const prevActiveIdentity = this._list[this._activeIndex]?.identity ?? null;
     const prevIdentities = new Set(this._list.map((e) => e.identity));
+    const displayNames = this._resolveNames(all);
     const next = all.map((mon, index) => {
       const identity = this._identity(mon);
       const entry = {
         index,
         mon,
         identity,
-        name: mon.name(),
+        rawName: mon.name(),
+        name: displayNames[index] || mon.name() || `Display ${index + 1}`,
         w: mon.width(),
         h: mon.height(),
         x: mon.x(),
@@ -43,6 +49,13 @@ export class MonitorManager {
     this._list = next;
     const changed = prevIdentities.size !== next.length ||
       next.some((e) => !prevIdentities.has(e.identity));
+    if (prevActiveIdentity) {
+      const matched = this._list.find((e) => e.identity === prevActiveIdentity);
+      if (matched) {
+        this._activeIndex = matched.index;
+        return changed;
+      }
+    }
     if (!this._list.find((e) => e.index === this._activeIndex)) {
       const primary = this._list.find((e) => e.primary);
       this._activeIndex = primary ? primary.index : (this._list[0]?.index ?? 0);

@@ -173,9 +173,9 @@ function Section({ title, count, first, children }) {
 // Phase → { text builder, icon, spinning } — config-driven UI states
 const UPDATE_PHASES = {
   idle:       { icon: "system_update", spin: false, text: (v) => `Version ${v} available` },
-  confirm:    { icon: "system_update", spin: false, text: () => "Update 9vibe? Restarts connection (~1 min)" },
+  confirm:    { icon: "system_update", spin: false, text: () => "Update TAO? Restarts connection (~1 min)" },
   updating:   { icon: "progress_activity", spin: true, text: (v, s) => `Updating… ${s}s` },
-  restarting: { icon: "restart_alt", spin: true, text: (v, s) => `Updating 9vibe… ${s}s` },
+  restarting: { icon: "restart_alt", spin: true, text: (v, s) => `Updating TAO… ${s}s` },
   ready:      { icon: "check_circle", spin: false, text: () => "Updated! Reloading…" },
   timeout:    { icon: "warning", spin: false, text: () => "Taking longer than expected" },
 };
@@ -618,10 +618,18 @@ export default function MainScreen({
           {/* Brand row — logo + actions (login header parity) */}
           <div className="flex items-center gap-3 mb-8">
             <div className="logo-glass w-10 h-10 rounded-[11px] grid place-items-center flex-shrink-0">
-              <span className="material-symbols-outlined" style={{ fontSize: 21, color: "var(--text-main)" }}>terminal</span>
+              <img
+                src={theme === "light" ? "/brand/tao-mark-light.svg" : "/brand/tao-mark-dark.svg"}
+                alt="TAO"
+                className="w-6 h-6 object-contain"
+              />
             </div>
             <div className="flex flex-col leading-none min-w-0">
-              <span className="brand-grad-text text-[20px] font-bold tracking-[-0.02em]">9Vibe</span>
+              <img
+                src={theme === "light" ? "/brand/tao-wordmark-light.svg" : "/brand/tao-wordmark-dark.svg"}
+                alt="TAO"
+                className="h-[18px] w-auto object-contain object-left"
+              />
               {version && <span className="font-mono text-[11px] mt-[5px]" style={{ color: "var(--text-subtle)" }}>v{version}</span>}
             </div>
             <div className="flex-1" />
@@ -767,7 +775,7 @@ export default function MainScreen({
 
       {showShutdownConfirm && (
         <ConfirmPopup
-          message="Shutdown 9Vibe completely? This will stop the server, close the tunnel and quit the app."
+          message="Shutdown TAO completely? This will stop the server, close the tunnel and quit the app."
           confirmLabel="Shutdown"
           confirmDanger
           onConfirm={() => { setShowShutdownConfirm(false); onShutdown?.(); }}

@@ -22,10 +22,12 @@ const MODE_LABELS = { plan: "Plan", "accept-edits": "Accept Edits" };
 
 // `agy` reports a denied tool as a plain error string inside tool_info.error.
 const DENIED_RE = /(?:user denied permission|permission check failed|auto-denied)/i;
+// Missing/deleted/foreign conversation ID rejected by `agy --conversation <id>`.
+export const ANTIGRAVITY_CONVERSATION_NOT_FOUND_RE = /conversation\s+["']?[^"'\s]+["']?\s+not\s+found|no conversation found/i;
 
-// agy rejects --effort alongside tier suffixes (e.g. -low/-high); strip suffix when effort is set.
-const TIER_SUFFIX_RE = /-(?:low|medium|high)$/i;
-const EFFORT_LEVELS = ["low", "medium", "high"];
+// agy rejects --effort alongside tier suffixes (e.g. -low/-high/-xhigh); strip suffix when effort is set.
+const TIER_SUFFIX_RE = /-(?:low|medium|high|xhigh|max)$/i;
+const EFFORT_LEVELS = ["low", "medium", "high", "xhigh", "max"];
 
 // Headless turns cannot answer agy's interactive question tool — the CLI auto-skips it in
 // milliseconds. agy loads ~/.gemini/config/GEMINI.md as a global rule at session start, so
@@ -152,6 +154,13 @@ export class AntigravityAdapter {
     this.isTurnRunning = false;
     this._resultFailed = false;
     this._turnHadThinking = false;
+    this._turnHadOutput = false;
+    this._turnRetriedFresh = false;
+    this._pendingNotFoundRecovery = false;
+    this._lastPromptInput = null;
+    this.onConversationNotFound = null;
+    this._streamedTranscriptThinking = "";
+    this._thinkingPollTimer = null;
     // Per-turn bookkeeping for the transcript door (see _readHiddenTools).
     this._liveToolNames = new Set();
     this._liveDiffFiles = new Set();
@@ -177,7 +186,9 @@ export class AntigravityAdapter {
       this.metadata.model = cleanModel;
       if (TIER_SUFFIX_RE.test(cleanModel)) this.effort = "";
     }
-    if (EFFORT_LEVELS.includes(effort)) {
+    if (effort === "") {
+      this.effort = "";
+    } else if (EFFORT_LEVELS.includes(effort)) {
       this.effort = effort;
       this.currentModel = this.currentModel.replace(TIER_SUFFIX_RE, "");
       this.metadata.model = this.currentModel;
@@ -225,7 +236,25 @@ export class AntigravityAdapter {
   _bind() {
     this.proc.onLine = (line) => this.feed(line);
     this.proc.onExit = ({ code, error }) => {
+      this._stopThinkingPoll();
       this._checkTranscriptThinking();
+      if (this._pendingNotFoundRecovery && this._lastPromptInput && !this._turnRetriedFresh) {
+        const staleId = this.activeConversationId;
+        this._pendingNotFoundRecovery = false;
+        this._turnRetriedFresh = true;
+        this._resultFailed = false;
+        this.activeConversationId = null;
+        this.metadata.sessionId = "";
+        logger.warn(`[ai] antigravity conversation "${staleId}" not found; retrying once with a fresh conversation`);
+        let nextPrompt = this._lastPromptInput.prompt;
+        try {
+          const recovered = this.onConversationNotFound?.(staleId, nextPrompt);
+          if (typeof recovered === "string" && recovered.trim()) nextPrompt = recovered;
+        } catch {}
+        this._launchTurn(nextPrompt, this._lastPromptInput.attachments);
+        return;
+      }
+      this._pendingNotFoundRecovery = false;
       this.isTurnRunning = false;
       if (error) this.onEvent?.("error", { message: error });
       else {
@@ -240,6 +269,15 @@ export class AntigravityAdapter {
     try {
       this.handleEvent(JSON.parse(line));
     } catch {
+      if (
+        this.activeConversationId &&
+        !this._turnRetriedFresh &&
+        !this._turnHadOutput &&
+        ANTIGRAVITY_CONVERSATION_NOT_FOUND_RE.test(String(line))
+      ) {
+        this._pendingNotFoundRecovery = true;
+        return;
+      }
       this.onEvent?.("ansi", { chunk: line + "\r\n" });
     }
   }
@@ -263,8 +301,17 @@ export class AntigravityAdapter {
     if (this.isTurnRunning) {
       throw new Error("Antigravity turn is already running.");
     }
+    this._turnRetriedFresh = false;
+    this._pendingNotFoundRecovery = false;
+    this._lastPromptInput = { prompt, attachments };
+    this._launchTurn(prompt, attachments);
+  }
+
+  _launchTurn(prompt, attachments = null) {
     this._resultFailed = false;
     this._turnHadThinking = false;
+    this._turnHadOutput = false;
+    this._streamedTranscriptThinking = "";
     // A persistent run's DONE always lands inside its own turn, so a fresh turn starts clean.
     // Cleared only past the guard — a refused duplicate send must not wipe the running turn's state.
     this._persistentRuns?.clear();
@@ -280,6 +327,7 @@ export class AntigravityAdapter {
     }
     this.isTurnRunning = true;
     this._bind();
+    this._startThinkingPoll();
     this.proc.start({
       bin: "agy",
       args: this.buildArgs(buildAttachedPrompt(prompt, staged, true)),
@@ -288,6 +336,7 @@ export class AntigravityAdapter {
     }).then(
       (started) => started?.commit?.((line) => this.feed(line)),
       (err) => {
+        this._stopThinkingPoll();
         this.isTurnRunning = false;
         this.onEvent?.("error", { message: err.message });
       }
@@ -324,7 +373,10 @@ export class AntigravityAdapter {
         this.onEvent?.("thinking", { text: thinking });
       }
       // Forward all text deltas regardless of state (DONE may carry the trailing text).
-      if (step.text_delta) this.onEvent?.("delta", { text: step.text_delta });
+      if (step.text_delta) {
+        this._turnHadOutput = true;
+        this.onEvent?.("delta", { text: step.text_delta });
+      }
       // Usage rides on the DONE event of each response step, and is a per-step delta
       // (summing every step equals result.usage).
       if (step.state === "DONE" && step.usage) {
@@ -359,7 +411,7 @@ export class AntigravityAdapter {
   // a call whose result lands later settles its already-emitted row.
   _readHiddenTools() {
     if (!this.activeConversationId) return;
-    const events = recoverFromAntigravityTranscript(this.cwd, this.activeConversationId);
+    const events = recoverFromAntigravityTranscript(this.cwd, this.activeConversationId, { full: true });
     if (!events) return;
     for (const { event, data } of events) {
       if (event === "diff") {
@@ -489,6 +541,7 @@ export class AntigravityAdapter {
 
   handleResult(result) {
     if (!result) return;
+    this._stopThinkingPoll();
     // Last door pass — the transcript may not have been flushed when the unknown step fired.
     this._readHiddenTools();
     this._checkTranscriptThinking();
@@ -503,13 +556,44 @@ export class AntigravityAdapter {
     }
     this._resultFailed = Boolean(result.status && result.status !== "SUCCESS");
     if (this._resultFailed) {
-      this.onEvent?.("error", { message: result.error || `Antigravity turn ended with status ${result.status}.` });
+      const errMsg = result.error || `Antigravity turn ended with status ${result.status}.`;
+      if (
+        this.activeConversationId &&
+        !this._turnRetriedFresh &&
+        !this._turnHadOutput &&
+        ANTIGRAVITY_CONVERSATION_NOT_FOUND_RE.test(errMsg)
+      ) {
+        this._pendingNotFoundRecovery = true;
+        return;
+      }
+      this.onEvent?.("error", { message: errMsg });
     }
   }
 
-  // Fallback: agy stream-json may write thinking to transcript without streaming deltas.
+  _startThinkingPoll() {
+    this._stopThinkingPoll();
+    this._thinkingPollTimer = setInterval(() => {
+      if (!this.isTurnRunning) {
+        this._stopThinkingPoll();
+        return;
+      }
+      this._checkTranscriptThinking();
+    }, 450);
+    this._thinkingPollTimer.unref?.();
+  }
+
+  _stopThinkingPoll() {
+    if (this._thinkingPollTimer) {
+      clearInterval(this._thinkingPollTimer);
+      this._thinkingPollTimer = null;
+    }
+  }
+
+  // Live + end-of-turn reader: agy stream-json writes thinking into brain transcript logs;
+  // stream incremental chunks while the turn runs so the UI renders live thinking in real time.
   _checkTranscriptThinking() {
-    if (this._turnHadThinking || !this.activeConversationId) return;
+    if (!this.activeConversationId) return;
+    if (this._turnHadThinking && !this._streamedTranscriptThinking) return;
     try {
       const root = process.env.ANTIGRAVITY_HOME?.trim() || path.join(os.homedir(), ".gemini", "antigravity-cli");
       const logsDir = path.join(root, "brain", this.activeConversationId, ".system_generated", "logs");
@@ -518,16 +602,28 @@ export class AntigravityAdapter {
         .find((p) => fs.existsSync(p));
       if (!file) return;
       const lines = fs.readFileSync(file, "utf8").trim().split("\n");
+      const turnThoughts = [];
       for (let i = lines.length - 1; i >= 0; i--) {
         try {
           const rec = JSON.parse(lines[i]);
-          if (rec.thinking?.trim()) {
-            this._turnHadThinking = true;
-            this.onEvent?.("thinking", { text: rec.thinking });
-            break;
-          }
           if (rec.type === "USER_INPUT") break;
+          if (rec.thinking?.trim()) {
+            turnThoughts.unshift(rec.thinking);
+          }
         } catch {}
+      }
+      if (!turnThoughts.length) return;
+      const combined = turnThoughts.join("\n\n");
+      const prev = this._streamedTranscriptThinking || "";
+      if (!prev) {
+        this._turnHadThinking = true;
+        this._streamedTranscriptThinking = combined;
+        this.onEvent?.("thinking", { text: combined });
+      } else if (combined.length > prev.length && combined.startsWith(prev)) {
+        this._turnHadThinking = true;
+        const delta = combined.slice(prev.length);
+        this._streamedTranscriptThinking = combined;
+        this.onEvent?.("thinking", { text: delta });
       }
     } catch {}
   }
@@ -545,6 +641,7 @@ export class AntigravityAdapter {
   // Interrupt current turn by stopping process.
   interrupt() {
     if (!this.isTurnRunning) return false;
+    this._stopThinkingPoll();
     this.isTurnRunning = false;
     Promise.resolve(this.proc?.stop())
       .catch((e) => logger.warn(`agy proc.stop refused: ${e.message}`));
@@ -557,6 +654,7 @@ export class AntigravityAdapter {
   }
 
   stop() {
+    this._stopThinkingPoll();
     this.isTurnRunning = false;
     // The daemon asks the CLI first and only kills it if it will not go, so a turn
     // that can flush its transcript still gets to.

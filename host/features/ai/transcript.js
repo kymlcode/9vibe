@@ -13,6 +13,12 @@ import { toolStart, toolResult } from "./toolEvent.js";
 const require = createRequire(import.meta.url);
 
 const MAX_EVENTS = 200;
+const FULL_MAX_EVENTS = 40000;
+
+function eventCapFor(opts = {}) {
+  if (Number.isFinite(opts?.maxEvents) && opts.maxEvents > 0) return Math.min(opts.maxEvents, 40000);
+  return opts?.full ? FULL_MAX_EVENTS : MAX_EVENTS;
+}
 
 // node:sqlite requires Node 22.5+; yields null on older runtimes.
 let sqliteModule;
@@ -148,10 +154,50 @@ export function readCodexParsedCommands(cwd, sessionId) {
   return out;
 }
 
-export function recoverFromCodexTranscript(cwd, sessionId) {
+const CODEX_EVENTS_CACHE_MAX = 12;
+const codexEventsCache = new Map();
+
+const parseEventTs = (raw) => {
+  if (typeof raw === "number" && Number.isFinite(raw)) return raw;
+  if (typeof raw === "string" && raw) {
+    const ms = Date.parse(raw);
+    if (Number.isFinite(ms)) return ms;
+  }
+  return undefined;
+};
+
+function extractCodexReasoningText(payload) {
+  if (!payload || typeof payload !== "object") return "";
+  const parts = [];
+  const collect = (arr) => {
+    if (!Array.isArray(arr)) return;
+    for (const entry of arr) {
+      if (typeof entry === "string" && entry.trim()) parts.push(entry.trim());
+      else if (entry && typeof entry.text === "string" && entry.text.trim()) parts.push(entry.text.trim());
+    }
+  };
+  // Modern Codex puts full reasoning text in `content` (`reasoning_text`) or `raw_content` (on item_completed)
+  // while `summary` / `summary_text` is often empty; prefer full content when present, fall back to summary.
+  collect(payload.content);
+  if (parts.length === 0) collect(payload.raw_content);
+  if (parts.length === 0) collect(payload.summary);
+  if (parts.length === 0) collect(payload.summary_text);
+  return parts.join("\n\n").trim();
+}
+
+export function recoverFromCodexTranscript(cwd, sessionId, opts = {}) {
   if (!cwd || !sessionId) return null;
   const file = findCodexRollout(sessionId, cwd);
   if (!file) return null;
+
+  let stat;
+  try { stat = fs.statSync(file); } catch { return null; }
+  const cached = codexEventsCache.get(file);
+  if (cached && cached.mtimeMs === stat.mtimeMs && cached.size === stat.size) {
+    codexEventsCache.delete(file);
+    codexEventsCache.set(file, cached);
+    return tailFromLastUser(cached.events, eventCapFor(opts));
+  }
 
   const lines = readRolloutLines(file);
   if (!lines) return null;
@@ -166,15 +212,20 @@ export function recoverFromCodexTranscript(cwd, sessionId) {
   const itemsAhead = new Map();
   const itemAt = new Map();
   const calls = [];
+  let hasResponseMessages = false;
+  let hasWebSearchItem = false;
   for (let i = 0; i < recs.length; i++) {
     const p = recs[i].payload || {};
     if (recs[i].type === "event_msg" && p.type === "item_completed" && p.item) {
+      if (p.item.type === "WebSearch" || p.item.type === "web_search") hasWebSearchItem = true;
       const kind = codexToolKind(itemToolName(p.item));
       if (!itemsAhead.has(kind)) itemsAhead.set(kind, []);
       itemsAhead.get(kind).push(i);
       if (p.item.id) itemAt.set(p.item.id, i);
     } else if (recs[i].type === "response_item" && (p.type === "function_call" || p.type === "custom_tool_call")) {
       calls.push({ at: i, id: p.call_id || p.id, kind: codexToolKind(p.name) });
+    } else if (recs[i].type === "response_item" && p.type === "message" && (p.role === "user" || p.role === "assistant")) {
+      hasResponseMessages = true;
     }
   }
 
@@ -205,14 +256,50 @@ export function recoverFromCodexTranscript(cwd, sessionId) {
   let seq = 1;
   // Tracks call names or "covered" marker for deduplicated items.
   const byCallId = new Map();
-  const push = (ev) => events.push({ seq: seq++, ...ev });
+  const seenReasoningIds = new Set();
+  const push = (ev, ts) => events.push({ seq: seq++, ...(ts !== undefined ? { timestamp: ts } : {}), ...ev });
 
   for (let i = 0; i < recs.length; i++) {
     const rec = recs[i];
     const p = rec.payload || {};
+    const ts = parseEventTs(rec.timestamp);
 
     if (rec.type === "event_msg") {
-      if (p.type === "item_completed" && p.item) for (const ev of codexItemEvents(p)) push(ev);
+      if (p.type === "item_completed" && p.item) {
+        const itemType = p.item.type;
+        if (itemType === "Reasoning" || itemType === "reasoning") {
+          const rid = p.item.id || "";
+          if (!rid || !seenReasoningIds.has(rid)) {
+            const text = extractCodexReasoningText(p.item);
+            if (text) {
+              if (rid) seenReasoningIds.add(rid);
+              push({ event: "thinking", data: { text } }, ts);
+            }
+          }
+          continue;
+        }
+        if (!hasResponseMessages && (itemType === "UserMessage" || itemType === "AgentMessage")) {
+          const text = (p.item.content || [])
+            .map((c) => c?.text || (typeof c === "string" ? c : ""))
+            .join("");
+          if (text.trim()) {
+            if (itemType === "UserMessage") {
+              if (!isHarnessTurn(text)) {
+                const clean = stripHarnessWrapping(text);
+                if (clean) push({ event: "user_message", data: { text: clean } }, ts);
+              }
+            } else {
+              const clean = stripHarnessWrapping(text);
+              if (clean) {
+                push({ event: "delta", data: { text: clean } }, ts);
+                push({ event: "turn_complete", data: { stats: {} } }, ts);
+              }
+            }
+          }
+          continue;
+        }
+        for (const ev of codexItemEvents(p)) push(ev, ts);
+      }
       continue;
     }
 
@@ -229,16 +316,26 @@ export function recoverFromCodexTranscript(cwd, sessionId) {
         if (isHarnessTurn(text)) continue;
         const clean = stripHarnessWrapping(text);
         if (!clean) continue;
-        events.push({ seq: seq++, event: "user_message", data: { text: clean } });
+        push({ event: "user_message", data: { text: clean } }, ts);
       } else {
         const clean = stripHarnessWrapping(text);
         if (!clean) continue;
-        events.push({ seq: seq++, event: "delta", data: { text: clean } });
-        events.push({ seq: seq++, event: "turn_complete", data: { stats: {} } });
+        push({ event: "delta", data: { text: clean } }, ts);
+        push({ event: "turn_complete", data: { stats: {} } }, ts);
       }
-    } else if (p.type === "reasoning" && p.summary) {
-      const text = p.summary.map((s) => s?.text || "").join("");
-      if (text.trim()) events.push({ seq: seq++, event: "thinking", data: { text } });
+    } else if (p.type === "reasoning") {
+      const rid = p.id || "";
+      if (rid && seenReasoningIds.has(rid)) continue;
+      const text = extractCodexReasoningText(p);
+      if (text) {
+        if (rid) seenReasoningIds.add(rid);
+        push({ event: "thinking", data: { text } }, ts);
+      }
+    } else if (p.type === "web_search_call" && !hasWebSearchItem) {
+      const id = p.id || `web_search-${i}`;
+      const query = p.action?.query || p.action?.url || p.query || "";
+      push(toolStart({ id, name: "web_search", input: query ? { query } : {} }), ts);
+      push(toolResult({ id, name: "web_search", output: p.action?.url || "" }), ts);
     } else if (p.type === "function_call" || p.type === "custom_tool_call") {
       const id = p.call_id || p.id;
       // Skip function call if an item already describes it.
@@ -247,18 +344,24 @@ export function recoverFromCodexTranscript(cwd, sessionId) {
         continue;
       }
       byCallId.set(id, p.name || "");
-      push(codexCallStart(id, p.name, p.arguments ?? p.input));
+      push(codexCallStart(id, p.name, p.arguments ?? p.input), ts);
     } else if (p.type === "function_call_output" || p.type === "custom_tool_call_output") {
       const id = p.call_id || p.id;
       const name = byCallId.get(id) || "";
       byCallId.delete(id);
       if (name === "covered") continue;
-      push(codexCallResult(id, name, p.output));
+      push(codexCallResult(id, name, p.output), ts);
     }
   }
 
   if (events.length === 0) return null;
-  return tailFromLastUser(events.map((e, i) => ({ ...e, seq: i + 1 })));
+  const normalized = events.map((e, i) => ({ ...e, seq: i + 1 }));
+  codexEventsCache.delete(file);
+  codexEventsCache.set(file, { mtimeMs: stat.mtimeMs, size: stat.size, events: normalized });
+  if (codexEventsCache.size > CODEX_EVENTS_CACHE_MAX) {
+    codexEventsCache.delete(codexEventsCache.keys().next().value);
+  }
+  return tailFromLastUser(normalized, eventCapFor(opts));
 }
 
 // ── Codex's fallback source: the `response_item` tool records ──
@@ -323,7 +426,10 @@ function normalizeAntigravityArgs(args) {
 }
 
 // ── Antigravity: ~/.gemini/antigravity-cli/brain/<id>/.system_generated/logs/transcript.jsonl ──
-export function recoverFromAntigravityTranscript(cwd, sessionId) {
+const ANTIGRAVITY_CACHE_MAX = 12;
+const antigravityEventsCache = new Map();
+
+export function recoverFromAntigravityTranscript(cwd, sessionId, opts = {}) {
   // Validate sessionId before using as path segment; cwd is ignored (store is keyed by ID).
   if (!sessionId || !CLAUDE_SESSION_ID_RE.test(sessionId)) return null;
   const root = process.env.ANTIGRAVITY_HOME?.trim() || path.join(os.homedir(), ".gemini", "antigravity-cli");
@@ -333,6 +439,15 @@ export function recoverFromAntigravityTranscript(cwd, sessionId) {
     .map((name) => path.join(logsDir, name))
     .find((p) => fs.existsSync(p));
   if (!file) return null;
+
+  let stat;
+  try { stat = fs.statSync(file); } catch { return null; }
+  const cached = antigravityEventsCache.get(file);
+  if (cached && cached.mtimeMs === stat.mtimeMs && cached.size === stat.size) {
+    antigravityEventsCache.delete(file);
+    antigravityEventsCache.set(file, cached);
+    return tailFromLastUser(cached.events, eventCapFor(opts));
+  }
 
   let lines;
   try {
@@ -344,50 +459,75 @@ export function recoverFromAntigravityTranscript(cwd, sessionId) {
   const events = [];
   const pending = [];
   let seq = 1;
-  for (const line of lines) {
+  let lastErrorText = "";
+  const pushAgy = (ev, ts) => events.push({ seq: seq++, ...(ts !== undefined ? { timestamp: ts } : {}), ...ev });
+  for (let idx = 0; idx < lines.length; idx++) {
+    const line = lines[idx];
     if (!line.trim()) continue;
     let rec;
     try { rec = JSON.parse(line); } catch { continue; }
+    const ts = parseEventTs(rec.created_at || rec.timestamp);
 
     if (rec.type === "USER_INPUT") {
+      lastErrorText = "";
       // Strip harness context wrapper, then the adapter's own headless note — the bubble
       // must show what the user typed, not the plumbing that rode along.
       const text = stripHarnessWrapping(rec.content || "").replace(ANTIGRAVITY_HEADLESS_NOTE_RE, "");
-      if (text) events.push({ seq: seq++, event: "user_message", data: { text } });
+      if (text) pushAgy({ event: "user_message", data: { text } }, ts);
+      continue;
+    }
+    if (rec.type === "ERROR_MESSAGE") {
+      const errMsg = String(rec.error || rec.content || "").trim();
+      // Skip transient retry attempts (attempt N) when the very next record is another retry/recovery;
+      // preserve terminal/non-retry errors so real failures are visible in history.
+      const isRetryAttempt = /\(attempt \d+\)/i.test(errMsg);
+      if (errMsg && !isRetryAttempt && errMsg !== lastErrorText) {
+        lastErrorText = errMsg;
+        pushAgy({ event: "error", data: { message: errMsg } }, ts);
+      }
       continue;
     }
     if (rec.type !== "PLANNER_RESPONSE" && rec.type !== "GENERIC") continue;
+    lastErrorText = "";
 
-    if (rec.thinking?.trim()) events.push({ seq: seq++, event: "thinking", data: { text: rec.thinking } });
+    if (rec.thinking?.trim()) pushAgy({ event: "thinking", data: { text: rec.thinking } }, ts);
 
     const calls = rec.tool_calls || [];
-    for (const call of calls) {
-      const id = `${call.name}-${rec.step_index}`;
+    for (let cIdx = 0; cIdx < calls.length; cIdx++) {
+      const call = calls[cIdx];
+      // Disambiguate parallel calls to the same tool within one PLANNER_RESPONSE (e.g., 3x read_file)
+      // so structured clients keying by callId never collapse multiple parallel calls into one row.
+      const id = calls.length > 1 ? `${call.name}-${rec.step_index}-${cIdx}` : `${call.name}-${rec.step_index}`;
       pending.push({ id, call });
-      events.push({ seq: seq++, event: "tool_start", data: { id, name: call.name, input: normalizeAntigravityArgs(call.args) } });
+      pushAgy({ event: "tool_start", data: { id, name: call.name, input: normalizeAntigravityArgs(call.args) } }, ts);
     }
     // GENERIC step pairs with the oldest pending tool call in FIFO order.
     if (rec.type === "GENERIC" && pending.length) {
       const settled = pending.shift();
-      events.push({ seq: seq++, event: "tool_result", data: { id: settled.id, output: rec.content || "" } });
+      pushAgy({ event: "tool_result", data: { id: settled.id, name: settled.call.name, output: rec.content || "" } }, ts);
       // Emit diff event for landed edits matching live stream behavior.
       const diff = antigravityEditDiff(settled.call.name, normalizeAntigravityArgs(settled.call.args));
-      if (diff) events.push({ seq: seq++, event: "diff", data: diff });
+      if (diff) pushAgy({ event: "diff", data: diff }, ts);
       continue;
     }
     if (rec.content?.trim()) {
-      events.push({ seq: seq++, event: "delta", data: { text: rec.content } });
-      events.push({ seq: seq++, event: "turn_complete", data: { stats: {} } });
+      pushAgy({ event: "delta", data: { text: rec.content } }, ts);
+      pushAgy({ event: "turn_complete", data: { stats: {} } }, ts);
     }
   }
 
   if (events.length === 0) return null;
-  return tailFromLastUser(events);
+  antigravityEventsCache.delete(file);
+  antigravityEventsCache.set(file, { mtimeMs: stat.mtimeMs, size: stat.size, events });
+  if (antigravityEventsCache.size > ANTIGRAVITY_CACHE_MAX) {
+    antigravityEventsCache.delete(antigravityEventsCache.keys().next().value);
+  }
+  return tailFromLastUser(events, eventCapFor(opts));
 }
 
 // ── OpenCode: ~/.local/share/opencode/opencode.db (message + part tables) ──
 
-export function recoverFromOpencodeTranscript(cwd, sessionId) {
+export function recoverFromOpencodeTranscript(cwd, sessionId, opts = {}) {
   if (!cwd || !sessionId) return null;
   const sqlite = loadSqlite();
   if (!sqlite) return null;
@@ -435,7 +575,7 @@ export function recoverFromOpencodeTranscript(cwd, sessionId) {
       }
     }
     if (events.length === 0) return null;
-    return tailFromLastUser(events);
+    return tailFromLastUser(events, eventCapFor(opts));
   } catch {
     return null;
   } finally {
@@ -443,9 +583,12 @@ export function recoverFromOpencodeTranscript(cwd, sessionId) {
   }
 }
 
-// Keep the tail only, and start it at a user turn so a replay never opens mid-reply.
-function tailFromLastUser(events) {
-  let slice = events.slice(-MAX_EVENTS);
+// Keep the tail only when exceeding `limit`, starting at a user turn so a replay never opens mid-reply.
+function tailFromLastUser(events, limit = MAX_EVENTS) {
+  if (events.length <= limit) {
+    return events.map((e, i) => ({ ...e, seq: i + 1 }));
+  }
+  let slice = events.slice(-limit);
   const firstUser = slice.findIndex((e) => e.event === "user_message");
   if (firstUser > 0) slice = slice.slice(firstUser);
   return slice.map((e, i) => ({ ...e, seq: i + 1 }));
@@ -535,7 +678,7 @@ export function recoverFromOmpTranscript(cwd, sessionId, root = path.join(os.hom
 // every process spawn re-parents a fresh copy, so the rows alone would show the
 // same turns many times. The NEWEST node's parent chain is the whole
 // conversation as the CLI itself holds it. Text-only v1: tool calls stay in the TUI.
-export function recoverFromDevinTranscript(sessionId) {
+export function recoverFromDevinTranscript(sessionId, opts = {}) {
   if (!sessionId) return null;
   const sqlite = loadSqlite();
   if (!sqlite) return null;
@@ -552,7 +695,8 @@ export function recoverFromDevinTranscript(sessionId) {
     const byId = new Map(rows.map((r) => [r.node_id, r]));
     const chain = [];
     let cur = rows[rows.length - 1];
-    while (cur && chain.length < MAX_EVENTS) {
+    const limit = eventCapFor(opts);
+    while (cur && chain.length < limit) {
       chain.push(cur);
       cur = cur.parent_node_id == null ? null : byId.get(cur.parent_node_id);
     }
@@ -583,7 +727,7 @@ export function recoverFromDevinTranscript(sessionId) {
 
 // Hermes keeps the conversation in state.db (messages table) — resume replays the
 // chat rows; reasoning rides the thought column, tool rows stay out like devin's.
-export function recoverFromHermesTranscript(sessionId) {
+export function recoverFromHermesTranscript(sessionId, opts = {}) {
   if (!sessionId) return null;
   const sqlite = loadSqlite();
   if (!sqlite) return null;
@@ -594,7 +738,7 @@ export function recoverFromHermesTranscript(sessionId) {
     db = new sqlite.DatabaseSync(dbPath, { readOnly: true });
     const rows = db.prepare(
       "SELECT role, content, reasoning FROM messages WHERE session_id = ? ORDER BY timestamp ASC, id ASC LIMIT ?"
-    ).all(sessionId, MAX_EVENTS);
+    ).all(sessionId, eventCapFor(opts));
     const events = [];
     for (const row of rows) {
       const text = typeof row?.content === "string" ? row.content.trim() : "";
@@ -622,17 +766,17 @@ export function recoverFromHermesTranscript(sessionId) {
 // reader has nothing to recover from.
 const TRANSCRIPT_RECOVERERS = {
   claude: (cwd, sessionId, leafOverride) => recoverFromClaudeTranscript(cwd, sessionId, 1, leafOverride),
-  codex: (cwd, sessionId) => recoverFromCodexTranscript(cwd, sessionId),
-  opencode: (cwd, sessionId) => recoverFromOpencodeTranscript(cwd, sessionId),
-  antigravity: (cwd, sessionId) => recoverFromAntigravityTranscript(cwd, sessionId),
+  codex: (cwd, sessionId, _leaf, opts) => recoverFromCodexTranscript(cwd, sessionId, opts),
+  opencode: (cwd, sessionId, _leaf, opts) => recoverFromOpencodeTranscript(cwd, sessionId, opts),
+  antigravity: (cwd, sessionId, _leaf, opts) => recoverFromAntigravityTranscript(cwd, sessionId, opts),
   omp: (cwd, sessionId) => recoverFromOmpTranscript(cwd, sessionId),
   pi: (cwd, sessionId) => recoverFromOmpTranscript(cwd, sessionId, path.join(os.homedir(), ".pi", "agent", "sessions")),
-  devin: (_cwd, sessionId) => recoverFromDevinTranscript(sessionId),
-  hermes: (_cwd, sessionId) => recoverFromHermesTranscript(sessionId)
+  devin: (_cwd, sessionId, _leaf, opts) => recoverFromDevinTranscript(sessionId, opts),
+  hermes: (_cwd, sessionId, _leaf, opts) => recoverFromHermesTranscript(sessionId, opts)
 };
 
-export function recoverFromTranscript(engine, cwd, sessionId, leafOverride = null) {
-  return TRANSCRIPT_RECOVERERS[engine]?.(cwd, sessionId, leafOverride) ?? null;
+export function recoverFromTranscript(engine, cwd, sessionId, leafOverride = null, opts = {}) {
+  return TRANSCRIPT_RECOVERERS[engine]?.(cwd, sessionId, leafOverride, opts) ?? null;
 }
 
 /**
@@ -642,5 +786,132 @@ export function recoverFromTranscript(engine, cwd, sessionId, leafOverride = nul
  */
 export function recoverBundleFromTranscript(engine, cwd, sessionId, leafOverride = null) {
   if (engine === "claude") return recoverClaudeBundle(cwd, sessionId, { leafOverride });
-  return { events: TRANSCRIPT_RECOVERERS[engine]?.(cwd, sessionId, leafOverride) ?? null, state: null };
+  return { events: TRANSCRIPT_RECOVERERS[engine]?.(cwd, sessionId, leafOverride, { full: true }) ?? null, state: null };
+}
+
+function readTailText(file, maxBytes = 160 * 1024) {
+  let fd;
+  try {
+    const size = fs.statSync(file).size;
+    if (size <= 0) return "";
+    const len = Math.min(size, maxBytes);
+    const buf = Buffer.allocUnsafe(len);
+    fd = fs.openSync(file, "r");
+    const n = fs.readSync(fd, buf, 0, len, size - len);
+    return buf.subarray(0, n).toString("utf8");
+  } catch {
+    return "";
+  } finally {
+    if (fd !== undefined) try { fs.closeSync(fd); } catch {}
+  }
+}
+
+function findClaudeTranscriptFile(cwd, cliSessionId) {
+  if (!cliSessionId || !CLAUDE_SESSION_ID_RE.test(cliSessionId)) return null;
+  const projectsDir = path.join(os.homedir(), ".claude", "projects");
+  if (cwd) {
+    const safeCwd = String(cwd).replace(/[/\\:]/g, "-");
+    for (const candidate of [
+      path.join(projectsDir, safeCwd, `${cliSessionId}.jsonl`),
+      path.join(projectsDir, `-${safeCwd}`, `${cliSessionId}.jsonl`)
+    ]) {
+      if (fs.existsSync(candidate)) return candidate;
+    }
+  }
+  for (const entry of safeReadDir(projectsDir)) {
+    const candidate = path.join(projectsDir, entry, `${cliSessionId}.jsonl`);
+    if (fs.existsSync(candidate)) return candidate;
+  }
+  return null;
+}
+
+/**
+ * Fast tail-only lookup of the actual model (and reasoning effort) used by the latest turn
+ * in an existing CLI conversation, without parsing multi-megabyte transcripts from byte 0.
+ */
+export function readLatestSessionModel(engine, cwd, sessionId) {
+  if (!engine || !sessionId) return { model: "", effort: "" };
+  try {
+    if (engine === "claude") {
+      const file = findClaudeTranscriptFile(cwd, sessionId);
+      if (!file) return { model: "", effort: "" };
+      const lines = readTailText(file).split("\n");
+      for (let i = lines.length - 1; i >= 0; i--) {
+        const line = lines[i];
+        if (!line || !line.includes('"model"')) continue;
+        try {
+          const rec = JSON.parse(line);
+          const m = rec?.message?.model;
+          if (typeof m === "string" && m.trim() && m !== "<synthetic>") {
+            return { model: m.trim(), effort: "" };
+          }
+        } catch {}
+      }
+      return { model: "", effort: "" };
+    }
+    if (engine === "codex") {
+      const file = findCodexRollout(sessionId, cwd);
+      if (!file) return { model: "", effort: "" };
+      const lines = readTailText(file).split("\n");
+      let model = "";
+      let effort = "";
+      for (let i = lines.length - 1; i >= 0; i--) {
+        const line = lines[i];
+        if (!line || !line.includes('"turn_context"')) continue;
+        try {
+          const rec = JSON.parse(line);
+          if (rec?.type === "turn_context") {
+            const p = rec.payload || {};
+            if (!model && typeof p.model === "string" && p.model.trim()) model = p.model.trim();
+            const e = p.effort || p.reasoning_effort || p.collaboration_mode?.settings?.reasoning_effort || "";
+            if (!effort && typeof e === "string" && e.trim()) effort = e.trim();
+            if (model) break;
+          }
+        } catch {}
+      }
+      return { model, effort };
+    }
+    if (engine === "antigravity") {
+      if (!CLAUDE_SESSION_ID_RE.test(sessionId)) return { model: "", effort: "" };
+      const root = process.env.ANTIGRAVITY_HOME?.trim() || path.join(os.homedir(), ".gemini", "antigravity-cli");
+      const logsDir = path.join(root, "brain", sessionId, ".system_generated", "logs");
+      const file = ["transcript_full.jsonl", "transcript.jsonl"]
+        .map((name) => path.join(logsDir, name))
+        .find((p) => fs.existsSync(p));
+      if (file) {
+        const lines = readTailText(file).split("\n");
+        for (let i = lines.length - 1; i >= 0; i--) {
+          const line = lines[i];
+          if (!line || !line.includes('"model"')) continue;
+          try {
+            const rec = JSON.parse(line);
+            const m = rec?.model || rec?.metadata?.model;
+            if (typeof m === "string" && m.trim()) return { model: m.trim(), effort: "" };
+          } catch {}
+        }
+      }
+      return { model: "", effort: "" };
+    }
+    if (engine === "opencode") {
+      const sqlite = loadSqlite();
+      const dbPath = path.join(os.homedir(), ".local", "share", "opencode", "opencode.db");
+      if (sqlite && fs.existsSync(dbPath)) {
+        const db = new sqlite.DatabaseSync(dbPath, { readOnly: true });
+        try {
+          const row = db.prepare("SELECT data FROM message WHERE session_id = ? ORDER BY rowid DESC LIMIT 6").all(sessionId);
+          for (const r of row) {
+            try {
+              const d = JSON.parse(r.data);
+              const pid = d?.providerID || d?.model?.providerID;
+              const mid = d?.modelID || d?.model?.modelID || d?.model?.id;
+              if (mid) return { model: pid && !mid.includes("/") ? `${pid}/${mid}` : mid, effort: "" };
+            } catch {}
+          }
+        } finally {
+          try { db.close(); } catch {}
+        }
+      }
+    }
+  } catch {}
+  return { model: "", effort: "" };
 }

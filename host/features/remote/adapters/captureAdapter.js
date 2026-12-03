@@ -76,7 +76,8 @@ export async function captureFull(preferredMonitor = null) {
       width: actualWidth,
       height: bitmap.height,
       channels: bitmap.bytesPerPixel,
-      format: inputFormat
+      format: inputFormat,
+      cursorCaptured: false
     };
   }
 
@@ -86,11 +87,12 @@ export async function captureFull(preferredMonitor = null) {
     const ns = await import("node-screenshots");
     const Monitor = ns.Monitor || ns.default?.Monitor;
     const monitor = preferredMonitor || await getMonitor();
-    return macCapture.capture({
+    const res = await macCapture.capture({
       monitor,
       monitors: () => Monitor.all(),
       fallback: () => captureNodeScreenshots(preferredMonitor, inputFormat)
     });
+    return { ...res, cursorCaptured: Boolean(res?.cursorCaptured) };
   }
   return captureNodeScreenshots(preferredMonitor, inputFormat);
 }
@@ -112,7 +114,9 @@ async function captureNodeScreenshots(preferredMonitor, inputFormat) {
       width: image.width,
       height: image.height,
       channels: 4,
-      format: inputFormat
+      format: inputFormat,
+      // XCap on macOS/Linux composites the OS hardware cursor into captured pixels; DXGI on Windows does not.
+      cursorCaptured: process.platform !== "win32"
     };
   } catch (err) {
     if (!preferredMonitor) monitorRef = null;

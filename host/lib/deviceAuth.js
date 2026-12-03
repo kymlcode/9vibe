@@ -146,8 +146,9 @@ export function admissionGate(deviceId, presented, { provenSocket = false, tempK
   }
   if (isTailProofEnabled() || pairingSession) {
     const verdict = verdictOf(deviceId, keyHead);
-    // Retain refusal when nothing presented to prevent brute-force retry loops.
-    if (verdict?.state === TAIL_VERDICT.rejected && presented === undefined) {
+    // Retain refusal when nothing presented to prevent brute-force retry loops
+    // (skip when the socket already authenticated via a freshly verified proof such as Cloud Connect).
+    if (!provenSocket && verdict?.state === TAIL_VERDICT.rejected && presented === undefined) {
       return { step: "auth", decision: ADMISSION.reject, reason: verdict.reason };
     }
     const matches = (t) => (pairingSession ? matchesPairingTail(t, tempKey) : verifyKeyTail(t));

@@ -67,7 +67,7 @@ await test("start: initialize once, then a thread born with THIS chat's cwd/mode
   const { proc, server } = makeChat({ cwd: "/w/a", model: "gpt-5" });
   await server.start();
   const methods = proc.written.map((m) => m.method);
-  assert.deepEqual(methods.slice(0, 2), ["initialize", "thread/start"]);
+  assert.deepEqual(methods.slice(0, 3), ["initialize", "initialized", "thread/start"]);
   assert.equal(methods.filter((m) => m === "initialize").length, 1, "initialize is a process-level handshake — one per boot, not per thread");
   const started = proc.written.find((m) => m.method === "thread/start").params;
   assert.equal(started.cwd, "/w/a", "cwd rides the thread, not the process");

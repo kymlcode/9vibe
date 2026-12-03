@@ -9,7 +9,7 @@ import { isRemoteAvailable, setupRemoteHandlers } from "../remote/remoteSocket.j
 import { isMobileAvailable, setupMobileHandlers } from "../mobile/mobileBus.js";
 import { isRemoteReady, setRemoteReadyChangeHandler, getUpdateInfo } from "../../api/ui.js";
 import { isCodespaces, getCodespaceInfo, trackConnection, trackDisconnection } from "./codespaceManager.js";
-import { listSavedBufferSessions, loadSessionMetadata, loadGroups, loadWorkspaces, saveWorkspaces, saveSessionMetadata, saveSessionMetadataRaw } from "./ptyHelper.js";
+import { listSavedBufferSessions, loadSessionMetadata, loadSessionMetadataResult, loadGroups, loadWorkspaces, saveWorkspaces, saveSessionMetadata, saveSessionMetadataRaw, buildSessionMetadata } from "./ptyHelper.js";
 import { migrateGroupsToWorkspaces, assignOrphanSessions } from "./workspaceMigration.js";
 import { setupSessionHandlers, syncAutoNames, pickRespawnSize } from "./handlers/SessionHandler.js";
 import { setupInputHandlers } from "./handlers/InputHandler.js";
@@ -22,9 +22,9 @@ import { markSubscriptionDisconnected } from "./pushManager.js";
 import { clearNotification } from "./notificationManager.js";
 import { touchWorking, touchOutput, startReaper, getStatuses, getStatus, getConversation, setSessionAgent, getSessionAgent, clearSessionAgent, clearStatus, forgetSession, onAgentChange, restoreConversation, setConversationPersister, onAutoNameRequest, onProcessChange, confirmShellClear, isPendingShellClear, applyEvent, scheduleDoneCommit } from "./statusManager.js";
 import { agentIdFromTitle } from "./agentCatalog.js";
-import { resumeCommand } from "./agentHistory.js";
 import { engineFromAgent } from "./conversationModes.js";
-import { sendTerminalInput, CLEAR_LINE } from "./sessionMode.js";
+import { sendTerminalInput, buildInteractiveResumeCommand, CLEAR_LINE } from "./sessionMode.js";
+import { sanitizeTerminalReplayBuffer } from "./terminalReplaySanitizer.js";
 import { broadcast } from "../../transport/broadcast.js";
 import { nextSeq, currentSeq, cacheChunk, clearSession as clearSeqSession } from "./seqStore.js";
 import { AUTO_NAME_DEBOUNCE_MS, OUTPUT_SLICE_BYTES, RESPAWN_RESUME_DELAY_MS } from "./constants.js";
@@ -113,19 +113,51 @@ function syncDaemonSessions() {
   return mine;
 }
 
-async function _syncDaemonSessions() {
-  const daemonSessions = await daemonClient.listSessions();
-  const liveById = new Map(daemonSessions.map((s) => [s.id, s]));
-  const metadata = loadSessionMetadata();
+export function reconcileDaemonSessions({ daemonSessions, metadataResult, previousSessions, migratedPaths = {} }) {
+  const list = Array.isArray(daemonSessions) ? daemonSessions : [];
+  const liveById = new Map(list.map((s) => [s.id, s]));
+  const mergedMeta = { ...(metadataResult?.metadata || {}) };
 
-  // Kill daemon orphans (live but absent from agent metadata) — leftovers from an older daemon
-  for (const s of daemonSessions) {
-    if (!metadata[s.id]) { try { await daemonClient.deleteSession(s.id); } catch {} }
+  // If sessions.json was unreadable/corrupted on disk, keep any in-memory sessions intact.
+  if (metadataResult && !metadataResult.ok && previousSessions) {
+    for (const [id, prev] of previousSessions) {
+      if (!mergedMeta[id]) mergedMeta[id] = buildSessionMetadata(prev, id);
+    }
   }
 
-  // Agent metadata is the source of truth; daemon only reports which are live + live cwd
+  // Adopt live daemon PTYs absent from metadata instead of killing user terminals on a
+  // metadata race or missing file; genuine closes remove from both daemon and metadata.
+  for (const s of list) {
+    if (mergedMeta[s.id]) continue;
+    const prev = previousSessions?.get(s.id) || null;
+    mergedMeta[s.id] = {
+      name: s.name || prev?.name || `Terminal ${Object.keys(mergedMeta).length + 1}`,
+      autoNamed: prev ? prev.autoNamed !== false : true,
+      createdAt: s.createdAt || prev?.createdAt || Date.now(),
+      shellId: s.shellId || prev?.shellId || null,
+      cwd: s.cwd || prev?.cwd || null,
+      workspacePath: prev?.workspacePath ?? migratedPaths[s.id] ?? null,
+      cols: s.cols ?? prev?.lastCols ?? prev?.cols ?? null,
+      rows: s.rows ?? prev?.lastRows ?? prev?.rows ?? null,
+      agent: prev?.agent || getSessionAgent(s.id) || null,
+    };
+  }
+
+  return { mergedMeta, liveById };
+}
+
+async function _syncDaemonSessions() {
+  const daemonSessions = await daemonClient.listSessions();
+  const metadataResult = loadSessionMetadataResult();
+  const { mergedMeta, liveById } = reconcileDaemonSessions({
+    daemonSessions,
+    metadataResult,
+    previousSessions: sessions,
+    migratedPaths: migratedSessionPaths,
+  });
+
   sessions.clear();
-  for (const [id, meta] of Object.entries(metadata)) {
+  for (const [id, meta] of Object.entries(mergedMeta)) {
     const live = liveById.get(id);
     sessions.set(id, {
       daemon: true,
@@ -142,14 +174,19 @@ async function _syncDaemonSessions() {
       lastCols: meta.cols ?? null,
       lastRows: meta.rows ?? null,
       needsRespawn: !live,
-      agent: meta.agent || null
+      agent: meta.agent || null,
+      conversationId: meta.conversationId || null,
+      conversationEngine: meta.conversationEngine || null,
+      agentsUsed: Array.isArray(meta.agentsUsed) ? meta.agentsUsed : []
     });
-    if (meta.agent) setSessionAgent(id, meta.agent);
+    if (meta.agent) setSessionAgent(id, meta.agent, { forceSurfaceSwitch: true });
     // The PTY outlived this agent process; the chat running inside it did too,
     // so replay the link rather than let a restart silently unlink them.
     restoreConversation(id, meta);
   }
-  saveSessionMetadata(sessions);
+  if (metadataResult.ok || sessions.size > 0) {
+    saveSessionMetadata(sessions);
+  }
 }
 
 // Naming reads a transcript, so a burst of events for one terminal must collapse
@@ -184,7 +221,7 @@ async function respawnPendingSessions() {
       respawned++;
       const conv = getConversation(sessionId);
       const engine = conv && engineFromAgent(conv.agent);
-      const line = engine && conv.id && resumeCommand(engine, conv.id);
+      const line = engine && conv.id && buildInteractiveResumeCommand(engine, conv.id, false);
       if (line) setTimeout(() => sendTerminalInput(sessionId, session, `${CLEAR_LINE}${line}\r`), RESPAWN_RESUME_DELAY_MS);
     } catch (e) {
       termLogger.warn(`[respawn] session ${sessionId} failed: ${e.message}`);
@@ -233,6 +270,10 @@ export function listSessionRoots() {
   return [...sessions.entries()].map(([id, s]) => ({
     id, name: s.name, workspacePath: s.workspacePath || null, cwd: s.cwd || null
   }));
+}
+
+export function getTerminalSessions() {
+  return sessions;
 }
 
 /**
@@ -396,14 +437,19 @@ export function setupTerminalSocket(io, apiKey) {
   autoNameIo = io;
   // Forward daemon events to all socket clients
   if (PERSISTENCE_MODE === "daemon") {
-    daemonClient.on("output", ({ sessionId, enc, data, replay }) => {
+    daemonClient.on("output", ({ sessionId, enc, data, replay, modeRestore }) => {
       // Live (non-replay) output = agent still producing → keep working status alive,
       // and stamp it for the AI watchdog (a chat turn riding on a busy terminal).
       if (replay !== true) { touchWorking(sessionId); touchOutput(sessionId); }
       // Decoded once at ingest — from here to the wire the canonical form is a
       // Buffer. Peers that never announced caps.binOut are downgraded to b64 at
       // the send door (PM), not here: emit-time does not know who is listening.
-      const raw = enc === "b64" ? Buffer.from(data, "base64") : Buffer.from(data || "");
+      const decoded = enc === "b64" ? Buffer.from(data, "base64") : Buffer.from(data || "");
+      // Sanitize replayed scrollback (strip terminal queries, ESC[3J, close dangling ?2026h)
+      // while leaving live output and modeRestore sequences completely untouched.
+      const raw = (replay === true && modeRestore !== true)
+        ? sanitizeTerminalReplayBuffer(decoded)
+        : decoded;
       if (raw.length > OUTPUT_SLICE_BYTES) {
         slicedChunks++;
         if (slicedChunks === 1 || slicedChunks % 500 === 0) {
@@ -424,6 +470,7 @@ export function setupTerminalSocket(io, apiKey) {
         const seq = replay === true ? currentSeq(sessionId) : nextSeq(sessionId);
         if (replay !== true) cacheChunk(sessionId, seq, piece); // plan G: recover gaps without a flash
         const payload = { sessionId, enc: "bin", data: piece, replay: replay === true, seq };
+        if (modeRestore === true) payload.modeRestore = true;
         if (replay === true) {
           const targets = joiningSockets.get(sessionId);
           if (targets && targets.size > 0) {
@@ -463,7 +510,8 @@ export function setupTerminalSocket(io, apiKey) {
       }
     });
     daemonClient.on("sessionClosed", (sessionId) => {
-      sessions.delete(sessionId);
+      const existed = sessions.delete(sessionId);
+      if (existed) saveSessionMetadata(sessions);
       clearSeqSession(sessionId); // drop seq counter + gap ring
       forgetSession(sessionId);
       titleTails.delete(sessionId);

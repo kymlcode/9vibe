@@ -46,10 +46,15 @@ export function getExtendedEnv({ hostSessionId } = {}) {
   ];
   const envPath = (process.env.PATH || "").split(path.delimiter);
   const combinedPath = Array.from(new Set([...extraPaths, ...envPath])).join(path.delimiter);
+  const env = { ...process.env };
+  // Host tray wrapper sets NO_COLOR=1 for non-TTY logs; never suppress CLI colors inside agent sessions.
+  delete env.NO_COLOR;
+  delete env.NODE_DISABLE_COLORS;
   return {
-    ...process.env,
+    ...env,
     PATH: combinedPath,
     FORCE_COLOR: "1",
+    CLICOLOR: "1",
     // Always set, never inherited: an agent started from one of our own terminals has
     // that terminal's id in its own env, and a chat spawning from here would report its
     // hooks under a session it is not. Empty is the "no session" every hook reads.

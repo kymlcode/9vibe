@@ -63,6 +63,7 @@ export class CodexAppServer {
     // Answers must preserve raw RequestId type (string | number) on the wire.
     this.gates = new Map();
     this.planText = new Map();
+    this._streamedReasoningIds = new Set();
     this._wire();
   }
 
@@ -71,13 +72,19 @@ export class CodexAppServer {
 
     rpc.on("item/reasoning/summaryTextDelta", (p) => {
       if (!this._mine(p)) return;
+      const delta = p.delta || "";
+      if (!delta) return;
       this.isTurnRunning = true;
-      this.onEvent?.("thinking", { text: p.delta || "" });
+      if (p.itemId) this._streamedReasoningIds.add(p.itemId);
+      this.onEvent?.("thinking", { text: delta });
     });
     rpc.on("item/reasoning/textDelta", (p) => {
       if (!this._mine(p)) return;
+      const delta = p.delta || "";
+      if (!delta) return;
       this.isTurnRunning = true;
-      this.onEvent?.("thinking", { text: p.delta || "" });
+      if (p.itemId) this._streamedReasoningIds.add(p.itemId);
+      this.onEvent?.("thinking", { text: delta });
     });
 
     rpc.on("item/agentMessage/delta", (p) => {
@@ -107,7 +114,22 @@ export class CodexAppServer {
     rpc.on("item/completed", (p) => {
       if (!this._mine(p)) return;
       const item = p.item || {};
-      if (item.type === "reasoning") return;
+      if (item.type === "reasoning") {
+        if (!item.id || !this._streamedReasoningIds.has(item.id)) {
+          const summaryParts = Array.isArray(item.summary)
+            ? item.summary.map((s) => (typeof s === "string" ? s : (s?.text || ""))).filter(Boolean).join("\n")
+            : (typeof item.summary === "string" ? item.summary : "");
+          const contentParts = Array.isArray(item.content)
+            ? item.content.map((s) => (typeof s === "string" ? s : (s?.text || ""))).filter(Boolean).join("\n")
+            : "";
+          const full = String(item.text || summaryParts || contentParts || "").trim();
+          if (full) {
+            if (item.id) this._streamedReasoningIds.add(item.id);
+            this.onEvent?.("thinking", { text: full });
+          }
+        }
+        return;
+      }
       if (item.type === "agentMessage" && item.text && BLOCKED_TEXT_RE.test(item.text)) {
         const next = nextModeUp(this.permissionMode);
         if (next) {
@@ -141,6 +163,7 @@ export class CodexAppServer {
       this.isTurnRunning = false;
       this.turnId = null;
       this.gates.clear();
+      this._streamedReasoningIds.clear();
       if (this._interrupted) {
         this._interrupted = false;
         this.onInterruptSettled?.();
@@ -420,18 +443,12 @@ export class CodexAppServer {
       clientInfo: { name: "9vibe", title: "9Vibe", version: "1.0.0" },
       capabilities: { experimentalApi: true, requestAttestation: false }
     }, { timeoutMs: REQUEST_TIMEOUT_MS });
+    // Required by the Codex JSON-RPC handshake before issuing thread/* requests.
+    this.rpc.notify("initialized", {});
 
-    const params = {
-      cwd: this.cwd,
-      sandboxPolicy: this.settings.sandboxPolicy,
-      approvalPolicy: this.settings.approvalPolicy,
-      collaborationMode: this.settings.collaborationMode || collaborationModeFor({ planMode: this.planMode, model: this.model, effort: this.effort, planEffort: this.planEffort }),
-      ...(this.model ? { model: this.model } : {}),
-      ...(this.personality ? { personality: this.personality } : {})
-    };
-
+    const params = this._threadParams();
     const res = this.threadId
-      ? await this.rpc.request("thread/resume", { ...params, threadId: this.threadId }, { timeoutMs: REQUEST_TIMEOUT_MS })
+      ? await this._resumeThreadWithRecovery(this.threadId, params)
       : await this.rpc.request("thread/start", params, { timeoutMs: REQUEST_TIMEOUT_MS });
 
     this.threadId = res?.thread?.id || this.threadId;
@@ -442,6 +459,54 @@ export class CodexAppServer {
     this.pendingSettings = {};
     if (Object.keys(held).length) await this.updateSettings(held);
 
+    return this.threadId;
+  }
+
+  _threadParams() {
+    return {
+      cwd: this.cwd,
+      sandboxPolicy: this.settings.sandboxPolicy,
+      approvalPolicy: this.settings.approvalPolicy,
+      collaborationMode: this.settings.collaborationMode || collaborationModeFor({ planMode: this.planMode, model: this.model, effort: this.effort, planEffort: this.planEffort }),
+      ...(this.model ? { model: this.model } : {}),
+      ...(this.personality ? { personality: this.personality } : {})
+    };
+  }
+
+  /**
+   * Resume a native Codex thread with T3 Code's recovery sequence:
+   *  - Pass `excludeTurns: true` so large transcripts do not stall the RPC handshake.
+   *  - Auto-unarchive if Codex reports the thread is archived.
+   *  - Brief retry if Codex reports the thread is still closing.
+   */
+  async _resumeThreadWithRecovery(threadId, params) {
+    const resumeParams = { ...params, threadId, excludeTurns: true };
+    try {
+      return await this.rpc.request("thread/resume", resumeParams, { timeoutMs: REQUEST_TIMEOUT_MS });
+    } catch (err) {
+      const msg = String(err?.message || err || "");
+      if (/session \S+ is archived|codex unarchive|thread \S+ is archived/i.test(msg)) {
+        await this.rpc.request("thread/unarchive", { threadId }, { timeoutMs: REQUEST_TIMEOUT_MS });
+        return await this.rpc.request("thread/resume", resumeParams, { timeoutMs: REQUEST_TIMEOUT_MS });
+      }
+      if (/thread \S+ is closing/i.test(msg)) {
+        await new Promise((r) => setTimeout(r, 600));
+        return await this.rpc.request("thread/resume", resumeParams, { timeoutMs: REQUEST_TIMEOUT_MS });
+      }
+      throw err;
+    }
+  }
+
+  /** Start a brand-new thread on an already-initialized app-server (used after unresumable fallback). */
+  async startFreshThread() {
+    this.threadId = null;
+    const res = await this.rpc.request("thread/start", this._threadParams(), { timeoutMs: REQUEST_TIMEOUT_MS });
+    this.threadId = res?.thread?.id || null;
+    const name = String(res?.thread?.name || "").trim();
+    if (name) this.threadName = name;
+    const held = this.pendingSettings;
+    this.pendingSettings = {};
+    if (Object.keys(held).length) await this.updateSettings(held);
     return this.threadId;
   }
 
@@ -585,4 +650,16 @@ export class CodexAppServer {
     this.isTurnRunning = false;
     this.rpc.detach();
   }
+}
+
+/**
+ * True when a Codex `thread/resume` error means the native thread cannot be resumed
+ * (e.g. an unmaterialized `thread/start` with no rollout on disk, deleted/corrupt rollout,
+ * or invalid encrypted content) and should fall back transparently to a fresh `thread/start`.
+ * Explicitly excludes `active writer` contention which has its own lock-wait path.
+ */
+export function isUnresumableThreadError(err) {
+  const msg = String(err?.message || err || "");
+  if (!msg || /active writer/i.test(msg)) return false;
+  return /no rollout found|not found for thread|thread not found|session not found|does not exist|invalid_encrypted_content|corrupt|rollout.*missing|unknown thread/i.test(msg);
 }

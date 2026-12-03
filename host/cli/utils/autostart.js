@@ -16,7 +16,7 @@ import { PATHS as APP_PATHS, PACKAGE_NAME } from "../../lib/constants.js";
 const AUTOSTART_LOG = join(APP_PATHS.LOGS, "autostart.log");
 
 const APP_ID = "cc.9vibe.agent";
-const APP_NAME = "9Vibe";
+const APP_NAME = "TAO";
 const AUTOSTART_ARGS = ["--tray", "--skip-update", "--start"];
 
 const HOME = os.homedir();

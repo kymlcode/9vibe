@@ -8,10 +8,13 @@ export function bufferTotal(chunks) {
   return chunks.reduce((sum, c) => sum + c.length, 0);
 }
 
-// Take up to maxLen bytes from the END of the buffer. The leading byte cut may land mid-ANSI or
-// mid-UTF8 → skip forward to the next ESC (bounded ≤512B) so the tail starts on a clean sequence.
+// Take up to maxLen bytes from the END of the buffer. When truncated, the leading byte cut may
+// land mid-UTF8 or mid-ANSI → skip broken UTF-8 continuation bytes and scan forward to the next
+// ESC (bounded ≤512B) so the tail starts cleanly. Short untrimmed buffers return verbatim.
 export function takeBufferTail(chunks, maxLen) {
   if (!chunks?.length || maxLen <= 0) return Buffer.alloc(0);
+  const total = bufferTotal(chunks);
+  const truncated = total > maxLen;
   let remaining = maxLen;
   const parts = [];
   for (let i = chunks.length - 1; i >= 0 && remaining > 0; i--) {
@@ -25,7 +28,16 @@ export function takeBufferTail(chunks, maxLen) {
     }
   }
   parts.reverse();
-  const tail = Buffer.concat(parts);
+  let tail = Buffer.concat(parts);
+  if (!truncated || tail.length <= 1) return tail;
+
+  // Skip leading UTF-8 continuation bytes (10xxxxxx) if the cut landed mid-multibyte char.
+  let utf8Start = 0;
+  while (utf8Start < tail.length && utf8Start < 3 && (tail[utf8Start] & 0xc0) === 0x80) {
+    utf8Start++;
+  }
+  if (utf8Start > 0) tail = tail.subarray(utf8Start);
+
   if (tail.length > 1 && tail[0] !== 0x1b) {
     const LIMIT = Math.min(tail.length, 512);
     for (let i = 1; i < LIMIT; i++) {

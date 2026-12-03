@@ -126,8 +126,12 @@ export default function SettingsMenu({
           style={{ background: "var(--row-bg)", borderColor: "var(--border-subtle)" }}
         >
           <div className="flex items-center gap-2 px-2 py-3 mb-2">
-            <span className="material-symbols-outlined" style={{ fontSize: 20, color: "var(--brand-500)" }}>settings</span>
-            <span className="text-sm font-bold" style={{ color: "var(--text-main)" }}>9Vibe</span>
+            <img
+              src={theme === "light" ? "/brand/tao-mark-light.svg" : "/brand/tao-mark-dark.svg"}
+              alt="TAO"
+              className="w-5 h-5 object-contain"
+            />
+            <span className="text-sm font-bold" style={{ color: "var(--text-main)" }}>TAO</span>
           </div>
 
           <div className="flex-1 flex flex-col gap-1">
