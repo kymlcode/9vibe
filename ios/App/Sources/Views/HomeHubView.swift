@@ -2,6 +2,7 @@ import CoreImage
 import CoreImage.CIFilterBuiltins
 import SwiftUI
 import UIKit
+import UniformTypeIdentifiers
 import VibeProtocol
 import VibeTransport
 
@@ -26,6 +27,11 @@ struct HomeHubView: View {
         let session: HostSession
     }
 
+    private struct QuotaTarget: Identifiable {
+        let id = UUID()
+        let session: HostSession
+    }
+
     private struct RenameWorkspaceTarget: Identifiable {
         let id: String
         let session: HostSession
@@ -34,14 +40,15 @@ struct HomeHubView: View {
 
     @Environment(AppModel.self) private var app
     @Environment(\.scenePhase) private var scenePhase
+    private var duoPosture: DuoPostureManager { DuoPostureManager.shared }
     @AppStorage("hubViewMode") private var viewModeRaw: String = ViewMode.list.rawValue
-    @State private var adding = false
     @State private var collapsedComputers: Set<UUID> = []
     @State private var collapsedWorkspaces: Set<String> = []
     /// Workspace keys (`"<profileID>:<groupID>"`) whose "External & past sessions" section is currently visible (hidden by default).
     @State private var visibleHistoryWorkspaces: Set<String> = []
     @State private var expandedHistoryWorkspaces: Set<String> = []
     @State private var resumingHistoryID: String?
+    @State private var draggingSessionID: String?
     @State private var closingOtherTerminals: (session: HostSession, ids: [String])?
     @State private var didAutoActivate = false
 
@@ -65,31 +72,156 @@ struct HomeHubView: View {
     @State private var desktopImmersive = false
     /// Latches true on first visit to Remote Desktop so `RemoteDesktopView` mounts once and stays warm across tab switches.
     @State private var hasMountedDesktopTab = false
+    /// Presents the Stage 7 global conversation & live terminal search sheet across connected computers.
+    @State private var showingGlobalSearch = false
+    /// Presents the Stage 8 AI Quota & Host Runtime sheet.
+    @State private var quotaTarget: QuotaTarget?
+    @State private var activeMenuSheet: VibeMenuSpec?
+    @Namespace private var bottomTabNamespace
 
     private var terminalSettings: TerminalSettings { TerminalSettings.shared }
     private var theme: AppTheme { terminalSettings.appTheme }
     private var viewMode: ViewMode { ViewMode(rawValue: viewModeRaw) ?? .list }
 
+    private func resolvedVerticalBarMetrics(
+        in geo: GeometryProxy,
+        fullSize: CGSize,
+        duoLayout: DuoLayoutState
+    ) -> DuoVerticalBarMetrics {
+        let observed = duoPosture.verticalBarMetrics
+        let liveInsets = UIEdgeInsets(
+            top: geo.safeAreaInsets.top,
+            left: geo.safeAreaInsets.leading,
+            bottom: geo.safeAreaInsets.bottom,
+            right: geo.safeAreaInsets.trailing
+        )
+        var occlusionRects: [CGRect] = []
+        #if compiler(>=6.0)
+        if #available(iOS 27.1, *) {
+            occlusionRects = geo.reservedRegions(kind: .occlusion).map { region in
+                // Convert safe-area-relative frame to window-origin coordinates so top/axis math matches `fullSize`.
+                region.frame.offsetBy(dx: geo.safeAreaInsets.leading, dy: geo.safeAreaInsets.top)
+            }
+        }
+        #endif
+        if observed.isActive {
+            // Keep stripWidth fresh with SwiftUI's live safeAreaInsets and enrich occlusion if UIKit didn't report it yet.
+            let liveStrip = observed.edge == .trailing
+                ? max(observed.stripWidth, geo.safeAreaInsets.trailing)
+                : max(observed.stripWidth, geo.safeAreaInsets.leading)
+            if observed.topOcclusionMaxY > 0 || occlusionRects.isEmpty {
+                return DuoVerticalBarMetrics(
+                    edge: observed.edge,
+                    stripWidth: liveStrip,
+                    topOcclusionMaxY: observed.topOcclusionMaxY,
+                    axisOffsetFromOuterEdge: observed.axisOffsetFromOuterEdge
+                )
+            }
+            return DuoLayoutPolicy.resolveVerticalBarMetrics(
+                verticalBarEdge: observed.edge,
+                windowSize: fullSize,
+                safeAreaInsets: liveInsets,
+                occlusionRects: occlusionRects,
+                isDuoOuterFallback: duoLayout.displaySurface == .duoOuter
+            )
+        }
+        return DuoLayoutPolicy.resolveVerticalBarMetrics(
+            verticalBarEdge: .none,
+            windowSize: fullSize,
+            safeAreaInsets: liveInsets,
+            occlusionRects: occlusionRects,
+            isDuoOuterFallback: duoLayout.displaySurface == .duoOuter
+        )
+    }
+
+    private func systemVerticalControlDock(
+        metrics: DuoVerticalBarMetrics,
+        fullSize: CGSize,
+        safeAreaInsets: EdgeInsets
+    ) -> some View {
+        let stripWidth = metrics.stripWidth
+        let capsuleWidth: CGFloat = 54 // 44pt HIG targets + 5pt padding on each side
+        let maxOuterMargin = max(4, stripWidth - capsuleWidth - 4)
+        let desiredOuterMargin = min(max(4, metrics.resolvedAxisOffsetFromOuterEdge - capsuleWidth * 0.5), maxOuterMargin)
+        let topClearance: CGFloat = {
+            if fullSize.height >= 560 {
+                return max(metrics.topOcclusionMaxY + 18, 168)
+            }
+            return max(metrics.topOcclusionMaxY + 12, safeAreaInsets.top + 12)
+        }()
+        let bottomClearance = max(safeAreaInsets.bottom + 12, 24)
+        let placement: DuoNavBarPlacement = (metrics.edge == .leading) ? .leadingRail : .trailingRail
+
+        return HStack(spacing: 0) {
+            if metrics.edge == .trailing {
+                Spacer(minLength: 0)
+            }
+            VStack(spacing: 0) {
+                Spacer(minLength: 0)
+                floatingTabBar(placement: placement, inSystemVerticalRegion: true)
+                Spacer(minLength: 0)
+            }
+            .padding(.top, topClearance)
+            .padding(.bottom, bottomClearance)
+            .padding(.leading, metrics.edge == .leading ? desiredOuterMargin : 0)
+            .padding(.trailing, metrics.edge == .trailing ? desiredOuterMargin : 0)
+            if metrics.edge == .leading {
+                Spacer(minLength: 0)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
     private var rootLayout: some View {
         GeometryReader { geo in
-            let isDesktopLandscape = app.activeTab == .desktop && geo.size.width > geo.size.height
+            let fullSize = CGSize(
+                width: geo.size.width + geo.safeAreaInsets.leading + geo.safeAreaInsets.trailing,
+                height: geo.size.height + geo.safeAreaInsets.top + geo.safeAreaInsets.bottom
+            )
+            let duoLayout = duoPosture.layoutState(for: fullSize, activeTabIsDesktop: app.activeTab == .desktop)
+            let liveVerticalBar = resolvedVerticalBarMetrics(in: geo, fullSize: fullSize, duoLayout: duoLayout)
+            let dockInSystemVerticalRegion = liveVerticalBar.isActive && duoLayout.isNavVertical
             let isDesktopImmersive = app.activeTab == .desktop && desktopImmersive && app.desktopSession?.phase == .connected
-            ZStack(alignment: isDesktopLandscape ? .leading : .bottom) {
+            let inSettingsSubpage = app.activeTab == .settings && !app.settingsPath.isEmpty
+            let showNavBar = !isDesktopImmersive && !inSettingsSubpage
+            let zAlignment: Alignment = {
+                switch duoLayout.navigationPlacement {
+                case .leadingRail: .leading
+                case .trailingRail: .trailing
+                case .bottomBar: .bottom
+                }
+            }()
+            ZStack(alignment: zAlignment) {
                 theme.swiftUIBackground.ignoresSafeArea()
 
-                tabContent(isDesktopLandscape: isDesktopLandscape)
+                tabContent(duoLayout: duoLayout)
+                    .padding(.trailing, (!dockInSystemVerticalRegion && showNavBar && duoLayout.isNavTrailing) ? 58 : 0)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
 
-                if !isDesktopImmersive {
-                    floatingTabBar(vertical: isDesktopLandscape)
-                        .padding(.leading, isDesktopLandscape ? 6 : 0)
-                        .padding(.bottom, isDesktopLandscape ? 0 : 10)
+                if showNavBar && !dockInSystemVerticalRegion {
+                    floatingTabBar(placement: duoLayout.navigationPlacement, inSystemVerticalRegion: false)
+                        .padding(.leading, duoLayout.isNavLeading ? 6 : 0)
+                        .padding(.trailing, duoLayout.isNavTrailing ? 6 : 0)
+                        .padding(.bottom, duoLayout.isNavBottom ? 10 : 0)
                         .ignoresSafeArea(.keyboard, edges: .bottom)
                         .transition(.opacity)
                 }
+
+                if showNavBar && dockInSystemVerticalRegion {
+                    systemVerticalControlDock(
+                        metrics: liveVerticalBar,
+                        fullSize: fullSize,
+                        safeAreaInsets: geo.safeAreaInsets
+                    )
+                    .ignoresSafeArea()
+                    .transition(.opacity)
+                }
             }
-            .animation(.spring(response: 0.36, dampingFraction: 0.84), value: isDesktopLandscape)
+            .onAppear { duoPosture.updateViewportSize(fullSize) }
+            .onChange(of: fullSize) { _, newSize in duoPosture.updateViewportSize(newSize) }
+            .animation(.spring(response: 0.36, dampingFraction: 0.84), value: duoLayout)
             .animation(.spring(response: 0.30, dampingFraction: 0.86), value: isDesktopImmersive)
+            .animation(.easeInOut(duration: 0.2), value: inSettingsSubpage)
             .statusBarHidden(isDesktopImmersive)
             .persistentSystemOverlays(isDesktopImmersive ? .hidden : .automatic)
         }
@@ -108,7 +240,11 @@ struct HomeHubView: View {
             if phase != .connected && desktopImmersive { desktopImmersive = false }
         }
         .toolbar(.hidden, for: .navigationBar)
-        .sheet(isPresented: $adding) { AddHostView() }
+        .sheet(isPresented: Binding(get: { app.showingAddComputer }, set: { app.showingAddComputer = $0 })) { AddHostView() }
+        .fullScreenCover(isPresented: Binding(get: { app.showingAuthSheet }, set: { if !$0 { app.dismissAuthSheet() } else { app.showingAuthSheet = true } })) {
+            IOSWelcomeAuthView(mode: .modalGate(reason: app.authGatePrompt))
+                .environment(app)
+        }
         .sheet(item: $newTerminalTarget) { target in
             NewTerminalSheet(
                 session: target.session,
@@ -142,6 +278,15 @@ struct HomeHubView: View {
                 joinKeyText = scanned
                 handleJoinCloudSync()
             }
+        }
+        .sheet(isPresented: $showingGlobalSearch) {
+            GlobalSessionSearchSheet()
+        }
+        .sheet(item: $quotaTarget) { target in
+            QuotaDashboardSheet(initialSession: target.session)
+        }
+        .sheet(item: $activeMenuSheet) { spec in
+            VibeMenuSheet(spec: spec)
         }
     }
 
@@ -257,7 +402,7 @@ struct HomeHubView: View {
             }
         }
         .onChange(of: app.profiles.count) { oldCount, newCount in
-            if oldCount == 0 && newCount > 0 && app.session == nil, let first = app.profiles.first, first.isPinned {
+            if app.canUseConnectedFeatures && oldCount == 0 && newCount > 0 && app.session == nil, let first = app.profiles.first, first.isPinned {
                 app.activate(first, connect: true)
             }
         }
@@ -265,30 +410,49 @@ struct HomeHubView: View {
 
     // MARK: top bar
 
-    private var topBar: some View {
+    private func topBar(showSessionActions: Bool) -> some View {
         HStack(spacing: 8) {
-            HStack(spacing: 8) {
-                ZStack {
-                    Circle().fill(theme.swiftUISurfaceElevated)
-                    Text(verbatim: "9V")
-                        .font(.system(size: 11, weight: .bold, design: .rounded))
-                        .foregroundStyle(theme.swiftUIForeground)
-                }
-                .frame(width: 26, height: 26)
-                .overlay(Circle().strokeBorder(theme.swiftUIBorder, lineWidth: 0.8))
-
-                Text(verbatim: "9vibe.cc")
-                    .font(.headline.weight(.semibold))
-                    .foregroundStyle(theme.swiftUIForeground)
+            HStack(spacing: 7) {
+                Image(theme.isLight ? "TaoHorizontalLightBg" : "TaoHorizontalDarkBg")
+                    .renderingMode(.original)
+                    .resizable()
+                    .interpolation(.high)
+                    .aspectRatio(contentMode: .fit)
+                    .frame(height: 22)
+                    .accessibilityLabel("TAO")
 
                 Circle()
                     .fill(statusDotColor)
-                    .frame(width: 8, height: 8)
+                    .frame(width: 7, height: 7)
             }
 
             Spacer()
 
-            if app.activeTab == .sessions && !app.profiles.isEmpty {
+            if showSessionActions, let firstConnected = app.profiles.compactMap({ app.sessions[$0.id] }).first(where: { $0.phase == .connected }) {
+                Button {
+                    quotaTarget = QuotaTarget(session: firstConnected)
+                } label: {
+                    Image(systemName: "gauge.with.dots.needle.67percent")
+                        .font(.system(size: 16, weight: .medium))
+                        .foregroundStyle(theme.swiftUIForeground.opacity(0.85))
+                        .frame(width: 34, height: 34)
+                }
+                .accessibilityLabel("Usage & Host")
+                .accessibilityIdentifier("hub-quota-button")
+
+                Button {
+                    showingGlobalSearch = true
+                } label: {
+                    Image(systemName: "magnifyingglass")
+                        .font(.system(size: 16, weight: .medium))
+                        .foregroundStyle(theme.swiftUIForeground.opacity(0.85))
+                        .frame(width: 34, height: 34)
+                }
+                .accessibilityLabel("Search sessions")
+                .accessibilityIdentifier("hub-global-search")
+            }
+
+            if showSessionActions && !app.profiles.isEmpty {
                 Button {
                     viewModeRaw = (viewMode == .list ? ViewMode.grid : ViewMode.list).rawValue
                 } label: {
@@ -301,24 +465,7 @@ struct HomeHubView: View {
                 .accessibilityIdentifier("hub-view-mode")
             }
 
-            if let session = app.session {
-                Button {
-                    Task {
-                        if session.phase == .connected { await session.refreshTerminals() }
-                        else { await session.retry() }
-                        if app.isCloudSyncEnabled { await app.syncCloudNow() }
-                    }
-                } label: {
-                    Image(systemName: "arrow.clockwise")
-                        .font(.system(size: 16, weight: .medium))
-                        .foregroundStyle(theme.swiftUIForeground.opacity(0.85))
-                        .frame(width: 34, height: 34)
-                }
-                .accessibilityLabel("Refresh")
-                .accessibilityIdentifier("hub-refresh")
-            }
-
-            Button { adding = true } label: {
+            Button { app.requestAddComputer() } label: {
                 Image(systemName: "key")
                     .font(.system(size: 16, weight: .medium))
                     .foregroundStyle(theme.swiftUIForeground.opacity(0.85))
@@ -326,11 +473,31 @@ struct HomeHubView: View {
             }
             .accessibilityLabel("Add computer")
             .accessibilityIdentifier("add-computer")
+
+            Button {
+                if app.auth.isSignedIn {
+                    app.openSettings(.account)
+                } else {
+                    app.requireSignIn(reason: nil)
+                }
+            } label: {
+                if let user = app.auth.user {
+                    IOSUserAvatarView(user: user, size: 28)
+                        .frame(width: 34, height: 34)
+                } else {
+                    Image(systemName: "person.crop.circle")
+                        .font(.system(size: 17, weight: .medium))
+                        .foregroundStyle(theme.swiftUIForeground.opacity(0.85))
+                        .frame(width: 34, height: 34)
+                }
+            }
+            .accessibilityLabel(app.auth.isSignedIn ? "Account" : "Sign In")
+            .accessibilityIdentifier("hub-account-button")
         }
         .padding(.horizontal, 16)
         .padding(.top, 6)
         .padding(.bottom, 10)
-        .background(theme.swiftUISurface)
+        .background(theme.swiftUISurface, ignoresSafeAreaEdges: .top)
         .overlay(alignment: .bottom) { theme.swiftUIBorder.frame(height: 0.5) }
     }
 
@@ -355,12 +522,25 @@ struct HomeHubView: View {
         CalmStatusColor.color(for: hostSession, theme: theme)
     }
 
+    private func computerActivityChip(count: Int, symbol: String, tint: Color) -> some View {
+        HStack(spacing: 2.5) {
+            Image(systemName: symbol)
+                .font(.system(size: 8.5, weight: .bold))
+            Text(verbatim: "\(count)")
+                .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
+        }
+        .foregroundStyle(tint)
+        .padding(.horizontal, 5.5)
+        .padding(.vertical, 2)
+        .background(tint.opacity(0.14), in: Capsule())
+    }
+
     // MARK: tabs
 
     /// Keeps Sessions, Remote Desktop (once visited), and Settings mounted in a warm `ZStack` so switching between
     /// tabs never destroys views, resets scroll state, or tears down / reconnects the remote desktop stream.
     @ViewBuilder
-    private func tabContent(isDesktopLandscape: Bool) -> some View {
+    private func tabContent(duoLayout: DuoLayoutState) -> some View {
         let onSessions = app.activeTab == .sessions
         let onDesktop = app.activeTab == .desktop
         let onSettings = app.activeTab == .settings
@@ -372,7 +552,7 @@ struct HomeHubView: View {
                 .accessibilityHidden(!onSessions)
 
             if hasMountedDesktopTab || onDesktop {
-                desktopTab(isLandscape: isDesktopLandscape, isActive: onDesktop && !app.showCanvas)
+                desktopTab(duoLayout: duoLayout, isActive: onDesktop && !app.showCanvas)
                     .opacity(onDesktop ? 1 : 0)
                     .allowsHitTesting(onDesktop)
                     .accessibilityHidden(!onDesktop)
@@ -388,44 +568,61 @@ struct HomeHubView: View {
 
     private var sessionsTab: some View {
         VStack(spacing: 0) {
-            topBar
-            Group {
-                if app.profiles.isEmpty {
-                    emptyComputersView
-                } else {
-                    List {
-                        ForEach(app.profiles) { profile in
-                            computerSection(profile)
-                        }
-                        Color.clear
-                            .frame(height: 84)
+            topBar(showSessionActions: true)
+            sessionsListBody
+        }
+    }
+
+    private var sessionsListBody: some View {
+        Group {
+            if app.profiles.isEmpty {
+                emptyComputersView
+            } else {
+                List {
+                    if !app.canUseConnectedFeatures {
+                        signInRequiredListBanner
                             .listRowBackground(Color.clear)
                             .listRowSeparator(.hidden)
+                            .listRowInsets(EdgeInsets(top: 10, leading: 16, bottom: 6, trailing: 16))
                     }
-                    .listStyle(.plain)
-                    .scrollContentBackground(.hidden)
-                    .refreshable {
-                        let live = Array(app.sessions.values)
-                        if !live.isEmpty {
-                            await withTaskGroup(of: Void.self) { group in
-                                for s in live {
-                                    group.addTask { @MainActor in
-                                        if s.phase == .connected { await s.refreshTerminals() }
-                                        else { await s.retry() }
-                                    }
+                    ForEach(app.profiles) { profile in
+                        computerSection(profile)
+                    }
+                    Color.clear
+                        .frame(height: 84)
+                        .listRowBackground(Color.clear)
+                        .listRowSeparator(.hidden)
+                }
+                .listStyle(.plain)
+                .scrollContentBackground(.hidden)
+                .refreshable {
+                    guard app.canUseConnectedFeatures else {
+                        app.requireSignIn(reason: String(localized: "Sign in first to connect to your computers."))
+                        return
+                    }
+                    let live = Array(app.sessions.values)
+                    if !live.isEmpty {
+                        await withTaskGroup(of: Void.self) { group in
+                            for s in live {
+                                group.addTask { @MainActor in
+                                    if s.phase == .connected { await s.refreshTerminals() }
+                                    else { await s.retry() }
                                 }
                             }
-                        } else if let first = app.profiles.first {
-                            app.activate(first, connect: true)
                         }
-                        if app.isCloudSyncEnabled {
-                            await app.syncCloudNow()
-                        }
+                    } else if let first = app.profiles.first {
+                        app.activate(first, connect: true)
+                    }
+                    if app.auth.isSignedIn {
+                        await app.discoverAndAutoConnectCloudHosts()
+                    }
+                    if app.isCloudSyncEnabled {
+                        await app.syncCloudNow()
                     }
                 }
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
     @ViewBuilder
@@ -439,11 +636,13 @@ struct HomeHubView: View {
                 if isLive {
                     toggleComputer(profile.id)
                 } else {
-                    collapsedComputers.remove(profile.id)
-                    if app.session == nil {
-                        app.activate(profile, connect: true)
-                    } else {
-                        _ = app.session(for: profile.id, connect: true)
+                    app.requireSignIn(reason: String(localized: "Sign in first to connect to your computer.")) {
+                        collapsedComputers.remove(profile.id)
+                        if app.session == nil {
+                            app.activate(profile, connect: true)
+                        } else {
+                            _ = app.session(for: profile.id, connect: true)
+                        }
                     }
                 }
             } label: {
@@ -466,10 +665,24 @@ struct HomeHubView: View {
                     }
 
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(profile.name)
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(theme.swiftUIForeground)
-                            .lineLimit(1)
+                        HStack(spacing: 6) {
+                            Text(profile.name)
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(theme.swiftUIForeground)
+                                .lineLimit(1)
+                            if let s = activeSession, s.phase == .connected {
+                                let counts = s.agentActivityCounts
+                                if counts.blocked > 0 {
+                                    computerActivityChip(count: counts.blocked, symbol: "exclamationmark.bubble.fill", tint: .orange)
+                                }
+                                if counts.working > 0 {
+                                    computerActivityChip(count: counts.working, symbol: "sparkles", tint: theme.swiftUIAccent)
+                                }
+                                if counts.done > 0 {
+                                    computerActivityChip(count: counts.done, symbol: "checkmark.circle.fill", tint: .green)
+                                }
+                            }
+                        }
                         if activeSession?.phase != .connected {
                             Text(profile.serverURL.absoluteString)
                                 .font(.caption2)
@@ -510,55 +723,105 @@ struct HomeHubView: View {
                 .accessibilityLabel("Files")
             }
 
-            Menu {
-                Button { app.open(profile, connect: true) } label: { Label("Open canvas", systemImage: "rectangle.split.2x2") }
-                Button {
-                    app.selectDesktopComputer(profile, connect: true)
-                    app.activeTab = .desktop
-                } label: { Label("Remote desktop", systemImage: "display") }
-                if let session = activeSession, session.phase == .connected {
-                    Button { newWorkspaceTarget = WorkspaceTarget(session: session) } label: {
-                        Label("New workspace folder", systemImage: "folder.badge.plus")
-                    }
-                    Button {
-                        newTerminalTarget = TerminalTarget(profile: profile, session: session, workspaceId: nil, workspaceName: nil, cwd: nil)
-                    } label: {
-                        Label("New terminal", systemImage: "plus")
-                    }
-                    let ungroupedIDs = ungroupedTerminalIDs(for: session)
-                    if !ungroupedIDs.isEmpty {
-                        Button(role: .destructive) {
-                            closingOtherTerminals = (session, ungroupedIDs)
-                        } label: {
-                            Label("Close all other terminals", systemImage: "xmark.circle")
+            Button {
+                var mainItems: [VibeMenuItem] = [
+                    VibeMenuItem(title: String(localized: "Open canvas"), symbol: "rectangle.split.2x2") {
+                        app.requireSignIn(reason: String(localized: "Sign in first to open your workspace canvas.")) {
+                            app.open(profile, connect: true)
+                        }
+                    },
+                    VibeMenuItem(title: String(localized: "Remote desktop"), symbol: "display") {
+                        app.requireSignIn(reason: String(localized: "Sign in first to view your remote desktop.")) {
+                            app.selectDesktopComputer(profile, connect: true)
+                            app.activeTab = .desktop
                         }
                     }
+                ]
+                if let session = activeSession, session.phase == .connected {
+                    mainItems.append(VibeMenuItem(
+                        title: String(localized: "New workspace folder"),
+                        symbol: "folder.badge.plus",
+                        deferAction: true
+                    ) {
+                        newWorkspaceTarget = WorkspaceTarget(session: session)
+                    })
+                    mainItems.append(VibeMenuItem(
+                        title: String(localized: "New terminal"),
+                        symbol: "plus",
+                        deferAction: true
+                    ) {
+                        newTerminalTarget = TerminalTarget(profile: profile, session: session, workspaceId: nil, workspaceName: nil, cwd: nil)
+                    })
+                    mainItems.append(VibeMenuItem(
+                        title: String(localized: "Usage & Host"),
+                        symbol: "chart.xyaxis.line",
+                        deferAction: true
+                    ) {
+                        quotaTarget = QuotaTarget(session: session)
+                    })
+                    let ungroupedIDs = ungroupedTerminalIDs(for: session)
+                    if !ungroupedIDs.isEmpty {
+                        mainItems.append(VibeMenuItem(
+                            title: String(localized: "Close all other terminals"),
+                            symbol: "xmark.circle",
+                            isDestructive: true,
+                            deferAction: true
+                        ) {
+                            closingOtherTerminals = (session, ungroupedIDs)
+                        })
+                    }
                 }
-                Divider()
-                Button {
-                    renameComputerText = profile.name
-                    renamingComputer = profile
-                } label: { Label("Rename computer", systemImage: "pencil") }
+
+                var connectionItems: [VibeMenuItem] = [
+                    VibeMenuItem(title: String(localized: "Rename computer"), symbol: "pencil", deferAction: true) {
+                        renameComputerText = profile.name
+                        renamingComputer = profile
+                    }
+                ]
                 if let session = activeSession {
                     if session.phase == .connected {
-                        Button { Task { await session.refreshTerminals() } } label: { Label("Refresh", systemImage: "arrow.clockwise") }
-                        Button { app.disconnect(profile) } label: { Label("Disconnect", systemImage: "bolt.slash") }
+                        connectionItems.append(VibeMenuItem(title: String(localized: "Refresh"), symbol: "arrow.clockwise") {
+                            Task { await session.refreshTerminals() }
+                        })
+                        connectionItems.append(VibeMenuItem(title: String(localized: "Disconnect"), symbol: "bolt.slash") {
+                            app.disconnect(profile)
+                        })
                     } else {
-                        Button { Task { await session.retry() } } label: { Label("Reconnect", systemImage: "arrow.clockwise") }
+                        connectionItems.append(VibeMenuItem(title: String(localized: "Reconnect"), symbol: "arrow.clockwise") {
+                            Task { await session.retry() }
+                        })
                     }
                 } else {
-                    Button {
-                        if app.session == nil { app.activate(profile, connect: true) }
-                        else { _ = app.session(for: profile.id, connect: true) }
-                    } label: { Label("Connect", systemImage: "bolt.fill") }
+                    connectionItems.append(VibeMenuItem(title: String(localized: "Connect"), symbol: "bolt.fill") {
+                        app.requireSignIn(reason: String(localized: "Sign in first to connect to your computer.")) {
+                            if app.session == nil { app.activate(profile, connect: true) }
+                            else { _ = app.session(for: profile.id, connect: true) }
+                        }
+                    })
                 }
-                Divider()
-                Button(role: .destructive) { requestDeleteComputer(profile) } label: { Label("Delete", systemImage: "trash") }
+
+                let dangerItems: [VibeMenuItem] = [
+                    VibeMenuItem(title: String(localized: "Delete"), symbol: "trash", isDestructive: true, deferAction: true) {
+                        requestDeleteComputer(profile)
+                    }
+                ]
+
+                activeMenuSheet = VibeMenuSpec(
+                    title: profile.name,
+                    symbol: "desktopcomputer",
+                    accessibilityID: "hub-computer-menu-sheet",
+                    sections: [
+                        VibeMenuSection(items: mainItems),
+                        VibeMenuSection(items: connectionItems),
+                        VibeMenuSection(items: dangerItems)
+                    ]
+                )
             } label: {
                 Image(systemName: "ellipsis")
                     .font(.system(size: 14))
                     .foregroundStyle(.secondary)
                     .frame(width: 30, height: 30)
+                    .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
         }
@@ -854,15 +1117,22 @@ struct HomeHubView: View {
             .buttonStyle(.plain)
             .accessibilityLabel("New terminal")
 
-            Menu {
-                Button {
-                    newTerminalTarget = TerminalTarget(
-                        profile: profile, session: session,
-                        workspaceId: group.workspaceId, workspaceName: group.title, cwd: group.path
-                    )
-                } label: { Label("New terminal", systemImage: "plus") }
+            Button {
+                var mainItems: [VibeMenuItem] = [
+                    VibeMenuItem(title: String(localized: "New terminal"), symbol: "plus", deferAction: true) {
+                        newTerminalTarget = TerminalTarget(
+                            profile: profile, session: session,
+                            workspaceId: group.workspaceId, workspaceName: group.title, cwd: group.path
+                        )
+                    }
+                ]
                 if canToggleHistory {
-                    Button {
+                    mainItems.append(VibeMenuItem(
+                        title: isHistoryVisible
+                            ? String(localized: "Hide external & past sessions")
+                            : String(localized: "Show external & past sessions"),
+                        symbol: "clock.arrow.circlepath"
+                    ) {
                         withAnimation(.easeInOut(duration: 0.18)) {
                             if isHistoryVisible {
                                 visibleHistoryWorkspaces.remove(key)
@@ -873,38 +1143,50 @@ struct HomeHubView: View {
                                 Task { await session.refreshHistory(forWorkspaceKey: group.id, cwd: group.path) }
                             }
                         }
-                    } label: {
-                        Label(
-                            isHistoryVisible ? "Hide external & past sessions" : "Show external & past sessions",
-                            systemImage: "clock.arrow.circlepath"
-                        )
-                    }
+                    })
                 }
                 if isOtherGroupWithSessions {
-                    Button(role: .destructive) {
+                    mainItems.append(VibeMenuItem(
+                        title: String(localized: "Close all other terminals"),
+                        symbol: "xmark.circle",
+                        isDestructive: true,
+                        deferAction: true
+                    ) {
                         closingOtherTerminals = (session, group.sessions.map(\.id))
-                    } label: {
-                        Label("Close all other terminals", systemImage: "xmark.circle")
-                    }
+                    })
                 }
                 if let path = group.path {
-                    Button { app.openFiles(path: path, on: profile) } label: { Label("Open folder", systemImage: "folder") }
+                    mainItems.append(VibeMenuItem(title: String(localized: "Open folder"), symbol: "folder") {
+                        app.openFiles(path: path, on: profile)
+                    })
                 }
+
+                var sections: [VibeMenuSection] = [VibeMenuSection(items: mainItems)]
                 if let wsId = group.workspaceId {
-                    Divider()
-                    Button {
-                        renameWorkspaceText = group.title
-                        renamingWorkspace = RenameWorkspaceTarget(id: wsId, session: session, currentName: group.title)
-                    } label: { Label("Rename folder", systemImage: "pencil") }
-                    Button(role: .destructive) {
-                        Task { await session.deleteWorkspace(wsId) }
-                    } label: { Label("Delete folder", systemImage: "trash") }
+                    sections.append(VibeMenuSection(items: [
+                        VibeMenuItem(title: String(localized: "Rename folder"), symbol: "pencil", deferAction: true) {
+                            renameWorkspaceText = group.title
+                            renamingWorkspace = RenameWorkspaceTarget(id: wsId, session: session, currentName: group.title)
+                        },
+                        VibeMenuItem(title: String(localized: "Delete folder"), symbol: "trash", isDestructive: true) {
+                            Task { await session.deleteWorkspace(wsId) }
+                        }
+                    ]))
                 }
+
+                activeMenuSheet = VibeMenuSpec(
+                    title: group.title,
+                    subtitle: group.path,
+                    symbol: "folder",
+                    accessibilityID: "hub-workspace-menu-sheet",
+                    sections: sections
+                )
             } label: {
                 Image(systemName: "ellipsis")
                     .font(.system(size: 13))
                     .foregroundStyle(.secondary)
                     .frame(width: 26, height: 28)
+                    .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
         }
@@ -1089,7 +1371,7 @@ struct HomeHubView: View {
                 }
                 Spacer(minLength: 4)
                 if isBusy {
-                    ProgressView().controlSize(.mini)
+                    TaoGeometricLoader(size: .mini)
                 } else {
                     Text(isTmux ? "Attach" : "Resume")
                         .font(.caption2.weight(.semibold))
@@ -1133,8 +1415,9 @@ struct HomeHubView: View {
 
     private func sessionGridCard(_ item: TerminalSession.Summary, group: SessionGroup, profile: HostProfile, session: HostSession) -> some View {
         let pane = session.panes.first { $0.terminalID == item.id }
-        let label = HostSession.displayTitle(hostName: item.name, oscTitle: pane?.title, agent: item.agent)
-        let kind = AgentKind.from(agent: item.agent, title: pane?.title ?? item.name)
+        let status = session.agentStatus(for: item.id)
+        let label = HostSession.displayTitle(hostName: item.name, oscTitle: pane?.title, agent: item.agent ?? status?.tool)
+        let kind = AgentKind.from(agent: item.agent ?? status?.tool, title: pane?.title ?? item.name)
         let preview = pane?.previewLines ?? []
         let timeText = Self.relativeTime(from: item.createdAt)
 
@@ -1146,28 +1429,21 @@ struct HomeHubView: View {
                     Circle().fill(Color(red: 1, green: 189 / 255, blue: 46 / 255)).frame(width: 6.5, height: 6.5)
                     Circle().fill(Color(red: 39 / 255, green: 201 / 255, blue: 63 / 255)).frame(width: 6.5, height: 6.5)
                 }
-                AgentIconView(kind: kind, size: 12)
+                let cardKinds = AgentKind.resolveAll(agentsUsed: item.agentsUsed, agent: item.agent ?? status?.tool, title: pane?.title ?? item.name)
+                StackedAgentIconsView(kinds: cardKinds.isEmpty ? [kind] : cardKinds, size: 12, maxVisible: 3)
                 Text(verbatim: label)
                     .font(.system(size: 11, weight: .semibold))
                     .foregroundStyle(theme.swiftUIForeground)
                     .lineLimit(1)
                 Spacer(minLength: 2)
-                Menu {
-                    Button { app.openTerminal(item.id, on: profile, workspaceFolderID: group.workspaceId) } label: { Label("Open in canvas", systemImage: "terminal") }
-                    Button { app.addTerminalToCanvas(item.id, on: profile) } label: { Label("Add to canvas", systemImage: "plus.rectangle.on.rectangle") }
-                    Button {
-                        renameSessionText = label
-                        renamingSession = (session, item.id)
-                    } label: { Label("Rename session", systemImage: "pencil") }
-                    Divider()
-                    Button(role: .destructive) { Task { await session.destroyTerminal(item.id) } } label: {
-                        Label("Close this terminal", systemImage: "xmark")
-                    }
+                Button {
+                    activeMenuSheet = sessionMenuSpec(item: item, label: label, group: group, profile: profile, session: session)
                 } label: {
                     Image(systemName: "ellipsis")
                         .font(.system(size: 11, weight: .semibold))
                         .foregroundStyle(theme.swiftUIMuted)
                         .frame(width: 22, height: 22)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
             }
@@ -1181,26 +1457,26 @@ struct HomeHubView: View {
                     if !preview.isEmpty {
                         ForEach(Array(preview.enumerated()), id: \.offset) { _, line in
                             Text(verbatim: line)
-                                .font(.system(size: 10, design: .monospaced))
+                                .font(.system(size: 11.5, design: .monospaced))
                                 .foregroundStyle(theme.swiftUIForeground.opacity(0.82))
                                 .lineLimit(1)
                         }
                     } else {
                         Text(verbatim: Self.shortPath(item.cwd ?? item.workspacePath) ?? "~")
-                            .font(.system(size: 10, design: .monospaced))
+                            .font(.system(size: 11.5, design: .monospaced))
                             .foregroundStyle(theme.swiftUIMuted)
                             .lineLimit(1)
                         Text(verbatim: Self.statusLine(for: kind, shell: item.shellLabel))
-                            .font(.system(size: 10.5, weight: .medium, design: .monospaced))
+                            .font(.system(size: 12, weight: .medium, design: .monospaced))
                             .foregroundStyle(kind == .claude ? ClaudePixelMascot.terracotta : theme.swiftUIAccent)
                             .lineLimit(1)
                     }
                     Spacer(minLength: 4)
                     HStack(spacing: 5) {
-                        Circle().fill(Color.green).frame(width: 6, height: 6)
-                        Text("Active")
+                        AgentStatusDot(state: status?.state, size: 6)
+                        Text(AgentStatusBadge.gridLabel(for: status?.state))
                             .font(.system(size: 10, weight: .medium))
-                            .foregroundStyle(theme.swiftUIMuted)
+                            .foregroundStyle(status?.state == .blocked ? .orange : (status?.state == .working ? theme.swiftUIAccent : theme.swiftUIMuted))
                         Spacer()
                         if let timeText {
                             Text(verbatim: timeText)
@@ -1211,7 +1487,7 @@ struct HomeHubView: View {
                 }
                 .padding(8)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .frame(height: 98)
+                .frame(height: 116)
                 .background(theme.swiftUIBackground)
                 .contentShape(Rectangle())
             }
@@ -1223,6 +1499,19 @@ struct HomeHubView: View {
             RoundedRectangle(cornerRadius: 10, style: .continuous)
                 .strokeBorder(theme.swiftUIBorder, lineWidth: 1)
         )
+        .opacity(draggingSessionID == item.id ? 0.45 : 1)
+        .onDrag {
+            draggingSessionID = item.id
+            return NSItemProvider(object: item.id as NSString)
+        }
+        .onDrop(of: [.plainText], delegate: HubSessionReorderDropDelegate(
+            targetID: item.id,
+            groupIDs: group.sessions.map(\.id),
+            draggingID: $draggingSessionID,
+            onReorder: { newOrder in
+                Task { await session.reorderTerminals(newOrder) }
+            }
+        ))
     }
 
     private static func shortPath(_ path: String?) -> String? {
@@ -1237,6 +1526,15 @@ struct HomeHubView: View {
         case .claude: "$ claude"
         case .codex: "$ codex"
         case .antigravity: "$ agy"
+        case .opencode: "$ opencode"
+        case .omp: "$ omp"
+        case .pi: "$ pi"
+        case .devin: "$ devin"
+        case .hermes: "$ hermes"
+        case .cursor: "$ cursor"
+        case .grok: "$ grok"
+        case .gemini: "$ gemini"
+        case .kimi: "$ kimi"
         case .terminal: "$ \(shell ?? "zsh")"
         }
     }
@@ -1257,8 +1555,9 @@ struct HomeHubView: View {
 
     private func sessionRow(_ item: TerminalSession.Summary, group: SessionGroup, profile: HostProfile, session: HostSession) -> some View {
         let pane = session.panes.first { $0.terminalID == item.id }
-        let label = HostSession.displayTitle(hostName: item.name, oscTitle: pane?.title, agent: item.agent)
-        let kind = AgentKind.from(agent: item.agent, title: pane?.title ?? item.name)
+        let status = session.agentStatus(for: item.id)
+        let label = HostSession.displayTitle(hostName: item.name, oscTitle: pane?.title, agent: item.agent ?? status?.tool)
+        let kind = AgentKind.from(agent: item.agent ?? status?.tool, title: pane?.title ?? item.name)
         let inCanvas: Bool = {
             guard let ws = app.workspace else { return false }
             return ws.workspace.holder(of: item.id, on: ws.storedComputerID(for: profile.id)) != nil
@@ -1267,10 +1566,9 @@ struct HomeHubView: View {
         return HStack(spacing: 10) {
             Button { app.openTerminal(item.id, on: profile, workspaceFolderID: group.workspaceId) } label: {
                 HStack(spacing: 9) {
-                    Circle()
-                        .fill(Color.green)
-                        .frame(width: 7, height: 7)
-                    AgentIconView(kind: kind, size: 17)
+                    AgentStatusDot(state: status?.state, size: 7)
+                    let rowKinds = AgentKind.resolveAll(agentsUsed: item.agentsUsed, agent: item.agent ?? status?.tool, title: pane?.title ?? item.name)
+                    StackedAgentIconsView(kinds: rowKinds.isEmpty ? [kind] : rowKinds, size: 17, maxVisible: 3)
                     Text(verbatim: label)
                         .font(.body)
                         .foregroundStyle(theme.swiftUIForeground)
@@ -1281,6 +1579,7 @@ struct HomeHubView: View {
                             .foregroundStyle(theme.swiftUIAccent)
                     }
                     Spacer(minLength: 4)
+                    AgentStatusBadge(state: status?.state, compact: true)
                 }
                 .padding(.vertical, 6)
                 .contentShape(Rectangle())
@@ -1288,36 +1587,84 @@ struct HomeHubView: View {
             .buttonStyle(.plain)
             .accessibilityIdentifier("hub-session-row")
 
-            Menu {
-                Button { app.openTerminal(item.id, on: profile, workspaceFolderID: group.workspaceId) } label: { Label("Open in canvas", systemImage: "terminal") }
-                Button { app.addTerminalToCanvas(item.id, on: profile) } label: { Label("Add to canvas", systemImage: "plus.rectangle.on.rectangle") }
-                Button {
-                    renameSessionText = label
-                    renamingSession = (session, item.id)
-                } label: { Label("Rename session", systemImage: "pencil") }
-                Divider()
-                Button(role: .destructive) { Task { await session.destroyTerminal(item.id) } } label: {
-                    Label("Close this terminal", systemImage: "xmark")
-                }
+            Button {
+                activeMenuSheet = sessionMenuSpec(item: item, label: label, group: group, profile: profile, session: session)
             } label: {
                 Image(systemName: "ellipsis")
                     .font(.system(size: 13))
                     .foregroundStyle(.secondary)
                     .frame(width: 28, height: 28)
+                    .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
         }
         .padding(.leading, 40)
+        .opacity(draggingSessionID == item.id ? 0.45 : 1)
+        .onDrag {
+            draggingSessionID = item.id
+            return NSItemProvider(object: item.id as NSString)
+        }
+        .onDrop(of: [.plainText], delegate: HubSessionReorderDropDelegate(
+            targetID: item.id,
+            groupIDs: group.sessions.map(\.id),
+            draggingID: $draggingSessionID,
+            onReorder: { newOrder in
+                Task { await session.reorderTerminals(newOrder) }
+            }
+        ))
         .listRowBackground(Color.clear)
         .listRowSeparator(.hidden)
         .listRowInsets(EdgeInsets(top: 1, leading: 12, bottom: 1, trailing: 10))
     }
 
+    private func sessionMenuSpec(
+        item: TerminalSession.Summary,
+        label: String,
+        group: SessionGroup,
+        profile: HostProfile,
+        session: HostSession
+    ) -> VibeMenuSpec {
+        VibeMenuSpec(
+            title: label,
+            subtitle: Self.shortPath(item.cwd ?? item.workspacePath),
+            symbol: "terminal",
+            accessibilityID: "hub-session-menu-sheet",
+            sections: [
+                VibeMenuSection(items: [
+                    VibeMenuItem(title: String(localized: "Open in canvas"), symbol: "terminal") {
+                        app.openTerminal(item.id, on: profile, workspaceFolderID: group.workspaceId)
+                    },
+                    VibeMenuItem(title: String(localized: "Add to canvas"), symbol: "plus.rectangle.on.rectangle") {
+                        app.addTerminalToCanvas(item.id, on: profile)
+                    },
+                    VibeMenuItem(title: String(localized: "Rename session"), symbol: "pencil", deferAction: true) {
+                        renameSessionText = label
+                        renamingSession = (session, item.id)
+                    }
+                ]),
+                VibeMenuSection(items: [
+                    VibeMenuItem(title: String(localized: "Close this terminal"), symbol: "xmark", isDestructive: true) {
+                        Task { await session.destroyTerminal(item.id) }
+                    }
+                ])
+            ]
+        )
+    }
+
     // MARK: remote desktop tab
 
     @ViewBuilder
-    private func desktopTab(isLandscape: Bool, isActive: Bool) -> some View {
-        if let session = app.desktopSession {
+    private func desktopTab(duoLayout: DuoLayoutState, isActive: Bool) -> some View {
+        let leadingPad: CGFloat = (duoLayout.isNavLeading && !desktopImmersive) ? 58 : 0
+        let bottomPad: CGFloat = (duoLayout.isNavBottom && !desktopImmersive && !duoLayout.isFlexLaptopMode) ? 72 : 0
+        let flexBottomClearance: CGFloat = (duoLayout.isNavBottom && !desktopImmersive) ? 74 : 0
+        if !app.canUseConnectedFeatures {
+            VStack(spacing: 0) {
+                topBar(showSessionActions: false)
+                desktopBrowseGateView
+            }
+            .padding(.leading, leadingPad)
+        } else if let session = app.desktopSession {
             if session.phase == .connected || (session.tabDesktopModel.hasCachedFrame && (session.isReconnecting || session.isRetrying)) {
                 RemoteDesktopView(
                     session: session,
@@ -1325,17 +1672,20 @@ struct HomeHubView: View {
                     embedded: true,
                     focused: isActive,
                     hidden: !isActive,
+                    navigationRailOnTrailing: duoLayout.isNavTrailing,
+                    duoFlexLaptopMode: duoLayout.isFlexLaptopMode,
+                    bottomNavClearance: flexBottomClearance,
                     computers: app.profiles,
                     phaseForComputer: { app.sessions[$0]?.phase },
                     onSelectComputer: { app.selectDesktopComputer($0, connect: true) },
                     externalImmersive: $desktopImmersive
                 )
                 .id(session.profile.id)
-                .padding(.leading, (isLandscape && !desktopImmersive) ? 58 : 0)
-                .padding(.bottom, (isLandscape || desktopImmersive) ? 0 : 72)
+                .padding(.leading, leadingPad)
+                .padding(.bottom, bottomPad)
             } else {
                 VStack(spacing: 16) {
-                    topBar
+                    topBar(showSessionActions: false)
                     if app.profiles.count > 1 {
                         desktopComputerSwitchStrip(selected: session.profile)
                     }
@@ -1374,11 +1724,12 @@ struct HomeHubView: View {
                     }
                     Spacer()
                 }
-                .padding(.leading, isLandscape ? 62 : 0)
+                .padding(.leading, leadingPad)
+                .padding(.bottom, (duoLayout.isNavBottom && !desktopImmersive) ? 72 : 0)
             }
         } else if let target = app.desktopProfile {
             VStack(spacing: 14) {
-                topBar
+                topBar(showSessionActions: false)
                 if app.profiles.count > 1 {
                     desktopComputerSwitchStrip(selected: target)
                 }
@@ -1390,10 +1741,82 @@ struct HomeHubView: View {
                     .buttonStyle(.borderedProminent)
                 Spacer()
             }
-            .padding(.leading, isLandscape ? 62 : 0)
+            .padding(.leading, leadingPad)
+            .padding(.bottom, (duoLayout.isNavBottom && !desktopImmersive) ? 72 : 0)
             .onAppear { app.selectDesktopComputer(target, connect: true) }
         } else {
-            emptyComputersView
+            VStack(spacing: 0) {
+                topBar(showSessionActions: false)
+                emptyComputersView
+            }
+        }
+    }
+
+    private var desktopBrowseGateView: some View {
+        let cardFill = theme.swiftUISurfaceElevated
+        let borderColor = theme.swiftUIBorder.opacity(theme.isLight ? 0.55 : 0.72)
+        return ScrollView(showsIndicators: false) {
+            VStack(spacing: 26) {
+                HostLinkIllustrationView(
+                    foreground: theme.swiftUIForeground,
+                    muted: theme.swiftUIMuted,
+                    accent: theme.swiftUIAccent,
+                    border: theme.swiftUIBorder,
+                    isLight: theme.isLight
+                )
+                .frame(height: 112)
+                .padding(.top, 20)
+                .accessibilityHidden(true)
+
+                VStack(spacing: 8) {
+                    Text("Remote Desktop")
+                        .font(.system(size: 24, weight: .semibold))
+                        .tracking(-0.4)
+                        .foregroundStyle(theme.swiftUIForeground)
+                        .multilineTextAlignment(.center)
+                    Text("Sign in and connect a computer to view and control its screen.")
+                        .font(.subheadline)
+                        .foregroundStyle(theme.swiftUIMuted)
+                        .multilineTextAlignment(.center)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: 290)
+                }
+
+                Button {
+                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                    app.requireSignIn(reason: String(localized: "Sign in first to connect a computer and use Remote Desktop.")) {
+                        if app.profiles.isEmpty {
+                            app.showingAddComputer = true
+                        } else if let target = app.desktopProfile {
+                            app.selectDesktopComputer(target, connect: true)
+                        }
+                    }
+                } label: {
+                    HStack(spacing: 8) {
+                        Text("Sign In to Continue")
+                            .font(.system(size: 16, weight: .semibold))
+                        Image(systemName: "arrow.right")
+                            .font(.system(size: 14, weight: .semibold))
+                    }
+                    .foregroundStyle(theme.swiftUIBackground)
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 52)
+                    .background(theme.swiftUIForeground, in: Capsule())
+                    .shadow(color: theme.isLight ? Color.black.opacity(0.08) : .clear, radius: 10, y: 4)
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("desktop-gate-signin")
+
+                VStack(spacing: 0) {
+                    onboardingCapabilityRow(symbol: "display", text: "View & control your Mac desktop over an encrypted link")
+                }
+                .background(cardFill, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).strokeBorder(borderColor, lineWidth: 0.6))
+                .shadow(color: theme.isLight ? Color.black.opacity(0.035) : .clear, radius: 14, y: 4)
+            }
+            .padding(.horizontal, 20)
+            .padding(.top, 16)
+            .padding(.bottom, 108)
         }
     }
 
@@ -1428,195 +1851,29 @@ struct HomeHubView: View {
         }
     }
 
-    // MARK: settings tab
+    // MARK: settings tab (T3 Code Mobile grouped index + native push navigation)
 
     private var settingsTab: some View {
-        VStack(spacing: 0) {
-            topBar
-            // Top functional tab bar — directly displays each setting category with live previews
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 8) {
-                    settingsSectionPill(.themes, symbol: "paintpalette", title: "Themes")
-                    settingsSectionPill(.font, symbol: "textformat.size", title: "Font size")
-                    settingsSectionPill(.sync, symbol: "icloud.and.arrow.up", title: "Cloud Sync")
-                    settingsSectionPill(.computers, symbol: "desktopcomputer", title: "Computers")
-                    settingsSectionPill(.about, symbol: "info.circle", title: "About")
-                }
-                .padding(.horizontal, 16)
-                .padding(.vertical, 10)
+        T3SettingsRootView(
+            onRenameComputer: { profile in
+                renameComputerText = profile.name
+                renamingComputer = profile
+            },
+            onDeleteComputer: { profile in
+                requestDeleteComputer(profile)
+            },
+            cloudSyncContent: {
+                cloudSyncSettingsPane
             }
-            .background(theme.swiftUISurface)
-            .overlay(alignment: .bottom) { theme.swiftUIBorder.frame(height: 0.5) }
-
-            Group {
-                switch app.settingsSection {
-                case .themes:
-                    ThemeGalleryView(embedded: true)
-                case .font:
-                    fontSettingsPane
-                case .sync:
-                    cloudSyncSettingsPane
-                case .computers:
-                    computersSettingsPane
-                case .about:
-                    aboutSettingsPane
-                }
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-        }
-    }
-
-    private func settingsSectionPill(_ section: SettingsSection, symbol: String, title: LocalizedStringKey) -> some View {
-        let selected = app.settingsSection == section
-        return Button {
-            withAnimation(.easeInOut(duration: 0.16)) { app.settingsSection = section }
-        } label: {
-            HStack(spacing: 5) {
-                Image(systemName: symbol)
-                    .font(.system(size: 12, weight: .semibold))
-                Text(title)
-                    .font(.subheadline.weight(selected ? .semibold : .medium))
-            }
-            .foregroundStyle(selected ? .white : theme.swiftUIForeground)
-            .padding(.horizontal, 13)
-            .padding(.vertical, 7)
-            .background(selected ? theme.swiftUIAccent : theme.swiftUISurfaceElevated, in: Capsule())
-            .overlay(Capsule().strokeBorder(selected ? Color.clear : theme.swiftUIBorder, lineWidth: 1))
-        }
-        .buttonStyle(.plain)
-        .accessibilityIdentifier("settings-tab-\(section.rawValue)")
-    }
-
-    /// Dedicated Font Size settings panel with real-time simulated terminal preview rendered in the active terminal theme.
-    private var fontSettingsPane: some View {
-        let term = terminalSettings.activeTheme
-        let keepCLI = terminalSettings.preserveNativeCLIColors
-        let fg = term.effectiveSwiftUIForeground(preserveNativeCLIColors: keepCLI)
-        let red = term.effectivePreviewColor(ansiIndex: 1, preserveNativeCLIColors: keepCLI)
-        let green = term.effectivePreviewColor(ansiIndex: 2, preserveNativeCLIColors: keepCLI)
-        let yellow = term.effectivePreviewColor(ansiIndex: 3, preserveNativeCLIColors: keepCLI)
-        let blue = term.effectivePreviewColor(ansiIndex: 4, preserveNativeCLIColors: keepCLI)
-        let magenta = term.effectivePreviewColor(ansiIndex: 5, preserveNativeCLIColors: keepCLI)
-        let cyan = term.effectivePreviewColor(ansiIndex: 6, preserveNativeCLIColors: keepCLI)
-        let size = CGFloat(terminalSettings.fontSize)
-        let presets: [Double] = [11, 13, 14, 16, 18, 20]
-        return ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
-                // Live terminal preview box
-                VStack(alignment: .leading, spacing: 0) {
-                    HStack(spacing: 6) {
-                        Circle().fill(red).frame(width: 9, height: 9)
-                        Circle().fill(yellow).frame(width: 9, height: 9)
-                        Circle().fill(green).frame(width: 9, height: 9)
-                        Spacer()
-                        Text(verbatim: "\(term.name) · \(Int(terminalSettings.fontSize)) pt")
-                            .font(.caption2.monospaced())
-                            .foregroundStyle(term.swiftUIMuted)
-                    }
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 9)
-                    .background(term.swiftUISurface)
-
-                    VStack(alignment: .leading, spacing: 5) {
-                        (Text(verbatim: "~/remotecoding ").foregroundStyle(cyan)
-                         + Text(verbatim: "$ ").foregroundStyle(green)
-                         + Text(verbatim: "git status -sb").foregroundStyle(fg))
-                        (Text(verbatim: "## ").foregroundStyle(term.swiftUIMuted)
-                         + Text(verbatim: "main...origin/main").foregroundStyle(blue))
-                        (Text(verbatim: " M ").foregroundStyle(yellow)
-                         + Text(verbatim: "TerminalHost.swift").foregroundStyle(fg))
-                        (Text(verbatim: "func ").foregroundStyle(magenta)
-                         + Text(verbatim: "render").foregroundStyle(blue)
-                         + Text(verbatim: "(size: ").foregroundStyle(fg)
-                         + Text(verbatim: "\(Int(terminalSettings.fontSize))").foregroundStyle(yellow)
-                         + Text(verbatim: ")").foregroundStyle(fg))
-                        (Text(verbatim: "✓ ").foregroundStyle(green)
-                         + Text(verbatim: "中文与 English 等宽预览 123456").foregroundStyle(fg))
-                    }
-                    .font(.system(size: size, design: .monospaced))
-                    .lineSpacing(3)
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 14)
-                    .frame(maxWidth: .infinity, minHeight: 168, alignment: .topLeading)
-                    .background(term.swiftUIBackground)
-                }
-                .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(theme.swiftUIBorder, lineWidth: 1))
-                .accessibilityIdentifier("font-live-preview")
-
-                // Slider & +/- stepper card
-                VStack(alignment: .leading, spacing: 14) {
-                    HStack {
-                        Text("Font size")
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(theme.swiftUIForeground)
-                        Spacer()
-                        Text(verbatim: "\(Int(terminalSettings.fontSize)) pt")
-                            .font(.subheadline.weight(.semibold).monospacedDigit())
-                            .foregroundStyle(theme.swiftUIAccent)
-                            .accessibilityIdentifier("font-size-value")
-                    }
-
-                    HStack(spacing: 12) {
-                        Button { terminalSettings.fontSize -= 1 } label: {
-                            Image(systemName: "minus.circle.fill")
-                                .font(.title2)
-                                .foregroundStyle(terminalSettings.fontSize > TerminalSettings.minFontSize ? theme.swiftUIForeground : theme.swiftUIMuted)
-                        }
-                        .buttonStyle(.plain)
-                        .disabled(terminalSettings.fontSize <= TerminalSettings.minFontSize)
-                        .accessibilityIdentifier("font-size-minus")
-
-                        Slider(
-                            value: Binding(get: { terminalSettings.fontSize }, set: { terminalSettings.fontSize = $0.rounded() }),
-                            in: TerminalSettings.minFontSize...TerminalSettings.maxFontSize,
-                            step: 1
-                        )
-                        .tint(theme.swiftUIAccent)
-
-                        Button { terminalSettings.fontSize += 1 } label: {
-                            Image(systemName: "plus.circle.fill")
-                                .font(.title2)
-                                .foregroundStyle(terminalSettings.fontSize < TerminalSettings.maxFontSize ? theme.swiftUIForeground : theme.swiftUIMuted)
-                        }
-                        .buttonStyle(.plain)
-                        .disabled(terminalSettings.fontSize >= TerminalSettings.maxFontSize)
-                        .accessibilityIdentifier("font-size-plus")
-                    }
-
-                    // Quick size presets
-                    HStack(spacing: 8) {
-                        ForEach(presets, id: \.self) { preset in
-                            let active = Int(terminalSettings.fontSize) == Int(preset)
-                            Button { terminalSettings.fontSize = preset } label: {
-                                Text(verbatim: "\(Int(preset))")
-                                    .font(.caption.weight(active ? .semibold : .medium).monospacedDigit())
-                                    .foregroundStyle(active ? .white : theme.swiftUIForeground)
-                                    .frame(maxWidth: .infinity)
-                                    .padding(.vertical, 7)
-                                    .background(active ? theme.swiftUIAccent : theme.swiftUIBackground, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-                                    .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(active ? Color.clear : theme.swiftUIBorder, lineWidth: 0.8))
-                            }
-                            .buttonStyle(.plain)
-                            .accessibilityIdentifier("font-preset-\(Int(preset))")
-                        }
-                    }
-                }
-                .padding(14)
-                .background(theme.swiftUISurfaceElevated, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(theme.swiftUIBorder, lineWidth: 1))
-            }
-            .padding(16)
-            .padding(.bottom, 84)
-        }
+        )
     }
 
     // MARK: Stage 4b encrypted cloud sync settings pane
 
     private var cloudSyncSettingsPane: some View {
         ScrollViewReader { scrollProxy in
-            ScrollView {
-                VStack(alignment: .leading, spacing: 16) {
+            ScrollView(showsIndicators: false) {
+                VStack(alignment: .leading, spacing: 18) {
                     if let key = app.cloudSyncKey {
                         cloudSyncEnabledCards(key: key)
                     } else {
@@ -1626,8 +1883,10 @@ struct HomeHubView: View {
                         .frame(height: 96)
                         .id("cloud-sync-bottom-spacer")
                 }
-                .padding(16)
+                .padding(.horizontal, 20)
+                .padding(.top, 16)
             }
+            .background(theme.swiftUIBackground.ignoresSafeArea())
             .onChange(of: showSyncKeyQR) { _, shown in
                 guard shown else { return }
                 Task { @MainActor in
@@ -1658,20 +1917,28 @@ struct HomeHubView: View {
     }
 
     private func cloudSyncCreateVaultCard(hasComputers: Bool) -> some View {
-        VStack(alignment: .leading, spacing: 14) {
+        let cardFill = theme.swiftUISurfaceElevated
+        let borderColor = theme.swiftUIBorder.opacity(theme.isLight ? 0.55 : 0.72)
+
+        return VStack(alignment: .leading, spacing: 16) {
             HStack(spacing: 12) {
                 ZStack {
                     RoundedRectangle(cornerRadius: 12, style: .continuous)
-                        .fill(theme.swiftUIAccent.opacity(hasComputers ? 0.16 : 0.10))
-                    Image(systemName: "lock.icloud.fill")
-                        .font(.system(size: 22, weight: .semibold))
-                        .foregroundStyle(hasComputers ? theme.swiftUIAccent : theme.swiftUIMuted)
+                        .fill(theme.swiftUIBackground)
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                .strokeBorder(borderColor, lineWidth: 0.7)
+                        )
+                    Image(systemName: "lock.icloud")
+                        .font(.system(size: 19, weight: .medium))
+                        .foregroundStyle(hasComputers ? theme.swiftUIForeground : theme.swiftUIForeground.opacity(0.62))
                 }
-                .frame(width: 44, height: 44)
+                .frame(width: 42, height: 42)
 
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Encrypted Cloud Sync")
-                        .font(.headline.weight(.semibold))
+                        .font(.system(size: 16.5, weight: .semibold))
+                        .tracking(-0.2)
                         .foregroundStyle(theme.swiftUIForeground)
                     Text("End-to-end encrypted across phones & iPads")
                         .font(.caption)
@@ -1680,112 +1947,131 @@ struct HomeHubView: View {
                 Spacer(minLength: 0)
             }
 
-            VStack(alignment: .leading, spacing: 9) {
-                cloudFeatureRow(symbol: "desktopcomputer", text: "Syncs saved computers, custom names, layouts & notes")
-                cloudFeatureRow(symbol: "key.fill", text: "No account or email — only your device key")
+            VStack(alignment: .leading, spacing: 10) {
+                cloudFeatureRow(symbol: "laptopcomputer", text: "Syncs saved computers, custom names, layouts & notes")
+                cloudFeatureRow(symbol: "key", text: "No account or email — only your device key")
                 cloudFeatureRow(symbol: "lock.shield", text: "Server only sees AES-256-GCM ciphertext")
             }
-            .padding(.top, 2)
 
             if hasComputers {
                 Button {
-                    cloudSyncError = nil
-                    do {
-                        _ = try app.enableNewCloudSync()
-                        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
-                    } catch AppModel.CloudSyncKeyError.noComputers {
-                        cloudSyncError = String(localized: "Add at least one computer first before creating a new Cloud Sync vault.")
-                    } catch {
-                        cloudSyncError = String(localized: "Could not save the sync key to this device's Keychain.")
+                    app.requireSignIn(reason: String(localized: "Sign in first to enable Cloud Sync.")) {
+                        cloudSyncError = nil
+                        do {
+                            _ = try app.enableNewCloudSync()
+                            UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                        } catch AppModel.CloudSyncKeyError.noComputers {
+                            cloudSyncError = String(localized: "Add at least one computer first before creating a new Cloud Sync vault.")
+                        } catch {
+                            cloudSyncError = String(localized: "Could not save the sync key to this device's Keychain.")
+                        }
                     }
                 } label: {
                     HStack(spacing: 8) {
                         Image(systemName: "icloud.and.arrow.up")
-                            .font(.system(size: 14, weight: .semibold))
+                            .font(.system(size: 14.5, weight: .semibold))
                         Text("Enable Cloud Sync")
-                            .font(.subheadline.weight(.semibold))
+                            .font(.system(size: 15.5, weight: .semibold))
                     }
-                    .foregroundStyle(.white)
+                    .foregroundStyle(theme.swiftUIBackground)
                     .frame(maxWidth: .infinity)
-                    .frame(height: 44)
-                    .background(theme.swiftUIAccent, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    .frame(height: 48)
+                    .background(theme.swiftUIForeground, in: Capsule())
+                    .shadow(color: theme.isLight ? Color.black.opacity(0.08) : .clear, radius: 10, y: 4)
                 }
                 .buttonStyle(.plain)
                 .accessibilityIdentifier("cloud-sync-enable")
             } else {
-                VStack(alignment: .leading, spacing: 10) {
+                VStack(alignment: .leading, spacing: 12) {
                     HStack(alignment: .top, spacing: 8) {
                         Image(systemName: "info.circle")
                             .font(.caption)
                             .foregroundStyle(theme.swiftUIMuted)
-                            .padding(.top, 1)
+                            .padding(.top, 1.5)
                         Text("Add at least one computer first before creating a new Cloud Sync vault.")
                             .font(.caption)
                             .foregroundStyle(theme.swiftUIMuted)
+                            .lineSpacing(2)
                             .fixedSize(horizontal: false, vertical: true)
                     }
-                    Button { adding = true } label: {
-                        HStack(spacing: 6) {
-                            Image(systemName: "plus.circle.fill")
-                                .font(.system(size: 13.5, weight: .semibold))
+                    Button {
+                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                        app.requestAddComputer()
+                    } label: {
+                        HStack(spacing: 7) {
+                            Image(systemName: "qrcode.viewfinder")
+                                .font(.system(size: 14, weight: .medium))
                             Text("Add computer")
                                 .font(.subheadline.weight(.semibold))
                         }
-                        .foregroundStyle(theme.swiftUIAccent)
+                        .foregroundStyle(theme.swiftUIForeground)
                         .frame(maxWidth: .infinity)
-                        .frame(height: 40)
-                        .background(theme.swiftUIAccent.opacity(0.12), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(theme.swiftUIAccent.opacity(0.35), lineWidth: 1))
+                        .frame(height: 44)
+                        .background(cardFill, in: Capsule())
+                        .overlay(Capsule().strokeBorder(borderColor, lineWidth: 0.8))
                     }
                     .buttonStyle(.plain)
                     .accessibilityIdentifier("cloud-sync-empty-add-computer")
                 }
-                .padding(12)
-                .background(theme.swiftUIBackground, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(theme.swiftUIBorder, lineWidth: 0.8))
+                .padding(14)
+                .background(theme.swiftUIBackground, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(borderColor, lineWidth: 0.6))
             }
         }
-        .padding(16)
-        .background(theme.swiftUISurfaceElevated, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(theme.swiftUIBorder, lineWidth: 1))
+        .padding(18)
+        .background(cardFill, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 24, style: .continuous).strokeBorder(borderColor, lineWidth: 0.6))
+        .shadow(color: theme.isLight ? Color.black.opacity(0.035) : .clear, radius: 14, y: 4)
     }
 
     private func cloudSyncJoinVaultCard(prominent: Bool) -> some View {
-        VStack(alignment: .leading, spacing: 12) {
-            VStack(alignment: .leading, spacing: 3) {
+        let cardFill = theme.swiftUISurfaceElevated
+        let borderColor = theme.swiftUIBorder.opacity(theme.isLight ? 0.55 : 0.72)
+        let trimmed = joinKeyText.trimmingCharacters(in: .whitespacesAndNewlines)
+
+        return VStack(alignment: .leading, spacing: 14) {
+            VStack(alignment: .leading, spacing: 4) {
                 Text("Already using Cloud Sync on another device?")
-                    .font(.subheadline.weight(.semibold))
+                    .font(.system(size: 16, weight: .semibold))
+                    .tracking(-0.2)
                     .foregroundStyle(theme.swiftUIForeground)
                 Text("Paste or scan your 9VSYNC key to import computers, layouts, and notes.")
                     .font(.caption)
                     .foregroundStyle(theme.swiftUIMuted)
+                    .lineSpacing(2)
             }
 
-            HStack(spacing: 8) {
+            HStack(spacing: 9) {
                 TextField("9VSYNC-…", text: $joinKeyText)
-                    .font(.system(size: 13, design: .monospaced))
+                    .font(.system(size: 13.5, weight: .medium, design: .monospaced))
                     .foregroundStyle(theme.swiftUIForeground)
                     .autocorrectionDisabled()
                     .textInputAutocapitalization(.characters)
-                    .padding(.horizontal, 12)
-                    .frame(height: 40)
-                    .background(theme.swiftUIBackground, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                    .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(theme.swiftUIBorder, lineWidth: 1))
+                    .padding(.horizontal, 14)
+                    .frame(height: 46)
+                    .background(theme.swiftUIBackground, in: Capsule())
+                    .overlay(Capsule().strokeBorder(borderColor, lineWidth: 0.8))
                     .accessibilityIdentifier("cloud-sync-join-input")
 
-                Button { scanningSyncKey = true } label: {
+                Button {
+                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                    app.requireSignIn(reason: String(localized: "Sign in first to join a Cloud Sync vault.")) {
+                        scanningSyncKey = true
+                    }
+                } label: {
                     Image(systemName: "qrcode.viewfinder")
-                        .font(.system(size: 18, weight: .medium))
-                        .foregroundStyle(prominent ? .white : theme.swiftUIForeground)
-                        .frame(width: 40, height: 40)
+                        .font(.system(size: 17, weight: .medium))
+                        .foregroundStyle(prominent ? theme.swiftUIBackground : theme.swiftUIForeground)
+                        .frame(width: 46, height: 46)
                         .background(
-                            prominent ? theme.swiftUIAccent : theme.swiftUIBackground,
-                            in: RoundedRectangle(cornerRadius: 10, style: .continuous)
+                            prominent ? theme.swiftUIForeground : theme.swiftUIBackground,
+                            in: Circle()
                         )
                         .overlay(
-                            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                .strokeBorder(prominent ? Color.clear : theme.swiftUIBorder, lineWidth: 1)
+                            Circle()
+                                .strokeBorder(prominent ? Color.clear : borderColor, lineWidth: 0.8)
                         )
+                        .shadow(color: (prominent && theme.isLight) ? Color.black.opacity(0.08) : .clear, radius: 8, y: 3)
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("Scan QR")
@@ -1795,34 +2081,36 @@ struct HomeHubView: View {
             if let cloudSyncError {
                 Text(verbatim: cloudSyncError)
                     .font(.caption)
-                    .foregroundStyle(.red)
+                    .foregroundStyle(theme.isLight ? Color(red: 193 / 255, green: 0, blue: 7 / 255) : Color(red: 1, green: 107 / 255, blue: 107 / 255))
                     .accessibilityIdentifier("cloud-sync-error")
             }
 
-            let trimmed = joinKeyText.trimmingCharacters(in: .whitespacesAndNewlines)
-            Button { handleJoinCloudSync() } label: {
+            Button {
+                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                app.requireSignIn(reason: String(localized: "Sign in first to join a Cloud Sync vault.")) {
+                    handleJoinCloudSync()
+                }
+            } label: {
                 Text("Join Sync Vault")
-                    .font(.subheadline.weight(.semibold))
+                    .font(.system(size: 15, weight: .semibold))
                     .foregroundStyle(
                         trimmed.isEmpty
                             ? theme.swiftUIMuted
-                            : (prominent ? .white : theme.swiftUIAccent)
+                            : (prominent ? theme.swiftUIBackground : theme.swiftUIForeground)
                     )
                     .frame(maxWidth: .infinity)
-                    .frame(height: 42)
+                    .frame(height: 46)
                     .background(
                         trimmed.isEmpty
                             ? theme.swiftUIBackground
-                            : (prominent ? theme.swiftUIAccent : theme.swiftUIAccent.opacity(0.14)),
-                        in: RoundedRectangle(cornerRadius: 10, style: .continuous)
+                            : (prominent ? theme.swiftUIForeground : theme.swiftUISurface),
+                        in: Capsule()
                     )
                     .overlay(
-                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        Capsule()
                             .strokeBorder(
-                                trimmed.isEmpty
-                                    ? theme.swiftUIBorder
-                                    : (prominent ? Color.clear : theme.swiftUIAccent.opacity(0.45)),
-                                lineWidth: 1
+                                (trimmed.isEmpty || !prominent) ? borderColor : Color.clear,
+                                lineWidth: 0.8
                             )
                     )
             }
@@ -1830,28 +2118,39 @@ struct HomeHubView: View {
             .disabled(trimmed.isEmpty)
             .accessibilityIdentifier("cloud-sync-join-button")
         }
-        .padding(16)
-        .background(theme.swiftUISurfaceElevated, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(theme.swiftUIBorder, lineWidth: 1))
+        .padding(18)
+        .background(cardFill, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 24, style: .continuous).strokeBorder(borderColor, lineWidth: 0.6))
+        .shadow(color: theme.isLight ? Color.black.opacity(0.035) : .clear, radius: 14, y: 4)
     }
 
     @ViewBuilder
     private func cloudSyncEnabledCards(key: SyncVaultKey) -> some View {
+        let cardFill = theme.swiftUISurfaceElevated
+        let borderColor = theme.swiftUIBorder.opacity(theme.isLight ? 0.55 : 0.72)
+        let separatorColor = theme.swiftUIBorder.opacity(theme.isLight ? 0.5 : 0.45)
+        let taoViolet = theme.isLight
+            ? Color(red: 139 / 255, green: 70 / 255, blue: 246 / 255)
+            : Color(red: 161 / 255, green: 95 / 255, blue: 252 / 255)
+        let dangerColor = theme.isLight
+            ? Color(red: 193 / 255, green: 0, blue: 7 / 255)
+            : Color(red: 1, green: 107 / 255, blue: 107 / 255)
+
         let isSyncing = app.cloudSyncStatus == .syncing
         let vaultHasContent = !app.profiles.isEmpty || app.cloudSyncedComputerCount > 0
         let dotColor: Color = switch app.cloudSyncStatus {
-        case .synced: vaultHasContent ? .green : .orange
-        case .syncing: theme.swiftUIAccent
+        case .synced: vaultHasContent ? (theme.isLight ? Color(red: 22 / 255, green: 163 / 255, blue: 74 / 255) : Color(red: 52 / 255, green: 211 / 255, blue: 153 / 255)) : .orange
+        case .syncing: taoViolet
         case .error: .orange
         case .idle, .disabled: .gray
         }
 
         // Status & manual sync card (fixed subtitle height prevents vertical jump/flash during sync)
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: 14) {
             HStack(spacing: 10) {
                 Circle()
                     .fill(dotColor)
-                    .frame(width: 9, height: 9)
+                    .frame(width: 8, height: 8)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(vaultHasContent ? cloudSyncHeadline : "Cloud vault is empty")
                         .font(.subheadline.weight(.semibold))
@@ -1872,8 +2171,7 @@ struct HomeHubView: View {
                 }
                 Spacer()
                 if isSyncing {
-                    ProgressView()
-                        .controlSize(.small)
+                    TaoGeometricLoader(size: .small)
                 }
             }
 
@@ -1886,63 +2184,84 @@ struct HomeHubView: View {
                         .font(.caption)
                         .foregroundStyle(theme.swiftUIForeground.opacity(0.9))
                 }
-                .padding(10)
+                .padding(12)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .background(Color.orange.opacity(0.12), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                .background(Color.orange.opacity(0.10), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(Color.orange.opacity(0.26), lineWidth: 0.7))
             }
 
             if !vaultHasContent {
                 VStack(alignment: .leading, spacing: 10) {
                     Text("No computers remain in this vault. Add a computer to resume syncing, or disconnect Cloud Sync on this device.")
                         .font(.caption)
-                        .foregroundStyle(theme.swiftUIForeground.opacity(0.88))
+                        .foregroundStyle(theme.swiftUIForeground.opacity(0.86))
                         .fixedSize(horizontal: false, vertical: true)
-                    Button { adding = true } label: {
-                        Label("Add computer", systemImage: "plus.circle.fill")
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(theme.swiftUIAccent)
+                    Button { app.requestAddComputer() } label: {
+                        HStack(spacing: 6) {
+                            Image(systemName: "qrcode.viewfinder")
+                                .font(.system(size: 12.5, weight: .medium))
+                            Text("Add computer")
+                                .font(.caption.weight(.semibold))
+                        }
+                        .foregroundStyle(theme.swiftUIForeground)
+                        .padding(.horizontal, 12)
+                        .frame(height: 30)
+                        .background(cardFill, in: Capsule())
+                        .overlay(Capsule().strokeBorder(borderColor, lineWidth: 0.7))
                     }
                     .buttonStyle(.plain)
                     .accessibilityIdentifier("cloud-sync-empty-vault-add")
                 }
-                .padding(10)
+                .padding(12)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .background(Color.orange.opacity(0.10), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                .background(theme.swiftUIBackground, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(borderColor, lineWidth: 0.6))
             } else if app.profiles.isEmpty && app.cloudSyncedWorkspaceCount > 0 {
-                VStack(alignment: .leading, spacing: 8) {
+                VStack(alignment: .leading, spacing: 10) {
                     HStack(alignment: .top, spacing: 8) {
-                        Image(systemName: "checkmark.seal.fill")
-                            .font(.caption)
-                            .foregroundStyle(theme.swiftUIAccent)
+                        Image(systemName: "checkmark.seal")
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(taoViolet)
+                            .padding(.top, 1)
                         Text("Your synced workspaces are ready. Add your computer with its 10-character pairing code to restore its canvas and notes on this device.")
                             .font(.caption)
-                            .foregroundStyle(theme.swiftUIForeground.opacity(0.9))
+                            .foregroundStyle(theme.swiftUIForeground.opacity(0.88))
+                            .fixedSize(horizontal: false, vertical: true)
                     }
-                    Button { adding = true } label: {
-                        Label("Add computer", systemImage: "desktopcomputer")
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(theme.swiftUIAccent)
+                    Button { app.requestAddComputer() } label: {
+                        HStack(spacing: 6) {
+                            Image(systemName: "laptopcomputer")
+                                .font(.system(size: 12.5, weight: .medium))
+                            Text("Add computer")
+                                .font(.caption.weight(.semibold))
+                        }
+                        .foregroundStyle(theme.swiftUIForeground)
+                        .padding(.horizontal, 12)
+                        .frame(height: 30)
+                        .background(cardFill, in: Capsule())
+                        .overlay(Capsule().strokeBorder(borderColor, lineWidth: 0.7))
                     }
                     .buttonStyle(.plain)
                     .accessibilityIdentifier("cloud-sync-add-computer")
                 }
-                .padding(10)
+                .padding(12)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .background(theme.swiftUIAccent.opacity(0.12), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                .background(theme.swiftUIBackground, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(borderColor, lineWidth: 0.6))
             }
 
-            VStack(spacing: 8) {
+            VStack(spacing: 9) {
                 cloudMetaRow(label: "Vault ID", value: "#\(key.shortFingerprint)", id: "cloud-sync-fingerprint")
-                theme.swiftUIBorder.frame(height: 0.5)
+                separatorColor.frame(height: 0.5)
                 cloudMetaRow(label: "Synced computers", value: "\(app.cloudSyncedComputerCount)")
-                theme.swiftUIBorder.frame(height: 0.5)
+                separatorColor.frame(height: 0.5)
                 cloudMetaRow(label: "Synced workspaces", value: "\(app.cloudSyncedWorkspaceCount)")
-                theme.swiftUIBorder.frame(height: 0.5)
+                separatorColor.frame(height: 0.5)
                 cloudMetaRow(label: "Encryption", value: "AES-256-GCM · Ed25519")
             }
-            .padding(12)
-            .background(theme.swiftUIBackground, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(theme.swiftUIBorder, lineWidth: 0.8))
+            .padding(14)
+            .background(theme.swiftUIBackground, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(borderColor, lineWidth: 0.6))
 
             Button {
                 UIImpactFeedbackGenerator(style: .light).impactOccurred()
@@ -1969,12 +2288,15 @@ struct HomeHubView: View {
                     Image(systemName: "arrow.triangle.2.circlepath")
                         .font(.system(size: 13.5, weight: .semibold))
                     Text(isSyncing ? "Syncing…" : "Sync now")
-                        .font(.subheadline.weight(.semibold))
+                        .font(.system(size: 15, weight: .semibold))
                 }
-                .foregroundStyle(.white)
+                .foregroundStyle(theme.swiftUIBackground)
                 .frame(maxWidth: .infinity)
-                .frame(height: 42)
-                .background(isSyncing ? theme.swiftUIAccent.opacity(0.65) : theme.swiftUIAccent, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .frame(height: 46)
+                .background(
+                    isSyncing ? theme.swiftUIForeground.opacity(0.6) : theme.swiftUIForeground,
+                    in: Capsule()
+                )
             }
             .buttonStyle(.plain)
             .disabled(isSyncing)
@@ -1983,121 +2305,126 @@ struct HomeHubView: View {
             if let syncFeedbackText {
                 Text(verbatim: syncFeedbackText)
                     .font(.caption)
-                    .foregroundStyle(theme.swiftUIAccent)
+                    .foregroundStyle(theme.swiftUIMuted)
                     .frame(maxWidth: .infinity, alignment: .center)
                     .accessibilityIdentifier("cloud-sync-feedback")
             }
         }
-        .padding(16)
-        .background(theme.swiftUISurfaceElevated, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(theme.swiftUIBorder, lineWidth: 1))
+        .padding(18)
+        .background(cardFill, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 24, style: .continuous).strokeBorder(borderColor, lineWidth: 0.6))
+        .shadow(color: theme.isLight ? Color.black.opacity(0.035) : .clear, radius: 14, y: 4)
 
         // Sync Key & QR card (hidden when the vault is completely empty so users never share an empty 0-computer QR)
         if vaultHasContent {
-        VStack(alignment: .leading, spacing: 12) {
-            VStack(alignment: .leading, spacing: 3) {
-                Text("Sync Key")
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(theme.swiftUIForeground)
-                Text("Keep this key private. Anyone with it can decrypt your synced layouts and notes.")
-                    .font(.caption)
-                    .foregroundStyle(theme.swiftUIMuted)
-            }
-
-            HStack(spacing: 8) {
-                Text(verbatim: revealSyncKey ? key.formatted : "9VSYNC-•••••-•••••-•••••-…-\(key.shortFingerprint)")
-                    .font(.system(size: 12, design: .monospaced))
-                    .foregroundStyle(theme.swiftUIForeground)
-                    .lineLimit(revealSyncKey ? 3 : 1)
-                    .textSelection(.enabled)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .accessibilityIdentifier("cloud-sync-key-text")
-
-                Button { revealSyncKey.toggle() } label: {
-                    Image(systemName: revealSyncKey ? "eye.slash" : "eye")
-                        .font(.system(size: 14, weight: .medium))
-                        .foregroundStyle(theme.swiftUIMuted)
-                        .frame(width: 30, height: 30)
-                }
-                .buttonStyle(.plain)
-                .accessibilityIdentifier("cloud-sync-reveal-key")
-            }
-            .padding(12)
-            .background(theme.swiftUIBackground, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(theme.swiftUIBorder, lineWidth: 0.8))
-
-            HStack(spacing: 10) {
-                Button {
-                    UIPasteboard.general.string = key.formatted
-                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                    copiedSyncKey = true
-                    Task {
-                        try? await Task.sleep(nanoseconds: 2_000_000_000)
-                        copiedSyncKey = false
-                    }
-                } label: {
-                    HStack(spacing: 6) {
-                        Image(systemName: copiedSyncKey ? "checkmark" : "doc.on.doc")
-                            .font(.system(size: 13, weight: .semibold))
-                        Text(copiedSyncKey ? "Copied" : "Copy key")
-                            .font(.subheadline.weight(.medium))
-                    }
-                    .foregroundStyle(copiedSyncKey ? .green : theme.swiftUIForeground)
-                    .frame(maxWidth: .infinity)
-                    .frame(height: 38)
-                    .background(theme.swiftUIBackground, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
-                    .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).strokeBorder(theme.swiftUIBorder, lineWidth: 0.9))
-                }
-                .buttonStyle(.plain)
-                .accessibilityIdentifier("cloud-sync-copy-key")
-
-                Button {
-                    withAnimation(.easeInOut(duration: 0.18)) { showSyncKeyQR.toggle() }
-                } label: {
-                    HStack(spacing: 6) {
-                        Image(systemName: "qrcode")
-                            .font(.system(size: 13, weight: .semibold))
-                        Text(showSyncKeyQR ? "Hide QR" : "Show QR")
-                            .font(.subheadline.weight(.medium))
-                    }
-                    .foregroundStyle(showSyncKeyQR ? theme.swiftUIAccent : theme.swiftUIForeground)
-                    .frame(maxWidth: .infinity)
-                    .frame(height: 38)
-                    .background(
-                        showSyncKeyQR ? theme.swiftUIAccent.opacity(0.14) : theme.swiftUIBackground,
-                        in: RoundedRectangle(cornerRadius: 9, style: .continuous)
-                    )
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 9, style: .continuous)
-                            .strokeBorder(showSyncKeyQR ? theme.swiftUIAccent.opacity(0.45) : theme.swiftUIBorder, lineWidth: 0.9)
-                    )
-                }
-                .buttonStyle(.plain)
-                .accessibilityIdentifier("cloud-sync-toggle-qr")
-            }
-
-            if showSyncKeyQR, let qr = Self.makeQRImage(from: key.formatted) {
-                VStack(spacing: 8) {
-                    Image(uiImage: qr)
-                        .interpolation(.none)
-                        .resizable()
-                        .scaledToFit()
-                        .frame(width: 176, height: 176)
-                        .padding(12)
-                        .background(Color.white, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                        .accessibilityIdentifier("cloud-sync-qr-image")
-                    Text("Scan on another iPhone or iPad to link")
+            VStack(alignment: .leading, spacing: 14) {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("Sync Key")
+                        .font(.system(size: 16, weight: .semibold))
+                        .tracking(-0.2)
+                        .foregroundStyle(theme.swiftUIForeground)
+                    Text("Keep this key private. Anyone with it can decrypt your synced layouts and notes.")
                         .font(.caption)
                         .foregroundStyle(theme.swiftUIMuted)
+                        .lineSpacing(2)
                 }
-                .frame(maxWidth: .infinity)
-                .padding(.top, 4)
-                .id("cloud-sync-qr-anchor")
+
+                HStack(spacing: 8) {
+                    Text(verbatim: revealSyncKey ? key.formatted : "9VSYNC-•••••-•••••-•••••-…-\(key.shortFingerprint)")
+                        .font(.system(size: 12, design: .monospaced))
+                        .foregroundStyle(theme.swiftUIForeground)
+                        .lineLimit(revealSyncKey ? 3 : 1)
+                        .textSelection(.enabled)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .accessibilityIdentifier("cloud-sync-key-text")
+
+                    Button { revealSyncKey.toggle() } label: {
+                        Image(systemName: revealSyncKey ? "eye.slash" : "eye")
+                            .font(.system(size: 14, weight: .medium))
+                            .foregroundStyle(theme.swiftUIMuted)
+                            .frame(width: 30, height: 30)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("cloud-sync-reveal-key")
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 12)
+                .background(theme.swiftUIBackground, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(borderColor, lineWidth: 0.7))
+
+                HStack(spacing: 10) {
+                    Button {
+                        UIPasteboard.general.string = key.formatted
+                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                        copiedSyncKey = true
+                        Task {
+                            try? await Task.sleep(nanoseconds: 2_000_000_000)
+                            copiedSyncKey = false
+                        }
+                    } label: {
+                        HStack(spacing: 6) {
+                            Image(systemName: copiedSyncKey ? "checkmark" : "doc.on.doc")
+                                .font(.system(size: 13, weight: .semibold))
+                            Text(copiedSyncKey ? "Copied" : "Copy key")
+                                .font(.subheadline.weight(.medium))
+                        }
+                        .foregroundStyle(copiedSyncKey ? Color.green : theme.swiftUIForeground)
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 42)
+                        .background(theme.swiftUIBackground, in: Capsule())
+                        .overlay(Capsule().strokeBorder(borderColor, lineWidth: 0.8))
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("cloud-sync-copy-key")
+
+                    Button {
+                        withAnimation(.easeInOut(duration: 0.18)) { showSyncKeyQR.toggle() }
+                    } label: {
+                        HStack(spacing: 6) {
+                            Image(systemName: "qrcode")
+                                .font(.system(size: 13, weight: .semibold))
+                            Text(showSyncKeyQR ? "Hide QR" : "Show QR")
+                                .font(.subheadline.weight(.medium))
+                        }
+                        .foregroundStyle(showSyncKeyQR ? theme.swiftUIBackground : theme.swiftUIForeground)
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 42)
+                        .background(
+                            showSyncKeyQR ? theme.swiftUIForeground : theme.swiftUIBackground,
+                            in: Capsule()
+                        )
+                        .overlay(
+                            Capsule()
+                                .strokeBorder(showSyncKeyQR ? Color.clear : borderColor, lineWidth: 0.8)
+                        )
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("cloud-sync-toggle-qr")
+                }
+
+                if showSyncKeyQR, let qr = Self.makeQRImage(from: key.formatted) {
+                    VStack(spacing: 8) {
+                        Image(uiImage: qr)
+                            .interpolation(.none)
+                            .resizable()
+                            .scaledToFit()
+                            .frame(width: 176, height: 176)
+                            .padding(12)
+                            .background(Color.white, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                            .accessibilityIdentifier("cloud-sync-qr-image")
+                        Text("Scan on another iPhone or iPad to link")
+                            .font(.caption)
+                            .foregroundStyle(theme.swiftUIMuted)
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.top, 4)
+                    .id("cloud-sync-qr-anchor")
+                }
             }
-        }
-        .padding(16)
-        .background(theme.swiftUISurfaceElevated, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(theme.swiftUIBorder, lineWidth: 1))
+            .padding(18)
+            .background(cardFill, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 24, style: .continuous).strokeBorder(borderColor, lineWidth: 0.6))
+            .shadow(color: theme.isLight ? Color.black.opacity(0.035) : .clear, radius: 14, y: 4)
         }
 
         // Disconnect / Wipe card
@@ -2109,41 +2436,44 @@ struct HomeHubView: View {
             } label: {
                 HStack(spacing: 10) {
                     Image(systemName: "icloud.slash")
-                        .font(.system(size: 14, weight: .medium))
-                        .foregroundStyle(theme.swiftUIForeground.opacity(0.85))
+                        .font(.system(size: 14.5, weight: .medium))
+                        .foregroundStyle(theme.swiftUIForeground.opacity(0.8))
                     Text("Disconnect this device")
                         .font(.subheadline.weight(.medium))
                         .foregroundStyle(theme.swiftUIForeground)
                     Spacer()
                 }
-                .padding(.horizontal, 14)
-                .padding(.vertical, 13)
+                .padding(.horizontal, 18)
+                .padding(.vertical, 15)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .accessibilityIdentifier("cloud-sync-disconnect")
 
-            theme.swiftUIBorder.frame(height: 0.5)
+            separatorColor
+                .frame(height: 0.5)
+                .padding(.leading, 46)
 
             Button { confirmWipeCloud = true } label: {
                 HStack(spacing: 10) {
                     Image(systemName: "trash")
-                        .font(.system(size: 14, weight: .medium))
-                        .foregroundStyle(.red)
+                        .font(.system(size: 14.5, weight: .medium))
+                        .foregroundStyle(dangerColor)
                     Text("Delete cloud data")
                         .font(.subheadline.weight(.medium))
-                        .foregroundStyle(.red)
+                        .foregroundStyle(dangerColor)
                     Spacer()
                 }
-                .padding(.horizontal, 14)
-                .padding(.vertical, 13)
+                .padding(.horizontal, 18)
+                .padding(.vertical, 15)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .accessibilityIdentifier("cloud-sync-wipe")
         }
-        .background(theme.swiftUISurfaceElevated, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(theme.swiftUIBorder, lineWidth: 1))
+        .background(cardFill, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 24, style: .continuous).strokeBorder(borderColor, lineWidth: 0.6))
+        .shadow(color: theme.isLight ? Color.black.opacity(0.035) : .clear, radius: 14, y: 4)
     }
 
     private var cloudSyncHeadline: LocalizedStringKey {
@@ -2164,12 +2494,13 @@ struct HomeHubView: View {
     private func cloudFeatureRow(symbol: String, text: LocalizedStringKey) -> some View {
         HStack(spacing: 10) {
             Image(systemName: symbol)
-                .font(.system(size: 13, weight: .semibold))
-                .foregroundStyle(theme.swiftUIAccent)
+                .font(.system(size: 13.5, weight: .regular))
+                .foregroundStyle(theme.swiftUIForeground.opacity(0.72))
                 .frame(width: 20)
             Text(text)
                 .font(.caption)
-                .foregroundStyle(theme.swiftUIForeground.opacity(0.88))
+                .foregroundStyle(theme.swiftUIForeground.opacity(0.86))
+                .fixedSize(horizontal: false, vertical: true)
         }
     }
 
@@ -2216,266 +2547,648 @@ struct HomeHubView: View {
         return UIImage(cgImage: cg)
     }
 
-    private var computersSettingsPane: some View {
-        List {
-            Section("Computers") {
-                ForEach(app.profiles) { profile in
-                    HStack(spacing: 12) {
-                        Image(systemName: "desktopcomputer").foregroundStyle(theme.swiftUIAccent)
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(profile.name).font(.headline).foregroundStyle(theme.swiftUIForeground)
-                            Text(profile.serverURL.absoluteString).font(.caption).foregroundStyle(theme.swiftUIMuted).lineLimit(1)
-                        }
-                        Spacer()
-                        if app.sessions[profile.id]?.phase == .connected {
-                            Text("Connected").font(.caption).foregroundStyle(.green)
-                        }
-                        Button {
-                            renameComputerText = profile.name
-                            renamingComputer = profile
-                        } label: {
-                            Image(systemName: "pencil").font(.footnote).foregroundStyle(theme.swiftUIMuted)
-                        }
-                        .buttonStyle(.plain)
-                    }
-                    .contentShape(Rectangle())
-                    .onTapGesture {
-                        app.activate(profile, connect: true)
-                        app.activeTab = .sessions
-                    }
-                    .swipeActions { Button("Delete", role: .destructive) { requestDeleteComputer(profile) } }
-                }
-                Button { adding = true } label: {
-                    Label("Add computer", systemImage: "plus")
-                }
-            }
-            .listRowBackground(theme.swiftUISurfaceElevated)
+    // MARK: floating capsule switcher (T3 Code Liquid Glass dock + monochrome high-contrast active pill)
 
-            Color.clear
-                .frame(height: 84)
-                .listRowBackground(Color.clear)
-                .listRowSeparator(.hidden)
-        }
-        .scrollContentBackground(.hidden)
+    private var floatingDockTint: Color {
+        // Neutral smoked / frosted architectural glass — zero saturated blue bleed so the dock stays calm and refined.
+        theme.isLight
+            ? Color(white: 0.955).opacity(0.76)
+            : Color(white: 0.075).opacity(0.66)
     }
 
-    private var aboutSettingsPane: some View {
-        List {
-            Section("About") {
-                HStack {
-                    Text("Version").foregroundStyle(theme.swiftUIForeground)
-                    Spacer()
-                    Text(verbatim: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.1.26")
-                        .foregroundStyle(theme.swiftUIMuted)
-                }
-                HStack {
-                    Text("Terminal themes").foregroundStyle(theme.swiftUIForeground)
-                    Spacer()
-                    Text(verbatim: "\(terminalSettings.activeTheme.name) (\(TerminalTheme.catalog.count))")
-                        .foregroundStyle(theme.swiftUIMuted)
-                }
-                HStack {
-                    Text("Font size").foregroundStyle(theme.swiftUIForeground)
-                    Spacer()
-                    Text(verbatim: "\(Int(terminalSettings.fontSize)) pt")
-                        .foregroundStyle(theme.swiftUIMuted)
-                }
-            }
-            .listRowBackground(theme.swiftUISurfaceElevated)
-
-            Color.clear
-                .frame(height: 84)
-                .listRowBackground(Color.clear)
-                .listRowSeparator(.hidden)
-        }
-        .scrollContentBackground(.hidden)
+    private var floatingDockSwitchSpring: Animation {
+        .spring(response: 0.34, dampingFraction: 0.68, blendDuration: 0.06)
     }
 
-    // MARK: floating capsule switcher
+    private func dockSymbol(base: String, selected: Bool) -> String {
+        guard selected else { return base }
+        switch base {
+        case "gearshape": return "gearshape.fill"
+        default: return base
+        }
+    }
 
-    private func floatingTabBar(vertical: Bool) -> some View {
-        let layout = vertical ? AnyLayout(VStackLayout(spacing: 6)) : AnyLayout(HStackLayout(spacing: 4))
+    private func floatingTabBar(placement: DuoNavBarPlacement, inSystemVerticalRegion: Bool = false) -> some View {
+        let vertical = placement != .bottomBar
+        let buttonSide: CGFloat = inSystemVerticalRegion ? 44 : 40
+        let layout = vertical ? AnyLayout(VStackLayout(spacing: inSystemVerticalRegion ? 5 : 4)) : AnyLayout(HStackLayout(spacing: 4))
+        let accessibilityID: String = {
+            switch placement {
+            case .bottomBar: "floating-tab-bar-bottom"
+            case .leadingRail: "floating-tab-rail-left"
+            case .trailingRail: "floating-tab-rail-right"
+            }
+        }()
         return layout {
-            tabPill(tab: .sessions, symbol: "checklist", title: "Sessions", id: "tab-sessions", compact: vertical)
-            canvasPill(compact: vertical)
-            tabPill(tab: .desktop, symbol: "display", title: "Remote Desktop", id: "tab-desktop", compact: vertical)
-            tabPill(tab: .settings, symbol: "gearshape", title: "Settings", id: "tab-settings", compact: vertical)
+            tabPill(tab: .sessions, symbol: "checklist", title: "Sessions", id: "tab-sessions", compact: vertical, compactSide: buttonSide)
+            canvasPill(compact: vertical, compactSide: buttonSide)
+            tabPill(tab: .desktop, symbol: "display", title: "Remote Desktop", id: "tab-desktop", compact: vertical, compactSide: buttonSide)
+            tabPill(tab: .settings, symbol: "gearshape", title: "Settings", id: "tab-settings", compact: vertical, compactSide: buttonSide)
         }
-        .padding(.horizontal, vertical ? 6 : 10)
-        .padding(.vertical, vertical ? 10 : 8)
-        .background(theme.swiftUISurfaceElevated.opacity(0.95), in: Capsule())
-        .overlay(Capsule().strokeBorder(theme.swiftUIBorder, lineWidth: 1))
-        .shadow(color: .black.opacity(theme.isLight ? 0.14 : 0.45), radius: 14, y: 5)
+        .padding(vertical ? 5 : 5)
+        .frame(maxWidth: vertical ? nil : 374)
+        .background {
+            ZStack {
+                Capsule(style: .continuous)
+                    .fill(.ultraThinMaterial)
+                Capsule(style: .continuous)
+                    .fill(floatingDockTint)
+                Capsule(style: .continuous)
+                    .fill(
+                        LinearGradient(
+                            colors: [
+                                Color.white.opacity(theme.isLight ? 0.56 : 0.09),
+                                Color.white.opacity(theme.isLight ? 0.14 : 0.015),
+                                Color.clear,
+                            ],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        )
+                    )
+            }
+        }
+        .overlay {
+            Capsule(style: .continuous)
+                .strokeBorder(
+                    LinearGradient(
+                        colors: theme.isLight
+                            ? [
+                                Color.white.opacity(0.96),
+                                Color.black.opacity(0.06),
+                                Color.black.opacity(0.09),
+                                Color.white.opacity(0.72),
+                            ]
+                            : [
+                                Color.white.opacity(0.22),
+                                Color.white.opacity(0.07),
+                                Color.white.opacity(0.04),
+                                Color.white.opacity(0.12),
+                            ],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
+                    ),
+                    lineWidth: 0.8
+                )
+        }
+        .shadow(color: .black.opacity(theme.isLight ? 0.09 : 0.44), radius: 22, y: 9)
+        .shadow(color: .black.opacity(theme.isLight ? 0.04 : 0.22), radius: 3, y: 1.5)
         .padding(.horizontal, vertical ? 0 : 16)
+        .padding(.bottom, vertical ? 0 : 2)
+        .animation(floatingDockSwitchSpring, value: app.activeTab)
         .accessibilityElement(children: .contain)
-        .accessibilityIdentifier(vertical ? "floating-tab-rail-left" : "floating-tab-bar-bottom")
+        .accessibilityIdentifier(accessibilityID)
     }
 
-    private func tabPill(tab: AppModel.HomeTab, symbol: String, title: LocalizedStringKey, id: String, compact: Bool) -> some View {
+    private func tabPill(tab: AppModel.HomeTab, symbol: String, title: LocalizedStringKey, id: String, compact: Bool, compactSide: CGFloat = 40) -> some View {
         let selected = app.activeTab == tab
+        let activeForeground = theme.swiftUIForeground
+        let inactiveForeground = theme.swiftUIForeground.opacity(theme.isLight ? 0.46 : 0.48)
         return Button {
-            app.activeTab = tab
-            if tab == .desktop, app.desktopSession == nil, let target = app.desktopProfile {
+            if tab == .desktop && app.profiles.isEmpty {
+                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                app.requestAddComputer()
+                return
+            }
+            guard app.activeTab != tab else { return }
+            UISelectionFeedbackGenerator().selectionChanged()
+            withAnimation(floatingDockSwitchSpring) {
+                app.activeTab = tab
+            }
+            if tab == .desktop, app.canUseConnectedFeatures, app.desktopSession == nil, let target = app.desktopProfile {
                 app.selectDesktopComputer(target, connect: true)
             }
         } label: {
             Group {
                 if compact {
-                    Image(systemName: symbol)
-                        .font(.system(size: 17, weight: selected ? .semibold : .medium))
-                        .frame(width: 38, height: 38)
-                        .background(selected ? theme.swiftUIAccent.opacity(0.18) : Color.clear, in: Circle())
+                    Image(systemName: dockSymbol(base: symbol, selected: selected))
+                        .font(.system(size: compactSide >= 44 ? 17.5 : 16.5, weight: selected ? .semibold : .regular))
+                        .symbolEffect(.bounce.up.byLayer, value: selected)
+                        .scaleEffect(selected ? 1.05 : 1.0)
+                        .frame(width: compactSide, height: compactSide)
                 } else {
                     VStack(spacing: 3) {
-                        Image(systemName: symbol)
-                            .font(.system(size: 17, weight: .medium))
+                        Image(systemName: dockSymbol(base: symbol, selected: selected))
+                            .font(.system(size: 16.5, weight: selected ? .semibold : .regular))
+                            .symbolEffect(.bounce.up.byLayer, value: selected)
+                            .scaleEffect(selected ? 1.04 : 1.0)
+                            .offset(y: selected ? -0.5 : 0)
+                            .frame(height: 19)
                         Text(title)
-                            .font(.system(size: 10, weight: .medium))
+                            .font(.system(size: 10.5, weight: selected ? .semibold : .medium))
+                            .tracking(-0.1)
                             .lineLimit(1)
+                            .minimumScaleFactor(0.8)
                     }
-                    .frame(minWidth: 64)
+                    .frame(maxWidth: .infinity)
                     .padding(.horizontal, 6)
-                    .padding(.vertical, 4)
+                    .padding(.vertical, 6.5)
                 }
             }
-            .foregroundStyle(selected ? theme.swiftUIAccent : theme.swiftUIMuted)
-            .contentShape(Rectangle())
+            .foregroundStyle(selected ? activeForeground : inactiveForeground)
+            .background {
+                if selected {
+                    ZStack {
+                        Capsule(style: .continuous)
+                            .fill(
+                                LinearGradient(
+                                    colors: theme.isLight
+                                        ? [
+                                            Color.white,
+                                            Color(white: 0.985),
+                                        ]
+                                        : [
+                                            Color.white.opacity(0.155),
+                                            Color.white.opacity(0.075),
+                                        ],
+                                    startPoint: .top,
+                                    endPoint: .bottom
+                                )
+                            )
+                        Capsule(style: .continuous)
+                            .strokeBorder(
+                                LinearGradient(
+                                    colors: theme.isLight
+                                        ? [
+                                            Color.white,
+                                            Color.black.opacity(0.065),
+                                        ]
+                                        : [
+                                            Color.white.opacity(0.28),
+                                            Color.white.opacity(0.06),
+                                        ],
+                                    startPoint: .top,
+                                    endPoint: .bottom
+                                ),
+                                lineWidth: 0.75
+                            )
+                    }
+                    .shadow(color: .black.opacity(theme.isLight ? 0.08 : 0.34), radius: 6, y: 2)
+                    .matchedGeometryEffect(id: compact ? "t3-active-rail-pill" : "t3-active-tab-pill", in: bottomTabNamespace)
+                }
+            }
+            .contentShape(Capsule(style: .continuous))
         }
-        .buttonStyle(.plain)
+        .buttonStyle(T3FloatingTabButtonStyle(theme: theme, isSelected: selected))
         .accessibilityLabel(title)
+        .accessibilityAddTraits(selected ? .isSelected : [])
         .accessibilityIdentifier(id)
     }
 
-    private func canvasPill(compact: Bool) -> some View {
-        let hasComputer = !app.profiles.isEmpty
+    private func canvasPill(compact: Bool, compactSide: CGFloat = 40) -> some View {
+        let ready = app.canUseConnectedFeatures && !app.profiles.isEmpty
         return Button {
-            if let profile = app.session?.profile ?? app.profiles.first {
+            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+            if !app.canUseConnectedFeatures {
+                app.requireSignIn(reason: String(localized: "Sign in and connect a computer to open the workspace canvas.")) {
+                    if let profile = app.session?.profile ?? app.profiles.first {
+                        app.open(profile, connect: true)
+                    } else {
+                        app.showingAddComputer = true
+                    }
+                }
+            } else if let profile = app.session?.profile ?? app.profiles.first {
                 app.open(profile, connect: true)
+            } else {
+                app.requestAddComputer()
             }
         } label: {
             Group {
                 if compact {
                     Image(systemName: "rectangle.split.2x2")
-                        .font(.system(size: 17, weight: .medium))
-                        .frame(width: 38, height: 38)
+                        .font(.system(size: compactSide >= 44 ? 17.5 : 16.5, weight: .regular))
+                        .frame(width: compactSide, height: compactSide)
                 } else {
                     VStack(spacing: 3) {
                         Image(systemName: "rectangle.split.2x2")
-                            .font(.system(size: 17, weight: .medium))
+                            .font(.system(size: 16.5, weight: .regular))
+                            .frame(height: 19)
                         Text("Canvas")
-                            .font(.system(size: 10, weight: .medium))
+                            .font(.system(size: 10.5, weight: .medium))
+                            .tracking(-0.1)
                             .lineLimit(1)
+                            .minimumScaleFactor(0.8)
                     }
-                    .frame(minWidth: 64)
+                    .frame(maxWidth: .infinity)
                     .padding(.horizontal, 6)
-                    .padding(.vertical, 4)
+                    .padding(.vertical, 6.5)
                 }
             }
-            .foregroundStyle(theme.swiftUIMuted.opacity(hasComputer ? 1 : 0.4))
-            .contentShape(Rectangle())
+            .foregroundStyle(theme.swiftUIForeground.opacity(ready ? (theme.isLight ? 0.46 : 0.48) : 0.30))
+            .contentShape(Capsule(style: .continuous))
         }
-        .buttonStyle(.plain)
-        .disabled(!hasComputer)
+        .buttonStyle(T3FloatingTabButtonStyle(theme: theme, isSelected: false))
         .accessibilityLabel("Canvas")
         .accessibilityIdentifier("tab-canvas")
     }
 
-    private var emptyComputersView: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
-                // Hero onboarding card (consistent with Cloud Sync & Theme Gallery cards)
-                VStack(alignment: .leading, spacing: 16) {
-                    HStack(spacing: 14) {
-                        ZStack {
-                            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                                .fill(theme.swiftUIAccent.opacity(0.16))
-                            Image(systemName: "desktopcomputer")
-                                .font(.system(size: 24, weight: .semibold))
-                                .foregroundStyle(theme.swiftUIAccent)
-                        }
-                        .frame(width: 52, height: 52)
-
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text("No computers yet")
-                                .font(.title3.weight(.semibold))
-                                .foregroundStyle(theme.swiftUIForeground)
-                            Text("Add the computer you want to control.")
-                                .font(.caption)
-                                .foregroundStyle(theme.swiftUIMuted)
-                        }
-                        Spacer(minLength: 0)
-                    }
-
-                    VStack(alignment: .leading, spacing: 10) {
-                        cloudFeatureRow(symbol: "apple.terminal", text: "Run terminals, Claude Code, Codex & Antigravity remotely")
-                        cloudFeatureRow(symbol: "folder", text: "Browse project files and preview local dev ports")
-                        cloudFeatureRow(symbol: "display", text: "View & control your Mac desktop over an encrypted link")
-                    }
-                    .padding(12)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(theme.swiftUIBackground, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                    .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(theme.swiftUIBorder, lineWidth: 0.8))
-
-                    Button { adding = true } label: {
-                        HStack(spacing: 8) {
-                            Image(systemName: "qrcode.viewfinder")
-                                .font(.system(size: 15, weight: .semibold))
-                            Text("Add computer")
-                                .font(.subheadline.weight(.semibold))
-                        }
-                        .foregroundStyle(.white)
-                        .frame(maxWidth: .infinity)
-                        .frame(height: 46)
-                        .background(theme.swiftUIAccent, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                    }
-                    .buttonStyle(.plain)
+    private var signInRequiredListBanner: some View {
+        let cardFill = theme.swiftUISurfaceElevated
+        let borderColor = theme.swiftUIBorder.opacity(theme.isLight ? 0.55 : 0.72)
+        return VStack(alignment: .leading, spacing: 14) {
+            HStack(spacing: 10) {
+                Image(systemName: "lock.shield")
+                    .font(.system(size: 16, weight: .medium))
+                    .foregroundStyle(theme.swiftUIAccent)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Sign in required")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(theme.swiftUIForeground)
+                    Text("Sign in to your TAO account to connect and control your computers.")
+                        .font(.caption)
+                        .foregroundStyle(theme.swiftUIMuted)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
-                .padding(18)
-                .background(theme.swiftUISurfaceElevated, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(theme.swiftUIBorder, lineWidth: 1))
+                Spacer(minLength: 0)
+            }
+            Button {
+                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                app.requireSignIn(reason: nil)
+            } label: {
+                Text("Sign In / Sign Up")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(theme.swiftUIBackground)
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 44)
+                    .background(theme.swiftUIForeground, in: Capsule())
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("workspace-banner-signin")
+        }
+        .padding(16)
+        .background(cardFill, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).strokeBorder(borderColor, lineWidth: 0.6))
+        .shadow(color: theme.isLight ? Color.black.opacity(0.035) : .clear, radius: 12, y: 3)
+    }
 
-                // Secondary Cloud Sync import card for linking a second iPhone/iPad
-                VStack(alignment: .leading, spacing: 12) {
-                    HStack(spacing: 10) {
-                        Image(systemName: "icloud.and.arrow.down")
-                            .font(.system(size: 16, weight: .semibold))
-                            .foregroundStyle(theme.swiftUIAccent)
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("Have 9Vibe on another iPhone or iPad?")
-                                .font(.subheadline.weight(.semibold))
-                                .foregroundStyle(theme.swiftUIForeground)
-                            Text("Scan or enter your 9VSYNC key to import computers, layouts, and notes.")
-                                .font(.caption)
-                                .foregroundStyle(theme.swiftUIMuted)
+    private var emptyComputersView: some View {
+        let signedIn = app.canUseConnectedFeatures
+        let cardFill = theme.swiftUISurfaceElevated
+        let borderColor = theme.swiftUIBorder.opacity(theme.isLight ? 0.55 : 0.72)
+        let connectableHosts = app.auth.isSignedIn ? app.cloudConnectableHosts : []
+
+        return ZStack {
+            OnboardingDotMatrixBackdrop(isLight: theme.isLight)
+                .ignoresSafeArea(edges: .vertical)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+
+            ScrollView(showsIndicators: false) {
+                VStack(spacing: 16) {
+                    if app.isAutoConnectingCloudHosts {
+                        cloudAutoConnectingCard(cardFill: cardFill, borderColor: borderColor)
+                            .padding(.top, 12)
+                    } else if !connectableHosts.isEmpty {
+                        cloudConnectableHostsCard(hosts: connectableHosts, cardFill: cardFill, borderColor: borderColor)
+                            .padding(.top, 8)
+                    } else if app.isAccountPreviouslyPaired {
+                        cloudPreviouslyPairedWaitingCard(cardFill: cardFill, borderColor: borderColor)
+                            .padding(.top, 12)
+                    } else {
+                        // Minimalist pixel-art 2-step indicator floating cleanly above the install card
+                        onboardingProgressStrip(signedIn: signedIn)
+                            .padding(.top, 4)
+
+                        // Direct Workspace start screen: Install TAO on your computer -> tap "I'm ready, let's TAO!" to scan & pair
+                        InstallTAOGuideCard {
+                            app.requestAddComputer()
                         }
-                        Spacer(minLength: 0)
                     }
 
+                    // Quiet single-row secondary path for multi-device Cloud Sync import
                     Button {
+                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
                         app.openCloudSyncSettings()
                     } label: {
-                        HStack(spacing: 6) {
-                            Image(systemName: "icloud.and.arrow.up")
-                                .font(.system(size: 13.5, weight: .semibold))
-                            Text(app.isCloudSyncEnabled ? "Cloud Sync" : "Join Cloud Sync")
-                                .font(.subheadline.weight(.semibold))
+                        HStack(spacing: 12) {
+                            Image(systemName: "icloud.and.arrow.down")
+                                .font(.system(size: 16.5, weight: .regular))
+                                .foregroundStyle(theme.swiftUIForeground.opacity(0.76))
+                                .frame(width: 24, height: 24)
+
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(app.isCloudSyncEnabled ? "Cloud Sync" : "Join Cloud Sync")
+                                    .font(.subheadline.weight(.medium))
+                                    .foregroundStyle(theme.swiftUIForeground)
+                                Text("Have TAO on another iPhone or iPad?")
+                                    .font(.caption)
+                                    .foregroundStyle(theme.swiftUIMuted)
+                                    .lineLimit(1)
+                            }
+
+                            Spacer(minLength: 8)
+
+                            Image(systemName: "chevron.right")
+                                .font(.system(size: 12, weight: .semibold))
+                                .foregroundStyle(theme.swiftUIMuted.opacity(0.5))
                         }
-                        .foregroundStyle(theme.swiftUIAccent)
-                        .frame(maxWidth: .infinity)
-                        .frame(height: 42)
-                        .background(theme.swiftUIAccent.opacity(0.14), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(theme.swiftUIAccent.opacity(0.45), lineWidth: 1))
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 13)
+                        .background(cardFill, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).strokeBorder(borderColor, lineWidth: 0.6))
+                        .shadow(color: theme.isLight ? Color.black.opacity(0.03) : .clear, radius: 10, y: 3)
+                        .contentShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
                     }
                     .buttonStyle(.plain)
                     .accessibilityIdentifier("empty-join-cloud-sync")
                 }
-                .padding(16)
-                .background(theme.swiftUISurfaceElevated, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(theme.swiftUIBorder, lineWidth: 1))
+                .padding(.horizontal, 20)
+                .padding(.top, 8)
+                .padding(.bottom, 108)
             }
-            .padding(16)
-            .padding(.top, 12)
-            .padding(.bottom, 96)
+        }
+    }
+
+    private func cloudAutoConnectingCard(cardFill: Color, borderColor: Color) -> some View {
+        VStack(spacing: 14) {
+            TaoGeometricLoader(size: .regular, color: theme.swiftUIForeground)
+            VStack(spacing: 5) {
+                Text("Connecting to your computer…")
+                    .font(.headline.weight(.semibold))
+                    .foregroundStyle(theme.swiftUIForeground)
+                Text("Your TAO account is already paired — securely connecting without scanning a QR code.")
+                    .font(.footnote)
+                    .foregroundStyle(theme.swiftUIMuted)
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.horizontal, 22)
+        .padding(.vertical, 28)
+        .background(cardFill, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).strokeBorder(borderColor, lineWidth: 0.6))
+        .shadow(color: theme.isLight ? Color.black.opacity(0.035) : .clear, radius: 12, y: 3)
+        .accessibilityIdentifier("cloud-autoconnect-progress")
+    }
+
+    private func cloudPreviouslyPairedWaitingCard(cardFill: Color, borderColor: Color) -> some View {
+        let primaryBg = theme.isLight ? Color(red: 0.08, green: 0.08, blue: 0.09) : Color.white
+        let primaryFg = theme.isLight ? Color.white : Color(red: 0.07, green: 0.07, blue: 0.08)
+
+        return VStack(spacing: 16) {
+            VStack(spacing: 6) {
+                Text("Waiting for your computer")
+                    .font(.headline.weight(.semibold))
+                    .foregroundStyle(theme.swiftUIForeground)
+                Text("Your TAO account is already paired. Open TAO on your Mac to connect automatically — no QR code needed.")
+                    .font(.footnote)
+                    .foregroundStyle(theme.swiftUIMuted)
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            Button {
+                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                Task { await app.discoverAndAutoConnectCloudHosts() }
+            } label: {
+                HStack(spacing: 7) {
+                    Image(systemName: "arrow.clockwise")
+                        .font(.system(size: 13, weight: .semibold))
+                    Text("Check & Auto-Connect")
+                        .font(.subheadline.weight(.semibold))
+                }
+                .foregroundStyle(primaryFg)
+                .frame(maxWidth: .infinity)
+                .frame(height: 44)
+                .background(primaryBg, in: Capsule())
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("cloud-retry-autoconnect")
+
+            Button {
+                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                app.requestAddComputer()
+            } label: {
+                Text("Pair a new computer with QR")
+                    .font(.footnote.weight(.medium))
+                    .foregroundStyle(theme.swiftUIMuted)
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("cloud-pair-new-qr")
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.horizontal, 22)
+        .padding(.vertical, 24)
+        .background(cardFill, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).strokeBorder(borderColor, lineWidth: 0.6))
+        .shadow(color: theme.isLight ? Color.black.opacity(0.035) : .clear, radius: 12, y: 3)
+        .accessibilityIdentifier("cloud-paired-waiting-card")
+    }
+
+    private func cloudConnectableHostsCard(hosts: [AuthLinkedHost], cardFill: Color, borderColor: Color) -> some View {
+        let primaryBg = theme.isLight ? Color(red: 0.08, green: 0.08, blue: 0.09) : Color.white
+        let primaryFg = theme.isLight ? Color.white : Color(red: 0.07, green: 0.07, blue: 0.08)
+
+        return VStack(alignment: .leading, spacing: 14) {
+            HStack(alignment: .center, spacing: 10) {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("Your Linked Computers")
+                        .font(.headline.weight(.semibold))
+                        .foregroundStyle(theme.swiftUIForeground)
+                    Text("Connect directly with your TAO account — no QR code needed.")
+                        .font(.caption)
+                        .foregroundStyle(theme.swiftUIMuted)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer(minLength: 8)
+                Button {
+                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                    Task { await app.discoverAndAutoConnectCloudHosts() }
+                } label: {
+                    Image(systemName: "arrow.clockwise")
+                        .font(.system(size: 13.5, weight: .semibold))
+                        .foregroundStyle(theme.swiftUIForeground.opacity(0.75))
+                        .frame(width: 32, height: 32)
+                        .background(theme.swiftUIForeground.opacity(0.06), in: Circle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Refresh computers")
+            }
+
+            VStack(spacing: 0) {
+                ForEach(Array(hosts.enumerated()), id: \.element.id) { idx, host in
+                    if idx > 0 {
+                        Rectangle()
+                            .fill(borderColor.opacity(0.65))
+                            .frame(height: 0.5)
+                            .padding(.leading, 42)
+                    }
+                    let isBusy = app.connectingCloudHostHead == host.apiKeyHead
+                    HStack(spacing: 12) {
+                        ZStack(alignment: .bottomTrailing) {
+                            Image(systemName: "desktopcomputer")
+                                .font(.system(size: 16, weight: .medium))
+                                .foregroundStyle(theme.swiftUIForeground.opacity(0.86))
+                                .frame(width: 30, height: 30)
+                                .background(theme.swiftUIForeground.opacity(0.06), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                            Circle()
+                                .fill(host.isOnline ? Color.green : theme.swiftUIMuted.opacity(0.5))
+                                .frame(width: 7, height: 7)
+                                .offset(x: 2, y: 2)
+                        }
+
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(verbatim: host.label ?? host.apiKeyHead)
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(theme.swiftUIForeground)
+                                .lineLimit(1)
+                            HStack(spacing: 6) {
+                                Text(host.isOnline ? "Online" : "Offline")
+                                    .font(.caption2.weight(.medium))
+                                    .foregroundStyle(host.isOnline ? Color.green : theme.swiftUIMuted)
+                                Text(verbatim: "·")
+                                    .font(.caption2)
+                                    .foregroundStyle(theme.swiftUIMuted.opacity(0.5))
+                                Text(verbatim: host.apiKeyHead)
+                                    .font(.caption2.monospaced())
+                                    .foregroundStyle(theme.swiftUIMuted)
+                                    .lineLimit(1)
+                            }
+                        }
+
+                        Spacer(minLength: 8)
+
+                        Button {
+                            UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                            Task { await app.connectCloudHost(host) }
+                        } label: {
+                            Group {
+                                if isBusy {
+                                    TaoGeometricLoader(size: .small, color: primaryFg)
+                                } else {
+                                    Text("Connect")
+                                        .font(.caption.weight(.semibold))
+                                        .foregroundStyle(primaryFg)
+                                }
+                            }
+                            .padding(.horizontal, 14)
+                            .frame(height: 30)
+                            .background(primaryBg, in: Capsule())
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(isBusy)
+                        .accessibilityIdentifier("cloud-host-connect-\(host.apiKeyHead)")
+                    }
+                    .padding(.vertical, 11)
+                }
+            }
+
+            if let err = app.cloudConnectError, !err.isEmpty {
+                Text(err)
+                    .font(.caption)
+                    .foregroundStyle(theme.swiftUIMuted)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            Button {
+                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                app.requestAddComputer()
+            } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: "qrcode.viewfinder")
+                        .font(.system(size: 13, weight: .medium))
+                    Text("Pair another computer with QR code")
+                        .font(.footnote.weight(.medium))
+                }
+                .foregroundStyle(theme.swiftUIForeground.opacity(0.75))
+                .frame(maxWidth: .infinity)
+                .frame(height: 38)
+                .background(theme.swiftUIForeground.opacity(0.05), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(borderColor.opacity(0.7), lineWidth: 0.6))
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("cloud-pair-another-qr")
+        }
+        .padding(18)
+        .background(cardFill, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).strokeBorder(borderColor, lineWidth: 0.6))
+        .shadow(color: theme.isLight ? Color.black.opacity(0.035) : .clear, radius: 12, y: 3)
+        .accessibilityIdentifier("cloud-connectable-hosts-card")
+    }
+
+    private func onboardingCapabilityRow(symbol: String, text: LocalizedStringKey) -> some View {
+        HStack(spacing: 12) {
+            Image(systemName: symbol)
+                .font(.system(size: 14.5, weight: .regular))
+                .foregroundStyle(theme.swiftUIForeground.opacity(0.75))
+                .frame(width: 22, height: 22)
+            Text(text)
+                .font(.footnote)
+                .foregroundStyle(theme.swiftUIForeground.opacity(0.88))
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 12)
+    }
+
+    private func onboardingHairline(_ color: Color) -> some View {
+        Rectangle()
+            .fill(color)
+            .frame(height: 0.5)
+            .padding(.leading, 50)
+    }
+
+    private func onboardingProgressStrip(signedIn: Bool) -> some View {
+        let dotColor = signedIn ? theme.swiftUIForeground.opacity(0.28) : theme.swiftUIBorder
+        return HStack(spacing: 10) {
+            onboardingStepBadge(
+                step: 1,
+                title: "Sign in",
+                completed: signedIn,
+                active: !signedIn
+            )
+            // Crisp 3-pixel dotted connector echoing TAO's pixel geometry
+            HStack(spacing: 3) {
+                ForEach(0..<3, id: \.self) { _ in
+                    Rectangle()
+                        .fill(dotColor)
+                        .frame(width: 2, height: 2)
+                }
+            }
+            onboardingStepBadge(
+                step: 2,
+                title: "Connect computer",
+                completed: !app.profiles.isEmpty,
+                active: signedIn
+            )
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 7)
+        .background(
+            theme.swiftUISurfaceElevated.opacity(theme.isLight ? 0.90 : 0.78),
+            in: Capsule()
+        )
+        .overlay(
+            Capsule()
+                .strokeBorder(theme.swiftUIBorder.opacity(theme.isLight ? 0.55 : 0.68), lineWidth: 0.6)
+        )
+        .accessibilityIdentifier("workspace-onboarding-steps")
+    }
+
+    private func onboardingStepBadge(step: Int, title: LocalizedStringKey, completed: Bool, active: Bool) -> some View {
+        let taoViolet = theme.isLight
+            ? Color(red: 139 / 255, green: 70 / 255, blue: 246 / 255)
+            : Color(red: 161 / 255, green: 95 / 255, blue: 252 / 255)
+
+        return HStack(spacing: 7) {
+            PixelOnboardingStepGlyph(
+                step: step,
+                completed: completed,
+                active: active,
+                foreground: theme.swiftUIForeground,
+                muted: theme.swiftUIMuted,
+                accent: taoViolet,
+                border: theme.swiftUIBorder,
+                isLight: theme.isLight
+            )
+            .frame(width: 18, height: 18)
+            .accessibilityHidden(true)
+
+            Text(title)
+                .font(.caption.weight(active ? .semibold : .medium))
+                .foregroundStyle(active ? theme.swiftUIForeground : theme.swiftUIMuted)
+                .lineLimit(1)
         }
     }
 
@@ -2497,323 +3210,6 @@ struct HomeHubView: View {
 }
 
 // MARK: sheets
-
-/// New Terminal modal inspired by modern agent launchers:
-/// - Top tabs: New terminal | History (resumes past Claude/Codex sessions from the host)
-/// - 2-column engine grid (Terminal, Claude Code, Codex, OpenCode, Gemini CLI)
-/// - Optional skip-permissions checkbox for Claude Code / Codex
-/// - Custom terminal name + full-width Cancel / Create buttons.
-private struct NewTerminalSheet: View {
-    enum Tab { case create, history }
-    enum Engine: String, CaseIterable, Identifiable {
-        case terminal, claude, codex, opencode, antigravity, gemini
-        var id: String { rawValue }
-        var title: String {
-            switch self {
-            case .terminal: "Terminal"
-            case .claude: "Claude Code"
-            case .codex: "Codex"
-            case .opencode: "OpenCode"
-            case .antigravity: "Antigravity"
-            case .gemini: "Gemini CLI"
-            }
-        }
-        var agentTag: String? { self == .terminal ? nil : rawValue }
-        var skipFlag: String? {
-            switch self {
-            case .claude: "--dangerously-skip-permissions"
-            case .codex: "--full-auto"
-            case .antigravity: "--dangerously-skip-permissions"
-            default: nil
-            }
-        }
-        func launchCommand(skipPermissions: Bool) -> String? {
-            switch self {
-            case .terminal: return nil
-            case .claude: return skipPermissions ? "claude --dangerously-skip-permissions" : "claude"
-            case .codex: return skipPermissions ? "codex --full-auto" : "codex"
-            case .opencode: return "opencode"
-            case .antigravity: return skipPermissions ? "agy --dangerously-skip-permissions" : "agy"
-            case .gemini: return "gemini"
-            }
-        }
-    }
-
-    let session: HostSession
-    let workspaceName: String?
-    let cwd: String?
-    let nextNumber: Int
-    let onCreate: (String?, String?, String?) async -> Void
-    let onResumeHistory: (TerminalSession.AgentHistoryItem) async -> Void
-
-    @Environment(\.dismiss) private var dismiss
-    @AppStorage("newTerminalSkipPermissions") private var skipPermissions = false
-    @State private var tab: Tab = .create
-    @State private var engine: Engine = .claude
-    @State private var name = ""
-    @State private var creating = false
-    @State private var history: [TerminalSession.AgentHistoryItem] = []
-    @State private var loadingHistory = false
-
-    private static let accent = Color(red: 217 / 255, green: 119 / 255, blue: 87 / 255)
-    private static let sheetBg = Color(red: 22 / 255, green: 22 / 255, blue: 26 / 255)
-
-    private var placeholderName: String {
-        switch engine {
-        case .terminal: "Term \(nextNumber)"
-        case .claude: "Claude \(nextNumber)"
-        case .codex: "Codex \(nextNumber)"
-        case .opencode: "OpenCode \(nextNumber)"
-        case .antigravity: "Antigravity \(nextNumber)"
-        case .gemini: "Gemini \(nextNumber)"
-        }
-    }
-
-    var body: some View {
-        VStack(spacing: 0) {
-            // Top modal tab header
-            HStack(spacing: 18) {
-                modalTab(.create, symbol: "apple.terminal", title: "New terminal")
-                modalTab(.history, symbol: "clock.arrow.circlepath", title: "History")
-                Spacer()
-                Button { dismiss() } label: {
-                    Image(systemName: "xmark")
-                        .font(.system(size: 15, weight: .medium))
-                        .foregroundStyle(.secondary)
-                        .frame(width: 32, height: 32)
-                }
-                .buttonStyle(.plain)
-            }
-            .padding(.horizontal, 18)
-            .padding(.top, 14)
-            .overlay(alignment: .bottom) { Color.white.opacity(0.08).frame(height: 0.5) }
-
-            if tab == .create {
-                createBody
-            } else {
-                historyBody
-            }
-        }
-        .background(Self.sheetBg.ignoresSafeArea())
-        .preferredColorScheme(.dark)
-        .presentationDetents([.large])
-        .presentationDragIndicator(.visible)
-        .task(id: tab) {
-            guard tab == .history, history.isEmpty else { return }
-            loadingHistory = true
-            history = await session.listAgentSessions(cwd: cwd)
-            loadingHistory = false
-        }
-    }
-
-    private func modalTab(_ value: Tab, symbol: String, title: LocalizedStringKey) -> some View {
-        let selected = tab == value
-        return Button { tab = value } label: {
-            VStack(spacing: 8) {
-                HStack(spacing: 6) {
-                    Image(systemName: symbol).font(.system(size: 13))
-                    Text(title).font(.subheadline.weight(selected ? .semibold : .medium))
-                }
-                .foregroundStyle(selected ? .white : .secondary)
-                (selected ? Self.accent : Color.clear).frame(height: 2)
-            }
-        }
-        .buttonStyle(.plain)
-    }
-
-    private var createBody: some View {
-        VStack(spacing: 0) {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 16) {
-                    if let workspaceName {
-                        HStack(spacing: 8) {
-                            Image(systemName: "folder").foregroundStyle(.secondary)
-                            VStack(alignment: .leading, spacing: 1) {
-                                Text(verbatim: workspaceName).font(.subheadline.weight(.medium)).foregroundStyle(.white)
-                                if let cwd, !cwd.isEmpty {
-                                    Text(verbatim: cwd).font(.caption2.monospaced()).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
-                                }
-                            }
-                            Spacer()
-                        }
-                        .padding(12)
-                        .background(Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Color.white.opacity(0.1), lineWidth: 1))
-                    }
-
-                    // 2-column engine grid
-                    let cols = [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)]
-                    LazyVGrid(columns: cols, spacing: 10) {
-                        ForEach(Engine.allCases) { item in
-                            engineCell(item)
-                        }
-                    }
-
-                    // Skip permissions toggle (for Claude Code / Codex)
-                    if let flag = engine.skipFlag {
-                        Button { skipPermissions.toggle() } label: {
-                            HStack(spacing: 10) {
-                                Image(systemName: skipPermissions ? "checkmark.square.fill" : "square")
-                                    .font(.system(size: 18))
-                                    .foregroundStyle(skipPermissions ? Self.accent : .secondary)
-                                Text(verbatim: flag)
-                                    .font(.system(size: 13, design: .monospaced))
-                                    .foregroundStyle(.white.opacity(0.85))
-                                Spacer()
-                            }
-                            .padding(.vertical, 4)
-                            .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                    }
-
-                    // Optional name field
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text("Name (optional)")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                        TextField(placeholderName, text: $name)
-                            .font(.body)
-                            .foregroundStyle(.white)
-                            .padding(.horizontal, 12)
-                            .frame(height: 42)
-                            .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                            .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Color.white.opacity(0.12), lineWidth: 1))
-                            .accessibilityIdentifier("new-terminal-name")
-                    }
-                }
-                .padding(18)
-            }
-
-            // Full-width Cancel / Create footer
-            HStack(spacing: 12) {
-                Button { dismiss() } label: {
-                    Text("Cancel")
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(.white.opacity(0.85))
-                        .frame(maxWidth: .infinity)
-                        .frame(height: 44)
-                        .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                }
-                .buttonStyle(.plain)
-
-                Button {
-                    creating = true
-                    Task {
-                        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
-                        let finalName = trimmed.isEmpty ? placeholderName : trimmed
-                        await onCreate(finalName, engine.agentTag, engine.launchCommand(skipPermissions: skipPermissions))
-                        dismiss()
-                    }
-                } label: {
-                    Group {
-                        if creating { ProgressView().tint(.white) }
-                        else { Text("Create").font(.subheadline.weight(.semibold)).foregroundStyle(.white) }
-                    }
-                    .frame(maxWidth: .infinity)
-                    .frame(height: 44)
-                    .background(Self.accent, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                }
-                .buttonStyle(.plain)
-                .disabled(creating)
-                .accessibilityIdentifier("new-terminal-confirm")
-            }
-            .padding(.horizontal, 18)
-            .padding(.vertical, 14)
-            .background(Color.black.opacity(0.2))
-        }
-    }
-
-    private func engineCell(_ item: Engine) -> some View {
-        let selected = engine == item
-        return Button { engine = item } label: {
-            HStack(spacing: 9) {
-                engineIcon(item)
-                Text(verbatim: item.title)
-                    .font(.subheadline.weight(selected ? .semibold : .medium))
-                    .foregroundStyle(selected ? .white : .white.opacity(0.75))
-                    .lineLimit(1)
-                Spacer(minLength: 2)
-                if selected {
-                    Image(systemName: "checkmark")
-                        .font(.system(size: 12, weight: .bold))
-                        .foregroundStyle(Self.accent)
-                }
-            }
-            .padding(.horizontal, 12)
-            .frame(height: 44)
-            .background(selected ? Self.accent.opacity(0.14) : Color.white.opacity(0.04), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .strokeBorder(selected ? Self.accent.opacity(0.8) : Color.white.opacity(0.08), lineWidth: 1)
-            )
-        }
-        .buttonStyle(.plain)
-    }
-
-    @ViewBuilder
-    private func engineIcon(_ item: Engine) -> some View {
-        switch item {
-        case .terminal: AgentIconView(kind: .terminal, size: 18)
-        case .claude: AgentIconView(kind: .claude, size: 18)
-        case .codex: AgentIconView(kind: .codex, size: 18)
-        case .opencode:
-            Image(systemName: "square.inset.filled").font(.system(size: 15)).foregroundStyle(.white.opacity(0.9)).frame(width: 18, height: 18)
-        case .antigravity: AgentIconView(kind: .antigravity, size: 18)
-        case .gemini:
-            Image(systemName: "sparkles").font(.system(size: 15)).foregroundStyle(.blue).frame(width: 18, height: 18)
-        }
-    }
-
-    private var historyBody: some View {
-        let visibleHistory = history.filter { !session.isHistoryItemClaimed($0) }
-        return Group {
-            if loadingHistory {
-                VStack { Spacer(); ProgressView(); Spacer() }
-            } else if visibleHistory.isEmpty {
-                ContentUnavailableView {
-                    Label("No recent conversations", systemImage: "clock")
-                } description: {
-                    Text("Past Claude Code or Codex sessions in this folder appear here.")
-                }
-            } else {
-                List(visibleHistory) { item in
-                    let kind = AgentKind.from(agent: item.agent, title: item.title)
-                    Button {
-                        creating = true
-                        Task {
-                            await onResumeHistory(item)
-                            dismiss()
-                        }
-                    } label: {
-                        HStack(spacing: 10) {
-                            AgentIconView(kind: kind, size: 18)
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(verbatim: item.title)
-                                    .font(.subheadline.weight(.medium))
-                                    .foregroundStyle(.white)
-                                    .lineLimit(1)
-                                if let cwd = item.cwd {
-                                    Text(verbatim: cwd).font(.caption2.monospaced()).foregroundStyle(.secondary).lineLimit(1).truncationMode(.head)
-                                }
-                            }
-                            Spacer()
-                            Image(systemName: "arrow.uturn.forward")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                        }
-                        .padding(.vertical, 4)
-                    }
-                    .buttonStyle(.plain)
-                    .disabled((item.resume == nil && item.openSessionId == nil) || creating)
-                    .listRowBackground(Color.clear)
-                }
-                .listStyle(.plain)
-                .scrollContentBackground(.hidden)
-            }
-        }
-    }
-}
 
 /// Interactive folder picker for creating a host workspace: browses real directories on the computer via `RemoteFiles`
 /// with breadcrumbs, search/jump bar, recent workspace shortcuts, and a bottom "Choose <folder>" CTA.
@@ -2999,7 +3395,7 @@ private struct DirectoryPickerSheet: View {
             // Directory list
             Group {
                 if loading && folders.isEmpty {
-                    VStack { Spacer(); ProgressView(); Spacer() }
+                    VStack { Spacer(); TaoGeometricLoader(size: .regular); Spacer() }
                 } else if filteredFolders.isEmpty {
                     VStack(spacing: 6) {
                         Spacer()
@@ -3063,7 +3459,7 @@ private struct DirectoryPickerSheet: View {
                     }
                 } label: {
                     Group {
-                        if creating { ProgressView().tint(.white) }
+                        if creating { TaoGeometricLoader(size: .small, color: .white) }
                         else { Text("Choose \"\(currentName)\"").font(.subheadline.weight(.semibold)).foregroundStyle(.white) }
                     }
                     .frame(maxWidth: .infinity)
@@ -3098,5 +3494,337 @@ private struct DirectoryPickerSheet: View {
             self.error = String(describing: error)
         }
         loading = false
+    }
+}
+
+private struct HubSessionReorderDropDelegate: DropDelegate {
+    let targetID: String
+    let groupIDs: [String]
+    @Binding var draggingID: String?
+    let onReorder: ([String]) -> Void
+
+    func dropEntered(info: DropInfo) {
+        guard let dragged = draggingID, dragged != targetID,
+              let from = groupIDs.firstIndex(of: dragged),
+              let to = groupIDs.firstIndex(of: targetID) else { return }
+        var updated = groupIDs
+        let item = updated.remove(at: from)
+        updated.insert(item, at: to)
+        withAnimation(.easeInOut(duration: 0.16)) {
+            onReorder(updated)
+        }
+    }
+
+    func performDrop(info: DropInfo) -> Bool {
+        draggingID = nil
+        return true
+    }
+
+    func dropUpdated(info: DropInfo) -> DropProposal? {
+        DropProposal(operation: .move)
+    }
+}
+
+private struct T3FloatingTabButtonStyle: ButtonStyle {
+    let theme: AppTheme
+    let isSelected: Bool
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .background {
+                if configuration.isPressed && !isSelected {
+                    Capsule(style: .continuous)
+                        .fill(
+                            theme.isLight
+                                ? Color.black.opacity(0.05)
+                                : Color.white.opacity(0.08)
+                        )
+                }
+            }
+            .scaleEffect(configuration.isPressed ? 0.88 : 1.0)
+            .offset(y: configuration.isPressed ? 0.8 : 0)
+            .animation(.spring(response: 0.25, dampingFraction: 0.54), value: configuration.isPressed)
+    }
+}
+
+/// Minimalist architectural precision-line illustration for the Connect Computer onboarding view:
+/// a Mac host on the left and an iPhone on the right joined by an encrypted dashed link with a
+/// subtle GPU-animated travelling signal pulse and TAO's 9-ray geometric spark node at center.
+private struct HostLinkIllustrationView: View {
+    let foreground: Color
+    let muted: Color
+    let accent: Color
+    let border: Color
+    let isLight: Bool
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var pulseActive = false
+
+    var body: some View {
+        ZStack {
+            Canvas { ctx, size in
+                let cx = size.width / 2
+                let cy = size.height / 2
+
+                // 1. Whisper-soft architectural dot grid behind the link
+                let spacing: CGFloat = 14
+                let cols = 15
+                let rows = 6
+                let startX = cx - CGFloat(cols - 1) * spacing / 2
+                let startY = cy - CGFloat(rows - 1) * spacing / 2
+                for r in 0..<rows {
+                    for c in 0..<cols {
+                        let px = startX + CGFloat(c) * spacing
+                        let py = startY + CGFloat(r) * spacing
+                        let dx = (px - cx) / (size.width * 0.44)
+                        let dy = (py - cy) / (size.height * 0.52)
+                        let falloff = max(0, 1.0 - (dx * dx + dy * dy))
+                        guard falloff > 0.08 else { continue }
+                        let dotRect = CGRect(x: px - 0.9, y: py - 0.9, width: 1.8, height: 1.8)
+                        ctx.fill(
+                            Path(ellipseIn: dotRect),
+                            with: .color(foreground.opacity((isLight ? 0.10 : 0.14) * falloff))
+                        )
+                    }
+                }
+
+                // Device anchor coordinates
+                let macCenter = CGPoint(x: cx - 78, y: cy)
+                let phoneCenter = CGPoint(x: cx + 78, y: cy)
+                let linkStartX = macCenter.x + 36
+                let linkEndX = phoneCenter.x - 20
+
+                // 2. Dashed encrypted link track between Mac and iPhone
+                var track = Path()
+                track.move(to: CGPoint(x: linkStartX, y: cy))
+                track.addLine(to: CGPoint(x: linkEndX, y: cy))
+                ctx.stroke(
+                    track,
+                    with: .color(border.opacity(isLight ? 0.9 : 0.85)),
+                    style: StrokeStyle(lineWidth: 1.2, lineCap: .round, dash: [3.5, 4.5])
+                )
+
+                // 3. Left: minimalist precision-line MacBook silhouette
+                let screenW: CGFloat = 54
+                let screenH: CGFloat = 36
+                let screenRect = CGRect(
+                    x: macCenter.x - screenW / 2,
+                    y: macCenter.y - screenH / 2 - 2,
+                    width: screenW,
+                    height: screenH
+                )
+                let screenPath = Path(roundedRect: screenRect, cornerRadius: 6, style: .continuous)
+                ctx.fill(
+                    screenPath,
+                    with: .color(isLight ? Color.white : foreground.opacity(0.05))
+                )
+                ctx.stroke(
+                    screenPath,
+                    with: .color(foreground.opacity(0.84)),
+                    style: StrokeStyle(lineWidth: 1.6, lineCap: .round, lineJoin: .round)
+                )
+
+                // MacBook slim base line
+                var base = Path()
+                base.move(to: CGPoint(x: macCenter.x - screenW / 2 - 6, y: screenRect.maxY + 4))
+                base.addLine(to: CGPoint(x: macCenter.x + screenW / 2 + 6, y: screenRect.maxY + 4))
+                ctx.stroke(
+                    base,
+                    with: .color(foreground.opacity(0.65)),
+                    style: StrokeStyle(lineWidth: 2.0, lineCap: .round)
+                )
+
+                // Terminal prompt chevron ">_" inside Mac screen
+                var chevron = Path()
+                let px = screenRect.minX + 11
+                let py = screenRect.minY + 13
+                chevron.move(to: CGPoint(x: px, y: py))
+                chevron.addLine(to: CGPoint(x: px + 4.5, y: py + 3.8))
+                chevron.addLine(to: CGPoint(x: px, y: py + 7.6))
+                ctx.stroke(
+                    chevron,
+                    with: .color(accent),
+                    style: StrokeStyle(lineWidth: 1.5, lineCap: .round, lineJoin: .round)
+                )
+                var cursor = Path()
+                cursor.move(to: CGPoint(x: px + 8, y: py + 7.6))
+                cursor.addLine(to: CGPoint(x: px + 14, y: py + 7.6))
+                ctx.stroke(
+                    cursor,
+                    with: .color(foreground.opacity(0.5)),
+                    style: StrokeStyle(lineWidth: 1.5, lineCap: .round)
+                )
+                var secondLine = Path()
+                secondLine.move(to: CGPoint(x: px, y: py + 13.5))
+                secondLine.addLine(to: CGPoint(x: px + 22, y: py + 13.5))
+                ctx.stroke(
+                    secondLine,
+                    with: .color(muted.opacity(0.45)),
+                    style: StrokeStyle(lineWidth: 1.4, lineCap: .round)
+                )
+
+                // 4. Right: minimalist precision-line iPhone silhouette
+                let phoneW: CGFloat = 28
+                let phoneH: CGFloat = 46
+                let phoneRect = CGRect(
+                    x: phoneCenter.x - phoneW / 2,
+                    y: phoneCenter.y - phoneH / 2,
+                    width: phoneW,
+                    height: phoneH
+                )
+                let phonePath = Path(roundedRect: phoneRect, cornerRadius: 7, style: .continuous)
+                ctx.fill(
+                    phonePath,
+                    with: .color(isLight ? Color.white : foreground.opacity(0.05))
+                )
+                ctx.stroke(
+                    phonePath,
+                    with: .color(foreground.opacity(0.84)),
+                    style: StrokeStyle(lineWidth: 1.6, lineCap: .round, lineJoin: .round)
+                )
+
+                // Subtle Dynamic Island pill
+                let island = CGRect(x: phoneCenter.x - 4.5, y: phoneRect.minY + 4.5, width: 9, height: 2.4)
+                ctx.fill(Path(roundedRect: island, cornerRadius: 1.2), with: .color(foreground.opacity(0.45)))
+
+                // Minimalist terminal lines inside iPhone screen
+                for row in 0..<3 {
+                    let y = phoneRect.minY + 15 + CGFloat(row) * 7
+                    let w: CGFloat = row == 0 ? 11 : (row == 1 ? 15 : 9)
+                    var line = Path()
+                    line.move(to: CGPoint(x: phoneRect.minX + 6, y: y))
+                    line.addLine(to: CGPoint(x: phoneRect.minX + 6 + w, y: y))
+                    ctx.stroke(
+                        line,
+                        with: .color(row == 0 ? accent.opacity(0.9) : muted.opacity(0.45)),
+                        style: StrokeStyle(lineWidth: 1.4, lineCap: .round)
+                    )
+                }
+            }
+
+            // GPU-composited travelling encrypted pulse dot (zero MainActor redraw cost)
+            ZStack {
+                Circle()
+                    .fill(accent.opacity(0.20))
+                    .frame(width: 14, height: 14)
+                Circle()
+                    .fill(accent)
+                    .frame(width: 5.2, height: 5.2)
+            }
+            .offset(x: reduceMotion ? 26 : (pulseActive ? 54 : -38))
+            .opacity(reduceMotion ? 0.9 : (pulseActive ? 0.92 : 0.35))
+            .animation(
+                reduceMotion ? nil : .easeInOut(duration: 2.4).repeatForever(autoreverses: true),
+                value: pulseActive
+            )
+
+            // Center TAO brand mark hub badge sitting cleanly above the encrypted link
+            ZStack {
+                Circle()
+                    .fill(isLight ? Color.white : Color(red: 22 / 255, green: 22 / 255, blue: 26 / 255))
+                    .overlay(
+                        Circle()
+                            .strokeBorder(border.opacity(isLight ? 0.85 : 0.9), lineWidth: 1)
+                    )
+                Image(isLight ? "TaoMarkLightBg" : "TaoMarkDarkBg")
+                    .renderingMode(.original)
+                    .resizable()
+                    .interpolation(.high)
+                    .aspectRatio(contentMode: .fit)
+                    .frame(width: 17, height: 17)
+            }
+            .frame(width: 32, height: 32)
+        }
+        .onAppear {
+            if !reduceMotion { pulseActive = true }
+        }
+    }
+}
+
+// MARK: - Minimalist Pixel-Art Onboarding Step Glyph
+
+/// Crisp architectural 7×7 pixel-art micro-tile for the Workspace 2-step onboarding capsule,
+/// harmonizing with TAO's stepped-pixel logo and monochrome + violet visual language.
+private struct PixelOnboardingStepGlyph: View {
+    let step: Int
+    let completed: Bool
+    let active: Bool
+    let foreground: Color
+    let muted: Color
+    let accent: Color
+    let border: Color
+    let isLight: Bool
+
+    var body: some View {
+        let tileFill: Color = {
+            if active {
+                return isLight ? Color(red: 20 / 255, green: 21 / 255, blue: 27 / 255) : Color.white.opacity(0.10)
+            }
+            if completed {
+                return foreground.opacity(isLight ? 0.06 : 0.08)
+            }
+            return Color.clear
+        }()
+
+        let tileBorder: Color = {
+            if active {
+                return accent.opacity(isLight ? 0.45 : 0.55)
+            }
+            return border.opacity(isLight ? 0.7 : 0.75)
+        }()
+
+        ZStack {
+            RoundedRectangle(cornerRadius: 5, style: .continuous)
+                .fill(tileFill)
+                .overlay(
+                    RoundedRectangle(cornerRadius: 5, style: .continuous)
+                        .strokeBorder(tileBorder, lineWidth: 0.75)
+                )
+
+            Canvas { ctx, size in
+                let px: CGFloat = 1.65
+                let grid: CGFloat = 7
+                let originX = (size.width - grid * px) / 2
+                let originY = (size.height - grid * px) / 2
+
+                func dot(_ col: Int, _ row: Int, _ color: Color) {
+                    let rect = CGRect(
+                        x: originX + CGFloat(col) * px,
+                        y: originY + CGFloat(row) * px,
+                        width: px,
+                        height: px
+                    )
+                    ctx.fill(Path(rect), with: .color(color))
+                }
+
+                if completed {
+                    // Minimalist crisp pixel checkmark
+                    let checkColor = foreground.opacity(isLight ? 0.72 : 0.78)
+                    let pts = [(1, 3), (2, 4), (3, 5), (4, 4), (5, 3), (6, 2)]
+                    for (c, r) in pts { dot(c, r, checkColor) }
+                } else if active {
+                    // Active TAO stepped pixel link glyph + signature violet top-right pixel
+                    let ink: Color = isLight ? .white : foreground
+                    let arch = [(1, 5), (2, 4), (3, 3), (4, 3), (4, 4), (4, 5)]
+                    for (c, r) in arch { dot(c, r, ink) }
+                    dot(5, 1, accent)
+                    dot(6, 1, accent)
+                    dot(5, 2, accent)
+                    dot(6, 2, accent)
+                } else {
+                    // Subtle inactive pixel numeral
+                    let ink = muted.opacity(0.65)
+                    if step == 1 {
+                        for (c, r) in [(3, 1), (2, 2), (3, 2), (3, 3), (3, 4), (2, 5), (3, 5), (4, 5)] {
+                            dot(c, r, ink)
+                        }
+                    } else {
+                        for (c, r) in [(2, 1), (3, 1), (4, 1), (4, 2), (3, 3), (2, 4), (2, 5), (3, 5), (4, 5)] {
+                            dot(c, r, ink)
+                        }
+                    }
+                }
+            }
+        }
     }
 }

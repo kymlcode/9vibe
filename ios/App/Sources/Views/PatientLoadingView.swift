@@ -23,67 +23,164 @@ enum CalmStatusColor {
     }
 }
 
-/// Crisp retro-pixel segmented progress bar (sharp pixel blocks gliding smoothly at 60fps — zero blurry card chrome).
+/// Minimalist 2pt indeterminate hairline track with a smooth GPU-animated monochrome shuttle pill
+/// (zero MainActor redraw overhead, native 120Hz ProMotion, respects Reduce Motion).
 struct CalmProgressTrack: View {
-    var height: CGFloat = 5
-    var accent: Color = TerminalSettings.shared.appTheme.swiftUIAccent
-    var trackOpacity: Double = 0.16
-    /// Optional determinate floor (0...1) rendered as softly lit pixel blocks behind the gliding highlight.
+    var height: CGFloat = 2
+    var accent: Color = TerminalSettings.shared.appTheme.swiftUIForeground
+    var trackOpacity: Double = 0.10
+    /// Optional subtle determinate baseline (0...1) rendered beneath the gliding shuttle.
     var baselineFraction: Double? = nil
 
-    var body: some View {
-        TimelineView(.animation(minimumInterval: 1.0 / 60.0)) { context in
-            let period = 1.65
-            let raw = context.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: period) / period
-            let eased = raw < 0.5 ? 4 * raw * raw * raw : 1 - pow(-2 * raw + 2, 3) / 2
-            GeometryReader { geo in
-                let w = max(geo.size.width, 1)
-                let h = max(geo.size.height, 2.5)
-                if h <= 3.2 {
-                    // Ultra-slim inline hairline (e.g. Canvas sub-bar bottom edge)
-                    let segW = max(36, w * 0.36)
-                    let startX = -segW + (w + segW) * eased
-                    ZStack(alignment: .leading) {
-                        Rectangle().fill(accent.opacity(trackOpacity))
-                        Rectangle()
-                            .fill(accent)
-                            .frame(width: segW)
-                            .offset(x: startX)
-                    }
-                    .clipped()
-                } else {
-                    // Crisp pixel-block bar: discrete square/rectangular blocks with 2pt pixel gutters
-                    let blockW = max(5, min(9, h * 1.45))
-                    let gap: CGFloat = 2
-                    let step = blockW + gap
-                    let count = max(8, Int(floor((w + gap) / step)))
-                    let waveCenter = -2.5 + (Double(count) + 5.0) * eased
-                    let litFloor = baselineFraction.map { Int((min(max($0, 0), 1) * Double(count)).rounded(.down)) } ?? 0
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var gliding = false
 
-                    HStack(spacing: gap) {
-                        ForEach(0..<count, id: \.self) { idx in
-                            let dist = abs(Double(idx) - waveCenter)
-                            let alpha: Double = {
-                                if dist < 1.2 { return 1.0 }
-                                if dist < 2.4 { return 0.72 }
-                                if dist < 3.6 { return 0.40 }
-                                if idx < litFloor { return 0.30 }
-                                return trackOpacity
-                            }()
-                            Rectangle()
-                                .fill(accent.opacity(alpha))
-                                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        }
-                    }
+    private var theme: AppTheme { TerminalSettings.shared.appTheme }
+
+    var body: some View {
+        let clampedFloor = baselineFraction.map { min(max($0, 0), 1) } ?? 0
+        let ink = theme.swiftUIForeground
+
+        GeometryReader { geo in
+            let w = max(geo.size.width, 1)
+            let h = max(geo.size.height, 2)
+            let shuttleWidth = max(28, w * 0.32)
+
+            ZStack(alignment: .leading) {
+                Capsule(style: .continuous)
+                    .fill(ink.opacity(trackOpacity))
+
+                if clampedFloor > 0 {
+                    Capsule(style: .continuous)
+                        .fill(ink.opacity(theme.isLight ? 0.18 : 0.22))
+                        .frame(width: max(h, w * clampedFloor))
+                        .animation(.easeOut(duration: 0.55), value: clampedFloor)
                 }
+
+                Capsule(style: .continuous)
+                    .fill(
+                        LinearGradient(
+                            stops: [
+                                .init(color: .clear, location: 0.0),
+                                .init(color: ink.opacity(0.55), location: 0.45),
+                                .init(color: ink.opacity(0.72), location: 0.55),
+                                .init(color: .clear, location: 1.0),
+                            ],
+                            startPoint: .leading,
+                            endPoint: .trailing
+                        )
+                    )
+                    .frame(width: shuttleWidth, height: h)
+                    .offset(x: reduceMotion ? (w - shuttleWidth) * 0.5 : (gliding ? w : -shuttleWidth))
+                    .animation(
+                        reduceMotion ? nil : .easeInOut(duration: 1.45).repeatForever(autoreverses: false),
+                        value: gliding
+                    )
             }
+            .clipShape(Capsule(style: .continuous))
         }
         .frame(height: height)
+        .onAppear {
+            if !reduceMotion { gliding = true }
+        }
         .accessibilityHidden(true)
     }
 }
 
-/// Pure pixel-style typography + animated pixel progress bar with ZERO background box containers.
+/// Architectural filled geometric rotating & morphing loading indicator (replaces all circular spinners).
+/// Two solid rounded-square plates rotate continuously while smoothly morphing between a crisp rounded
+/// square (0° alignment) and a solid 8-point chamfered diamond-star (45° offset), 100% GPU-composited.
+struct TaoGeometricLoader: View {
+    enum Size {
+        case mini
+        case small
+        case regular
+        case large
+        case custom(CGFloat)
+
+        var points: CGFloat {
+            switch self {
+            case .mini: 10
+            case .small: 13
+            case .regular: 17
+            case .large: 24
+            case .custom(let value): value
+            }
+        }
+    }
+
+    var size: Size = .regular
+    var color: Color? = nil
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var spinning = false
+    @State private var morphing = false
+
+    var body: some View {
+        let dim = size.points
+        let plate = dim * 0.72
+        let cornerRadius = max(1.6, plate * 0.27)
+
+        ZStack {
+            plateView(side: plate, cornerRadius: cornerRadius)
+            plateView(side: plate, cornerRadius: cornerRadius)
+                .rotationEffect(.degrees(morphing ? 45 : 0))
+                .scaleEffect(morphing ? 0.90 : 1.0)
+        }
+        .scaleEffect(morphing ? 0.94 : 1.0)
+        .rotationEffect(.degrees(spinning ? 360 : 0))
+        .opacity(reduceMotion ? (morphing ? 0.45 : 0.88) : 1.0)
+        .frame(width: dim, height: dim)
+        .onAppear {
+            if reduceMotion {
+                withAnimation(.easeInOut(duration: 1.2).repeatForever(autoreverses: true)) {
+                    morphing = true
+                }
+            } else {
+                withAnimation(.linear(duration: 2.4).repeatForever(autoreverses: false)) {
+                    spinning = true
+                }
+                withAnimation(.easeInOut(duration: 0.95).repeatForever(autoreverses: true)) {
+                    morphing = true
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func plateView(side: CGFloat, cornerRadius: CGFloat) -> some View {
+        if let color {
+            RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                .fill(color)
+                .frame(width: side, height: side)
+        } else {
+            RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                .fill(.foreground)
+                .frame(width: side, height: side)
+        }
+    }
+}
+
+/// Minimalist architectural connection indicator built on TAO's filled geometric morphing loader
+/// (zero circular ring spinners, 100% GPU CoreAnimation).
+private struct MinimalConnectionMark: View {
+    var size: CGFloat = 46
+    var symbol: String? = nil
+    var theme: AppTheme
+
+    var body: some View {
+        let isCompact = symbol == nil
+        let loaderDim = isCompact ? size : max(20, size * 0.44)
+        TaoGeometricLoader(
+            size: .custom(loaderDim),
+            color: theme.swiftUIForeground.opacity(0.88)
+        )
+        .frame(width: size, height: size)
+        .accessibilityHidden(true)
+    }
+}
+
+/// Minimalist, calm connection & screen-wake waiting view aligned with 9Vibe's editorial Day/Night aesthetic.
 struct PatientLoadingView: View {
     enum Kind {
         case computer(name: String)
@@ -98,6 +195,14 @@ struct PatientLoadingView: View {
     @State private var startedAt = Date()
 
     private var theme: AppTheme { TerminalSettings.shared.appTheme }
+
+    private var symbolName: String {
+        switch kind {
+        case .computer: "desktopcomputer"
+        case .screen: "display"
+        case .reconnecting: "arrow.triangle.2.circlepath"
+        }
+    }
 
     private var titleText: LocalizedStringKey {
         switch kind {
@@ -125,11 +230,11 @@ struct PatientLoadingView: View {
 
     private func baselineFraction(elapsed: TimeInterval) -> Double {
         let t = max(elapsed, 0)
-        return min(0.88, 0.20 + 0.68 * (1 - exp(-t / 4.2)))
+        return min(0.86, 0.18 + 0.68 * (1 - exp(-t / 4.2)))
     }
 
     var body: some View {
-        TimelineView(.periodic(from: startedAt, by: 0.6)) { context in
+        TimelineView(.periodic(from: startedAt, by: 0.9)) { context in
             let elapsed = max(0, context.date.timeIntervalSince(startedAt))
             if compact {
                 compactBody(elapsed: elapsed)
@@ -142,51 +247,51 @@ struct PatientLoadingView: View {
 
     private func compactBody(elapsed: TimeInterval) -> some View {
         VStack(alignment: .leading, spacing: 7) {
-            HStack(spacing: 6) {
-                Rectangle()
-                    .fill(theme.swiftUIAccent)
-                    .frame(width: 5, height: 5)
+            HStack(spacing: 8) {
+                MinimalConnectionMark(size: 15, symbol: nil, theme: theme)
                 Text(titleText)
-                    .font(.system(size: 12, weight: .bold, design: .monospaced))
-                    .tracking(0.4)
+                    .font(.system(size: 13, weight: .semibold))
                     .foregroundStyle(theme.swiftUIForeground)
                     .lineLimit(1)
                 Spacer(minLength: 4)
             }
 
-            CalmProgressTrack(height: 5, accent: theme.swiftUIAccent, baselineFraction: baselineFraction(elapsed: elapsed))
+            CalmProgressTrack(height: 2, baselineFraction: baselineFraction(elapsed: elapsed))
 
             Text(detailOverride ?? stageText(elapsed: elapsed))
-                .font(.system(size: 11, design: .monospaced))
+                .font(.system(size: 11.5, weight: .regular))
                 .foregroundStyle(theme.swiftUIMuted)
                 .lineLimit(1)
+                .contentTransition(.opacity)
+                .animation(.easeInOut(duration: 0.25), value: Int(elapsed / 2.0))
         }
         .padding(.horizontal, 6)
         .padding(.vertical, 6)
     }
 
-    /// Background-free pure pixel text + pixel progress bar (no card boxes, no material containers).
     private func fullBody(elapsed: TimeInterval) -> some View {
-        VStack(alignment: .center, spacing: 12) {
-            HStack(spacing: 8) {
-                Rectangle()
-                    .fill(theme.swiftUIAccent)
-                    .frame(width: 6, height: 6)
+        VStack(alignment: .center, spacing: 16) {
+            MinimalConnectionMark(size: 56, symbol: symbolName, theme: theme)
+
+            VStack(spacing: 5) {
                 Text(titleText)
-                    .font(.system(size: 14, weight: .bold, design: .monospaced))
-                    .tracking(0.6)
+                    .font(.system(size: 16, weight: .semibold))
+                    .tracking(-0.25)
                     .foregroundStyle(theme.swiftUIForeground)
+                    .multilineTextAlignment(.center)
+
+                Text(detailOverride ?? stageText(elapsed: elapsed))
+                    .font(.system(size: 13, weight: .regular))
+                    .foregroundStyle(theme.swiftUIMuted)
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .contentTransition(.opacity)
+                    .animation(.easeInOut(duration: 0.28), value: Int(elapsed / 2.2))
             }
 
-            CalmProgressTrack(height: 6, accent: theme.swiftUIAccent, baselineFraction: baselineFraction(elapsed: elapsed))
-                .frame(maxWidth: 236)
-
-            Text(detailOverride ?? stageText(elapsed: elapsed))
-                .font(.system(size: 11.5, design: .monospaced))
-                .foregroundStyle(theme.swiftUIMuted)
-                .multilineTextAlignment(.center)
-                .fixedSize(horizontal: false, vertical: true)
+            CalmProgressTrack(height: 2, baselineFraction: baselineFraction(elapsed: elapsed))
+                .frame(maxWidth: 132)
         }
-        .frame(maxWidth: 280)
+        .frame(maxWidth: 276, alignment: .center)
     }
 }

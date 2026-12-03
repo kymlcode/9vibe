@@ -418,4 +418,383 @@ extension RemoteFiles {
         return try await FileDownloadSession(connection: conn, path: path, limit: min(limit, Self.downloadLimit),
                                              stallTimeout: stallTimeout, onProgress: onProgress).run()
     }
+
+    /// Maximum size streamed directly to a temporary file on disk via `streamMedia:start` (matches host's 500 MiB media cap).
+    public nonisolated static let mediaStreamLimit = 500 * 1024 * 1024
+
+    /// Streams any regular file (video, audio, PDF, archive, large log, or image up to 500 MiB) directly to `destination`
+    /// on disk without buffering the whole payload in RAM.
+    public func downloadToFile(
+        _ path: String,
+        destination: URL,
+        maxBytes: Int = mediaStreamLimit,
+        stallTimeout: TimeInterval = 30,
+        onProgress: (@MainActor (_ received: Int, _ total: Int) -> Void)? = nil
+    ) async throws -> URL {
+        guard let conn = connection() else { throw FileError.notConnected }
+        let clampedLimit = max(1, min(maxBytes, Self.mediaStreamLimit))
+        return try await DiskFileStreamSession(
+            connection: conn,
+            path: path,
+            destination: destination,
+            limit: clampedLimit,
+            stallTimeout: stallTimeout,
+            onProgress: onProgress
+        ).run()
+    }
+}
+
+/// Streams a remote file (`streamMedia:start` with `download:start` fallback) directly into a local `FileHandle`
+/// on disk so large videos, audio, PDFs, and binaries play/preview without RAM pressure.
+@MainActor
+private final class DiskFileStreamSession {
+    private let connection: HostConnection
+    private let path: String
+    private let destination: URL
+    private let limit: Int
+    private let stallTimeout: TimeInterval
+    private let onProgress: (@MainActor (Int, Int) -> Void)?
+
+    private var continuation: CheckedContinuation<URL, Error>?
+    private var subscriptions: [HostConnection.Subscription] = []
+    private var watchdog: Task<Void, Never>?
+    private var fileHandle: FileHandle?
+
+    private var id: UInt32?
+    private var declaredSize: Int = 0
+    private var covered: [Range<Int>] = []
+    private var received: Int = 0
+    private var flowControlled = false
+    private var lastAckedOffset = 0
+    private var lastReported = 0
+    private var finished = false
+    private var cancelled = false
+    private var hostDone = false
+    private var lastActivity = Date()
+    private var giveUpAt: Date?
+
+    private var earlyFrames: [Data] = []
+    private var earlyBytes = 0
+    private var earlyDone: Set<UInt32> = []
+    private var earlyErrors: [UInt32: String] = [:]
+    private static let ackStep = 128 * 1024
+    private static let doneGrace: TimeInterval = 2.0
+
+    init(
+        connection: HostConnection,
+        path: String,
+        destination: URL,
+        limit: Int,
+        stallTimeout: TimeInterval,
+        onProgress: (@MainActor (Int, Int) -> Void)?
+    ) {
+        self.connection = connection
+        self.path = path
+        self.destination = destination
+        self.limit = limit
+        self.stallTimeout = stallTimeout
+        self.onProgress = onProgress
+    }
+
+    func run() async throws -> URL {
+        try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { (c: CheckedContinuation<URL, Error>) in
+                continuation = c
+                start()
+            }
+        } onCancel: {
+            Task { @MainActor in self.cancel() }
+        }
+    }
+
+    private func start() {
+        if cancelled || Task.isCancelled { finish(.failure(CancellationError())); return }
+        guard connection.state == .admitted else { finish(.failure(HostError.notAdmitted)); return }
+        do {
+            let parent = destination.deletingLastPathComponent()
+            try FileManager.default.createDirectory(at: parent, withIntermediateDirectories: true)
+            FileManager.default.createFile(atPath: destination.path, contents: nil)
+            fileHandle = try FileHandle(forWritingTo: destination)
+        } catch {
+            finish(.failure(error))
+            return
+        }
+        subscriptions = [
+            connection.on("file-bin") { [weak self] items in self?.onFrame(items) },
+            connection.on("download:done") { [weak self] items in self?.onDone(items) },
+            connection.on("download:error") { [weak self] items in self?.onError(items) },
+            connection.onClosed { [weak self] reason in self?.finish(.failure(HostError.connectionLost(reason))) },
+        ]
+        Task { await requestStart() }
+    }
+
+    private func requestStart() async {
+        do {
+            let reply = try await connection.request(
+                "streamMedia:start",
+                ["filePath": path, "raw": true, "flow": true],
+                timeout: 15
+            )
+            if let dict = reply as? [String: Any], dict["success"] as? Bool == true {
+                acknowledged(dict, idKey: "streamId")
+                return
+            }
+            if let dict = reply as? [String: Any], let err = dict["error"] as? String, !err.isEmpty {
+                finish(.failure(RemoteFiles.error(for: err)))
+                return
+            }
+            let fallback = try await connection.request("download:start", ["filePath": path, "flow": true], timeout: 15)
+            guard let fbDict = fallback as? [String: Any] else {
+                finish(.failure(HostError.badReply("download:start: \(fallback)")))
+                return
+            }
+            acknowledged(fbDict, idKey: "downloadId")
+        } catch {
+            finish(.failure(error))
+        }
+    }
+
+    private func acknowledged(_ dict: [String: Any], idKey: String) {
+        guard dict["success"] as? Bool == true else {
+            finish(.failure(RemoteFiles.error(for: dict["error"] as? String ?? "")))
+            return
+        }
+        let rawId = RemoteFiles.int(dict[idKey]) ?? RemoteFiles.int(dict["downloadId"]) ?? RemoteFiles.int(dict["streamId"])
+        guard let rawId, let parsedId = UInt32(exactly: rawId) else {
+            finish(.failure(HostError.badReply("stream ack: \(dict)")))
+            return
+        }
+        if finished || cancelled { sendCancel(parsedId); finish(.failure(CancellationError())); return }
+        if dict["size"] == nil || dict["size"] is NSNull {
+            sendCancel(parsedId)
+            finish(.failure(RemoteFiles.FileError.notAFile))
+            return
+        }
+        guard let size = RemoteFiles.int(dict["size"]), size >= 0 else {
+            sendCancel(parsedId)
+            finish(.failure(HostError.badReply("stream size: \(dict)")))
+            return
+        }
+        guard size <= limit else {
+            sendCancel(parsedId)
+            finish(.failure(RemoteFiles.FileError.tooLarge(bytes: size)))
+            return
+        }
+        let isScaledImage = (dict["scaled"] as? Bool == true)
+        self.id = parsedId
+        self.declaredSize = size
+        self.flowControlled = dict["flow"] as? Bool == true
+        self.lastActivity = Date()
+        self.hostDone = earlyDone.contains(parsedId)
+
+        if size == 0 {
+            succeed()
+            return
+        }
+        startWatchdog()
+
+        let buffered = earlyFrames
+        earlyFrames = []
+        for f in buffered where !finished { processFrame(f, allowShortDone: isScaledImage) }
+        if finished { return }
+        if let errText = earlyErrors[parsedId] {
+            finish(.failure(RemoteFiles.error(for: errText)))
+            return
+        }
+        if earlyDone.contains(parsedId) {
+            if isScaledImage && received > 0 && contiguousPrefix == received {
+                succeed()
+            } else {
+                hostSaidDone()
+            }
+        }
+    }
+
+    private var contiguousPrefix: Int {
+        guard let first = covered.first, first.lowerBound == 0 else { return 0 }
+        return first.upperBound
+    }
+
+    private func onFrame(_ items: [Any]) {
+        guard !finished, let data = items.first as? Data else { return }
+        if id == nil {
+            guard let f = DownloadAssembler.parse(data), !f.payload.isEmpty,
+                  !connection.abandonedDownloadIds.contains(f.id),
+                  earlyFrames.count < FileDownloadSession.earlyFrameLimit,
+                  earlyBytes + f.payload.count <= FileDownloadSession.earlyByteLimit else { return }
+            earlyFrames.append(data)
+            earlyBytes += f.payload.count
+            return
+        }
+        processFrame(data, allowShortDone: false)
+    }
+
+    private func processFrame(_ data: Data, allowShortDone: Bool) {
+        guard !finished, let activeId = id, let fh = fileHandle else { return }
+        guard let f = DownloadAssembler.parse(data), f.id == activeId, !f.payload.isEmpty else { return }
+        guard f.offset < declaredSize else { return }
+        let end = min(f.offset + f.payload.count, declaredSize)
+        guard end > f.offset else { return }
+
+        var gaps: [Range<Int>] = []
+        var cursor = f.offset
+        for r in covered {
+            if r.upperBound <= cursor { continue }
+            if r.lowerBound >= end { break }
+            if r.lowerBound > cursor { gaps.append(cursor..<r.lowerBound) }
+            cursor = max(cursor, r.upperBound)
+            if cursor >= end { break }
+        }
+        if cursor < end { gaps.append(cursor..<end) }
+        if gaps.isEmpty { return }
+
+        do {
+            let base = f.payload.startIndex - f.offset
+            var added = 0
+            for gap in gaps {
+                try fh.seek(toOffset: UInt64(gap.lowerBound))
+                let slice = Data(f.payload[(base + gap.lowerBound)..<(base + gap.upperBound)])
+                try fh.write(contentsOf: slice)
+                added += gap.count
+            }
+            covered = Self.merge(covered, f.offset..<end)
+            received += added
+        } catch {
+            sendCancel(activeId)
+            finish(.failure(error))
+            return
+        }
+
+        lastActivity = Date()
+        giveUpAt = giveUpAt.map { max($0, Date().addingTimeInterval(Self.doneGrace)) }
+        if received >= declaredSize {
+            succeed()
+            return
+        }
+        if flowControlled {
+            let prefix = contiguousPrefix
+            if prefix - lastAckedOffset >= Self.ackStep {
+                lastAckedOffset = prefix
+                try? connection.send("download:ack", ["downloadId": Int(activeId), "offset": prefix])
+            }
+        }
+        if received - lastReported >= max(declaredSize / 100, 65_536) {
+            lastReported = received
+            onProgress?(received, declaredSize)
+        }
+    }
+
+    private static func merge(_ ranges: [Range<Int>], _ new: Range<Int>) -> [Range<Int>] {
+        var out: [Range<Int>] = []
+        var current = new
+        var placed = false
+        for r in ranges {
+            if r.upperBound < current.lowerBound {
+                out.append(r)
+            } else if r.lowerBound > current.upperBound {
+                if !placed { out.append(current); placed = true }
+                out.append(r)
+            } else {
+                current = min(r.lowerBound, current.lowerBound)..<max(r.upperBound, current.upperBound)
+            }
+        }
+        if !placed { out.append(current) }
+        return out
+    }
+
+    private func onDone(_ items: [Any]) {
+        guard !finished,
+              let raw = RemoteFiles.int((items.first as? [String: Any])?["downloadId"]),
+              let got = UInt32(exactly: raw) else { return }
+        guard let activeId = id else {
+            earlyDone.insert(got)
+            return
+        }
+        if got == activeId {
+            if received > 0 && contiguousPrefix == received && received <= declaredSize {
+                // Handles scaled-image fallback where actual payload length is smaller than original stat.size
+                succeed()
+            } else {
+                hostSaidDone()
+            }
+        }
+    }
+
+    private func onError(_ items: [Any]) {
+        guard !finished,
+              let dict = items.first as? [String: Any],
+              let raw = RemoteFiles.int(dict["downloadId"]),
+              let got = UInt32(exactly: raw) else { return }
+        let text = dict["error"] as? String ?? ""
+        guard let activeId = id else {
+            earlyErrors[got] = text
+            return
+        }
+        if got == activeId {
+            finish(.failure(RemoteFiles.error(for: text)))
+        }
+    }
+
+    private func hostSaidDone() {
+        hostDone = true
+        if giveUpAt == nil { giveUpAt = Date().addingTimeInterval(Self.doneGrace) }
+    }
+
+    private func startWatchdog() {
+        let tick = UInt64(max(min(stallTimeout / 4, 0.5), 0.05) * 1_000_000_000)
+        watchdog = Task { @MainActor [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: tick)
+                guard let self, !self.finished else { return }
+                let now = Date()
+                if let end = self.giveUpAt, now >= end { self.abandon(RemoteFiles.FileError.incomplete); return }
+                if now.timeIntervalSince(self.lastActivity) > self.stallTimeout { self.abandon(RemoteFiles.FileError.stalled); return }
+            }
+        }
+    }
+
+    private func abandon(_ error: Error) {
+        if let activeId = id { sendCancel(activeId) }
+        finish(.failure(error))
+    }
+
+    private func cancel() {
+        cancelled = true
+        guard !finished else { return }
+        if let activeId = id { sendCancel(activeId) }
+        finish(.failure(CancellationError()))
+    }
+
+    private func sendCancel(_ activeId: UInt32) {
+        connection.noteAbandoned(downloadId: activeId)
+        try? connection.send("download:cancel", ["downloadId": Int(activeId)])
+    }
+
+    private func succeed() {
+        if let activeId = id, !hostDone { sendCancel(activeId) }
+        try? fileHandle?.synchronize()
+        try? fileHandle?.close()
+        fileHandle = nil
+        finish(.success(destination))
+    }
+
+    private func finish(_ result: Result<URL, Error>) {
+        guard !finished else { return }
+        finished = true
+        for s in subscriptions { s.cancel() }
+        subscriptions = []
+        watchdog?.cancel()
+        watchdog = nil
+        earlyFrames = []
+        if let fh = fileHandle {
+            try? fh.close()
+            fileHandle = nil
+        }
+        if case .failure = result {
+            try? FileManager.default.removeItem(at: destination)
+        }
+        let c = continuation
+        continuation = nil
+        c?.resume(with: result)
+    }
 }

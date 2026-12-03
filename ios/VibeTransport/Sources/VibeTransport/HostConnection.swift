@@ -25,6 +25,8 @@ public final class HostConnection {
     public var onKeyIssued: ((String) -> Void)?
     /// Library-level failures worth logging (`wire:error`), never silently dropped.
     public var onWireError: (([Any]) -> Void)?
+    /// Latest `serverInfo` broadcast by the host (captured during handshake before `terminal:ready` as well as live updates).
+    public private(set) var lastServerInfo: TerminalSession.HostServerInfo?
 
     public let identity: DeviceIdentity
     private let credentials: Credentials
@@ -151,6 +153,8 @@ public final class HostConnection {
             reject(.deviceRejected)
         case "device:keyIssued":
             if let tail = (items.first as? [String: Any])?["tail"] as? String { onKeyIssued?(tail) }
+        case "serverInfo":
+            if let info = TerminalSession.parseServerInfo(items) { lastServerInfo = info }
         case "wire:error":
             onWireError?(items)
         default: break
@@ -210,7 +214,7 @@ public final class HostConnection {
     }
 
     /// Fire and forget. Only valid while admitted.
-    public func send(_ event: String, _ payload: [String: Any]? = nil) throws {
+    public func send(_ event: String, _ payload: Any? = nil) throws {
         guard state == .admitted else { throw HostError.notAdmitted }
         wire.emit(event, payload.map { [$0] } ?? [])
     }

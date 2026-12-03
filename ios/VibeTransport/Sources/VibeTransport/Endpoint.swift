@@ -55,28 +55,56 @@ public struct DeviceIdentity: Equatable, Sendable {
         self.deviceId = deviceId
         self.peerId = "\(deviceId):\(instance)"
     }
+
+    /// Generates a unique per-connection `peerId` (`<deviceId>:<prefix>-<rand8>`) while keeping `deviceId` fixed
+    /// across launches so force-quitting and immediately reopening the app never collides with a lingering socket's
+    /// `Connection` entry in the host's `ConnectionRegistry`.
+    public static func fresh(deviceId: String, prefix: String = "app") -> DeviceIdentity {
+        let token = String(UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased().prefix(8))
+        return DeviceIdentity(deviceId: deviceId, instance: "\(prefix)-\(token)")
+    }
 }
 
 /// What the device proves to the host.
 public struct Credentials: Equatable, Sendable {
+    /// Proof-of-Possession bootstrap credential minted via TAO Cloud Connect (single-use; exchanged for the
+    /// permanent host `tail` over the direct Socket.IO handshake via `device:keyIssued`).
+    public struct CloudBootstrap: Equatable, Sendable {
+        public var token: String
+        public var clientPublicKey: String
+        public var ts: Int64
+        public var sig: String
+
+        public init(token: String, clientPublicKey: String, ts: Int64, sig: String) {
+            self.token = token
+            self.clientPublicKey = clientPublicKey
+            self.ts = ts
+            self.sig = sig
+        }
+    }
+
     /// Key HEAD (`sk-xxxxxxxx-xxxxxxxx`), the routing half.
     public var apiKeyHead: String
-    /// Long-term key TAIL, the device secret. Absent on a first pairing, which uses `tempKey` plus the code's tail.
+    /// Long-term key TAIL, the device secret. Absent on a first pairing, which uses `tempKey` plus the code's tail,
+    /// or during a Cloud Connect bootstrap, which uses `cloudBootstrap`.
     public var tail: String?
     /// The host's X25519 key, pinned after the user compared the fp2 characters. With it the tail is sealed;
     /// without it the tail travels in clear (the host accepts both).
     public var pinnedHostX25519: String?
     /// One-time pairing code's 6-character part, during pairing only.
     public var tempKey: String?
+    /// Single-use DPoP-bound Cloud Connect bootstrap proof (cleared once `device:keyIssued` delivers `tail`).
+    public var cloudBootstrap: CloudBootstrap?
     /// HKDF info string for sealing. Only tests change this (to prove a wrong value is refused).
     public var sealInfo: String
 
     public init(apiKeyHead: String, tail: String?, pinnedHostX25519: String? = nil, tempKey: String? = nil,
-                sealInfo: String = TailSeal.defaultInfo) {
+                cloudBootstrap: CloudBootstrap? = nil, sealInfo: String = TailSeal.defaultInfo) {
         self.apiKeyHead = apiKeyHead
         self.tail = tail
         self.pinnedHostX25519 = pinnedHostX25519
         self.tempKey = tempKey
+        self.cloudBootstrap = cloudBootstrap
         self.sealInfo = sealInfo
     }
 
@@ -90,6 +118,14 @@ public struct Credentials: Equatable, Sendable {
             // The web client also sends `connectionMode`; the host never reads it (checked), so it is left out.
         ]
         if let tempKey { auth["tempKey"] = tempKey }
+        if let cloudBootstrap {
+            auth["cloudBootstrap"] = [
+                "token": cloudBootstrap.token,
+                "clientPublicKey": cloudBootstrap.clientPublicKey,
+                "ts": cloudBootstrap.ts,
+                "sig": cloudBootstrap.sig,
+            ]
+        }
         guard let tail, !tail.isEmpty else { return auth }
         if let pinned = pinnedHostX25519, let sealed = TailSeal.seal(tail: tail, hostPublicKey: pinned, info: sealInfo) {
             auth["keyTailSealed"] = ["epk": sealed.epk, "iv": sealed.iv, "ct": sealed.ct]
@@ -122,10 +158,31 @@ public enum RejectReason: Equatable, Sendable {
     }
 }
 
-public enum HostError: Error, Equatable {
+public enum HostError: Error, LocalizedError, Equatable {
     case rejected(RejectReason)
     case connectionLost(String)
     case timeout
     case notAdmitted
     case badReply(String)
+
+    public var errorDescription: String? {
+        switch self {
+        case .rejected(let reason):
+            switch reason {
+            case .mismatch: return "Authentication key mismatch."
+            case .sealUnreadable: return "Host encryption key changed. Please reconnect."
+            case .proofTimeout: return "Host authentication timed out."
+            case .deviceRejected: return "This device was rejected by the host."
+            case .other(let detail): return "Connection rejected: \(detail)"
+            }
+        case .connectionLost(let reason):
+            return reason.isEmpty ? "Connection to the computer was lost." : "Connection lost: \(reason)"
+        case .timeout:
+            return "Request timed out waiting for the host."
+        case .notAdmitted:
+            return "Waiting for host admission."
+        case .badReply(let detail):
+            return detail.isEmpty ? "Received an unexpected reply from the host." : detail
+        }
+    }
 }

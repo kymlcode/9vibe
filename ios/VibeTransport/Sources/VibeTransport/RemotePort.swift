@@ -5,9 +5,9 @@ import Foundation
 /// and blocks off-machine or cross-port redirects.
 @MainActor
 public final class RemotePort {
-    public static let minPort = 1024
-    public static let maxPort = 65535
-    public static let customScheme = "vibe-port"
+    public nonisolated static let minPort = 1024
+    public nonisolated static let maxPort = 65535
+    public nonisolated static let customScheme = "vibe-port"
 
     public struct PortStatus: Equatable, Identifiable, Sendable {
         public var id: Int { port }
@@ -17,6 +17,24 @@ public final class RemotePort {
         public init(port: Int, listening: Bool) {
             self.port = port
             self.listening = listening
+        }
+    }
+
+    /// Auto-discovered local web/dev server running on the host (`getLocalSites` / `portScanner.js`).
+    public struct LocalSite: Equatable, Identifiable, Sendable {
+        public var id: Int { port }
+        public var port: Int
+        public var protocolName: String
+        public var url: String
+        public var name: String
+        public var status: Int?
+
+        public init(port: Int, protocolName: String = "http", url: String? = nil, name: String, status: Int? = nil) {
+            self.port = port
+            self.protocolName = protocolName
+            self.url = url ?? "\(protocolName)://localhost:\(port)"
+            self.name = name
+            self.status = status
         }
     }
 
@@ -81,7 +99,7 @@ public final class RemotePort {
 
     // MARK: pure URL & validation helpers
 
-    public static func isValidPort(_ port: Int) -> Bool {
+    public nonisolated static func isValidPort(_ port: Int) -> Bool {
         port >= minPort && port <= maxPort
     }
 
@@ -135,6 +153,35 @@ public final class RemotePort {
         }
         let hostPort = RemoteFiles.int(dict["hostPort"])
         return PortListResult(allowed: allowed, statuses: statuses, hostPort: hostPort)
+    }
+
+    /// Queries the host's port scanner (`getLocalSites`) to discover live local dev servers (Vite, Next.js, Flask, etc.).
+    public func discoverLocalSites(timeout: TimeInterval = 8) async throws -> [LocalSite] {
+        let conn = try requireConnection()
+        let reply = try await conn.request("getLocalSites", nil, timeout: timeout)
+        return try Self.parseLocalSites(reply)
+    }
+
+    public nonisolated static func parseLocalSites(_ reply: Any) throws -> [LocalSite] {
+        guard let dict = reply as? [String: Any] else {
+            throw PortError.hostRefused("Malformed getLocalSites reply")
+        }
+        if let err = dict["error"] as? String, !err.isEmpty {
+            throw PortError.hostRefused(err)
+        }
+        let rows = dict["sites"] as? [[String: Any]] ?? []
+        var seen = Set<Int>()
+        var sites: [LocalSite] = []
+        for row in rows {
+            guard let port = RemoteFiles.int(row["port"]), isValidPort(port), seen.insert(port).inserted else { continue }
+            let proto = (row["protocol"] as? String)?.lowercased() ?? "http"
+            let rawName = (row["name"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let name = (rawName?.isEmpty == false) ? rawName! : "localhost:\(port)"
+            let url = (row["url"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let status = RemoteFiles.int(row["status"])
+            sites.append(LocalSite(port: port, protocolName: proto, url: url, name: name, status: status))
+        }
+        return sites.sorted { $0.port < $1.port }
     }
 
     @discardableResult

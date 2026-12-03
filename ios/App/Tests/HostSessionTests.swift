@@ -411,7 +411,11 @@ final class HostSessionTests: XCTestCase {
         await s.connect()
         await p.bind(sink: sink, cols: 80, rows: 24)
         world.wires[0].drop()
-        let back = await until { s.phase == .connected && world.wires.count == 2 && !world.wires[1].emitted("joinSession").isEmpty }
+        // The request is recorded before its acknowledgment resets the terminal sink.
+        let back = await until {
+            s.phase == .connected && world.wires.count == 2 && !world.wires[1].emitted("joinSession").isEmpty
+                && sink.resets >= 2
+        }
         XCTAssertTrue(back)
         XCTAssertEqual(sink.resets, 2, "cleared again before the replay")
     }
@@ -583,7 +587,11 @@ final class HostSessionTests: XCTestCase {
         await p1.bind(sink: sink1, cols: 80, rows: 24)
         await p2.bind(sink: sink2, cols: 80, rows: 24)
         world.wires[0].drop()
-        let back = await until { s.phase == .connected && world.wires.count == 2 && world.wires[1].emitted("joinSession").count == 2 }
+        // The wire records the request before its async acknowledgment restores the pane's sink.
+        let back = await until {
+            s.phase == .connected && world.wires.count == 2 && world.wires[1].emitted("joinSession").count == 2
+                && sink1.resets == 2 && sink2.resets == 2
+        }
         XCTAssertTrue(back)
         XCTAssertEqual(sink1.resets, 2); XCTAssertEqual(sink2.resets, 2)
         world.wires[1].deliver("output", [["sessionId": "session-2", "enc": "bin", "seq": 6, "data": Data("after".utf8)]])

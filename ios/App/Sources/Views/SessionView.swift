@@ -60,16 +60,14 @@ struct SessionView: View {
 
     @ViewBuilder
     private var content: some View {
-        if workspace.isMultiComputer {
+        // Keep ONE structural identity for `WorkspaceView` across `.idle/.connecting (cached preview) -> .connected ->
+        // .failed (reconnecting)` so SwiftUI never tears down and recreates every `TerminalHost` or fires a duplicate
+        // 256KB `joinSession` replay when the connection transitions to `.connected`.
+        if showingWorkspace {
             WorkspaceView(model: workspace, isCanvasVisible: isCanvasVisible)
         } else {
             switch session.phase {
             case .connected:
-                WorkspaceView(model: workspace, isCanvasVisible: isCanvasVisible)
-            case .idle where session.hasCachedCanvasPreview,
-                 .connecting where session.hasCachedCanvasPreview:
-                WorkspaceView(model: workspace, isCanvasVisible: isCanvasVisible)
-            case .failed where hadWorkspace && (session.isReconnecting || session.isRetrying):
                 WorkspaceView(model: workspace, isCanvasVisible: isCanvasVisible)
             case .idle, .connecting:
                 PatientLoadingView(kind: .computer(name: session.profile.name))
@@ -101,8 +99,8 @@ struct SessionView: View {
         case .rejected(.deviceRejected): "The computer refused this device."
         case .rejected(.other): "The computer refused the connection."
         case .codeRefused: "The computer did not accept the code. It was wrong or had already been used. Remove this computer and add it again with a new code."
-        case .hostKeyChanged: "The computer's keys are not the ones saved when it was added, so nothing was sent. If you reinstalled 9Vibe on it, remove this computer and add it again with a new code."
-        case .hostOffline: "The computer is not online. Open 9Vibe on it."
+        case .hostKeyChanged: "The computer's keys are not the ones saved when it was added, so nothing was sent. If you reinstalled TAO on it, remove this computer and add it again with a new code."
+        case .hostOffline: "The computer is not online. Open TAO on it."
         case .computerGone: "The server no longer knows this computer. Remove it and add it again with a new code."
         case .unreachable: "Could not reach the computer. Check the address and your network."
         case .timedOut: "Nobody allowed this device in time."

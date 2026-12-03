@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="zh-Hans">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>9Vibe Pixel Kinetic Login Hero Preview</title>
+<style>
+  /* Preview only: a phone-sized frame with a mock of the welcome screen's controls over the hero. */
+  :root { --bg: #141413; --fg: #f5f4f0; --muted: #8e8d89; --pill: #fff; --pill-fg: #141413; --line: rgba(255,255,255,0.15); --capsule: #1c1c1a; }
+  :root[data-theme="light"] { --bg: #faf9f5; --fg: #181817; --muted: #73726c; --pill: #fff; --pill-fg: #141413; --line: #d8d5cc; --capsule: #f1efe9; }
+  html, body { margin: 0; height: 100%; background: #0b0b0a; font-family: -apple-system, "PingFang SC", "SF Pro Text", sans-serif; }
+  .stage { min-height: 100%; display: flex; align-items: center; justify-content: center; gap: 28px; padding: 24px 16px; box-sizing: border-box; flex-wrap: wrap; }
+  .phone { position: relative; width: 390px; height: 844px; max-width: 100%; border-radius: 48px; overflow: hidden; background: var(--bg); box-shadow: 0 0 0 10px #1d1d1c, 0 30px 80px rgba(0,0,0,0.6); }
+  .phone iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; }
+  .ui { position: absolute; inset: 0; display: flex; flex-direction: column; pointer-events: none; color: var(--fg); }
+  .top { height: 54px; margin-top: 50px; display: flex; align-items: center; justify-content: center; position: relative; font: 500 25px/1 ui-serif, Georgia, serif; letter-spacing: -0.3px; }
+  .top .skip { position: absolute; top: 9px; right: 10px; pointer-events: auto; background: none; border: 0; color: var(--muted); font: 500 15px -apple-system, sans-serif; cursor: pointer; padding: 8px 12px; }
+  .spacer { flex: 1; }
+  .tag { text-align: center; font-size: 14.5px; color: var(--muted); padding: 0 24px; margin-bottom: 16px; }
+  .buttons { padding: 0 20px 48px; display: flex; flex-direction: column; gap: 11px; }
+  .pill { height: 52px; border-radius: 26px; background: var(--pill); color: var(--pill-fg); display: flex; align-items: center; justify-content: center; font-size: 16px; font-weight: 500; }
+  :root[data-theme="light"] .pill { box-shadow: 0 1.5px 4px rgba(0,0,0,0.05); border: 1px solid #e3e1da; }
+  .email { height: 52px; border-radius: 26px; border: 1px solid var(--line); background: var(--capsule); color: var(--muted); display: flex; align-items: center; justify-content: center; font-size: 16px; }
+  .terms { text-align: center; color: var(--muted); font-size: 11.5px; margin-top: 8px; }
+  .controls { color: #cfcac2; font: 14px -apple-system, sans-serif; display: flex; flex-direction: column; gap: 10px; max-width: 260px; }
+  .controls button { background: #262624; color: #f5f4f0; border: 1px solid #3a3a37; border-radius: 10px; padding: 10px 14px; font-size: 14px; cursor: pointer; }
+</style>
+</head>
+<body>
+<div class="stage">
+  <div class="phone" id="phone">
+    <iframe id="hero" title="hero"></iframe>
+    <div class="ui">
+      <div class="top">9Vibe<button class="skip">跳过</button></div>
+      <div class="spacer" id="stage"></div>
+      <div class="tag">为远程编程打造的 AI 工作区</div>
+      <div class="buttons">
+        <div class="pill">使用 Google 继续</div>
+        <div class="pill">使用 Apple 继续</div>
+        <div class="pill">使用 GitHub 继续</div>
+        <div class="email">个人或工作电子邮箱</div>
+        <div class="terms">继续即表示您同意 9Vibe 的 服务条款 和 隐私政策</div>
+      </div>
+    </div>
+  </div>
+  <div class="controls">
+    <strong>9Vibe 像素文字快闪登录动画</strong>
+    <span>点击或左右滑动切换 6 幕场景，点击底部 8 个智能体像素按键发送数据光点，拖动点亮像素点阵。</span>
+    <button id="theme">切换深色 / 浅色</button>
+    <button id="lang">切换中文 / English</button>
+  </div>
+</div>
+<script>
+  const HERO_HTML = /*__HERO_JSON__*/"";
+  const frame = document.getElementById("hero");
+  const phone = document.getElementById("phone");
+  const stageEl = document.getElementById("stage");
+  let theme = "dark";
+  let lang = "zh";
+  function stage() {
+    const p = phone.getBoundingClientRect();
+    const s = stageEl.getBoundingClientRect();
+    return { top: s.top - p.top, bottom: s.bottom - p.top };
+  }
+  function load() {
+    document.documentElement.dataset.theme = theme;
+    const config = { theme, lang, stage: stage() };
+    const html = HERO_HTML.replace("<script>", "<script>window.__VIBE_HERO_CONFIG__=" + JSON.stringify(config) + ";<\/script><script>");
+    frame.srcdoc = html;
+  }
+  document.getElementById("theme").onclick = () => {
+    theme = theme === "dark" ? "light" : "dark";
+    document.documentElement.dataset.theme = theme;
+    frame.contentWindow.vibeHero && frame.contentWindow.vibeHero.update({ theme });
+  };
+  document.getElementById("lang").onclick = () => {
+    lang = lang === "zh" ? "en" : "zh";
+    frame.contentWindow.vibeHero && frame.contentWindow.vibeHero.update({ lang });
+  };
+  load();
+</script>
+</body>
+</html>

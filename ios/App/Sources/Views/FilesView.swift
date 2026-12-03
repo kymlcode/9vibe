@@ -16,11 +16,16 @@ struct FilesView: View {
     @State private var model: FilesModel
     @State private var viewing: RemoteFiles.Entry?
     @State private var query = ""
+    @State private var searchScope: FilesModel.SearchScope = .folder
+    @State private var caseSensitive = false
+    @State private var searchTask: Task<Void, Never>?
+    @State private var showingGit = false
     @State private var creatingFolder: Bool? = nil
     @State private var newItemName = ""
     @State private var renamingEntry: RemoteFiles.Entry? = nil
     @State private var renameText = ""
     @State private var deletingEntry: RemoteFiles.Entry? = nil
+    @State private var activeMenuSheet: VibeMenuSpec?
 
     private var theme: AppTheme { TerminalSettings.shared.appTheme }
 
@@ -41,9 +46,51 @@ struct FilesView: View {
             await model.open(startPath)
             if startPath != nil, case .failed = model.folder { await model.open(nil) }
         }
-        .onChange(of: loadedPath) { _, path in if let path { onPathChange?(path) } }
+        .onChange(of: loadedPath) { _, path in
+            if let path { onPathChange?(path) }
+            if searchScope != .folder { scheduleProjectSearch() }
+        }
         // The connection was replaced while it was open: bring the list up to date instead of leaving stale content.
         .onChange(of: session.phase) { _, phase in if phase == .connected { Task { await model.reload() } } }
+        .onChange(of: query) { _, _ in scheduleProjectSearch() }
+        .onChange(of: searchScope) { _, next in
+            if next == .folder {
+                searchTask?.cancel()
+                model.clearProjectSearch()
+            } else {
+                scheduleProjectSearch()
+            }
+        }
+        .onChange(of: caseSensitive) { _, _ in
+            if searchScope == .code { scheduleProjectSearch() }
+        }
+        .onDisappear {
+            searchTask?.cancel()
+            searchTask = nil
+        }
+        .sheet(isPresented: $showingGit) {
+            GitView(session: session, initialPath: loadedPath ?? startPath)
+        }
+        .sheet(item: $activeMenuSheet) { spec in
+            VibeMenuSheet(spec: spec)
+        }
+    }
+
+    private func scheduleProjectSearch() {
+        searchTask?.cancel()
+        guard searchScope != .folder else { return }
+        let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        if q.isEmpty || q.hasPrefix("/") || q.hasPrefix("~") {
+            model.clearProjectSearch()
+            return
+        }
+        let scope = searchScope
+        let cs = caseSensitive
+        searchTask = Task {
+            try? await Task.sleep(nanoseconds: 240_000_000)
+            guard !Task.isCancelled else { return }
+            await model.runProjectSearch(query: q, scope: scope, caseSensitive: cs)
+        }
     }
 
     private var loadedPath: String? { if case .loaded(let listing) = model.folder { listing.path } else { nil } }
@@ -111,7 +158,14 @@ struct FilesView: View {
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
                     ToolbarItem(placement: .topBarLeading) { Button("Done") { dismiss() }.accessibilityIdentifier("files-done") }
-                    ToolbarItem(placement: .topBarTrailing) { menu }
+                    ToolbarItemGroup(placement: .topBarTrailing) {
+                        Button { showingGit = true } label: {
+                            Image(systemName: "arrow.triangle.branch")
+                        }
+                        .accessibilityLabel("Source control")
+                        .accessibilityIdentifier("files-git")
+                        menu
+                    }
                 }
                 .navigationDestination(item: $viewing) { entry in FileTextView(entry: entry, model: model) }
                 .modifier(fileActionDialogs)
@@ -166,8 +220,7 @@ struct FilesView: View {
                     .padding(.horizontal, 14)
                     .padding(.vertical, 8)
                 }
-                ProgressView()
-                    .controlSize(.large)
+                TaoGeometricLoader(size: .large)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .accessibilityIdentifier("files-loading")
             }
@@ -259,6 +312,16 @@ struct FilesView: View {
                     .accessibilityIdentifier("files-path")
 
                     if showTrailingMenu {
+                        Button { showingGit = true } label: {
+                            Image(systemName: "arrow.triangle.branch")
+                                .font(.system(size: isCompact ? 13 : 14.5, weight: .medium))
+                                .foregroundStyle(theme.swiftUIForeground.opacity(0.85))
+                                .frame(width: isCompact ? 24 : 28, height: isCompact ? 24 : 28)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Source control")
+                        .accessibilityIdentifier("files-git")
+
                         menu
                             .frame(width: isCompact ? 24 : 28, height: isCompact ? 24 : 28)
                     }
@@ -266,45 +329,75 @@ struct FilesView: View {
                 .padding(.horizontal, isCompact ? 10 : 14)
                 .padding(.vertical, isCompact ? 4 : 8)
 
-                // Search / jump bar (matches DirectoryPickerSheet; compact when inside small grid/stack tiles)
+                // Search / jump bar + Stage 6 project-wide search scopes (Folder / Find files / Search code)
                 if geo.size.height >= 135 {
-                    HStack(spacing: 8) {
-                        Image(systemName: "magnifyingglass")
-                            .foregroundStyle(theme.swiftUIMuted)
-                            .font(isCompact ? .caption : .subheadline)
-                        TextField("Search files, or enter path like /Users/me", text: $query)
-                            .font(isCompact ? .caption : .subheadline)
-                            .foregroundStyle(theme.swiftUIForeground)
-                            .autocorrectionDisabled()
-                            .textInputAutocapitalization(.never)
-                            .submitLabel(.go)
-                            .onSubmit {
-                                let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
-                                if q.hasPrefix("/") || q.hasPrefix("~") {
-                                    Task {
-                                        await model.open(q)
-                                        if model.notice == nil { query = "" }
+                    VStack(spacing: isCompact ? 4 : 7) {
+                        HStack(spacing: 8) {
+                            Image(systemName: "magnifyingglass")
+                                .foregroundStyle(theme.swiftUIMuted)
+                                .font(isCompact ? .caption : .subheadline)
+                            TextField(searchPlaceholder, text: $query)
+                                .font(isCompact ? .caption : .subheadline)
+                                .foregroundStyle(theme.swiftUIForeground)
+                                .autocorrectionDisabled()
+                                .textInputAutocapitalization(.never)
+                                .submitLabel(searchScope == .folder ? .go : .search)
+                                .accessibilityIdentifier("files-search-input")
+                                .onSubmit {
+                                    let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
+                                    if q.hasPrefix("/") || q.hasPrefix("~") {
+                                        Task {
+                                            await model.open(q)
+                                            if model.notice == nil { query = "" }
+                                        }
+                                    } else if searchScope != .folder {
+                                        Task { await model.runProjectSearch(query: q, scope: searchScope, caseSensitive: caseSensitive) }
                                     }
                                 }
+                            if searchScope == .code {
+                                Button { caseSensitive.toggle() } label: {
+                                    Text(verbatim: "Aa")
+                                        .font(.system(size: 11, weight: .bold))
+                                        .foregroundStyle(caseSensitive ? .white : theme.swiftUIMuted)
+                                        .padding(.horizontal, 6)
+                                        .padding(.vertical, 3)
+                                        .background(caseSensitive ? theme.swiftUIAccent : theme.swiftUISurface, in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+                                }
+                                .buttonStyle(.plain)
+                                .accessibilityLabel("Case sensitive")
+                                .accessibilityIdentifier("files-search-case")
                             }
-                        if !query.isEmpty {
-                            Button { query = "" } label: {
-                                Image(systemName: "xmark.circle.fill")
-                                    .foregroundStyle(theme.swiftUIMuted)
+                            if !query.isEmpty {
+                                Button {
+                                    query = ""
+                                    model.clearProjectSearch()
+                                } label: {
+                                    Image(systemName: "xmark.circle.fill")
+                                        .foregroundStyle(theme.swiftUIMuted)
+                                }
+                                .buttonStyle(.plain)
                             }
-                            .buttonStyle(.plain)
+                        }
+                        .padding(.horizontal, isCompact ? 9 : 12)
+                        .frame(height: isCompact ? 28 : 36)
+                        .background(theme.swiftUISurfaceElevated, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(theme.swiftUIBorder, lineWidth: 1))
+
+                        if !isCompact {
+                            HStack(spacing: 6) {
+                                scopePill(.folder, title: "Folder")
+                                scopePill(.files, title: "Find files")
+                                scopePill(.code, title: "Search code")
+                                Spacer(minLength: 0)
+                            }
                         }
                     }
-                    .padding(.horizontal, isCompact ? 9 : 12)
-                    .frame(height: isCompact ? 28 : 36)
-                    .background(theme.swiftUISurfaceElevated, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-                    .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(theme.swiftUIBorder, lineWidth: 1))
                     .padding(.horizontal, isCompact ? 10 : 14)
-                    .padding(.bottom, isCompact ? 5 : 10)
+                    .padding(.bottom, isCompact ? 5 : 9)
                 }
 
                 // Recent workspace shortcuts (matches DirectoryPickerSheet; shown when enough vertical room)
-                if !isCompact && !recentPaths.isEmpty && query.isEmpty {
+                if !isCompact && !recentPaths.isEmpty && query.isEmpty && searchScope == .folder {
                     VStack(alignment: .leading, spacing: 6) {
                         Text("RECENT")
                             .font(.system(size: 10.5, weight: .semibold))
@@ -350,9 +443,11 @@ struct FilesView: View {
                     .padding(.bottom, 8)
                 }
 
-                // Plain file & folder list (matches DirectoryPickerSheet's clean unboxed rows)
+                // Plain file & folder list OR project-wide file/code search results
                 Group {
-                    if entries.isEmpty {
+                    if searchScope != .folder && !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !query.hasPrefix("/") && !query.hasPrefix("~") {
+                        projectSearchResultsView(compact: isCompact)
+                    } else if entries.isEmpty {
                         VStack(spacing: 6) {
                             Spacer()
                             Image(systemName: "folder")
@@ -388,14 +483,180 @@ struct FilesView: View {
                         .listStyle(.plain)
                         .scrollContentBackground(.hidden)
                         .refreshable { await model.reload() }
+                        .accessibilityIdentifier("files-list")
                     }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .accessibilityIdentifier("files-list")
             }
             .frame(width: geo.size.width, height: geo.size.height, alignment: .topLeading)
             .clipped()
             .background(theme.swiftUIBackground)
+        }
+    }
+
+    private var searchPlaceholder: LocalizedStringKey {
+        switch searchScope {
+        case .folder: "Search files, or enter path like /Users/me"
+        case .files: "Find files in project (2+ chars)…"
+        case .code: "Search code across project…"
+        }
+    }
+
+    private func scopePill(_ scope: FilesModel.SearchScope, title: LocalizedStringKey) -> some View {
+        let selected = searchScope == scope
+        return Button {
+            searchScope = scope
+        } label: {
+            Text(title)
+                .font(.caption.weight(selected ? .semibold : .medium))
+                .foregroundStyle(selected ? .white : theme.swiftUIMuted)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 4)
+                .background(selected ? theme.swiftUIAccent : theme.swiftUISurfaceElevated, in: Capsule())
+                .overlay(Capsule().strokeBorder(selected ? Color.clear : theme.swiftUIBorder, lineWidth: 0.75))
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("files-search-scope-\(scope.rawValue)")
+    }
+
+    @ViewBuilder
+    private func projectSearchResultsView(compact: Bool) -> some View {
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        if model.searching {
+            VStack(spacing: 8) {
+                Spacer()
+                TaoGeometricLoader(size: .regular)
+                Text("Searching project…")
+                    .font(.caption)
+                    .foregroundStyle(theme.swiftUIMuted)
+                Spacer()
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else if let err = model.searchError {
+            VStack(spacing: 8) {
+                Spacer()
+                FailureText(err).multilineTextAlignment(.center).padding(.horizontal, 20)
+                Spacer()
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else if searchScope == .files {
+            if trimmed.count < 2 {
+                VStack(spacing: 6) {
+                    Spacer()
+                    Text("Type at least 2 characters to find files")
+                        .font(.subheadline)
+                        .foregroundStyle(theme.swiftUIMuted)
+                    Spacer()
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else if model.fileSearchHits.isEmpty {
+                VStack(spacing: 6) {
+                    Spacer()
+                    Image(systemName: "doc.text.magnifyingglass").font(.title2).foregroundStyle(theme.swiftUIMuted)
+                    Text("No matching files").font(.subheadline).foregroundStyle(theme.swiftUIMuted)
+                    Spacer()
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                List(model.fileSearchHits) { hit in
+                    Button {
+                        viewing = hit.asEntry
+                    } label: {
+                        HStack(spacing: 10) {
+                            Image(systemName: Self.symbol(for: hit.kind))
+                                .font(.body)
+                                .foregroundStyle(theme.swiftUIAccent)
+                                .frame(width: 22)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(verbatim: hit.name)
+                                    .font(.subheadline.weight(.medium))
+                                    .foregroundStyle(theme.swiftUIForeground)
+                                    .lineLimit(1)
+                                Text(verbatim: hit.relativePath)
+                                    .font(.caption2.monospaced())
+                                    .foregroundStyle(theme.swiftUIMuted)
+                                    .lineLimit(1)
+                                    .truncationMode(.head)
+                            }
+                            Spacer(minLength: 0)
+                        }
+                        .padding(.vertical, 2)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .listRowBackground(Color.clear)
+                    .listRowSeparatorTint(theme.swiftUIBorder)
+                    .accessibilityIdentifier("search-file-hit-\(hit.name)")
+                }
+                .listStyle(.plain)
+                .scrollContentBackground(.hidden)
+                .accessibilityIdentifier("files-search-results")
+            }
+        } else {
+            if model.codeSearchResults.isEmpty {
+                VStack(spacing: 6) {
+                    Spacer()
+                    Image(systemName: "text.magnifyingglass").font(.title2).foregroundStyle(theme.swiftUIMuted)
+                    Text("No matching code").font(.subheadline).foregroundStyle(theme.swiftUIMuted)
+                    Spacer()
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                List {
+                    ForEach(model.codeSearchResults) { result in
+                        VStack(alignment: .leading, spacing: 6) {
+                            Button {
+                                viewing = result.asEntry
+                            } label: {
+                                HStack(spacing: 6) {
+                                    Image(systemName: "doc.text")
+                                        .font(.caption)
+                                        .foregroundStyle(theme.swiftUIAccent)
+                                    Text(verbatim: result.relativePath)
+                                        .font(.caption.weight(.semibold).monospaced())
+                                        .foregroundStyle(theme.swiftUIForeground)
+                                        .lineLimit(1)
+                                        .truncationMode(.head)
+                                    Spacer()
+                                    Text(verbatim: "\(result.matches.count)")
+                                        .font(.caption2.monospacedDigit())
+                                        .foregroundStyle(theme.swiftUIMuted)
+                                }
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityIdentifier("search-code-hit-\(result.relativePath)")
+
+                            ForEach(result.matches.prefix(5)) { m in
+                                Button {
+                                    viewing = result.asEntry
+                                } label: {
+                                    HStack(alignment: .top, spacing: 6) {
+                                        Text(verbatim: ":\(m.line)")
+                                            .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                                            .foregroundStyle(theme.swiftUIAccent)
+                                            .frame(minWidth: 34, alignment: .trailing)
+                                        Text(verbatim: m.lineText.trimmingCharacters(in: .whitespaces))
+                                            .font(.system(size: 11.5, design: .monospaced))
+                                            .foregroundStyle(theme.swiftUIForeground.opacity(0.9))
+                                            .lineLimit(2)
+                                            .frame(maxWidth: .infinity, alignment: .leading)
+                                    }
+                                    .padding(.vertical, 3)
+                                    .padding(.horizontal, 6)
+                                    .background(theme.swiftUISurfaceElevated, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                        .padding(.vertical, 4)
+                        .listRowBackground(Color.clear)
+                        .listRowSeparatorTint(theme.swiftUIBorder)
+                    }
+                }
+                .listStyle(.plain)
+                .scrollContentBackground(.hidden)
+                .accessibilityIdentifier("files-code-search-results")
+            }
         }
     }
 
@@ -488,36 +749,59 @@ struct FilesView: View {
     }
 
     private var menu: some View {
-        Menu {
-            Button {
-                newItemName = ""
-                creatingFolder = false
-            } label: {
-                Label("New file", systemImage: "doc.badge.plus")
-            }
-            .accessibilityIdentifier("files-new-file")
-
-            Button {
-                newItemName = ""
-                creatingFolder = true
-            } label: {
-                Label("New folder", systemImage: "folder.badge.plus")
-            }
-            .accessibilityIdentifier("files-new-folder")
-
-            Divider()
-
-            Toggle(isOn: Binding(get: { model.showHidden }, set: { _ in Task { await model.toggleHidden() } })) {
-                Label("Show hidden files", systemImage: "eye")
-            }
-            Button { Task { await model.reload() } } label: { Label("Refresh", systemImage: "arrow.clockwise") }
+        Button {
+            activeMenuSheet = VibeMenuSpec(
+                title: String(localized: "File actions"),
+                subtitle: loadedPath,
+                symbol: "folder.badge.gearshape",
+                accessibilityID: "files-menu-sheet",
+                sections: [
+                    VibeMenuSection(items: [
+                        VibeMenuItem(
+                            title: String(localized: "New file"),
+                            symbol: "doc.badge.plus",
+                            deferAction: true,
+                            accessibilityID: "files-new-file"
+                        ) {
+                            newItemName = ""
+                            creatingFolder = false
+                        },
+                        VibeMenuItem(
+                            title: String(localized: "New folder"),
+                            symbol: "folder.badge.plus",
+                            deferAction: true,
+                            accessibilityID: "files-new-folder"
+                        ) {
+                            newItemName = ""
+                            creatingFolder = true
+                        }
+                    ]),
+                    VibeMenuSection(items: [
+                        VibeMenuItem(
+                            title: String(localized: "Show hidden files"),
+                            symbol: "eye",
+                            isSelected: model.showHidden
+                        ) {
+                            Task { await model.toggleHidden() }
+                        },
+                        VibeMenuItem(
+                            title: String(localized: "Refresh"),
+                            symbol: "arrow.clockwise"
+                        ) {
+                            Task { await model.reload() }
+                        }
+                    ])
+                ]
+            )
         } label: {
             Image(systemName: "ellipsis.circle")
                 .font(.system(size: 15, weight: .medium))
                 .foregroundStyle(theme.swiftUIForeground.opacity(0.85))
-                .accessibilityLabel("More")
-                .accessibilityIdentifier("files-menu")
+                .contentShape(Rectangle())
         }
+        .buttonStyle(.plain)
+        .accessibilityLabel("More")
+        .accessibilityIdentifier("files-menu")
     }
 }
 
@@ -627,7 +911,7 @@ struct FileTextView: View {
                             Task { await saveEdits() }
                         } label: {
                             if saving {
-                                ProgressView().controlSize(.small)
+                                TaoGeometricLoader(size: .small)
                             } else {
                                 Text("Save").fontWeight(.semibold)
                             }
@@ -715,7 +999,7 @@ struct FileTextView: View {
     private var content: some View {
         switch state {
         case .loading:
-            ProgressView().controlSize(.large).frame(maxWidth: .infinity, maxHeight: .infinity)
+            TaoGeometricLoader(size: .large).frame(maxWidth: .infinity, maxHeight: .infinity)
         case .downloading(let received, let total):
             progress(received, total)
         case .loaded(.text(let preview)):

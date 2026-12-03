@@ -61,6 +61,14 @@ final class FilesModel {
         case failed(Failure)
     }
 
+    enum SearchScope: String, CaseIterable, Identifiable {
+        case folder
+        case files
+        case code
+
+        var id: String { rawValue }
+    }
+
     private(set) var folder: FolderState = .loading
     private var loadedListing: RemoteFiles.Listing? { if case .loaded(let l) = folder { return l } else { return nil } }
     /// Why the last attempt to open a folder failed, while the folder that was already showing stays on screen. Only a
@@ -71,6 +79,13 @@ final class FilesModel {
     /// The path asked for last (nil = home); what Retry and refresh load.
     private(set) var requested: String?
     var showHidden = false
+
+    // MARK: Stage 6 project-wide search state
+    private(set) var fileSearchHits: [RemoteFiles.FileSearchHit] = []
+    private(set) var codeSearchResults: [RemoteFiles.ContentSearchResult] = []
+    private(set) var searching = false
+    private(set) var searchError: Failure?
+    @ObservationIgnored private var searchGeneration = 0
 
     @ObservationIgnored private let files: RemoteFiles
     /// Bumped by every load. A reply for an older load (the user tapped folder A, then B) is dropped, not shown.
@@ -157,6 +172,58 @@ final class FilesModel {
             return nil
         } catch {
             return Self.failure(for: error)
+        }
+    }
+
+    // MARK: Stage 6 global project search
+
+    func clearProjectSearch() {
+        searchGeneration += 1
+        searching = false
+        searchError = nil
+        fileSearchHits = []
+        codeSearchResults = []
+    }
+
+    func runProjectSearch(query: String, scope: SearchScope, caseSensitive: Bool = false) async {
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard scope != .folder, let workspace = loadedListing?.path, !trimmed.isEmpty else {
+            clearProjectSearch()
+            return
+        }
+        if scope == .files && trimmed.count < 2 {
+            searchGeneration += 1
+            searching = false
+            searchError = nil
+            fileSearchHits = []
+            return
+        }
+        searchGeneration += 1
+        let mine = searchGeneration
+        searching = true
+        searchError = nil
+        do {
+            switch scope {
+            case .folder:
+                break
+            case .files:
+                let hits = try await files.searchFiles(workspace: workspace, query: trimmed)
+                guard mine == searchGeneration else { return }
+                fileSearchHits = hits
+                codeSearchResults = []
+            case .code:
+                let results = try await files.searchInFiles(workspace: workspace, query: trimmed, caseSensitive: caseSensitive)
+                guard mine == searchGeneration else { return }
+                codeSearchResults = results
+                fileSearchHits = []
+            }
+            searching = false
+        } catch {
+            guard mine == searchGeneration else { return }
+            searching = false
+            searchError = Self.failure(for: error)
+            fileSearchHits = []
+            codeSearchResults = []
         }
     }
 

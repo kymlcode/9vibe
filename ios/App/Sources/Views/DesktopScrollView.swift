@@ -70,8 +70,31 @@ final class DesktopScrollView: UIScrollView {
 
     var renderer: DesktopRenderer? {
         didSet {
-            // The link sleeps while nothing changes, and wakes when the renderer has something.
-            renderer?.onDirty = { [weak self] in DispatchQueue.main.async { MainActor.assumeIsolated { self?.link?.isPaused = false } } }
+            wireRendererWake()
+        }
+    }
+
+    private func wireRendererWake() {
+        // The link sleeps while nothing changes, and wakes when the renderer has something.
+        renderer?.onDirty = { [weak self] in
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated { self?.link?.isPaused = false }
+            }
+        }
+    }
+
+    /// Guarantees the display link and renderer wake callback remain active across SwiftUI view updates and tab switches.
+    func ensureDisplayLinkWired(wake: Bool = false) {
+        wireRendererWake()
+        if window != nil && link == nil {
+            let proxy = LinkTarget(self)
+            let dl = CADisplayLink(target: proxy, selector: #selector(LinkTarget.tick))
+            dl.preferredFrameRateRange = CAFrameRateRange(minimum: 30, maximum: 60, preferred: 60)
+            dl.add(to: .main, forMode: .common)
+            dl.isPaused = false
+            link = dl
+        } else if wake {
+            link?.isPaused = false
         }
     }
     /// How automatic layout resizing keeps the remote desktop framed.
@@ -88,10 +111,19 @@ final class DesktopScrollView: UIScrollView {
     var onLayout: ((CGSize) -> Void)?
     /// Programmatic auto-zoom changed the relative zoom (`zoomScale / fitScale`): inform the host so capture sharpness matches.
     var onZoomChange: ((Double) -> Void)?
+    /// When true (portrait Canvas Tabs mode with stacked top chrome and no bottom chrome), vertically centers the fitted
+    /// picture against the screen's vertical midpoint (`window.bounds.midY`) instead of the bottom-shifted scroll bounds.
+    var centerInWindowVertically: Bool = false {
+        didSet {
+            guard oldValue != centerInWindowVertically else { return }
+            recenterIfNeeded()
+        }
+    }
 
     private var link: CADisplayLink?
     private var snapshotPending = false
     private var lastBounds = CGSize.zero
+    private var lastOriginInWindow: CGPoint?
     private var contentPoints = CGSize.zero
     private(set) var autoZoomMode: AutoZoomMode = .fit
     private var isAutoZoomed = true
@@ -138,15 +170,40 @@ final class DesktopScrollView: UIScrollView {
         link.add(to: .main, forMode: .common)
         link.isPaused = false                                 // one look at what is already there, then it pauses if idle
         self.link = link
+        recenterIfNeeded()
+        // SwiftUI may finish laying out stacked Canvas top bars 1-3 frames after `didMoveToWindow` without changing
+        // `DesktopScrollView.bounds.size`; re-verify window-relative vertical centering promptly so it never lingers at top.
+        for delayMs in [40, 140, 320] {
+            DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(delayMs)) { [weak self] in
+                guard let self, self.window != nil else { return }
+                self.recenterIfNeeded()
+            }
+        }
+    }
+
+    override func safeAreaInsetsDidChange() {
+        super.safeAreaInsetsDidChange()
+        recenterIfNeeded()
     }
 
     fileprivate func tick() {
+        if let win = window {
+            let originInWin = convert(CGPoint.zero, to: win)
+            if originInWin != lastOriginInWindow {
+                lastOriginInWindow = originInWin
+                recenterIfNeeded()
+            }
+        }
         guard !snapshotPending, let renderer else { return }
         snapshotPending = true
         renderer.snapshot { [weak self] snapshot in
             guard let self else { return }
             snapshotPending = false
-            if let image = snapshot.image { contentView.layer.contents = image }
+            if let image = snapshot.image {
+                let wasEmpty = (contentView.layer.contents == nil)
+                contentView.layer.contents = image
+                if wasEmpty { recenterIfNeeded() }
+            }
             if snapshot.timestamp > 0 || snapshot.needsResync { onSnapshot?(snapshot.timestamp, snapshot.needsResync) }
             if snapshot.isIdle { link?.isPaused = true }
         }
@@ -191,10 +248,16 @@ final class DesktopScrollView: UIScrollView {
 
     override func layoutSubviews() {
         super.layoutSubviews()
-        guard bounds.size != lastBounds else { return }
-        lastBounds = bounds.size
-        updateZoomLimits()
-        onLayout?(bounds.size)
+        let originInWin = window.map { convert(CGPoint.zero, to: $0) }
+        if bounds.size != lastBounds {
+            lastBounds = bounds.size
+            lastOriginInWindow = originInWin
+            updateZoomLimits()
+            onLayout?(bounds.size)
+        } else if originInWin != lastOriginInWindow {
+            lastOriginInWindow = originInWin
+            recenterIfNeeded()
+        }
     }
 
     /// Where the whole picture fits, as a zoom scale.
@@ -234,7 +297,7 @@ final class DesktopScrollView: UIScrollView {
             if autoZoomMode == .fill {
                 scrollToCenter(aroundPercent: fillFocusPercent)
             } else {
-                contentOffset = CGPoint(x: -contentInset.left, y: -contentInset.top)
+                contentOffset = .zero
             }
         }
         updateCursorScale()
@@ -254,17 +317,64 @@ final class DesktopScrollView: UIScrollView {
         let py = CGFloat(min(max(percent.y, 0), 100)) / 100
         let maxX = max(w - bounds.width, 0)
         let maxY = max(h - bounds.height, 0)
-        let targetX = w > bounds.width ? min(max(px * w - bounds.width / 2, 0), maxX) : -contentInset.left
-        let targetY = h > bounds.height ? min(max(py * h - bounds.height / 2, 0), maxY) : -contentInset.top
+        let targetX = w > bounds.width ? min(max(px * w - bounds.width / 2, 0), maxX) : 0
+        let targetY = h > bounds.height ? min(max(py * h - bounds.height / 2, 0), maxY) : 0
         contentOffset = CGPoint(x: targetX, y: targetY)
     }
 
-    /// A picture smaller than the window sits in the middle of it.
+    /// Computes top and bottom `contentInset` so a smaller fitted picture is centered either inside `bounds`
+    /// or, when `centerInWindowVertically` is enabled, aligned with the screen's vertical midpoint (`windowHeight / 2`)
+    /// clamped safely within `[0, boundsHeight - contentHeight]` so it never clips under top bars or off the bottom.
+    static func verticalInsets(
+        contentHeight: CGFloat,
+        boundsHeight: CGFloat,
+        viewMinYInWindow: CGFloat?,
+        windowHeight: CGFloat?,
+        centerInWindowVertically: Bool
+    ) -> (top: CGFloat, bottom: CGFloat) {
+        let slack = boundsHeight - contentHeight
+        guard slack > 0.001 else { return (0, 0) }
+        var top = slack / 2
+        if centerInWindowVertically, let minY = viewMinYInWindow, let winH = windowHeight, winH > 0 {
+            let desiredTop = (winH - contentHeight) / 2 - minY
+            top = min(max(desiredTop, 0), slack)
+        }
+        let bottom = max(0, slack - top)
+        return (top, bottom)
+    }
+
+    private func recenterIfNeeded() {
+        guard contentPoints.width > 0, bounds.width > 0, bounds.height > 0 else { return }
+        centerContent()
+        if isAutoZoomed && autoZoomMode == .fit {
+            if contentOffset != .zero {
+                contentOffset = .zero
+            }
+        }
+    }
+
+    /// Positions `contentView.frame.origin` directly inside `bounds` (with `contentInset = .zero`), matching Apple's
+    /// canonical `UIScrollView` centering pattern so UIKit's initial SwiftUI hosting layout pass resetting `contentOffset`
+    /// to `.zero` NEVER pins a fitted remote desktop frame to the top edge (`y = 0`).
     func centerContent() {
         let w = contentView.frame.width, h = contentView.frame.height
-        let top = (bounds.height - h) / 2
         let left = (bounds.width - w) / 2
-        contentInset = UIEdgeInsets(top: top > 0.001 ? top : 0, left: left > 0.001 ? left : 0, bottom: 0, right: 0)
+        let viewMinYInWindow = window.map { convert(CGPoint.zero, to: $0).y }
+        let vertical = Self.verticalInsets(
+            contentHeight: h,
+            boundsHeight: bounds.height,
+            viewMinYInWindow: viewMinYInWindow,
+            windowHeight: window?.bounds.height,
+            centerInWindowVertically: centerInWindowVertically
+        )
+        let originX = left > 0.001 ? left : 0
+        let originY = vertical.top > 0.001 ? vertical.top : 0
+        if contentInset != .zero {
+            contentInset = .zero
+        }
+        if abs(contentView.frame.origin.x - originX) > 0.25 || abs(contentView.frame.origin.y - originY) > 0.25 {
+            contentView.frame.origin = CGPoint(x: originX, y: originY)
+        }
     }
 
     /// Called when a pinch changes the zoom.

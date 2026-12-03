@@ -12,6 +12,17 @@ struct RemoteDesktopView: View {
     var focused = true
     /// Hidden behind a maximised block or minimised in window mode: pauses streaming until visible again.
     var hidden = false
+    /// When true (Canvas portrait Tabs mode), align the remote screen vertically to the device screen midpoint
+    /// so stacked top navigation chrome never pushes the picture below vertical center.
+    var centerVerticallyInScreen = false
+    /// When true (iPhone Duo right-edge navigation rail), dock landscape Remote Desktop controls on the
+    /// leading edge so they never collide with the app's right-edge navigation sidebar.
+    var navigationRailOnTrailing = false
+    /// When true (iPhone Duo inner screen half-folded portrait), splits upper half = live Mac screen and
+    /// lower half = MacBook trackpad, shortcuts, and keyboard deck.
+    var duoFlexLaptopMode = false
+    /// Extra bottom padding inside the lower control deck to clear the floating bottom navigation bar.
+    var bottomNavClearance: CGFloat = 0
     /// Optional multi-computer switcher shown in the standalone Remote Desktop tab when more than one computer is saved.
     var computers: [HostProfile] = []
     var phaseForComputer: ((UUID) -> HostSession.Phase?)? = nil
@@ -30,8 +41,14 @@ struct RemoteDesktopView: View {
     @State private var restoreOffset: CGSize = .zero
     @GestureState private var restoreDrag: CGSize = .zero
     @State private var restoreDimTask: Task<Void, Never>?
+    @State private var activeMenuSheet: VibeMenuSpec?
+    @State private var mountToken = UUID()
 
     init(session: HostSession, model: RemoteDesktopModel? = nil, embedded: Bool = false, focused: Bool = true, hidden: Bool = false,
+         centerVerticallyInScreen: Bool = false,
+         navigationRailOnTrailing: Bool = false,
+         duoFlexLaptopMode: Bool = false,
+         bottomNavClearance: CGFloat = 0,
          computers: [HostProfile] = [],
          phaseForComputer: ((UUID) -> HostSession.Phase?)? = nil,
          onSelectComputer: ((HostProfile) -> Void)? = nil,
@@ -41,6 +58,10 @@ struct RemoteDesktopView: View {
         self.embedded = embedded
         self.focused = focused
         self.hidden = hidden
+        self.centerVerticallyInScreen = centerVerticallyInScreen
+        self.navigationRailOnTrailing = navigationRailOnTrailing
+        self.duoFlexLaptopMode = duoFlexLaptopMode
+        self.bottomNavClearance = bottomNavClearance
         self.computers = computers
         self.phaseForComputer = phaseForComputer
         self.onSelectComputer = onSelectComputer
@@ -101,62 +122,36 @@ struct RemoteDesktopView: View {
         GeometryReader { geo in
             let landscape = geo.size.width > geo.size.height && geo.size.width >= 520
             let sideWidth = min(max(geo.size.width * 0.47, 352), 396)
+            let global = geo.frame(in: .global)
+            let topBarVisible = !landscape && !isImmersive
+            let keyRowVisible = model.keyboardVisible && !landscape && !isImmersive
+            let topBarAllowance: CGFloat = topBarVisible ? 46 : 0
+            let keyRowAllowance: CGFloat = keyRowVisible ? 47 : 0
+            let surfaceHeight = max(0, geo.size.height - topBarAllowance - keyRowAllowance)
+            let surfaceMidY = global.minY + topBarAllowance + surfaceHeight * 0.5
+            let rawYShift: CGFloat = (centerVerticallyInScreen && !landscape && !isImmersive && !model.keyboardVisible && surfaceHeight > 200 && global.height > 200)
+                ? (UIScreen.main.bounds.midY - surfaceMidY)
+                : 0
+            let maxShift = max(0, (surfaceHeight - 160) * 0.5 - 10)
+            let clampedYShift = min(max(rawYShift, -maxShift), maxShift)
+            let useFlexLaptop = duoFlexLaptopMode && !landscape && !isImmersive
 
-            HStack(spacing: 0) {
-                ZStack {
-                    theme.swiftUIBackground.ignoresSafeArea()
-                    DesktopSurface(model: model, canvasBackground: TerminalTheme.uiColor(theme.background))
-                        .ignoresSafeArea(isImmersive ? .all : .container,
-                                         edges: (landscape || isImmersive) ? .all : [.horizontal, .bottom])
-                        // No touch reaches the picture until it is showing: a tap on a card or on a black screen must click nothing.
-                        .allowsHitTesting(controlling)
-                        .accessibilityIdentifier("desktop-surface")
-                    if embedded && !focused && model.notice == .none {
-                        Color.black.opacity(0.01).contentShape(Rectangle())
-                            .onTapGesture { onFocus() }
-                            .overlay(alignment: .bottom) {
-                                Label("Tap to control", systemImage: "hand.tap")
-                                    .font(.footnote.weight(.medium))
-                                    .padding(.horizontal, 12).padding(.vertical, 6)
-                                    .background(.thinMaterial, in: Capsule())
-                                    .padding(.bottom, 12)
-                                    .allowsHitTesting(false)
-                            }
-                            .accessibilityElement()
-                            .accessibilityLabel("Tap to control")
-                            .accessibilityAddTraits(.isButton)
-                            .accessibilityIdentifier("desktop-focus")
-                    }
-                    if model.notice != .none {
-                        Color.black.opacity(0.01).contentShape(Rectangle()).ignoresSafeArea()     // swallows every touch behind the card
-                    }
-                    noticeOverlay
-                    if let notice = model.refusedKey { refusalToast(notice) }
-                    if !model.composing.isEmpty { composingPreview }
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-
-                if landscape && !isImmersive {
-                    if sideKeyboardVisible {
-                        LandscapeDesktopKeyboardView(
-                            model: model,
-                            onClose: {
-                                withAnimation(.spring(response: 0.30, dampingFraction: 0.86)) {
-                                    sideKeyboardVisible = false
-                                }
-                            }
-                        )
-                        .frame(width: sideWidth)
-                        .frame(maxHeight: .infinity)
-                        .transition(.move(edge: .trailing).combined(with: .opacity))
-                    } else {
-                        landscapeRightControlRail
-                            .frame(width: 58)
-                            .frame(maxHeight: .infinity)
-                            .transition(.opacity)
-                    }
+            // Explicit VStack (no `.safeAreaInset` or nested `GeometryReader` inside `GeometryReader`) guarantees
+            // `DesktopSurface` and `noticeOverlay` always lay out to the full container bounds on cold-start attach.
+            Group {
+                if useFlexLaptop {
+                    flexLaptopDesktopBody
+                } else {
+                    standardDesktopBody(
+                        landscape: landscape,
+                        topBarVisible: topBarVisible,
+                        keyRowVisible: keyRowVisible,
+                        sideWidth: sideWidth,
+                        clampedYShift: clampedYShift
+                    )
                 }
             }
+            .frame(width: geo.size.width, height: geo.size.height, alignment: .topLeading)
             .background(theme.swiftUIBackground.ignoresSafeArea())
             .overlay(alignment: .topTrailing) {
                 if isImmersive {
@@ -166,17 +161,18 @@ struct RemoteDesktopView: View {
             }
             .animation(.spring(response: 0.32, dampingFraction: 0.86), value: sideKeyboardVisible)
             .animation(.spring(response: 0.30, dampingFraction: 0.86), value: isImmersive)
-            // Portrait uses topBar; Landscape moves ALL controls to the symmetric right rail so the desktop fills
-            // 100% of vertical screen height dead-centered between the left nav rail and right control rail!
-            .safeAreaInset(edge: .top, spacing: 0) {
-                if !landscape && !isImmersive {
-                    topBar(landscape: false)
-                }
-            }
-            .safeAreaInset(edge: .bottom, spacing: 0) { if model.keyboardVisible && !landscape && !isImmersive { keyRow } }
             .onAppear {
                 isLandscapeViewport = landscape
-                if landscape && model.keyboardVisible { model.keyboardVisible = false }
+                if (landscape || useFlexLaptop) && model.keyboardVisible { model.keyboardVisible = false }
+            }
+            .onChange(of: useFlexLaptop) { _, flex in
+                if flex && model.keyboardVisible {
+                    model.keyboardVisible = false
+                }
+                Task { @MainActor in
+                    try? await Task.sleep(nanoseconds: 220_000_000)
+                    if isImmersive { model.fill() } else { model.fit() }
+                }
             }
             .onChange(of: landscape) { _, now in
                 isLandscapeViewport = now
@@ -200,6 +196,9 @@ struct RemoteDesktopView: View {
         .statusBarHidden(isImmersive)
         .persistentSystemOverlays(isImmersive ? .hidden : .automatic)
         .environment(\.colorScheme, theme.isLight ? .light : .dark)
+        .sheet(item: $activeMenuSheet) { spec in
+            VibeMenuSheet(spec: spec)
+        }
         // Focus moved to another block: the keyboard and any armed modifier go with it.
         .onChange(of: focused) { _, now in
             if !now {
@@ -225,19 +224,177 @@ struct RemoteDesktopView: View {
             }
         }
         .onAppear {
-            model.appeared(hidden: hidden)
+            model.appeared(token: mountToken, hidden: hidden)
             model.renderer.markDirtyForReattach()
         }
         .onDisappear {
             setImmersive(false)
-            model.disappeared()
+            model.disappeared(token: mountToken)
         }
         .onChange(of: session.phase) { _, _ in model.connectionPhaseChanged() }
+        .onChange(of: session.isWarmingUp) { _, warming in
+            if !warming { model.warmUpEnded() }
+        }
         .onChange(of: scenePhase) { _, phase in
             model.sceneChanged(active: phase == .active)
             // Control Center and the app switcher only make the app inactive: the stream keeps running through them.
             if phase == .background { model.appPhaseChanged(background: true) } else if phase == .active { model.appPhaseChanged(background: false) }
         }
+    }
+
+    // MARK: desktop viewport layer
+
+    @ViewBuilder
+    private var flexLaptopDesktopBody: some View {
+        DuoFlexSplitContainer(
+            badgeTitle: session.profile.name,
+            badgeSubtitle: model.qualityMode.rawValue.uppercased()
+        ) {
+            desktopScreenLayer(landscape: false, clampedYShift: 0, centerInWindow: false)
+        } lower: {
+            VStack(spacing: 0) {
+                topBar(landscape: false, inFlexLaptop: true)
+                if sideKeyboardVisible {
+                    LandscapeDesktopKeyboardView(
+                        model: model,
+                        onClose: {
+                            withAnimation(.spring(response: 0.30, dampingFraction: 0.86)) {
+                                sideKeyboardVisible = false
+                            }
+                        }
+                    )
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else {
+                    DuoFlexTrackpadDeck(
+                        model: model,
+                        controlling: controlling,
+                        onToggleKeyboard: {
+                            if embedded { onFocus() }
+                            model.keyboardVisible = false
+                            withAnimation(.spring(response: 0.28, dampingFraction: 0.86)) {
+                                sideKeyboardVisible.toggle()
+                            }
+                        },
+                        keyboardActive: sideKeyboardVisible
+                    )
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
+            }
+            .padding(.bottom, bottomNavClearance)
+            .background(theme.swiftUIBackground)
+        }
+    }
+
+    @ViewBuilder
+    private func standardDesktopBody(
+        landscape: Bool,
+        topBarVisible: Bool,
+        keyRowVisible: Bool,
+        sideWidth: CGFloat,
+        clampedYShift: CGFloat
+    ) -> some View {
+        let shouldCenter = !landscape && !isImmersive && !model.keyboardVisible && (!embedded || centerVerticallyInScreen)
+        VStack(spacing: 0) {
+            if topBarVisible {
+                topBar(landscape: false)
+            }
+
+            HStack(spacing: 0) {
+                if landscape && !isImmersive && navigationRailOnTrailing && !sideKeyboardVisible {
+                    landscapeRightControlRail
+                        .frame(width: 58)
+                        .frame(maxHeight: .infinity)
+                        .transition(.opacity)
+                }
+
+                desktopScreenLayer(
+                    landscape: landscape,
+                    clampedYShift: clampedYShift,
+                    centerInWindow: shouldCenter
+                )
+
+                if landscape && !isImmersive {
+                    if sideKeyboardVisible {
+                        LandscapeDesktopKeyboardView(
+                            model: model,
+                            onClose: {
+                                withAnimation(.spring(response: 0.30, dampingFraction: 0.86)) {
+                                    sideKeyboardVisible = false
+                                }
+                            }
+                        )
+                        .frame(width: sideWidth)
+                        .frame(maxHeight: .infinity)
+                        .transition(.move(edge: .trailing).combined(with: .opacity))
+                    } else if !navigationRailOnTrailing {
+                        landscapeRightControlRail
+                            .frame(width: 58)
+                            .frame(maxHeight: .infinity)
+                            .transition(.opacity)
+                    }
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+            if keyRowVisible {
+                keyRow
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func desktopScreenLayer(landscape: Bool, clampedYShift: CGFloat, centerInWindow: Bool) -> some View {
+        ZStack {
+            theme.swiftUIBackground
+            DesktopSurface(
+                model: model,
+                canvasBackground: TerminalTheme.uiColor(theme.background),
+                centerInWindowVertically: centerInWindow
+            )
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .ignoresSafeArea(isImmersive ? .all : [], edges: .all)
+            // No touch reaches the picture until it is showing: a tap on a card or on a black screen must click nothing.
+            .allowsHitTesting(controlling)
+            .accessibilityIdentifier("desktop-surface")
+
+            if embedded && !focused && model.notice == .none {
+                Color.black.opacity(0.01).contentShape(Rectangle())
+                    .onTapGesture { onFocus() }
+                    .overlay(alignment: .bottom) {
+                        Label("Tap to control", systemImage: "hand.tap")
+                            .font(.footnote.weight(.medium))
+                            .padding(.horizontal, 12).padding(.vertical, 6)
+                            .background(.thinMaterial, in: Capsule())
+                            .padding(.bottom, 12)
+                            .allowsHitTesting(false)
+                    }
+                    .accessibilityElement()
+                    .accessibilityLabel("Tap to control")
+                    .accessibilityAddTraits(.isButton)
+                    .accessibilityIdentifier("desktop-focus")
+            }
+            if model.notice != .none {
+                Color.black.opacity(0.01).contentShape(Rectangle())     // swallows every touch behind the card
+                noticeOverlay
+                    .padding(.horizontal, 16)
+                    .offset(y: clampedYShift)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
+                    .allowsHitTesting(true)
+                    .transaction { $0.animation = nil }
+            }
+            if model.isMacInputBlockedByAccessibility && model.notice == .none && !isImmersive {
+                VStack {
+                    accessibilityPermissionBanner
+                        .padding(.horizontal, 12)
+                        .padding(.top, 8)
+                    Spacer()
+                }
+                .zIndex(5)
+            }
+            if let notice = model.refusedKey { refusalToast(notice) }
+            if !model.composing.isEmpty { composingPreview }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
     // MARK: toolbar
@@ -265,20 +422,8 @@ struct RemoteDesktopView: View {
             }
 
             if hasComputerSwitcher, let onSelectComputer {
-                Menu {
-                    Section("Switch computer") {
-                        ForEach(computers) { profile in
-                            Button {
-                                onSelectComputer(profile)
-                            } label: {
-                                if profile.id == session.profile.id {
-                                    Label(profile.name, systemImage: "checkmark")
-                                } else {
-                                    Label(profile.name, systemImage: "desktopcomputer")
-                                }
-                            }
-                        }
-                    }
+                Button {
+                    presentComputerPicker(onSelectComputer: onSelectComputer)
                 } label: {
                     ZStack(alignment: .bottomTrailing) {
                         Image(systemName: "desktopcomputer")
@@ -290,7 +435,9 @@ struct RemoteDesktopView: View {
                             .frame(width: 7, height: 7)
                             .offset(x: -4, y: -4)
                     }
+                    .contentShape(Rectangle())
                 }
+                .buttonStyle(.plain)
                 .accessibilityLabel("Switch computer")
                 .accessibilityIdentifier("desktop-computer-picker")
             }
@@ -351,7 +498,8 @@ struct RemoteDesktopView: View {
         .background(theme.swiftUISurfaceElevated.opacity(0.95), in: Capsule())
         .overlay(Capsule().strokeBorder(theme.swiftUIBorder, lineWidth: 1))
         .shadow(color: .black.opacity(theme.isLight ? 0.14 : 0.45), radius: 14, y: 5)
-        .padding(.trailing, 6)
+        .padding(.leading, navigationRailOnTrailing ? 6 : 0)
+        .padding(.trailing, navigationRailOnTrailing ? 0 : 6)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("desktop-landscape-right-rail")
     }
@@ -370,26 +518,14 @@ struct RemoteDesktopView: View {
         .accessibilityIdentifier(id)
     }
 
-    private func topBar(landscape: Bool) -> some View {
+    private func topBar(landscape: Bool, inFlexLaptop: Bool = false) -> some View {
         HStack(spacing: 5) {
             if !embedded {
                 barButton("xmark", label: "Close", id: "desktop-close") { dismiss() }
             }
             if hasComputerSwitcher, let onSelectComputer {
-                Menu {
-                    Section("Switch computer") {
-                        ForEach(computers) { profile in
-                            Button {
-                                onSelectComputer(profile)
-                            } label: {
-                                if profile.id == session.profile.id {
-                                    Label(profile.name, systemImage: "checkmark")
-                                } else {
-                                    Label(profile.name, systemImage: "desktopcomputer")
-                                }
-                            }
-                        }
-                    }
+                Button {
+                    presentComputerPicker(onSelectComputer: onSelectComputer)
                 } label: {
                     HStack(spacing: 4) {
                         Circle()
@@ -408,6 +544,7 @@ struct RemoteDesktopView: View {
                     .overlay(Capsule().strokeBorder(theme.swiftUIBorder, lineWidth: 0.8))
                     .frame(maxWidth: 102, alignment: .leading)
                 }
+                .buttonStyle(.plain)
                 .accessibilityLabel("Switch computer")
                 .accessibilityIdentifier("desktop-computer-picker")
             } else if !embedded {
@@ -428,11 +565,11 @@ struct RemoteDesktopView: View {
             barButton(anyKeyboardVisible ? "keyboard.chevron.compact.down" : "keyboard",
                       label: "Keyboard", id: "desktop-keyboard", active: anyKeyboardVisible) {
                 if embedded { onFocus() }                  // typing goes to the computer: this block takes the touches too
-                if landscape {
+                if landscape || inFlexLaptop {
                     if model.keyboardVisible {
                         model.keyboardVisible = false
                     } else {
-                        withAnimation(.spring(response: 0.32, dampingFraction: 0.86)) {
+                        withAnimation(.spring(response: 0.30, dampingFraction: 0.86)) {
                             sideKeyboardVisible.toggle()
                         }
                     }
@@ -443,7 +580,7 @@ struct RemoteDesktopView: View {
             }
         }
         .padding(.horizontal, 8).padding(.vertical, 6)
-        .background(theme.swiftUISurface)
+        .background(theme.swiftUISurface, ignoresSafeAreaEdges: .top)
         .overlay(alignment: .bottom) { theme.swiftUIBorder.frame(height: 0.5) }
     }
 
@@ -516,18 +653,46 @@ struct RemoteDesktopView: View {
         }
     }
 
+    private func presentComputerPicker(onSelectComputer: @escaping (HostProfile) -> Void) {
+        let items = computers.map { profile in
+            let phase = phaseForComputer?(profile.id) ?? (profile.id == session.profile.id ? session.phase : nil)
+            return VibeMenuItem(
+                id: "desktop-computer-\(profile.id.uuidString)",
+                title: profile.name,
+                symbol: "desktopcomputer",
+                tint: dotColor(for: phase),
+                isSelected: profile.id == session.profile.id
+            ) {
+                onSelectComputer(profile)
+            }
+        }
+        activeMenuSheet = VibeMenuSpec(
+            title: String(localized: "Switch computer"),
+            symbol: "desktopcomputer",
+            accessibilityID: "desktop-computer-picker-sheet",
+            sections: [VibeMenuSection(items: items)]
+        )
+    }
+
     private func qualityMenu(compact: Bool) -> some View {
         let activeName = tierShortTitle(model.activeQualityTier)
         let compactBadge = tierCompactBadge(model.activeQualityTier)
         let autoLabel = String(localized: "Auto (\(activeName))")
-        return Menu {
-            Section("Clarity") {
-                qualityOption(.auto, title: autoLabel)
-                qualityOption(.ultra, title: String(localized: "Ultra HD"))
-                qualityOption(.high, title: String(localized: "HD"))
-                qualityOption(.standard, title: String(localized: "Standard"))
-                qualityOption(.smooth, title: String(localized: "Smooth"))
-            }
+        return Button {
+            activeMenuSheet = VibeMenuSpec(
+                title: String(localized: "Clarity"),
+                symbol: "sparkles.tv",
+                accessibilityID: "desktop-quality-sheet",
+                sections: [
+                    VibeMenuSection(items: [
+                        qualityMenuItem(.auto, title: autoLabel, symbol: "wand.and.stars"),
+                        qualityMenuItem(.ultra, title: String(localized: "Ultra HD"), symbol: "4k.tv"),
+                        qualityMenuItem(.high, title: String(localized: "HD"), symbol: "tv"),
+                        qualityMenuItem(.standard, title: String(localized: "Standard"), symbol: "rectangle.on.rectangle"),
+                        qualityMenuItem(.smooth, title: String(localized: "Smooth"), symbol: "bolt")
+                    ])
+                ]
+            )
         } label: {
             if compact {
                 VStack(spacing: 1) {
@@ -564,50 +729,71 @@ struct RemoteDesktopView: View {
                 .overlay(Capsule().strokeBorder(theme.swiftUIBorder, lineWidth: 0.8))
             }
         }
+        .buttonStyle(.plain)
         .accessibilityLabel("Clarity")
         .accessibilityIdentifier("desktop-quality")
     }
 
-    private func qualityOption(_ mode: RemoteDesktopSession.QualityMode, title: String) -> some View {
-        Button {
+    private func qualityMenuItem(_ mode: RemoteDesktopSession.QualityMode, title: String, symbol: String) -> VibeMenuItem {
+        VibeMenuItem(
+            id: "desktop-quality-\(mode.rawValue)",
+            title: title,
+            symbol: symbol,
+            isSelected: model.qualityMode == mode,
+            accessibilityID: "desktop-quality-\(mode.rawValue)"
+        ) {
             model.selectQuality(mode)
-        } label: {
-            if model.qualityMode == mode {
-                Label(title, systemImage: "checkmark")
-            } else {
-                Text(verbatim: title)
-            }
         }
-        .accessibilityIdentifier("desktop-quality-\(mode.rawValue)")
     }
 
     private var moreMenu: some View {
-        Menu {
+        Button {
+            var sections: [VibeMenuSection] = []
             if model.monitors.count > 1 {
-                Section("Monitors") {
-                    ForEach(model.monitors) { monitor in
-                        Button { model.selectMonitor(monitor.index) } label: {
-                            let title = monitor.name.isEmpty ? "#\(monitor.index + 1)" : monitor.name
-                            if monitor.index == model.activeMonitor { Label(title, systemImage: "checkmark") } else { Text(verbatim: title) }
-                        }
+                let monitorItems = model.monitors.map { monitor -> VibeMenuItem in
+                    let baseName = monitor.name.isEmpty ? "#\(monitor.index + 1)" : monitor.name
+                    let subtitle = monitor.width > 0 && monitor.height > 0 ? "\(monitor.width)×\(monitor.height)" : nil
+                    return VibeMenuItem(
+                        id: "desktop-monitor-\(monitor.index)",
+                        title: baseName,
+                        subtitle: subtitle,
+                        symbol: "display",
+                        isSelected: monitor.index == model.activeMonitor,
+                        accessibilityID: "desktop-monitor-\(monitor.index)"
+                    ) {
+                        model.selectMonitor(monitor.index)
                     }
                 }
-                Divider()
+                sections.append(VibeMenuSection(title: String(localized: "Monitors"), items: monitorItems))
             }
-            Button { model.fit() } label: {
-                Label("Fit to window", systemImage: "viewfinder")
-            }
-            Button { model.selectAllAndCopy() } label: {
-                Label("Select all & copy", systemImage: "doc.on.doc")
-            }
-            .accessibilityIdentifier("desktop-select-all-copy")
+            sections.append(VibeMenuSection(items: [
+                VibeMenuItem(title: String(localized: "Fit to window"), symbol: "viewfinder") {
+                    model.fit()
+                },
+                VibeMenuItem(
+                    title: String(localized: "Select all & copy"),
+                    symbol: "doc.on.doc",
+                    accessibilityID: "desktop-select-all-copy"
+                ) {
+                    model.selectAllAndCopy()
+                }
+            ]))
+            activeMenuSheet = VibeMenuSpec(
+                title: String(localized: "More actions"),
+                symbol: model.monitors.count > 1 ? "display.2" : "ellipsis.circle",
+                accessibilityID: "desktop-more-sheet",
+                sections: sections
+            )
         } label: {
             Image(systemName: model.monitors.count > 1 ? "display.2" : "ellipsis.circle")
                 .font(.system(size: 16, weight: .medium))
                 .foregroundStyle(theme.swiftUIForeground.opacity(0.9))
                 .frame(width: 30, height: 34)
-                .accessibilityLabel("More").accessibilityIdentifier("desktop-more")
+                .contentShape(Rectangle())
         }
+        .buttonStyle(.plain)
+        .accessibilityLabel("More")
+        .accessibilityIdentifier("desktop-more")
     }
 
     /// Minimal translucent floating restore button shown in immersive maximized mode (tappable to restore, draggable if needed).
@@ -724,41 +910,92 @@ struct RemoteDesktopView: View {
 
     // MARK: status
 
+    private var accessibilityPermissionBanner: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "lock.shield.fill")
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(.orange)
+            Text("Mac Accessibility permission is off — mouse & keyboard control is blocked")
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(theme.swiftUIForeground)
+                .lineLimit(2)
+            Spacer(minLength: 4)
+            Button {
+                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                model.requestMacAccessibility()
+            } label: {
+                Text("Open Mac Settings")
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 5)
+                    .background(theme.swiftUIAccent, in: Capsule())
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("desktop-open-mac-accessibility")
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .strokeBorder(Color.orange.opacity(0.45), lineWidth: 0.9)
+        )
+        .shadow(color: .black.opacity(0.22), radius: 10, y: 4)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("desktop-accessibility-banner")
+    }
+
     @ViewBuilder
     private var noticeOverlay: some View {
         switch model.notice {
         case .none:
             EmptyView()
         case .connecting:
-            loadingCard(kind: .screen, detailOverride: nil)
+            minimalScreenLoading(
+                initialText: "Connecting to the screen…",
+                wakingText: "Waking remote display…",
+                dimBackdrop: false
+            )
         case .stillWaiting:
-            // Not a failure: no permission is claimed to be missing.
-            loadingCard(kind: .screen,
-                        detailOverride: "The computer may be slow, or 9Vibe on it may need Screen Recording and Accessibility permission (System Settings, Privacy & Security). Nothing has gone wrong yet.")
+            minimalScreenLoading(
+                initialText: "Waking remote display…",
+                wakingText: nil,
+                dimBackdrop: false
+            )
         case .reconnecting:
-            loadingCard(kind: .reconnecting, detailOverride: nil)
+            minimalScreenLoading(
+                initialText: "Reconnecting smoothly…",
+                wakingText: nil,
+                dimBackdrop: true
+            )
         case .nothingArrived:
             card(symbol: "lock.display", title: "Nothing arrived from the screen",
-                 detail: "On the computer, allow Screen Recording and Accessibility for 9Vibe (System Settings, Privacy & Security), then try again.",
+                 detail: "On the computer, allow Screen Recording and Accessibility for TAO (System Settings, Privacy & Security), then try again.",
                  retry: true)
         case .computerRefused(let text):
             card(symbol: "exclamationmark.triangle", title: "The computer can't share its screen",
-                 detail: "Screen sharing may be off in 9Vibe on the computer, or no display is available.", retry: true, extra: text)
+                 detail: "Screen sharing may be off in TAO on the computer, or no display is available.", retry: true, extra: text)
         }
     }
 
-    /// Background-free pure pixel text + pixel progress bar (zero nested boxes or gray containers).
-    private func loadingCard(kind: PatientLoadingView.Kind, detailOverride: LocalizedStringKey?) -> some View {
-        PatientLoadingView(kind: kind, detailOverride: detailOverride)
-            .accessibilityElement(children: .combine)
-            .accessibilityIdentifier("desktop-status")
-            .padding(24)
+    /// Minimal cardless remote-screen waiting state: single line of text + slim monochrome progress bar only.
+    private func minimalScreenLoading(
+        initialText: LocalizedStringKey,
+        wakingText: LocalizedStringKey?,
+        dimBackdrop: Bool
+    ) -> some View {
+        MinimalScreenLoadingOverlay(
+            initialText: initialText,
+            wakingText: wakingText,
+            dimBackdrop: dimBackdrop
+        )
     }
 
     private func card(symbol: String?, title: LocalizedStringKey, detail: LocalizedStringKey?, retry: Bool, extra: String? = nil) -> some View {
         VStack(spacing: 12) {
             VStack(spacing: 10) {
-                if let symbol { Image(systemName: symbol).font(.system(size: 38)).foregroundStyle(.secondary) } else { ProgressView().controlSize(.large) }
+                if let symbol { Image(systemName: symbol).font(.system(size: 38)).foregroundStyle(.secondary) } else { TaoGeometricLoader(size: .large) }
                 Text(title).font(.headline).multilineTextAlignment(.center)
                 if let detail { Text(detail).font(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.center) }
                 if let extra, !extra.isEmpty { Text(verbatim: extra).font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center) }
@@ -771,5 +1008,52 @@ struct RemoteDesktopView: View {
         .frame(maxWidth: 380)
         .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16))
         .padding(24)
+    }
+}
+
+/// Cardless single-line + slim progress bar loading indicator for Remote Desktop connection & wake states.
+private struct MinimalScreenLoadingOverlay: View {
+    let initialText: LocalizedStringKey
+    let wakingText: LocalizedStringKey?
+    let dimBackdrop: Bool
+
+    @State private var startedAt = Date()
+
+    private var theme: AppTheme { TerminalSettings.shared.appTheme }
+
+    private func baselineFraction(elapsed: TimeInterval) -> Double {
+        let t = max(elapsed, 0)
+        return min(0.88, 0.16 + 0.72 * (1 - exp(-t / 4.0)))
+    }
+
+    var body: some View {
+        TimelineView(.periodic(from: startedAt, by: 0.9)) { context in
+            let elapsed = max(0, context.date.timeIntervalSince(startedAt))
+            let activeText = (wakingText != nil && elapsed >= 2.5) ? wakingText! : initialText
+
+            ZStack {
+                if dimBackdrop {
+                    theme.swiftUIBackground.opacity(0.72)
+                        .ignoresSafeArea(edges: .vertical)
+                }
+                VStack(spacing: 12) {
+                    Text(activeText)
+                        .font(.system(size: 14, weight: .medium))
+                        .foregroundStyle(theme.swiftUIForeground.opacity(0.86))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.85)
+                        .contentTransition(.opacity)
+                        .animation(.easeInOut(duration: 0.25), value: elapsed >= 2.5)
+
+                    CalmProgressTrack(height: 2.5, baselineFraction: baselineFraction(elapsed: elapsed))
+                        .frame(width: 156)
+                }
+                .padding(.horizontal, 24)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .accessibilityElement(children: .combine)
+            .accessibilityIdentifier("desktop-status")
+        }
+        .onAppear { startedAt = Date() }
     }
 }

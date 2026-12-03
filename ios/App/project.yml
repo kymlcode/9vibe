@@ -18,7 +18,7 @@ settings:
   base:
     SWIFT_VERSION: "5.0"
     CURRENT_PROJECT_VERSION: "1"
-    MARKETING_VERSION: "0.1.27"
+    MARKETING_VERSION: "0.1.48"
     ENABLE_USER_SCRIPT_SANDBOXING: YES
     CLANG_ENABLE_MODULES: YES
     SWIFT_STRICT_CONCURRENCY: complete
@@ -56,6 +56,7 @@ targets:
         # signed in to Xcode. Simulator builds need no profile.
         DEVELOPMENT_TEAM: AQ63PRVMQC
         CODE_SIGN_STYLE: Automatic
+        CODE_SIGN_ENTITLEMENTS: App.entitlements
         TARGETED_DEVICE_FAMILY: "1,2"
         INFOPLIST_FILE: Info.plist
         GENERATE_INFOPLIST_FILE: NO
@@ -63,7 +64,7 @@ targets:
     info:
       path: Info.plist
       properties:
-        CFBundleDisplayName: 9Vibe
+        CFBundleDisplayName: TAO
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         CFBundleLocalizations: [en, zh-Hans]
@@ -73,12 +74,16 @@ targets:
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
         UISupportedInterfaceOrientations~ipad: [UIInterfaceOrientationPortrait, UIInterfaceOrientationPortraitUpsideDown, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
         # Connecting to a computer on the same Wi-Fi: iOS asks once, and shows this text.
-        NSLocalNetworkUsageDescription: 9Vibe connects to your computer on your local network.
+        NSLocalNetworkUsageDescription: TAO connects to your computer on your local network.
         # Only to read the QR code your computer shows. The camera is never recorded or stored.
-        NSCameraUsageDescription: 9Vibe uses the camera only to scan the QR code shown on your computer.
+        NSCameraUsageDescription: TAO uses the camera only to scan the QR code shown on your computer.
         # Plain http is allowed only for local-network addresses (LAN, .local, localhost); everything else must be https.
         NSAppTransportSecurity:
           NSAllowsLocalNetworking: true
+        CFBundleURLTypes:
+          - CFBundleTypeRole: Editor
+            CFBundleURLName: cc.9vibe.ios.auth
+            CFBundleURLSchemes: [ninevibe]
         # Deliberately NOT set: ITSAppUsesNonExemptEncryption. Whether the end-to-end encryption needs an export
         # declaration is for the account holder to answer in App Store Connect (docs/release-signing.md).
 

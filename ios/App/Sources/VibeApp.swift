@@ -4,17 +4,27 @@ import UIKit
 @main
 struct VibeApp: App {
     @State private var model = AppModel.live()
+    @State private var duoPosture = DuoPostureManager.shared
     @Environment(\.scenePhase) private var scenePhase
 
     var body: some Scene {
         WindowGroup {
             RootView()
                 .environment(model)
+                .environment(duoPosture)
+                .onOpenURL { url in
+                    Task { await model.handleIncomingURL(url) }
+                }
         }
         // Phones suspend network connections in the background: flush snapshots when leaving and catch up on return.
         .onChange(of: scenePhase) { _, phase in
+            AgentNotificationManager.shared.isAppActive = (phase == .active)
             if phase == .active {
-                Task { await model.resumeAllSessionsIfNeeded() }
+                Task {
+                    await AgentNotificationManager.shared.refreshAuthorizationStatus()
+                    await model.checkPendingOAuthOnForeground()
+                    await model.resumeAllSessionsIfNeeded()
+                }
             } else {
                 model.flushAllSnapshots()
             }
@@ -24,6 +34,7 @@ struct VibeApp: App {
 
 struct RootView: View {
     @Environment(AppModel.self) private var app
+    @Environment(DuoPostureManager.self) private var duoPosture
     @Environment(\.colorScheme) private var systemColorScheme
     private var settings: TerminalSettings { TerminalSettings.shared }
 
@@ -34,32 +45,49 @@ struct RootView: View {
         let activeWorkspace = app.workspace
         let scheme: ColorScheme = appTheme.isLight ? .light : .dark
 
-        WarmRootContainer(
-            showSecondary: showingCanvas,
-            secondaryKey: activeSession?.profile.id,
-            primary: NavigationStack {
-                HomeHubView()
+        ZStack {
+            if app.shouldShowWelcomeAuth {
+                IOSWelcomeAuthView(mode: .initialLanding)
+                    .environment(app)
+                    .environment(duoPosture)
+                    .transition(.opacity)
+            } else {
+                WarmRootContainer(
+                    showSecondary: showingCanvas,
+                    secondaryKey: activeSession?.profile.id,
+                    primary: HomeHubView()
+                        .environment(app)
+                        .environment(duoPosture)
+                        .tint(appTheme.swiftUIAccent)
+                        .environment(\.colorScheme, scheme),
+                    secondary: Group {
+                        if let session = activeSession, let workspace = activeWorkspace {
+                            SessionView(session: session, workspace: workspace, isCanvasVisible: showingCanvas)
+                        } else {
+                            Color.clear
+                        }
+                    }
+                    .environment(app)
+                    .environment(duoPosture)
+                    .tint(appTheme.swiftUIAccent)
+                    .environment(\.colorScheme, scheme)
+                )
+                .ignoresSafeArea()
+                .transition(.opacity)
             }
-            .environment(app)
-            .tint(appTheme.swiftUIAccent)
-            .environment(\.colorScheme, scheme),
-            secondary: Group {
-                if let session = activeSession, let workspace = activeWorkspace {
-                    SessionView(session: session, workspace: workspace, isCanvasVisible: showingCanvas)
-                } else {
-                    Color.clear
-                }
-            }
-            .environment(app)
-            .tint(appTheme.swiftUIAccent)
-            .environment(\.colorScheme, scheme)
-        )
-        .ignoresSafeArea()
+        }
+        .animation(.easeInOut(duration: 0.24), value: app.shouldShowWelcomeAuth)
+        .background(KeyboardTapDismissInstaller().frame(width: 0, height: 0))
+        .background(DuoHingeObserverView(posture: duoPosture).frame(width: 0, height: 0))
         .background(appTheme.swiftUIBackground.ignoresSafeArea())
         .tint(appTheme.swiftUIAccent)
         .environment(\.colorScheme, scheme)
         .preferredColorScheme(settings.appearanceMode == .system ? nil : scheme)
-        .onAppear { syncSystemAppearance(fallback: systemColorScheme) }
+        .onAppear {
+            syncSystemAppearance(fallback: systemColorScheme)
+            AgentNotificationManager.shared.installDelegate()
+            app.bindNotificationRouter()
+        }
         .onChange(of: systemColorScheme) { _, now in syncSystemAppearance(fallback: now) }
         .onChange(of: settings.appearanceMode) { _, _ in syncSystemAppearance(fallback: systemColorScheme) }
         .alert("Could not save", isPresented: Binding(get: { app.storageProblem != nil }, set: { if !$0 { app.storageProblem = nil } })) {
@@ -130,18 +158,27 @@ private final class WarmRootViewController<Primary: View, Secondary: View>: UIVi
     override var childForHomeIndicatorAutoHidden: UIViewController? { activeChild }
     override var childForScreenEdgesDeferringSystemGestures: UIViewController? { activeChild }
 
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        if primaryHost.view.frame != view.bounds {
+            primaryHost.view.frame = view.bounds
+        }
+        if let secView = secondaryHost?.view, secView.frame != view.bounds {
+            secView.frame = view.bounds
+        }
+    }
+
     private func attach(_ child: UIViewController) {
         addChild(child)
         child.view.backgroundColor = .clear
-        child.view.translatesAutoresizingMaskIntoConstraints = false
+        child.view.frame = view.bounds
+        child.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         view.addSubview(child.view)
-        NSLayoutConstraint.activate([
-            child.view.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-            child.view.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            child.view.topAnchor.constraint(equalTo: view.topAnchor),
-            child.view.bottomAnchor.constraint(equalTo: view.bottomAnchor),
-        ])
         child.didMove(toParent: self)
+        if view.bounds.width > 0 && view.bounds.height > 0 {
+            child.view.setNeedsLayout()
+            child.view.layoutIfNeeded()
+        }
     }
 
     private func detachSecondary() {
@@ -210,9 +247,16 @@ extension AppModel {
         if let dev = DevLaunch(environment: ProcessInfo.processInfo.environment) { return dev.makeModel() }
         #endif
         let model = AppModel(store: ProfileStore(url: ProfileStore.defaultURL), secrets: KeychainSecretStore())
-        // Kick off connection immediately at app launch (before the first SwiftUI frame settles) for fastest cold start.
-        if let first = model.profiles.first, first.isPinned {
+        // Synchronously arm Cloud Connect loading on already-signed-in 2nd devices before the first frame renders.
+        model.beginInitialCloudDiscoveryIfNeeded()
+        // Kick off connection immediately at app launch only when already signed in.
+        if model.canUseConnectedFeatures, let first = model.profiles.first, first.isPinned {
             model.activate(first, connect: true)
+        }
+        Task {
+            await model.auth.bootstrap()
+            model.finishInitialCloudDiscoveryIfSignedOut()
+            await model.discoverAndAutoConnectCloudHosts()
         }
         return model
     }

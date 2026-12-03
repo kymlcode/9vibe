@@ -1,5 +1,8 @@
 import Foundation
 import Observation
+#if canImport(UIKit)
+import UIKit
+#endif
 import VibeProtocol
 import VibeTransport
 import VibeWorkspace
@@ -13,8 +16,8 @@ final class AppModel {
         case settings
     }
 
-    enum SettingsSection: String, CaseIterable, Identifiable, Sendable {
-        case themes, font, sync, computers, about
+    enum SettingsSection: String, CaseIterable, Identifiable, Hashable, Sendable {
+        case account, themes, font, alerts, sync, computers, about
         var id: String { rawValue }
     }
 
@@ -44,14 +47,53 @@ final class AppModel {
     private(set) var workspace: WorkspaceModel?
     /// Active tab on the Home Hub (defaults to the Sessions/Workspaces overview).
     var activeTab: HomeTab = .sessions
-    /// Active subsection inside the Settings tab (so QR auto-routing or empty-state shortcuts can jump straight to Cloud Sync).
+    /// Active subsection inside the Settings tab (kept for compatibility alongside `settingsPath`).
     var settingsSection: SettingsSection = .themes
+    /// Push navigation path inside the T3 Code-style grouped Settings tab.
+    var settingsPath: [SettingsSection] = []
     /// Computer currently selected in the Remote Desktop tab (`nil` follows `session` or the first saved computer).
     var desktopComputerID: UUID?
     /// True while the user is viewing the multi-block terminal/files/desktop canvas.
     var showCanvas = false
+    /// Presents the modal Sign In / Register screen when a browsing user invokes a gated action or taps Sign In.
+    var showingAuthSheet = false
+    /// Contextual hint shown on the modal Sign In screen when triggered by a gated action (e.g. Add computer).
+    var authGatePrompt: String?
+    /// Presents the `AddHostView` computer pairing sheet from Workspace, Settings, or a post-auth chain.
+    var showingAddComputer = false
+    /// True after the user taps "Skip" on the initial Welcome/Sign-In page to browse the app without signing in.
+    var hasSkippedAuthOnboarding = false
+    /// Enabled only by `#if DEBUG` `DevLaunch` so automated host/terminal UI tests skip the initial welcome screen by default.
+    var isDevBypassAuth = false
     /// Set when saving or reading local data failed; shown once.
     var storageProblem: String?
+    /// Phase 1 self-hosted user authentication & subscription entitlement coordinator.
+    let auth: AuthManager
+
+    // MARK: TAO Cloud Connect (T3-Code-style trusted-broker auto-connect after 1st QR pairing)
+    private(set) var isAutoConnectingCloudHosts = false
+    private(set) var connectingCloudHostHead: String?
+    private(set) var cloudConnectError: String?
+    @ObservationIgnored private var cloudConnectDiscoveryInFlight = false
+
+    /// Account-linked computers that have already passed the mandatory 1st-phone QR gate and can auto-connect.
+    var cloudConnectableHosts: [AuthLinkedHost] {
+        auth.hosts.filter(\.isAutoConnectEnabled)
+    }
+
+    /// Account-linked auto-connectable computers that are not yet locally paired on this iOS device.
+    var unpairedCloudConnectableHosts: [AuthLinkedHost] {
+        let localHeads = Set(profiles.map(\.apiKeyHead))
+        return cloudConnectableHosts.filter { !localHeads.contains($0.apiKeyHead) }
+    }
+
+    /// True once signed in (or in Debug DevLaunch) so the user can pair/connect hosts and use live sessions.
+    var canUseConnectedFeatures: Bool { auth.isSignedIn || isDevBypassAuth }
+    /// True when the full-screen initial Welcome/Sign-In screen should be shown as the default launch screen.
+    var shouldShowWelcomeAuth: Bool { !auth.isSignedIn && !hasSkippedAuthOnboarding && !isDevBypassAuth }
+
+    @ObservationIgnored private var pendingPostAuthAction: (() -> Void)?
+    @ObservationIgnored private var pendingAddComputerAfterAuth = false
 
     // MARK: Stage 4b end-to-end encrypted cloud sync state
     private(set) var cloudSyncKey: SyncVaultKey?
@@ -96,6 +138,24 @@ final class AppModel {
         let snapshot = store.load()
         profiles = snapshot.profiles
         deviceId = snapshot.deviceId
+        let authClient = AuthClient(baseURL: backendURL)
+        let authStorage = SecretStoreAuthAdapter(secrets: secrets)
+        let currentDeviceId = snapshot.deviceId
+        self.auth = AuthManager(
+            client: authClient,
+            storage: authStorage,
+            deviceId: { currentDeviceId },
+            platform: "ios",
+            deviceName: { Self.currentIOSDeviceName() }
+        )
+        self.auth.onAccountChange = { [weak self] previousUserId, newUserId in
+            guard let self else { return }
+            if newUserId != nil {
+                self.completePostAuthTransition()
+            } else if previousUserId != nil {
+                self.disconnectAllSessionsForSignOut()
+            }
+        }
         // A new install writes its device id right away, so it stays the same even if the user adds nothing.
         if !FileManager.default.fileExists(atPath: store.url.path) { persist() }
         // Load Stage 4b cloud sync vault key from Keychain if previously enabled.
@@ -228,6 +288,36 @@ final class AppModel {
         let opened = HostSession(profile: profile, deviceId: deviceId, secrets: secrets, makeWire: makeWire,
                                  makeBackend: makeBackend, timing: timing)
         opened.onProfileChanged = { [weak self] updated in self?.replace(updated) }
+        opened.onQRPairingCompleted = { [weak self] pairedProfile in
+            guard let self else { return }
+            Task { await self.auth.confirmQRPair(apiKeyHead: pairedProfile.apiKeyHead, label: pairedProfile.name) }
+        }
+        if profile.backendURL != nil {
+            let head = profile.apiKeyHead
+            opened.requestCloudBootstrap = { [weak self] in
+                guard let self, self.auth.isSignedIn else {
+                    throw AuthError.unauthorized("Not signed in")
+                }
+                let (mint, bootstrap) = try await self.auth.connectCloudHost(apiKeyHead: head)
+                return (URL(string: mint.tunnelUrl), bootstrap)
+            }
+        }
+        opened.onAgentStatusTransition = { [weak self, weak opened] terminalID, previous, next in
+            guard let self, let opened else { return }
+            let summary = opened.summary(for: terminalID)
+            let pane = opened.panes.first { $0.terminalID == terminalID }
+            let title = HostSession.displayTitle(hostName: summary?.name, oscTitle: pane?.title, agent: summary?.agent ?? next.tool)
+            AgentNotificationManager.shared.handleTransition(
+                computerID: opened.profile.id,
+                computerName: opened.profile.name,
+                terminalID: terminalID,
+                terminalTitle: title,
+                agent: summary?.agent ?? next.tool,
+                previous: previous,
+                next: next,
+                isViewingSameTerminal: self.isActivelyViewingTerminal(computerID: opened.profile.id, terminalID: terminalID)
+            )
+        }
         sessions[computerID] = opened
         if connect { Task { await opened.connect() } }
         return opened
@@ -311,22 +401,59 @@ final class AppModel {
         showCanvas = true
     }
 
+    /// True when the app is foregrounded, Canvas is visible, and the focused block is this exact terminal.
+    func isActivelyViewingTerminal(computerID: UUID, terminalID: String) -> Bool {
+        guard AgentNotificationManager.shared.isAppActive, showCanvas, let workspace else { return false }
+        guard let activeID = workspace.workspace.activeTabID ?? workspace.workspace.blocks.first?.id,
+              let activeBlock = workspace.workspace.block(activeID),
+              case .terminal = activeBlock.kind else { return false }
+        let blockComputer = workspace.effectiveComputerID(for: activeBlock)
+        guard blockComputer == computerID else { return false }
+        let activeTerminalID = workspace.pane(for: activeBlock.id)?.terminalID ?? activeBlock.kind.terminalSessionID
+        return activeTerminalID == terminalID
+    }
+
+    /// Wires local notification tap routing so tapping an agent alert opens that exact terminal in Canvas.
+    func bindNotificationRouter() {
+        AgentNotificationManager.shared.onOpenTerminal = { [weak self] computerID, terminalID in
+            guard let self, let profile = self.profiles.first(where: { $0.id == computerID }) else { return }
+            self.openTerminal(terminalID, on: profile)
+            self.sessions[computerID]?.clearDoneStatus(for: terminalID)
+        }
+    }
+
     private func applyFolderScopeIfNeeded(
         on workspace: WorkspaceModel,
         session hostSession: HostSession,
         terminalID: String,
         explicitFolderID: String??
     ) {
+        let knownFolders = hostSession.workspaces.isEmpty ? hostSession.cachedWorkspaces : hostSession.workspaces
         if let explicit = explicitFolderID {
-            if !hostSession.workspaces.isEmpty || explicit != nil {
+            if !knownFolders.isEmpty || explicit != nil {
                 workspace.setFolderScope(.folder(id: explicit), preservingFocusOn: terminalID)
             }
             return
         }
-        if !hostSession.workspaces.isEmpty {
-            let inferred = hostSession.summary(for: terminalID)?.workspaceId
-            workspace.setFolderScope(.folder(id: inferred), preservingFocusOn: terminalID)
+        guard !knownFolders.isEmpty else { return }
+        let summary = hostSession.summary(for: terminalID)
+            ?? hostSession.cachedTerminals.first(where: { $0.id == terminalID })
+        // Never switch into ungrouped "Other terminals" (.folder(id: nil)) just because a newly opened/resumed
+        // session's summary hasn't arrived yet — that would temporarily hide every folder's session tabs!
+        guard let summary else { return }
+        if let wsId = summary.workspaceId, !wsId.isEmpty {
+            workspace.setFolderScope(.folder(id: wsId), preservingFocusOn: terminalID)
+            return
         }
+        if let path = summary.workspacePath ?? summary.cwd,
+           let matched = knownFolders.first(where: { folder in
+               guard let folderPath = folder.path, !folderPath.isEmpty else { return false }
+               return folderPath == path || path.hasPrefix(folderPath + "/")
+           }) {
+            workspace.setFolderScope(.folder(id: matched.id), preservingFocusOn: terminalID)
+            return
+        }
+        workspace.setFolderScope(.folder(id: nil), preservingFocusOn: terminalID)
     }
 
     /// Adds a terminal from any computer right into the currently open workspace (creating a multi-computer canvas
@@ -394,6 +521,7 @@ final class AppModel {
 
     /// Pre-connects all pinned computers concurrently on launch so switching computers or opening Remote Desktop is instant.
     func preconnectPinnedProfiles() {
+        guard canUseConnectedFeatures else { return }
         let pinned = profiles.filter(\.isPinned)
         guard let first = pinned.first else { return }
         if session == nil {
@@ -404,8 +532,293 @@ final class AppModel {
         }
     }
 
+    // MARK: Onboarding & auth gating
+
+    /// Allows the user to skip the initial Welcome/Sign-In page and browse the entire app freely.
+    /// Actually connecting or using host features still requires completing sign-in + computer pairing.
+    func skipAuthOnboarding() {
+        hasSkippedAuthOnboarding = true
+        activeTab = .sessions
+        showCanvas = false
+    }
+
+    /// Runs `action` immediately when signed in; otherwise presents the Sign-In gate and chains `action` on completion.
+    func requireSignIn(reason: String? = nil, then action: (() -> Void)? = nil) {
+        if canUseConnectedFeatures {
+            action?()
+            return
+        }
+        authGatePrompt = reason
+        pendingPostAuthAction = action
+        showingAuthSheet = true
+    }
+
+    /// True once this TAO account has completed first-time mobile QR pairing (either reported on the user profile
+    /// or via at least one auto-connectable linked computer), so 2nd+ devices never flash the first-time QR onboarding.
+    var isAccountPreviouslyPaired: Bool {
+        guard auth.isSignedIn else { return false }
+        if auth.user?.firstMobilePairedAt != nil { return true }
+        return !cloudConnectableHosts.isEmpty
+    }
+
+    /// Synchronously arms the calm auto-connect state before `auth.bootstrap()` runs on cold launch
+    /// when a signed-in 2nd device has no local profiles yet, preventing any 1-frame QR onboarding flash.
+    func beginInitialCloudDiscoveryIfNeeded() {
+        guard auth.isSignedIn, profiles.isEmpty else { return }
+        isAutoConnectingCloudHosts = true
+    }
+
+    /// Ensures the initial cloud-discovery loading flag is cleared if `auth.bootstrap()` invalidated the session.
+    func finishInitialCloudDiscoveryIfSignedOut() {
+        if !auth.isSignedIn {
+            isAutoConnectingCloudHosts = false
+        }
+    }
+
+    /// Dismisses the modal Sign-In gate without running any deferred action.
+    func dismissAuthSheet() {
+        showingAuthSheet = false
+        authGatePrompt = nil
+        pendingPostAuthAction = nil
+        pendingAddComputerAfterAuth = false
+    }
+
+    /// Opens the Add Computer flow if signed in; otherwise prompts Sign In first and seamlessly opens Add Computer after login.
+    func requestAddComputer() {
+        if canUseConnectedFeatures {
+            showingAddComputer = true
+            return
+        }
+        pendingAddComputerAfterAuth = true
+        requireSignIn(reason: String(localized: "Sign in first to pair and connect your computer.")) { [weak self] in
+            self?.showingAddComputer = true
+        }
+    }
+
+    /// Transitions smoothly into the Workspace (or runs a deferred gated action) right after sign-in succeeds.
+    func completePostAuthTransition() {
+        showingAuthSheet = false
+        authGatePrompt = nil
+        hasSkippedAuthOnboarding = false
+
+        let wasAddComputer = pendingAddComputerAfterAuth
+        pendingAddComputerAfterAuth = false
+        let accountAlreadyPaired = isAccountPreviouslyPaired
+
+        // Synchronously arm `isAutoConnectingCloudHosts` BEFORE returning so SwiftUI never renders a
+        // 1-frame flash of `InstallTAOGuideCard` while waiting for the async discovery Task to start.
+        if auth.isSignedIn && profiles.isEmpty {
+            isAutoConnectingCloudHosts = true
+        }
+
+        if let deferred = pendingPostAuthAction {
+            pendingPostAuthAction = nil
+            if wasAddComputer && accountAlreadyPaired {
+                // Account already completed first-time QR pairing on another device: skip QR sheet and auto-connect.
+                activeTab = .sessions
+                showCanvas = false
+            } else {
+                deferred()
+            }
+        } else {
+            activeTab = .sessions
+            showCanvas = false
+            if !profiles.isEmpty {
+                preconnectPinnedProfiles()
+            }
+        }
+        Task { await discoverAndAutoConnectCloudHosts() }
+    }
+
+    /// Discovers computers linked to the signed-in TAO account and automatically connects any computer
+    /// that has already completed the mandatory first-time QR pairing (`canAutoConnect == true`).
+    /// Brand-new users with no QR-paired phone remain on the first-time QR onboarding flow.
+    func discoverAndAutoConnectCloudHosts(forceRefresh: Bool = true) async {
+        guard auth.isSignedIn else {
+            isAutoConnectingCloudHosts = false
+            return
+        }
+        guard !cloudConnectDiscoveryInFlight else { return }
+        cloudConnectDiscoveryInFlight = true
+        let hasLocalProfiles = !profiles.isEmpty
+        if !hasLocalProfiles {
+            isAutoConnectingCloudHosts = true
+        }
+        cloudConnectError = nil
+        defer {
+            cloudConnectDiscoveryInFlight = false
+            isAutoConnectingCloudHosts = false
+        }
+
+        let linkedHosts: [AuthLinkedHost]
+        if forceRefresh {
+            if let refreshed = try? await auth.refreshHosts() {
+                linkedHosts = refreshed
+            } else if auth.hosts.isEmpty {
+                // Retry once after a brief pause in case the app just resumed from browser OAuth/Apple Sign-In.
+                try? await Task.sleep(nanoseconds: 600_000_000)
+                linkedHosts = (try? await auth.refreshHosts()) ?? auth.hosts
+            } else {
+                linkedHosts = auth.hosts
+            }
+        } else {
+            linkedHosts = auth.hosts
+        }
+
+        let eligible = linkedHosts.filter(\.isAutoConnectEnabled)
+        guard !eligible.isEmpty else { return }
+
+        // If the user has eligible computers and no local profiles yet, keep the calm loading state visible
+        // while we mint & establish the first connection so the QR guide never flashes on a 2nd device.
+        if !hasLocalProfiles {
+            isAutoConnectingCloudHosts = true
+        }
+
+        // Prefer online computers first so the first auto-activated workspace connects immediately.
+        let ordered = eligible.sorted { lhs, rhs in
+            if lhs.isOnline != rhs.isOnline { return lhs.isOnline && !rhs.isOnline }
+            return lhs.lastSeenAt > rhs.lastSeenAt
+        }
+
+        for host in ordered {
+            if let existing = profiles.first(where: { $0.apiKeyHead == host.apiKeyHead }),
+               let storedTail = try? secrets.get(existing.secretAccount),
+               !storedTail.isEmpty {
+                continue
+            }
+            _ = await connectCloudHost(host, activateIfFirst: true)
+        }
+    }
+
+    /// Connects a specific account-linked computer via TAO Cloud Connect (single-use DPoP-bound bootstrap token,
+    /// followed by direct `device:keyIssued` permanent TAIL storage in Keychain — no QR scan needed).
+    @discardableResult
+    func connectCloudHost(_ host: AuthLinkedHost, activateIfFirst: Bool = true) async -> Bool {
+        guard auth.isSignedIn, host.isAutoConnectEnabled else { return false }
+        connectingCloudHostHead = host.apiKeyHead
+        cloudConnectError = nil
+        defer {
+            if connectingCloudHostHead == host.apiKeyHead {
+                connectingCloudHostHead = nil
+            }
+        }
+
+        do {
+            let (mint, bootstrap) = try await auth.connectCloudHost(apiKeyHead: host.apiKeyHead)
+            guard let tunnelURL = URL(string: mint.tunnelUrl) else {
+                cloudConnectError = String(localized: "Computer returned an invalid tunnel address.")
+                return false
+            }
+
+            let reuse = profiles.first { $0.apiKeyHead == mint.apiKeyHead }
+            let trimmedLabel = (mint.label ?? host.label ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            let resolvedName = !trimmedLabel.isEmpty ? trimmedLabel : (reuse?.name ?? String(localized: "My computer"))
+            let roundedNow = Date(timeIntervalSince1970: Date().timeIntervalSince1970.rounded(.down))
+            let profile = HostProfile(
+                id: reuse?.id ?? UUID(),
+                name: resolvedName,
+                serverURL: tunnelURL,
+                apiKeyHead: mint.apiKeyHead,
+                hostX25519: mint.hostKeys.x,
+                addedAt: reuse?.addedAt ?? roundedNow,
+                backendURL: backendURL,
+                hostEd25519: mint.hostKeys.ed,
+                pendingTempKey: nil,
+                nameUpdatedAt: reuse?.nameUpdatedAt
+            )
+
+            if let index = profiles.firstIndex(where: { $0.id == profile.id }) {
+                profiles[index] = profile
+            } else {
+                profiles.append(profile)
+            }
+            persist()
+
+            guard let hostSession = session(for: profile.id, connect: false) else { return false }
+            hostSession.pendingCloudBootstrap = bootstrap
+            if activateIfFirst && session == nil {
+                activate(profile, connect: true)
+            } else {
+                Task { await hostSession.connect() }
+            }
+            return true
+        } catch AuthError.serviceUnavailable {
+            cloudConnectError = String(localized: "Computer is currently offline. Make sure TAO is running on your Mac and try again.")
+            return false
+        } catch AuthError.forbidden(let message, let code) {
+            if code != "first_qr_pairing_required" {
+                cloudConnectError = message
+            }
+            return false
+        } catch {
+            cloudConnectError = error.localizedDescription
+            return false
+        }
+    }
+
+    /// Signs out of 9Vibe, disconnects active host sessions, and returns cleanly to the initial Sign-In screen.
+    func signOutAndResetSession() async {
+        disconnectAllSessionsForSignOut()
+        settingsPath = []
+        activeTab = .sessions
+        hasSkippedAuthOnboarding = false
+        await auth.logout()
+    }
+
+    /// Permanently deletes the user's 9Vibe account, disconnects active host sessions, and returns to the initial Sign-In screen.
+    func deleteAccountAndResetSession() async throws {
+        try await auth.deleteAccount()
+        disconnectAllSessionsForSignOut()
+        settingsPath = []
+        activeTab = .sessions
+        hasSkippedAuthOnboarding = false
+    }
+
+    private func disconnectAllSessionsForSignOut() {
+        workspace?.tearDownPanes()
+        for (_, hostSession) in sessions {
+            hostSession.disconnect()
+        }
+        sessions.removeAll()
+        session = nil
+        workspace = nil
+        showCanvas = false
+        cloudConnectError = nil
+        connectingCloudHostHead = nil
+    }
+
+    /// Navigates directly to a pushed Settings sub-page from anywhere in the app.
+    func openSettings(_ section: SettingsSection) {
+        showCanvas = false
+        activeTab = .settings
+        settingsSection = section
+        settingsPath = [section]
+    }
+
+    /// Handles incoming `ninevibe://auth/callback?...` URLs delivered via `.onOpenURL` (e.g. external Safari / 2FA bounce).
+    func handleIncomingURL(_ url: URL) async {
+        guard url.scheme?.lowercased() == "ninevibe",
+              url.host?.lowercased() == "auth" else { return }
+        if IOSAuthCoordinator.shared.deliverCallbackURL(url) {
+            return
+        }
+        if (try? await auth.handleIncomingOAuthCallbackURL(url)) == true {
+            showingAuthSheet = false
+        }
+    }
+
+    /// Checks whether a pending OAuth session finished in Safari/browser while the app was backgrounded (e.g. during 2FA).
+    func checkPendingOAuthOnForeground() async {
+        guard auth.pendingOAuth != nil else { return }
+        if (try? await auth.pollPendingOAuthOnce()) == true {
+            IOSAuthCoordinator.shared.cancelActiveWebOAuth()
+            showingAuthSheet = false
+        }
+    }
+
     /// Probes & catches up every connected computer concurrently when returning from background.
     func resumeAllSessionsIfNeeded() async {
+        guard canUseConnectedFeatures else { return }
         for profile in profiles where profile.isPinned && sessions[profile.id] == nil {
             _ = session(for: profile.id, connect: false)
         }
@@ -426,9 +839,7 @@ final class AppModel {
 
     /// Jumps straight to Hub -> Settings -> Cloud Sync (e.g. after scanning a 9VSYNC QR code in Add computer).
     func openCloudSyncSettings() {
-        showCanvas = false
-        activeTab = .settings
-        settingsSection = .sync
+        openSettings(.sync)
     }
 
     /// Generates a new 256-bit Sync Vault key, saves it in the device Keychain, and triggers an initial sync.
@@ -799,6 +1210,22 @@ final class AppModel {
         do { try store.save(.init(deviceId: deviceId, profiles: profiles)) }
         catch { storageProblem = String(describing: error) }
     }
+
+    private static func currentIOSDeviceName() -> String {
+        #if canImport(UIKit)
+        return UIDevice.current.name
+        #else
+        return "iPhone"
+        #endif
+    }
+}
+
+private final class SecretStoreAuthAdapter: AuthSecretStorage {
+    private let secrets: SecretStore
+    init(secrets: SecretStore) { self.secrets = secrets }
+    func get(_ account: String) throws -> String? { try secrets.get(account) }
+    func set(_ value: String, for account: String) throws { try secrets.set(value, for: account) }
+    func remove(_ account: String) throws { try secrets.remove(account) }
 }
 
 /// Saving a freshly paired computer failed on this device (not a problem with the code or the computer).

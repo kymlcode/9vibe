@@ -291,4 +291,70 @@ final class PairingTests: XCTestCase {
         XCTAssertEqual(resolveCalls, 2, "stale tunnel URL triggers automatic backend re-resolution")
         XCTAssertEqual(host.endpoints.last?.absoluteString, "http://192.168.1.99:2308")
     }
+
+    func testCloudBootstrapConnectsWithoutPreStoredTailAndSavesIssuedPermanentTail() async throws {
+        let id = Identity(), host = Host()
+        host.reply = { w in
+            w.deliver("device:keyIssued", [["tail": "mnpqrstu"]])
+            w.deliver("terminal:ready"); w.deliver("device:approved")
+        }
+        let backend = FakeBackend.client { _ in (200, self.answer(id.keys, url: "http://192.168.1.55:2308")) }
+        let store = InMemorySecretStore()
+        let p = pairedProfile(id, pending: false)
+        XCTAssertNil(try store.get(p.secretAccount))
+
+        let proofIdentity = CloudProofIdentity()
+        let bootstrap = try proofIdentity.makeRedeemBootstrap(
+            apiKeyHead: p.apiKeyHead,
+            deviceId: "ios-second-device",
+            bootstrapToken: "btok_second_device_0123456789abcdef"
+        )
+        var qrCompletedCount = 0
+        let s = HostSession(profile: p, deviceId: "ios-second-device", secrets: store,
+                            makeWire: { host.make($0) }, makeBackend: { _ in backend }, timing: fast)
+        s.pendingCloudBootstrap = bootstrap
+        s.onQRPairingCompleted = { _ in qrCompletedCount += 1 }
+
+        await s.connect()
+        XCTAssertEqual(s.phase, .connected)
+        XCTAssertNil(s.pendingCloudBootstrap, "single-use bootstrap must be cleared after connect")
+        XCTAssertEqual(try store.get(p.secretAccount), "mnpqrstu", "permanent TAIL received via device:keyIssued is persisted in Keychain")
+        XCTAssertEqual(qrCompletedCount, 0, "Cloud Connect bootstrap must not fire QR-pairing completion callback")
+        let auth = try XCTUnwrap(host.wires.first?.receivedAuth)
+        let cb = try XCTUnwrap(auth["cloudBootstrap"] as? [String: Any])
+        XCTAssertEqual(cb["token"] as? String, bootstrap.token)
+        XCTAssertNil(auth["keyTail"])
+        XCTAssertNil(auth["keyTailSealed"])
+
+        // Next connect uses the stored permanent TAIL (sealed) and never sends cloudBootstrap again.
+        s.disconnect()
+        host.reply = { w in w.deliver("terminal:ready"); w.deliver("device:approved") }
+        await s.connect()
+        XCTAssertEqual(s.phase, .connected)
+        let nextAuth = try XCTUnwrap(host.wires.last?.receivedAuth)
+        XCTAssertNil(nextAuth["cloudBootstrap"])
+        XCTAssertNotNil(nextAuth["keyTailSealed"])
+    }
+
+    func testQRPairingFiresOnQRPairingCompletedWhenKeyIssued() async throws {
+        let id = Identity(), host = Host()
+        host.reply = { w in
+            w.deliver("device:keyIssued", [["tail": "mnpqrstu"]])
+            w.deliver("terminal:ready"); w.deliver("device:approved")
+        }
+        let backend = FakeBackend.client { _ in (200, self.answer(id.keys, url: "http://192.168.1.56:2308")) }
+        let store = InMemorySecretStore()
+        let p = pairedProfile(id, pending: true)
+        try store.set("QZ", for: p.secretAccount)
+
+        var confirmedHeads: [String] = []
+        let s = HostSession(profile: p, deviceId: "ios-first-device", secrets: store,
+                            makeWire: { host.make($0) }, makeBackend: { _ in backend }, timing: fast)
+        s.onQRPairingCompleted = { confirmedHeads.append($0.apiKeyHead) }
+
+        await s.connect()
+        XCTAssertEqual(s.phase, .connected)
+        XCTAssertEqual(try store.get(p.secretAccount), "mnpqrstu")
+        XCTAssertEqual(confirmedHeads, [p.apiKeyHead])
+    }
 }

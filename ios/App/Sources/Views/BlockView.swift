@@ -31,11 +31,18 @@ struct BlockView: View {
     /// The window's corner handle is being dragged (window mode only).
     var onResize: (DragGesture.Value) -> Void = { _ in }
     var onResizeEnd: (DragGesture.Value) -> Void = { _ in }
+    /// Opens the shared New Terminal / Agent CLI sheet from a block's `TerminalMenu`.
+    var onNewTerminal: ((HostSession, TerminalPane) -> Void)? = nil
+    /// Opens the full searchable conversation / output transcript viewer for a terminal pane (Stage 6).
+    var onShowTranscript: ((HostSession, TerminalPane) -> Void)? = nil
+    /// Opens the AI Quota & Host Runtime sheet for this block's computer (Stage 8).
+    var onShowQuota: ((HostSession) -> Void)? = nil
 
     static let headerHeight: CGFloat = 32
 
     @Environment(AppModel.self) private var app
     @State private var hadConnected = false
+    @State private var activeMenuSheet: VibeMenuSpec? = nil
 
     private var blockSession: HostSession? { model.session(for: block) }
     private var terminalSettings: TerminalSettings { TerminalSettings.shared }
@@ -43,7 +50,8 @@ struct BlockView: View {
     var body: some View {
         let edgeToEdge = mode == .tabs
         let appTheme = terminalSettings.appTheme
-        let contentBg = isTerminal ? terminalSettings.activeTheme.swiftUIBackground : appTheme.swiftUIBackground
+        let isCLITerminal = isTerminal && model.displayMode(for: block.id) == .cli
+        let contentBg = isCLITerminal ? terminalSettings.activeTheme.swiftUIBackground : appTheme.swiftUIBackground
         let cornerRadius: CGFloat = edgeToEdge ? 0 : 10
         VStack(spacing: 0) {
             if !edgeToEdge { header }
@@ -57,19 +65,25 @@ struct BlockView: View {
         .overlay {
             if !edgeToEdge {
                 RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                    .strokeBorder(focused ? appTheme.swiftUIAccent : appTheme.swiftUIBorder.opacity(0.95), lineWidth: focused ? 1.5 : 1)
+                    .strokeBorder(focused ? appTheme.swiftUIForeground.opacity(0.38) : appTheme.swiftUIBorder, lineWidth: 1)
             }
         }
         .shadow(color: edgeToEdge ? .clear : Color.black.opacity(appTheme.isLight ? 0.08 : 0.28), radius: edgeToEdge ? 0 : 4, x: 0, y: edgeToEdge ? 0 : 2)
         .overlay(alignment: .bottomTrailing) { if mode == .windows && !maximised { resizeHandle } }
         .onAppear {
             if blockSession?.phase == .connected { hadConnected = true }
+            if blockSession?.phase == .idle {
+                Task { await blockSession?.connect() }
+            }
         }
         .onChange(of: blockSession?.phase) { _, phase in
             if phase == .connected { hadConnected = true }
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("block-\(kindName)")
+        .sheet(item: $activeMenuSheet) { spec in
+            VibeMenuSheet(spec: spec)
+        }
     }
 
     private var isTerminal: Bool {
@@ -100,6 +114,38 @@ struct BlockView: View {
 
     // MARK: per-block connection state
 
+    private func showingLiveOrCachedContent(for session: HostSession) -> Bool {
+        switch session.phase {
+        case .connected:
+            return true
+        case .failed where hadConnected && (session.isReconnecting || session.isRetrying):
+            return true
+        case .idle, .connecting:
+            if case .terminal = block.kind,
+               let pane = model.pane(for: block.id),
+               (pane.hasCachedPreview || session.hasCachedCanvasPreview) {
+                return true
+            }
+            if case .desktop = block.kind, session.canvasDesktopModel.hasCachedFrame {
+                return true
+            }
+            return false
+        default:
+            return false
+        }
+    }
+
+    private func topProgressIdentifier(for session: HostSession) -> String? {
+        switch session.phase {
+        case .idle, .connecting:
+            return "block-connecting"
+        case .failed where hadConnected && (session.isReconnecting || session.isRetrying):
+            return "reconnecting"
+        default:
+            return nil
+        }
+    }
+
     @ViewBuilder
     private var blockBody: some View {
         if case .note(let noteTitle, let noteText) = block.kind {
@@ -108,83 +154,87 @@ struct BlockView: View {
             }
             .id("note:\(block.id.uuidString)")
         } else if let session = blockSession {
-            switch session.phase {
-            case .connected:
-                content(for: session)
-            case .failed where hadConnected && (session.isReconnecting || session.isRetrying):
+            // Keep ONE structural identity for `content(for: session)` across cached-preview -> connected ->
+            // reconnecting so `TerminalHost` is never destroyed and rebuilt (preventing blank flash and duplicate joins).
+            if showingLiveOrCachedContent(for: session) {
                 content(for: session)
                     .overlay(alignment: .top) {
-                        CalmProgressTrack(height: 2.5, accent: terminalSettings.appTheme.swiftUIAccent)
-                            .allowsHitTesting(false)
-                            .accessibilityIdentifier("reconnecting")
-                    }
-            case .idle, .connecting:
-                if case .terminal = block.kind,
-                   let pane = model.pane(for: block.id),
-                   (pane.hasCachedPreview || session.hasCachedCanvasPreview) {
-                    content(for: session)
-                        .overlay(alignment: .top) {
+                        if let progressID = topProgressIdentifier(for: session) {
                             CalmProgressTrack(height: 2.5, accent: terminalSettings.appTheme.swiftUIAccent)
                                 .allowsHitTesting(false)
-                                .accessibilityIdentifier("block-connecting")
+                                .accessibilityIdentifier(progressID)
                         }
-                } else {
-                    PatientLoadingView(kind: .computer(name: session.profile.name))
-                        .padding(24)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .background(terminalSettings.appTheme.swiftUIBackground)
-                        .accessibilityIdentifier("block-connecting")
-                }
-            case .awaitingApproval:
-                VStack(spacing: 10) {
-                    Image(systemName: "lock.shield")
-                        .font(.system(size: 32))
-                        .foregroundStyle(terminalSettings.appTheme.swiftUIAccent)
-                    Text("Waiting for approval")
-                        .font(.subheadline.weight(.semibold))
-                    Text("On your computer, allow this device to connect.")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .multilineTextAlignment(.center)
-                    Text(verbatim: session.deviceCode)
-                        .font(.callout.monospaced().weight(.semibold))
-                        .textSelection(.enabled)
-                }
-                .padding(24)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .background(terminalSettings.appTheme.swiftUIBackground)
-                .accessibilityIdentifier("block-awaiting-approval")
-            case .failed(let failure):
-                let waiting = session.isReconnecting || session.isRetrying
-                VStack(spacing: 11) {
-                    Image(systemName: waiting ? "wave.3.right" : "desktopcomputer")
-                        .font(.system(size: 28, weight: .medium))
-                        .foregroundStyle(waiting ? terminalSettings.appTheme.swiftUIAccent : terminalSettings.appTheme.swiftUIMuted)
-                    Text(verbatim: session.profile.name)
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(terminalSettings.appTheme.swiftUIForeground)
-                    if waiting {
-                        CalmProgressTrack(height: 3, accent: terminalSettings.appTheme.swiftUIAccent)
-                            .frame(maxWidth: 196)
-                        Text("Reconnecting smoothly…")
-                            .font(.caption)
-                            .foregroundStyle(terminalSettings.appTheme.swiftUIMuted)
-                    } else {
-                        Text(SessionView.message(for: failure))
-                            .font(.caption)
-                            .foregroundStyle(terminalSettings.appTheme.swiftUIMuted)
-                            .multilineTextAlignment(.center)
                     }
-                    Button(waiting ? "Reconnecting…" : "Retry") { Task { await session.retry() } }
-                        .buttonStyle(.borderedProminent)
-                        .tint(terminalSettings.appTheme.swiftUIAccent)
-                        .controlSize(.small)
-                        .disabled(session.isRetrying)
-                        .accessibilityIdentifier("block-retry")
+            } else {
+                switch session.phase {
+                case .connected:
+                    content(for: session)
+                case .idle, .connecting:
+                    GeometryReader { loadingGeo in
+                        let global = loadingGeo.frame(in: .global)
+                        let isPortraitTabs = mode == .tabs && loadingGeo.size.height > loadingGeo.size.width && global.height > 200
+                        let rawYShift = isPortraitTabs ? (UIScreen.main.bounds.midY - global.midY) : 0
+                        let maxShift = max(0, (loadingGeo.size.height - 140) * 0.5 - 10)
+                        let clampedYShift = min(max(rawYShift, -maxShift), maxShift)
+                        PatientLoadingView(kind: .computer(name: session.profile.name))
+                            .padding(.horizontal, 20)
+                            .frame(width: loadingGeo.size.width, height: loadingGeo.size.height, alignment: .center)
+                            .offset(y: clampedYShift)
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .background(terminalSettings.appTheme.swiftUIBackground)
+                    .accessibilityIdentifier("block-connecting")
+                case .awaitingApproval:
+                    VStack(spacing: 10) {
+                        Image(systemName: "lock.shield")
+                            .font(.system(size: 32))
+                            .foregroundStyle(terminalSettings.appTheme.swiftUIAccent)
+                        Text("Waiting for approval")
+                            .font(.subheadline.weight(.semibold))
+                        Text("On your computer, allow this device to connect.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .multilineTextAlignment(.center)
+                        Text(verbatim: session.deviceCode)
+                            .font(.callout.monospaced().weight(.semibold))
+                            .textSelection(.enabled)
+                    }
+                    .padding(24)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .background(terminalSettings.appTheme.swiftUIBackground)
+                    .accessibilityIdentifier("block-awaiting-approval")
+                case .failed(let failure):
+                    let waiting = session.isReconnecting || session.isRetrying
+                    VStack(spacing: 11) {
+                        Image(systemName: waiting ? "wave.3.right" : "desktopcomputer")
+                            .font(.system(size: 28, weight: .medium))
+                            .foregroundStyle(waiting ? terminalSettings.appTheme.swiftUIAccent : terminalSettings.appTheme.swiftUIMuted)
+                        Text(verbatim: session.profile.name)
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(terminalSettings.appTheme.swiftUIForeground)
+                        if waiting {
+                            CalmProgressTrack(height: 3, accent: terminalSettings.appTheme.swiftUIAccent)
+                                .frame(maxWidth: 196)
+                            Text("Reconnecting smoothly…")
+                                .font(.caption)
+                                .foregroundStyle(terminalSettings.appTheme.swiftUIMuted)
+                        } else {
+                            Text(SessionView.message(for: failure))
+                                .font(.caption)
+                                .foregroundStyle(terminalSettings.appTheme.swiftUIMuted)
+                                .multilineTextAlignment(.center)
+                        }
+                        Button(waiting ? "Reconnecting…" : "Retry") { Task { await session.retry() } }
+                            .buttonStyle(.borderedProminent)
+                            .tint(terminalSettings.appTheme.swiftUIAccent)
+                            .controlSize(.small)
+                            .disabled(session.isRetrying)
+                            .accessibilityIdentifier("block-retry")
+                    }
+                    .padding(24)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .background(terminalSettings.appTheme.swiftUIBackground)
                 }
-                .padding(24)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .background(terminalSettings.appTheme.swiftUIBackground)
             }
         } else {
             VStack(spacing: 10) {
@@ -220,8 +270,18 @@ struct BlockView: View {
             }
 
             Spacer(minLength: 2)
+            if case .terminal = block.kind {
+                blockModeToggle
+            }
             if case .terminal = block.kind, let session = blockSession, let pane = model.pane(for: block.id) {
-                TerminalMenu(model: model, session: session, pane: pane)
+                TerminalMenu(
+                    model: model,
+                    session: session,
+                    pane: pane,
+                    onNewTerminal: onNewTerminal.map { cb in { cb(session, pane) } },
+                    onShowTranscript: onShowTranscript.map { cb in { cb(session, pane) } },
+                    onShowQuota: onShowQuota.map { cb in { cb(session) } }
+                )
             }
             if mode == .windows && !maximised {
                 headerButton("minus", label: "Minimise", id: "block-minimise") { model.update { $0.minimise(block.id) } }
@@ -248,26 +308,65 @@ struct BlockView: View {
         )
     }
 
+    private var blockModeToggle: some View {
+        let displayMode = model.displayMode(for: block.id)
+        let appTheme = terminalSettings.appTheme
+        return HStack(spacing: 1) {
+            modePillSegment(symbol: "bubble.left.and.bubble.right", title: "Chat", active: displayMode == .gui, theme: appTheme) {
+                model.setDisplayMode(.gui, for: block.id)
+            }
+            modePillSegment(symbol: "terminal", title: "Terminal", active: displayMode == .cli, theme: appTheme) {
+                model.setDisplayMode(.cli, for: block.id)
+            }
+        }
+        .padding(1.5)
+        .background(appTheme.swiftUISurfaceElevated, in: Capsule())
+        .overlay(Capsule().strokeBorder(appTheme.swiftUIBorder, lineWidth: 0.7))
+        .accessibilityIdentifier("block-mode-toggle")
+    }
+
+    private func modePillSegment(symbol: String, title: LocalizedStringKey, active: Bool, theme: AppTheme, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 2.5) {
+                Image(systemName: symbol)
+                    .font(.system(size: 8.5, weight: .semibold))
+                Text(title)
+                    .font(.system(size: 9.5, weight: active ? .semibold : .medium))
+            }
+            .foregroundStyle(active ? theme.swiftUIForeground : theme.swiftUIMuted)
+            .padding(.horizontal, 5.5)
+            .padding(.vertical, 2)
+            .background(active ? theme.swiftUIForeground.opacity(0.14) : Color.clear, in: Capsule())
+        }
+        .buttonStyle(.plain)
+    }
+
     private var blockComputerPicker: some View {
         let currentID = model.effectiveComputerID(for: block)
         let dotColor = CalmStatusColor.color(for: blockSession, theme: terminalSettings.appTheme)
-        return Menu {
-            Section("Switch computer") {
-                ForEach(app.profiles) { profile in
-                    let stored = model.storedComputerID(for: profile.id)
-                    let blockedByDesktop = block.kind.isDesktop && profile.id != currentID && model.workspace.hasDesktop(on: stored)
-                    Button {
-                        _ = model.switchComputer(of: block.id, to: profile.id)
-                    } label: {
-                        if profile.id == currentID {
-                            Label(profile.name, systemImage: "checkmark")
-                        } else {
-                            Label(profile.name, systemImage: "desktopcomputer")
+        return Button {
+            activeMenuSheet = VibeMenuSpec(
+                title: String(localized: "Switch computer"),
+                subtitle: blockSession?.profile.name,
+                symbol: "desktopcomputer",
+                accessibilityID: "block-computer-picker-sheet",
+                sections: [
+                    VibeMenuSection(
+                        items: app.profiles.map { profile in
+                            let stored = model.storedComputerID(for: profile.id)
+                            let blockedByDesktop = block.kind.isDesktop && profile.id != currentID && model.workspace.hasDesktop(on: stored)
+                            return VibeMenuItem(
+                                id: profile.id.uuidString,
+                                title: profile.name,
+                                symbol: "desktopcomputer",
+                                isSelected: profile.id == currentID,
+                                isDisabled: blockedByDesktop,
+                                action: { _ = model.switchComputer(of: block.id, to: profile.id) }
+                            )
                         }
-                    }
-                    .disabled(blockedByDesktop)
-                }
-            }
+                    )
+                ]
+            )
         } label: {
             HStack(spacing: 3) {
                 Circle().fill(dotColor).frame(width: 6, height: 6)
@@ -280,6 +379,7 @@ struct BlockView: View {
             .padding(.vertical, 2)
             .background(terminalSettings.appTheme.swiftUISurfaceElevated, in: Capsule())
         }
+        .buttonStyle(.plain)
         .accessibilityIdentifier("block-computer-picker")
     }
 
@@ -287,7 +387,7 @@ struct BlockView: View {
     private var headerIcon: some View {
         switch block.kind {
         case .terminal:
-            AgentIconView(kind: terminalAgentKind, size: 14)
+            StackedAgentIconsView(kinds: terminalAgentKinds, size: 14, maxVisible: 3)
         case .files, .desktop, .port, .note:
             Image(systemName: Self.symbol(for: block.kind))
                 .font(.caption)
@@ -296,11 +396,12 @@ struct BlockView: View {
         }
     }
 
-    private var terminalAgentKind: AgentKind {
+    private var terminalAgentKinds: [AgentKind] {
         let pane = model.pane(for: block.id)
         let summary = blockSession?.summary(for: pane?.terminalID)
         let raw = (pane?.title?.isEmpty == false ? pane?.title : nil) ?? summary?.name
-        return AgentKind.from(agent: summary?.agent, title: raw)
+        let resolved = AgentKind.resolveAll(agentsUsed: summary?.agentsUsed, agent: summary?.agent, title: raw)
+        return resolved.isEmpty ? [AgentKind.from(agent: summary?.agent, title: raw)] : resolved
     }
 
     private var title: String {
@@ -368,15 +469,46 @@ struct BlockView: View {
         switch block.kind {
         case .terminal:
             if let pane = model.pane(for: block.id) {
-                TerminalHost(pane: pane, isHidden: hidden, showAccessoryBar: !hasCommandBar,
-                             commandBarHeight: hasCommandBar ? commandBarHeight : 0,
-                             allowOuterScrollHandoff: allowTerminalScrollHandoff,
-                             theme: terminalSettings.activeTheme,
-                             preserveNativeCLIColors: terminalSettings.preserveNativeCLIColors,
-                             appTheme: terminalSettings.appTheme,
-                             fontSize: terminalSettings.fontSize)
-                    .id("\(computerKey):\(pane.terminalID ?? "none")")
+                let displayMode = model.displayMode(for: block.id)
+                if displayMode == .gui, let tid = pane.terminalID {
+                    IOSConversationView(
+                        session: session,
+                        conversation: session.conversation(for: tid),
+                        pane: pane,
+                        compact: mode != .tabs,
+                        hidden: hidden,
+                        onSwitchToCLI: { model.setDisplayMode(.cli, for: block.id) }
+                    )
+                    .id("gui:\(computerKey):\(tid)")
                     .simultaneousGesture(TapGesture().onEnded { focus() })
+                } else {
+                    TerminalHost(pane: pane, isHidden: hidden, showAccessoryBar: !hasCommandBar,
+                                 commandBarHeight: hasCommandBar ? commandBarHeight : 0,
+                                 allowOuterScrollHandoff: allowTerminalScrollHandoff,
+                                 hasMoreHistory: pane.hasMoreHistory,
+                                 isLoadingOlderHistory: pane.isLoadingOlderHistory,
+                                 theme: terminalSettings.activeTheme,
+                                 preserveNativeCLIColors: terminalSettings.preserveNativeCLIColors,
+                                 appTheme: terminalSettings.appTheme,
+                                 fontSize: terminalSettings.fontSize)
+                        .id("\(computerKey):\(pane.terminalID ?? "none")")
+                        .onAppear {
+                            if !hidden {
+                                model.ensureTerminalAgentReady(for: block.id)
+                            }
+                        }
+                        .onChange(of: pane.terminalID) { _, _ in
+                            if !hidden {
+                                model.ensureTerminalAgentReady(for: block.id)
+                            }
+                        }
+                        .onChange(of: hidden) { _, nowHidden in
+                            if !nowHidden {
+                                model.ensureTerminalAgentReady(for: block.id)
+                            }
+                        }
+                        .simultaneousGesture(TapGesture().onEnded { focus() })
+                }
             }
         case .files(let path):
             FilesView(session: session, embedded: true, startPath: path) { [model, id = block.id] loaded in
@@ -384,7 +516,15 @@ struct BlockView: View {
             }
             .id("files:\(computerKey):\(block.id.uuidString)")
         case .desktop:
-            RemoteDesktopView(session: session, embedded: true, focused: focused, hidden: hidden) { focus() }
+            RemoteDesktopView(
+                session: session,
+                model: session.canvasDesktopModel,
+                embedded: true,
+                focused: focused,
+                hidden: hidden,
+                centerVerticallyInScreen: mode == .tabs,
+                duoFlexLaptopMode: mode == .tabs && DuoPostureManager.shared.isFlexLaptopMode
+            ) { focus() }
                 .id("desktop:\(computerKey)")
         case .port(let number, let path):
             PortPageView(session: session, port: number, path: path) { [model, id = block.id] nextPort, nextPath in
@@ -403,38 +543,158 @@ struct TerminalMenu: View {
     let model: WorkspaceModel
     let session: HostSession
     let pane: TerminalPane
+    var onNewTerminal: (() -> Void)? = nil
+    var onShowTranscript: (() -> Void)? = nil
+    var onShowQuota: (() -> Void)? = nil
+
+    @State private var menuSpec: VibeMenuSpec? = nil
 
     var body: some View {
         let isPrimary = session === model.session
         let visibleTerminals = isPrimary ? session.terminals.filter { model.matchesScope($0) } : session.terminals
-        Menu {
-            Section("Terminals") {
-                ForEach(visibleTerminals, id: \.id) { terminal in
-                    let elsewhere = session.panes.contains { $0 !== pane && $0.terminalID == terminal.id }
-                    let name = HostSession.displayTitle(hostName: terminal.name, oscTitle: nil, agent: terminal.agent)
-                    Button {
-                        if elsewhere { model.openTerminal(terminal.id, on: session.profile.id) }
-                        else { session.select(terminal.id, in: pane) }
-                    } label: {
-                        if terminal.id == pane.terminalID { Label(name, systemImage: "checkmark") }
-                        else if elsewhere { Label(name, systemImage: "rectangle.split.2x1") }
-                        else { Text(name) }
+        return Button {
+            UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+            var sections: [VibeMenuSection] = []
+
+            if !visibleTerminals.isEmpty {
+                sections.append(VibeMenuSection(
+                    id: "terminals",
+                    title: String(localized: "Terminals"),
+                    items: visibleTerminals.map { terminal in
+                        let elsewhere = session.panes.contains { $0 !== pane && $0.terminalID == terminal.id }
+                        let name = HostSession.displayTitle(hostName: terminal.name, oscTitle: nil, agent: terminal.agent)
+                        return VibeMenuItem(
+                            id: "term-\(terminal.id)",
+                            title: name,
+                            subtitle: elsewhere ? String(localized: "Open in another block") : nil,
+                            symbol: elsewhere ? "rectangle.split.2x1" : "terminal",
+                            isSelected: terminal.id == pane.terminalID,
+                            action: {
+                                if elsewhere { model.openTerminal(terminal.id, on: session.profile.id) }
+                                else { session.select(terminal.id, in: pane) }
+                            }
+                        )
                     }
-                }
+                ))
             }
-            Button {
-                Task {
-                    await session.newTerminal(
-                        in: pane,
-                        workspaceId: isPrimary ? model.activeFolderWorkspaceID : nil,
-                        cwd: isPrimary ? model.activeFolderPath : nil
-                    )
-                }
-            } label: { Label("New terminal", systemImage: "plus") }
-            Button(role: .destructive) { Task { await session.closeTerminal(in: pane) } } label: { Label("Close this terminal", systemImage: "xmark") }
+
+            var toolItems: [VibeMenuItem] = []
+            if let onShowTranscript, pane.terminalID != nil {
+                toolItems.append(VibeMenuItem(
+                    id: "transcript",
+                    title: String(localized: "Full transcript"),
+                    symbol: "doc.text.magnifyingglass",
+                    deferAction: true,
+                    accessibilityID: "terminal-menu-transcript",
+                    action: onShowTranscript
+                ))
+            }
+            if pane.hasMoreHistory {
+                toolItems.append(VibeMenuItem(
+                    id: "load-history",
+                    title: String(localized: "Load earlier output"),
+                    symbol: "clock.arrow.circlepath",
+                    accessibilityID: "terminal-menu-load-history",
+                    action: { Task { await pane.loadOlderHistory() } }
+                ))
+            }
+            if pane.terminalID != nil {
+                toolItems.append(VibeMenuItem(
+                    id: "refit-tui",
+                    title: String(localized: "Re-fit agent TUI"),
+                    symbol: "arrow.up.left.and.down.right.magnifyingglass",
+                    accessibilityID: "terminal-menu-refit-tui",
+                    action: { _ = pane.resumeTUI() }
+                ))
+            }
+            if let onShowQuota {
+                toolItems.append(VibeMenuItem(
+                    id: "quota",
+                    title: String(localized: "Usage & Host"),
+                    symbol: "chart.xyaxis.line",
+                    deferAction: true,
+                    accessibilityID: "terminal-menu-quota",
+                    action: onShowQuota
+                ))
+            }
+            if !toolItems.isEmpty {
+                sections.append(VibeMenuSection(id: "tools", title: String(localized: "Session tools"), items: toolItems))
+            }
+
+            var clipItems: [VibeMenuItem] = [
+                VibeMenuItem(
+                    id: "push-clip",
+                    title: String(localized: "Push iPhone clipboard to Mac"),
+                    symbol: "arrow.up.doc.on.clipboard",
+                    accessibilityID: "terminal-menu-push-clipboard",
+                    action: {
+                        if let text = UIPasteboard.general.string, !text.isEmpty {
+                            try? session.pushClipboardToHost(text)
+                        }
+                    }
+                )
+            ]
+            if let remoteText = session.lastRemoteClipboardText, !remoteText.isEmpty {
+                clipItems.append(VibeMenuItem(
+                    id: "pull-clip",
+                    title: String(localized: "Copy Mac clipboard"),
+                    symbol: "arrow.down.doc.on.clipboard",
+                    accessibilityID: "terminal-menu-pull-clipboard",
+                    action: { UIPasteboard.general.string = remoteText }
+                ))
+            }
+            sections.append(VibeMenuSection(id: "clipboard", title: String(localized: "Clipboard sync"), items: clipItems))
+
+            sections.append(VibeMenuSection(
+                id: "manage",
+                items: [
+                    VibeMenuItem(
+                        id: "new-terminal",
+                        title: String(localized: "New terminal"),
+                        symbol: "plus",
+                        deferAction: onNewTerminal != nil,
+                        action: {
+                            if let onNewTerminal {
+                                onNewTerminal()
+                            } else {
+                                Task {
+                                    await session.newTerminal(
+                                        in: pane,
+                                        workspaceId: isPrimary ? model.activeFolderWorkspaceID : nil,
+                                        cwd: isPrimary ? model.activeFolderPath : nil
+                                    )
+                                }
+                            }
+                        }
+                    ),
+                    VibeMenuItem(
+                        id: "close-terminal",
+                        title: String(localized: "Close this terminal"),
+                        symbol: "xmark",
+                        isDestructive: true,
+                        action: { Task { await session.closeTerminal(in: pane) } }
+                    ),
+                ]
+            ))
+
+            menuSpec = VibeMenuSpec(
+                title: String(localized: "Terminals"),
+                subtitle: session.profile.name,
+                symbol: "terminal",
+                accessibilityID: "terminal-menu-sheet",
+                sections: sections
+            )
         } label: {
-            Image(systemName: "ellipsis.circle").font(.system(size: 13, weight: .semibold)).frame(width: 26, height: BlockView.headerHeight)
-                .accessibilityLabel("Terminals").accessibilityIdentifier("terminal-menu")
+            Image(systemName: "ellipsis.circle")
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(TerminalSettings.shared.appTheme.swiftUIForeground.opacity(0.85))
+                .frame(width: 26, height: BlockView.headerHeight)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Terminals")
+        .accessibilityIdentifier("terminal-menu")
+        .sheet(item: $menuSpec) { spec in
+            VibeMenuSheet(spec: spec)
         }
     }
 }

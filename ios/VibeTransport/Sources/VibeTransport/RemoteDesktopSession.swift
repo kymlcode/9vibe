@@ -54,6 +54,25 @@ public final class RemoteDesktopSession {
         public var scaleFactor: Double
         public var originalWidth: Int
         public var originalHeight: Int
+        /// True when the host's screen capture backend already composites the OS hardware cursor into the frame pixels.
+        public var cursorCaptured: Bool
+        /// True when the host OS currently allows injected mouse/keyboard input (false when macOS Accessibility TCC is off).
+        public var inputControlAllowed: Bool
+
+        public init(width: Int, height: Int, tileWidth: Int, tileHeight: Int, tileCount: Int,
+                    scaleFactor: Double, originalWidth: Int, originalHeight: Int,
+                    cursorCaptured: Bool = false, inputControlAllowed: Bool = true) {
+            self.width = width
+            self.height = height
+            self.tileWidth = tileWidth
+            self.tileHeight = tileHeight
+            self.tileCount = tileCount
+            self.scaleFactor = scaleFactor
+            self.originalWidth = originalWidth
+            self.originalHeight = originalHeight
+            self.cursorCaptured = cursorCaptured
+            self.inputControlAllowed = inputControlAllowed
+        }
     }
 
     public struct Monitor: Equatable, Sendable, Identifiable {
@@ -70,6 +89,10 @@ public final class RemoteDesktopSession {
 
     public enum Button: String, Sendable { case left, right, middle }
     public enum ScrollDirection: String, Sendable { case up, down, left, right }
+    /// Trackpad scroll gesture lifecycle phase (matches macOS CoreGraphics CGScrollPhase).
+    public enum ScrollPhase: String, Sendable { case none, began, changed, ended, cancelled }
+    /// Trackpad momentum/inertia lifecycle phase (matches macOS CoreGraphics CGMomentumScrollPhase).
+    public enum MomentumPhase: String, Sendable { case none, begin, `continue`, end }
     /// Names the host's robotjs takes.
     public enum Modifier: String, Sendable { case control, command, alt, shift }
 
@@ -177,6 +200,15 @@ public final class RemoteDesktopSession {
     public private(set) var screen: ScreenInfo?
     public private(set) var monitors: [Monitor] = []
     public private(set) var activeMonitorIndex: Int?
+    /// Monitor index the user last picked for this computer. Re-applied automatically on `start` / reconnect so
+    /// switching pages or pausing the stream never resets back to Monitor #1.
+    public var preferredMonitorIndex: Int? {
+        didSet {
+            if let v = preferredMonitorIndex, !(0...Self.maxMonitorIndex).contains(v) {
+                preferredMonitorIndex = nil
+            }
+        }
+    }
 
     public var onStateChange: ((State) -> Void)?
     /// Decoded frame layout, in arrival order. Draw every tile, then call `acknowledge(timestamp:)`.
@@ -249,9 +281,20 @@ public final class RemoteDesktopSession {
 
     // MARK: ownership
 
+    /// True while this session is actively started and bound to the host's current `HostConnection`.
+    public var isBoundToCurrentConnection: Bool {
+        started && bound != nil && bound === connection()
+    }
+
     /// A screen takes the session over. Only the current owner may end it, so an older screen that closes late cannot
-    /// stop the stream or clear the callbacks of a newer one.
-    public func begin(owner: AnyObject) { self.owner = owner }
+    /// stop the stream or clear the callbacks of a newer one. If a different owner previously held the session, notify its
+    /// `onStateChange` before replacing so its local model never remains stuck in a stale `.streaming` state.
+    public func begin(owner: AnyObject) {
+        if let prev = self.owner, prev !== owner {
+            onStateChange?(.idle)
+        }
+        self.owner = owner
+    }
 
     public func isOwner(_ candidate: AnyObject) -> Bool { owner === candidate }
 
@@ -279,12 +322,19 @@ public final class RemoteDesktopSession {
         state = .waitingForHost
         releaseOwed()
         // Order matters: the size first (the host also re-sends the monitor list with it), then the quality profile, then frames.
-        try conn.send("get-screen-dimensions")
-        try conn.send("set-focus", Self.focusPayload(zoom: 1, viewerWidth: viewerWidth, dpr: dpr, quality: quality, fastStart: fastStart))
-        if fastStart {
-            try conn.send("start-streaming", ["fastStart": true])
+        if let preferred = preferredMonitorIndex {
+            try conn.send("get-screen-dimensions", ["monitorIndex": preferred])
         } else {
+            try conn.send("get-screen-dimensions")
+        }
+        try conn.send("set-focus", Self.focusPayload(zoom: 1, viewerWidth: viewerWidth, dpr: dpr, quality: quality, fastStart: fastStart))
+        var streamPayload: [String: Any] = [:]
+        if fastStart { streamPayload["fastStart"] = true }
+        if let preferred = preferredMonitorIndex { streamPayload["monitorIndex"] = preferred }
+        if streamPayload.isEmpty {
             try conn.send("start-streaming")
+        } else {
+            try conn.send("start-streaming", streamPayload)
         }
         armNoFrameTimer()
     }
@@ -314,6 +364,8 @@ public final class RemoteDesktopSession {
 
     public func selectMonitor(_ index: Int) throws {
         guard (0...Self.maxMonitorIndex).contains(index) else { return }
+        preferredMonitorIndex = index
+        activeMonitorIndex = index
         releaseHeld()
         try current().send("select_monitor", ["index": index])
         sawFrame = false
@@ -502,6 +554,34 @@ public final class RemoteDesktopSession {
         try enqueue(.pointer("scroll", payload))
     }
 
+    /// Continuous 2D trackpad scroll with Apple Trackpad gesture & momentum phases.
+    /// Carries legacy `direction`/`amount` alongside `deltaX`/`deltaY` so older hosts also scroll smoothly.
+    public func scrollTrackpad(deltaX: Int, deltaY: Int, phase: ScrollPhase = .changed, momentumPhase: MomentumPhase = .none) throws {
+        guard try inputConnection() != nil else { return }
+        let clampedX = max(-1000, min(1000, deltaX))
+        let clampedY = max(-1000, min(1000, deltaY))
+        var payload: [String: Any] = [
+            "deltaX": clampedX,
+            "deltaY": clampedY,
+            "continuous": true,
+            "phase": phase.rawValue,
+            "momentumPhase": momentumPhase.rawValue,
+        ]
+        if abs(clampedY) >= abs(clampedX), clampedY != 0 {
+            payload["direction"] = clampedY > 0 ? ScrollDirection.up.rawValue : ScrollDirection.down.rawValue
+            payload["amount"] = abs(clampedY)
+        } else if clampedX != 0 {
+            payload["direction"] = clampedX > 0 ? ScrollDirection.left.rawValue : ScrollDirection.right.rawValue
+            payload["amount"] = abs(clampedX)
+            payload["horizontal"] = true
+        }
+        if keyQueue.isEmpty && keyTask == nil {
+            try send("scroll", payload)
+        } else {
+            try enqueue(.pointer("scroll", payload))
+        }
+    }
+
     /// Events that carry their own position replace a move still waiting its turn.
     private func pointerEvent(_ event: String, _ payload: [String: Any]) throws {
         guard try inputConnection() != nil else { return }
@@ -649,6 +729,11 @@ public final class RemoteDesktopSession {
         bound = nil
     }
 
+    /// Asks a macOS host to open System Settings -> Accessibility and trigger the native TCC prompt for 9Vibe.
+    public func requestHostAccessibilityPrompt() throws {
+        try send("request-accessibility")
+    }
+
     // MARK: host events
 
     /// The largest capture edge accepted (8K is 7680); beyond that the number is garbage, not a screen.
@@ -666,7 +751,9 @@ public final class RemoteDesktopSession {
                               tileCount: WireNumber.int(d["tileCount"], in: 0...1_000_000) ?? 0,
                               scaleFactor: WireNumber.double(d["scaleFactor"], in: 0...16) ?? 1,
                               originalWidth: WireNumber.int(d["originalWidth"], in: 1...Self.maxCanvasEdge) ?? w,
-                              originalHeight: WireNumber.int(d["originalHeight"], in: 1...Self.maxCanvasEdge) ?? h)
+                              originalHeight: WireNumber.int(d["originalHeight"], in: 1...Self.maxCanvasEdge) ?? h,
+                              cursorCaptured: d["cursorCaptured"] as? Bool == true,
+                              inputControlAllowed: (d["inputControlAllowed"] as? Bool) ?? true)
         screen = info
         awaitingScreen = false
         onScreen?(info)
@@ -686,7 +773,19 @@ public final class RemoteDesktopSession {
                            scale: WireNumber.double(row["scale"], in: 0...16) ?? 1,
                            primary: row["primary"] as? Bool == true)
         }
-        activeMonitorIndex = WireNumber.int(d["activeIndex"], in: 0...Self.maxMonitorIndex)
+        let hostActive = WireNumber.int(d["activeIndex"], in: 0...Self.maxMonitorIndex)
+        activeMonitorIndex = hostActive
+        if let preferred = preferredMonitorIndex {
+            if monitors.contains(where: { $0.index == preferred }) {
+                // Reconcile if host started on a different display (e.g. older host without monitorIndex in start-streaming).
+                if started && hostActive != preferred {
+                    try? selectMonitor(preferred)
+                }
+            } else if !monitors.isEmpty {
+                // Previously selected monitor was physically disconnected; fall back to host's active display.
+                preferredMonitorIndex = hostActive
+            }
+        }
         onMonitors?()
     }
 
@@ -726,12 +825,19 @@ public final class RemoteDesktopSession {
     private func handleRemoteReady() {
         guard started, !sawFrame, let conn = bound, conn === connection() else { return }
         awaitingScreen = true
-        try? conn.send("get-screen-dimensions")
-        try? conn.send("set-focus", Self.focusPayload(zoom: focus.zoom, viewerWidth: focus.viewerWidth, dpr: focus.dpr, quality: focus.quality, fastStart: fastStartEnabled))
-        if fastStartEnabled {
-            try? conn.send("start-streaming", ["fastStart": true])
+        if let preferred = preferredMonitorIndex {
+            try? conn.send("get-screen-dimensions", ["monitorIndex": preferred])
         } else {
+            try? conn.send("get-screen-dimensions")
+        }
+        try? conn.send("set-focus", Self.focusPayload(zoom: focus.zoom, viewerWidth: focus.viewerWidth, dpr: focus.dpr, quality: focus.quality, fastStart: fastStartEnabled))
+        var streamPayload: [String: Any] = [:]
+        if fastStartEnabled { streamPayload["fastStart"] = true }
+        if let preferred = preferredMonitorIndex { streamPayload["monitorIndex"] = preferred }
+        if streamPayload.isEmpty {
             try? conn.send("start-streaming")
+        } else {
+            try? conn.send("start-streaming", streamPayload)
         }
     }
 

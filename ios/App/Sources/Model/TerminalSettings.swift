@@ -303,8 +303,7 @@ struct TerminalTheme: Identifiable, Equatable, Hashable, Sendable {
     }
 }
 
-/// Neutral app-wide Day / Night chrome palette. The 18-theme terminal catalog only themes terminal panes;
-/// the rest of the app stays on these two clean Day / Night themes.
+/// App-wide Day / Night chrome palette + T3 Code built-in theme presets (`T3 Code`, `T3 Chat`, `Grove`, `Ocean`, `Ember`, `Iris`).
 struct AppTheme: Equatable, Sendable {
     let isLight: Bool
     let background: UInt32
@@ -351,7 +350,161 @@ struct AppTheme: Equatable, Sendable {
     )
 }
 
-/// App Day/Night appearance + Terminal Day/Night dual theme slots and terminal font size.
+/// 1:1 T3 Code mobile theme preset (`t3-code`, `t3-chat`, `grove`, `ocean`, `ember`, `iris`),
+/// including exact radial-orb preview colors and mini-phone wireframe surface tokens.
+struct AppThemePreset: Identifiable, Equatable, Sendable {
+    struct PreviewSpec: Equatable, Sendable {
+        let canvas: UInt32
+        let card: UInt32
+        let accent: UInt32
+        let messageAction: UInt32
+        let userBubble: UInt32
+        let subtleStrong: UInt32
+        let primaryDot: UInt32
+    }
+
+    let id: String
+    let name: String
+    let light: AppTheme
+    let dark: AppTheme
+    let lightPreview: PreviewSpec
+    let darkPreview: PreviewSpec
+
+    static let defaultID = "t3-code"
+
+    static let catalog: [AppThemePreset] = [
+        AppThemePreset(
+            id: "t3-code",
+            name: "T3 Code",
+            light: .day,
+            dark: .night,
+            lightPreview: PreviewSpec(
+                canvas: 0xFCFCFC, card: 0xFFFFFF, accent: 0xF4F4F5, messageAction: 0x4F46E5,
+                userBubble: 0xE4E4E7, subtleStrong: 0xD4D4D8, primaryDot: 0x007AFF
+            ),
+            darkPreview: PreviewSpec(
+                canvas: 0x0A0A0A, card: 0x141418, accent: 0x1C1C1F, messageAction: 0x8B9CFF,
+                userBubble: 0x27272A, subtleStrong: 0x3F3F46, primaryDot: 0x3B82F6
+            )
+        ),
+        AppThemePreset(
+            id: "t3-chat",
+            name: "T3 Chat",
+            light: AppTheme(
+                isLight: true,
+                background: 0xFCF5FA, surface: 0xF4EAF1, surfaceElevated: 0xFFFFFF,
+                border: 0xE9D7E4, foreground: 0x451B42, muted: 0x8C3D6E, accent: 0xD92672
+            ),
+            dark: AppTheme(
+                isLight: false,
+                background: 0x1E1823, surface: 0x261F2D, surfaceElevated: 0x31283A,
+                border: 0x41354D, foreground: 0xFAF6FC, muted: 0xBEA9C2, accent: 0xD9487E
+            ),
+            lightPreview: PreviewSpec(
+                canvas: 0xFCF5FA, card: 0xFFFFFF, accent: 0xD92672, messageAction: 0xD92672,
+                userBubble: 0xF0D8EA, subtleStrong: 0xE5C5DD, primaryDot: 0xD92672
+            ),
+            darkPreview: PreviewSpec(
+                canvas: 0x1E1823, card: 0x2A2131, accent: 0xA82455, messageAction: 0xD9487E,
+                userBubble: 0x3D2E48, subtleStrong: 0x523F61, primaryDot: 0xD9487E
+            )
+        ),
+        AppThemePreset(
+            id: "grove",
+            name: "Grove",
+            light: AppTheme(
+                isLight: true,
+                background: 0xF4F8F5, surface: 0xE8F0EB, surfaceElevated: 0xFFFFFF,
+                border: 0xD1DFD7, foreground: 0x1E2420, muted: 0x627067, accent: 0x1E7D55
+            ),
+            dark: AppTheme(
+                isLight: false,
+                background: 0x192520, surface: 0x21312A, surfaceElevated: 0x2B3F36,
+                border: 0x3B564A, foreground: 0xF6FAF7, muted: 0x94A69D, accent: 0x55CE93
+            ),
+            lightPreview: PreviewSpec(
+                canvas: 0xF4F8F5, card: 0xFFFFFF, accent: 0x1E7D55, messageAction: 0x856A1E,
+                userBubble: 0xD7E8DF, subtleStrong: 0xC2D9CD, primaryDot: 0x1E7D55
+            ),
+            darkPreview: PreviewSpec(
+                canvas: 0x192520, card: 0x23342D, accent: 0x55CE93, messageAction: 0xDFB956,
+                userBubble: 0x355447, subtleStrong: 0x476B5C, primaryDot: 0x55CE93
+            )
+        ),
+        AppThemePreset(
+            id: "ocean",
+            name: "Ocean",
+            light: AppTheme(
+                isLight: true,
+                background: 0xF5F7FA, surface: 0xE9EEF4, surfaceElevated: 0xFFFFFF,
+                border: 0xD2DCE7, foreground: 0x1B222B, muted: 0x636E7B, accent: 0x2072B8
+            ),
+            dark: AppTheme(
+                isLight: false,
+                background: 0x16202B, surface: 0x1E2B3A, surfaceElevated: 0x27384B,
+                border: 0x374E66, foreground: 0xF6F9FC, muted: 0x909FB0, accent: 0x63B3ED
+            ),
+            lightPreview: PreviewSpec(
+                canvas: 0xF5F7FA, card: 0xFFFFFF, accent: 0x2072B8, messageAction: 0x1C6E7D,
+                userBubble: 0xD8E6F3, subtleStrong: 0xC3D6E8, primaryDot: 0x2072B8
+            ),
+            darkPreview: PreviewSpec(
+                canvas: 0x16202B, card: 0x202E3E, accent: 0x63B3ED, messageAction: 0x5AC8D8,
+                userBubble: 0x2E465F, subtleStrong: 0x405E7D, primaryDot: 0x63B3ED
+            )
+        ),
+        AppThemePreset(
+            id: "ember",
+            name: "Ember",
+            light: AppTheme(
+                isLight: true,
+                background: 0xFAF7F5, surface: 0xF2ECE7, surfaceElevated: 0xFFFFFF,
+                border: 0xE2D7CE, foreground: 0x241C19, muted: 0x736660, accent: 0xB85627
+            ),
+            dark: AppTheme(
+                isLight: false,
+                background: 0x241B17, surface: 0x30241F, surfaceElevated: 0x3E2F29,
+                border: 0x564138, foreground: 0xFCF8F6, muted: 0xA8968E, accent: 0xED9B59
+            ),
+            lightPreview: PreviewSpec(
+                canvas: 0xFAF7F5, card: 0xFFFFFF, accent: 0xB85627, messageAction: 0xBA3B2E,
+                userBubble: 0xEFE0D6, subtleStrong: 0xE0CBBF, primaryDot: 0xB85627
+            ),
+            darkPreview: PreviewSpec(
+                canvas: 0x241B17, card: 0x332621, accent: 0xED9B59, messageAction: 0xEB826A,
+                userBubble: 0x523B31, subtleStrong: 0x6B4E41, primaryDot: 0xED9B59
+            )
+        ),
+        AppThemePreset(
+            id: "iris",
+            name: "Iris",
+            light: AppTheme(
+                isLight: true,
+                background: 0xF8F6FB, surface: 0xEFEBF6, surfaceElevated: 0xFFFFFF,
+                border: 0xDCD5EA, foreground: 0x201B29, muted: 0x6D657A, accent: 0x6F46C9
+            ),
+            dark: AppTheme(
+                isLight: false,
+                background: 0x1C1628, surface: 0x251E35, surfaceElevated: 0x312846,
+                border: 0x453862, foreground: 0xFAF8FC, muted: 0x9B92AD, accent: 0x9E7BFF
+            ),
+            lightPreview: PreviewSpec(
+                canvas: 0xF8F6FB, card: 0xFFFFFF, accent: 0x6F46C9, messageAction: 0xB82E7B,
+                userBubble: 0xE5DCF3, subtleStrong: 0xD2C4E8, primaryDot: 0x6F46C9
+            ),
+            darkPreview: PreviewSpec(
+                canvas: 0x1C1628, card: 0x271F38, accent: 0x9E7BFF, messageAction: 0xEE84B8,
+                userBubble: 0x40315C, subtleStrong: 0x56437A, primaryDot: 0x9E7BFF
+            )
+        ),
+    ]
+
+    static func byID(_ id: String) -> AppThemePreset? {
+        catalog.first { $0.id == id }
+    }
+}
+
+/// App Day/Night appearance + T3 Code app theme presets + Terminal Day/Night dual theme slots and terminal font size.
 @MainActor @Observable
 final class TerminalSettings {
     enum AppearanceMode: String, CaseIterable, Identifiable, Sendable {
@@ -372,9 +525,15 @@ final class TerminalSettings {
 
     private static let dayThemeKey = "terminalDayThemeID"
     private static let nightThemeKey = "terminalNightThemeID"
+    private static let lightAppPresetKey = "appLightThemePresetID"
+    private static let darkAppPresetKey = "appDarkThemePresetID"
     private static let modeKey = "terminalAppearanceMode"
     private static let fontSizeKey = "terminalFontSize"
     private static let preserveNativeCLIColorsKey = "terminalPreserveNativeCLIColors"
+    private static let clipboardSyncEnabledKey = "clipboardSyncEnabled"
+    private static let notifyOnAgentDoneKey = "notifyOnAgentDone"
+    private static let notifyOnAgentBlockedKey = "notifyOnAgentBlocked"
+    private static let notifySoundEnabledKey = "notifySoundEnabled"
 
     var dayThemeID: String {
         didSet { UserDefaults.standard.set(dayThemeID, forKey: Self.dayThemeKey) }
@@ -382,6 +541,14 @@ final class TerminalSettings {
 
     var nightThemeID: String {
         didSet { UserDefaults.standard.set(nightThemeID, forKey: Self.nightThemeKey) }
+    }
+
+    var lightAppPresetID: String {
+        didSet { UserDefaults.standard.set(lightAppPresetID, forKey: Self.lightAppPresetKey) }
+    }
+
+    var darkAppPresetID: String {
+        didSet { UserDefaults.standard.set(darkAppPresetID, forKey: Self.darkAppPresetKey) }
     }
 
     var appearanceMode: AppearanceMode {
@@ -392,6 +559,26 @@ final class TerminalSettings {
     /// high-contrast native CLI text/ANSI colors for Claude Code, Antigravity, Codex and other terminal tools.
     var preserveNativeCLIColors: Bool {
         didSet { UserDefaults.standard.set(preserveNativeCLIColors, forKey: Self.preserveNativeCLIColorsKey) }
+    }
+
+    /// Opt-in bidirectional Mac <-> iPhone text clipboard sync (`clipboard:sync` / `clipboard:set`). Default OFF for privacy.
+    var clipboardSyncEnabled: Bool {
+        didSet { UserDefaults.standard.set(clipboardSyncEnabled, forKey: Self.clipboardSyncEnabledKey) }
+    }
+
+    /// Fire a local iOS notification when an AI agent finishes its turn (`done`). Active once notification permission is granted.
+    var notifyOnAgentDone: Bool {
+        didSet { UserDefaults.standard.set(notifyOnAgentDone, forKey: Self.notifyOnAgentDoneKey) }
+    }
+
+    /// Fire a local iOS notification when an AI agent pauses for user approval or input (`blocked`).
+    var notifyOnAgentBlocked: Bool {
+        didSet { UserDefaults.standard.set(notifyOnAgentBlocked, forKey: Self.notifyOnAgentBlockedKey) }
+    }
+
+    /// Play default system notification sound alongside local task alerts.
+    var notifySoundEnabled: Bool {
+        didSet { UserDefaults.standard.set(notifySoundEnabled, forKey: Self.notifySoundEnabledKey) }
     }
 
     /// Updated from the un-overridden system color scheme at `RootView`.
@@ -422,9 +609,17 @@ final class TerminalSettings {
         }
     }
 
-    /// The neutral Day / Night palette for the app's own UI chrome (never tinted by terminal schemes).
+    var lightAppPreset: AppThemePreset {
+        AppThemePreset.byID(lightAppPresetID) ?? AppThemePreset.catalog[0]
+    }
+
+    var darkAppPreset: AppThemePreset {
+        AppThemePreset.byID(darkAppPresetID) ?? AppThemePreset.catalog[0]
+    }
+
+    /// The active Day / Night palette for the app's UI chrome (`T3 Code` defaults to `.day` / `.night`).
     var appTheme: AppTheme {
-        isAppLight ? .day : .night
+        isAppLight ? lightAppPreset.light : darkAppPreset.dark
     }
 
     /// The terminal palette currently driving every terminal conversation window.
@@ -446,12 +641,31 @@ final class TerminalSettings {
         }
     }
 
+    func assignAppPreset(_ presetID: String, to slot: Slot? = nil) {
+        guard let valid = AppThemePreset.byID(presetID)?.id else { return }
+        switch slot {
+        case .day:
+            lightAppPresetID = valid
+        case .night:
+            darkAppPresetID = valid
+        case nil:
+            lightAppPresetID = valid
+            darkAppPresetID = valid
+        }
+    }
+
     init() {
         let savedDay = UserDefaults.standard.string(forKey: Self.dayThemeKey)
         dayThemeID = savedDay.flatMap { TerminalTheme.byID($0)?.id } ?? TerminalTheme.defaultDayID
 
         let savedNight = UserDefaults.standard.string(forKey: Self.nightThemeKey)
         nightThemeID = savedNight.flatMap { TerminalTheme.byID($0)?.id } ?? TerminalTheme.defaultNightID
+
+        let savedLightPreset = UserDefaults.standard.string(forKey: Self.lightAppPresetKey)
+        lightAppPresetID = savedLightPreset.flatMap { AppThemePreset.byID($0)?.id } ?? AppThemePreset.defaultID
+
+        let savedDarkPreset = UserDefaults.standard.string(forKey: Self.darkAppPresetKey)
+        darkAppPresetID = savedDarkPreset.flatMap { AppThemePreset.byID($0)?.id } ?? AppThemePreset.defaultID
 
         let savedMode = UserDefaults.standard.string(forKey: Self.modeKey).flatMap(AppearanceMode.init(rawValue:))
         appearanceMode = savedMode ?? .system
@@ -461,6 +675,15 @@ final class TerminalSettings {
         } else {
             preserveNativeCLIColors = UserDefaults.standard.bool(forKey: Self.preserveNativeCLIColorsKey)
         }
+
+        clipboardSyncEnabled = UserDefaults.standard.bool(forKey: Self.clipboardSyncEnabledKey)
+
+        notifyOnAgentDone = UserDefaults.standard.object(forKey: Self.notifyOnAgentDoneKey) == nil
+            ? true : UserDefaults.standard.bool(forKey: Self.notifyOnAgentDoneKey)
+        notifyOnAgentBlocked = UserDefaults.standard.object(forKey: Self.notifyOnAgentBlockedKey) == nil
+            ? true : UserDefaults.standard.bool(forKey: Self.notifyOnAgentBlockedKey)
+        notifySoundEnabled = UserDefaults.standard.object(forKey: Self.notifySoundEnabledKey) == nil
+            ? true : UserDefaults.standard.bool(forKey: Self.notifySoundEnabledKey)
 
         let savedSize = UserDefaults.standard.double(forKey: Self.fontSizeKey)
         fontSize = savedSize >= Self.minFontSize && savedSize <= Self.maxFontSize ? savedSize : 14

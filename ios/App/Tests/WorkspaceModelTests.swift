@@ -1191,3 +1191,329 @@ private final class FakeVaultURLProtocol: URLProtocol {
         return out
     }
 }
+
+@MainActor
+final class RemoteDesktopVerticalCenteringAndAgentIconTests: XCTestCase {
+    func testPortraitTabsRemoteDesktopCentersToScreenMidpoint() {
+        // iPhone 16 Pro portrait (393x852): stacked Canvas top bar + sub-bar + RemoteDesktop topBar -> minY = 179pt,
+        // bottom safe area = 34pt -> boundsHeight = 639pt, 16:10 remote desktop fitted height = 246pt.
+        let insets = DesktopScrollView.verticalInsets(
+            contentHeight: 246,
+            boundsHeight: 639,
+            viewMinYInWindow: 179,
+            windowHeight: 852,
+            centerInWindowVertically: true
+        )
+        let pictureCenterYInWindow = 179 + insets.top + 246 / 2
+        XCTAssertEqual(pictureCenterYInWindow, 426, accuracy: 0.5, "Remote desktop should be vertically centered on screen")
+        XCTAssertEqual(insets.top + insets.bottom, 639 - 246, accuracy: 0.5)
+    }
+
+    func testPortraitTabsVerticalCenteringClampsAboveTopBar() {
+        // If top bars are very tall or picture is tall, top inset clamps at 0 instead of pushing under top bar.
+        let insets = DesktopScrollView.verticalInsets(
+            contentHeight: 420,
+            boundsHeight: 480,
+            viewMinYInWindow: 300,
+            windowHeight: 800,
+            centerInWindowVertically: true
+        )
+        XCTAssertEqual(insets.top, 0, accuracy: 0.01)
+        XCTAssertEqual(insets.bottom, 60, accuracy: 0.01)
+    }
+
+    func testWindowModeCentersWithinOwnBoundsWhenFlagIsOff() {
+        let insets = DesktopScrollView.verticalInsets(
+            contentHeight: 200,
+            boundsHeight: 400,
+            viewMinYInWindow: 250,
+            windowHeight: 852,
+            centerInWindowVertically: false
+        )
+        XCTAssertEqual(insets.top, 100, accuracy: 0.01)
+        XCTAssertEqual(insets.bottom, 100, accuracy: 0.01)
+    }
+
+    func testAgentKindRecognizesAllT3Providers() {
+        XCTAssertEqual(AgentKind.from(agent: "claude"), .claude)
+        XCTAssertEqual(AgentKind.from(agent: "codex"), .codex)
+        XCTAssertEqual(AgentKind.from(agent: "openai"), .codex)
+        XCTAssertEqual(AgentKind.from(agent: "antigravity"), .antigravity)
+        XCTAssertEqual(AgentKind.from(agent: "agy"), .antigravity)
+        XCTAssertEqual(AgentKind.from(agent: "opencode"), .opencode)
+        XCTAssertEqual(AgentKind.from(agent: "cursor"), .cursor)
+        XCTAssertEqual(AgentKind.from(agent: "grok"), .grok)
+        XCTAssertEqual(AgentKind.from(agent: "gemini"), .gemini)
+        XCTAssertEqual(AgentKind.from(agent: "kimi"), .kimi)
+        XCTAssertEqual(AgentKind.from(agent: nil, title: "zsh"), .terminal)
+    }
+
+    func testSetFolderScopePreservesDesktopFocusWhenAddingScopedTerminals() async throws {
+        let profile = HostProfile(
+            id: UUID(),
+            name: "Mac",
+            serverURL: URL(string: "http://10.0.0.2:2308")!,
+            apiKeyHead: "sk-abcd1234-qrstuvwx",
+            hostX25519: nil,
+            addedAt: Date()
+        )
+        let world = HostSessionTests.World()
+        world.workspaces = [["id": "ws-1", "name": "remotecoding", "path": "/tmp/remotecoding"]]
+        world.sessions = [["id": "session-1", "name": "1. ios app", "workspaceId": "ws-1"]]
+        let secrets = InMemorySecretStore()
+        try secrets.set("mnpqrstu", for: profile.secretAccount)
+        let fast = HostSession.Timing(openTimeout: 0.3, probeTimeout: 0.2, reconnectDelays: [0.02])
+        let s = HostSession(profile: profile, deviceId: "ios-test", secrets: secrets, makeWire: { _ in world.make() }, timing: fast)
+        await s.connect()
+
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("ws-desk-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = WorkspaceStore(directory: dir)
+
+        var saved = Workspace.starting(with: .note(title: "便签", text: "notes"))
+        saved.mode = .tabs
+        let desktopID = try XCTUnwrap(saved.add(.desktop))
+        saved.focus(desktopID)
+        try store.save(saved, for: profile.id)
+
+        let model = WorkspaceModel(session: s, store: store)
+        model.setFolderScope(.folder(id: "ws-1"), preservingFocusOn: nil)
+
+        XCTAssertEqual(model.workspace.activeTabID, desktopID, "Activating folder scope on cold start must keep focus on Remote Desktop")
+        XCTAssertEqual(model.workspace.focused, desktopID)
+        XCTAssertTrue(model.workspace.blocks.contains { $0.kind == .terminal(sessionID: "session-1") })
+    }
+
+    func testRemoteDesktopStartsImmediatelyOnColdStartBeforeViewportMeasures() async throws {
+        let profile = HostProfile(
+            id: UUID(),
+            name: "Mac",
+            serverURL: URL(string: "http://10.0.0.2:2308")!,
+            apiKeyHead: "sk-abcd1234-qrstuvwx",
+            hostX25519: nil,
+            addedAt: Date()
+        )
+        let world = HostSessionTests.World()
+        let secrets = InMemorySecretStore()
+        try secrets.set("mnpqrstu", for: profile.secretAccount)
+        let fast = HostSession.Timing(openTimeout: 0.3, probeTimeout: 0.2, reconnectDelays: [0.02])
+        let s = HostSession(profile: profile, deviceId: "ios-test", secrets: secrets, makeWire: { _ in world.make() }, timing: fast)
+        await s.connect()
+        XCTAssertEqual(s.phase, .connected)
+
+        let desktopModel = s.canvasDesktopModel
+        let token = UUID()
+        // Simulate cold-start Canvas appearance BEFORE UIKit DesktopScrollView.layoutSubviews reports bounds.
+        desktopModel.appeared(token: token, hidden: false)
+        XCTAssertEqual(desktopModel.desktopState, .waitingForHost, "Must start streaming immediately without blocking on viewer != nil")
+
+        // Once layoutSubviews reports actual container width, viewport updates cleanly without resetting the stream.
+        desktopModel.viewportChanged(width: 393, dpr: 3)
+        XCTAssertEqual(desktopModel.desktopState, .waitingForHost)
+        desktopModel.disappeared(token: token)
+    }
+
+    func testDesktopSurfaceHidesLocalCursorWhenHostAlreadyCapturesHardwareCursor() async throws {
+        let profile = HostProfile(
+            id: UUID(),
+            name: "Mac",
+            serverURL: URL(string: "http://10.0.0.2:2308")!,
+            apiKeyHead: "sk-abcd1234-qrstuvwx",
+            hostX25519: nil,
+            addedAt: Date()
+        )
+        let world = HostSessionTests.World()
+        let secrets = InMemorySecretStore()
+        try secrets.set("mnpqrstu", for: profile.secretAccount)
+        let fast = HostSession.Timing(openTimeout: 0.3, probeTimeout: 0.2, reconnectDelays: [0.02])
+        let s = HostSession(profile: profile, deviceId: "ios-test", secrets: secrets, makeWire: { _ in world.make() }, timing: fast)
+        await s.connect()
+
+        let model = RemoteDesktopModel(host: s)
+        model.mode = .touchpad
+        let scrollView = DesktopScrollView(frame: CGRect(x: 0, y: 0, width: 390, height: 700))
+        let coordinator = DesktopSurface(model: model).makeCoordinator()
+        coordinator.attach(to: scrollView)
+
+        let macScreen = RemoteDesktopSession.ScreenInfo(
+            width: 2992, height: 1934, tileWidth: 128, tileHeight: 128, tileCount: 384,
+            scaleFactor: 1, originalWidth: 1496, originalHeight: 967, cursorCaptured: false
+        )
+        coordinator.update(mode: .touchpad, screen: macScreen, fitRequest: 0, fillRequest: 0, keyboardVisible: false, streaming: true)
+        XCTAssertFalse(scrollView.cursorView.isHidden, "Touchpad mode shows MacPointerView when host frame omits OS cursor")
+
+        let fallbackScreen = RemoteDesktopSession.ScreenInfo(
+            width: 2992, height: 1934, tileWidth: 128, tileHeight: 128, tileCount: 384,
+            scaleFactor: 1, originalWidth: 1496, originalHeight: 967, cursorCaptured: true
+        )
+        coordinator.update(mode: .touchpad, screen: fallbackScreen, fitRequest: 0, fillRequest: 0, keyboardVisible: false, streaming: true)
+        XCTAssertTrue(scrollView.cursorView.isHidden, "Must hide MacPointerView when host frame already captures OS cursor")
+
+        coordinator.update(mode: .direct, screen: macScreen, fitRequest: 0, fillRequest: 0, keyboardVisible: false, streaming: true)
+        XCTAssertTrue(scrollView.cursorView.isHidden, "Direct mode always hides local pointer")
+        coordinator.teardown()
+    }
+
+    func testSharedRemoteDesktopSessionAcrossTabAndCanvasNeverStallsOrDropsMouseMoves() async throws {
+        let profile = HostProfile(
+            id: UUID(),
+            name: "Mac",
+            serverURL: URL(string: "http://10.0.0.2:2308")!,
+            apiKeyHead: "sk-abcd1234-qrstuvwx",
+            hostX25519: nil,
+            addedAt: Date()
+        )
+        let world = HostSessionTests.World()
+        let secrets = InMemorySecretStore()
+        try secrets.set("mnpqrstu", for: profile.secretAccount)
+        let fast = HostSession.Timing(openTimeout: 0.3, probeTimeout: 0.2, reconnectDelays: [0.02])
+        let s = HostSession(profile: profile, deviceId: "ios-test", secrets: secrets, makeWire: { _ in world.make() }, timing: fast)
+        await s.connect()
+
+        func makeTilePacket(ts: Double) -> Data {
+            var packet = Data()
+            func appendLE(_ v: UInt32) { var le = v.littleEndian; packet.append(Data(bytes: &le, count: 4)) }
+            appendLE(1)
+            var tsBE = ts.bitPattern.bigEndian
+            packet.append(Data(bytes: &tsBE, count: 8))
+            let imgBytes = Data([0xFF, 0xD8, 0xFF, 0xD9])
+            appendLE(0); appendLE(0); appendLE(0); appendLE(64); appendLE(64); appendLE(UInt32(imgBytes.count)); appendLE(12345)
+            packet.append(imgBytes)
+            return packet
+        }
+
+        let tabModel = s.tabDesktopModel
+        let canvasModel = s.canvasDesktopModel
+        tabModel.hiddenGraceSeconds = 0.05
+        canvasModel.hiddenGraceSeconds = 0.05
+
+        // 1. Start standalone Remote Desktop tab; verify Accessibility warning state + mouse move transmission.
+        tabModel.appeared(hidden: false)
+        tabModel.viewportChanged(width: 393, dpr: 3)
+        world.wires[0].deliver("screen-dimensions", [[
+            "width": 1280, "height": 720, "tileWidth": 640, "tileHeight": 360,
+            "tileCount": 4, "scaleFactor": 1.0, "originalWidth": 1280, "originalHeight": 720,
+            "cursorCaptured": false, "inputControlAllowed": false
+        ]])
+        world.wires[0].deliver("tiles-bin-v2", [makeTilePacket(ts: 100)])
+        try await Task.sleep(nanoseconds: 20_000_000)
+        XCTAssertTrue(tabModel.isStreaming)
+        XCTAssertTrue(tabModel.isMacInputBlockedByAccessibility, "Should detect missing Mac Accessibility permission")
+
+        world.wires[0].deliver("screen-dimensions", [[
+            "width": 1280, "height": 720, "tileWidth": 640, "tileHeight": 360,
+            "tileCount": 4, "scaleFactor": 1.0, "originalWidth": 1280, "originalHeight": 720,
+            "cursorCaptured": false, "inputControlAllowed": true
+        ]])
+        XCTAssertFalse(tabModel.isMacInputBlockedByAccessibility, "Accessibility warning clears immediately once granted")
+
+        // 2. Canvas desktop block takes over and then pauses after grace window: tabModel must NOT remain stuck in stale `.streaming`.
+        tabModel.hiddenChanged(true)
+        canvasModel.appeared(hidden: false)
+        XCTAssertEqual(tabModel.desktopState, .idle, "Previous owner must immediately leave .streaming when another desktop view takes over")
+        canvasModel.hiddenChanged(true)
+        try await Task.sleep(nanoseconds: 90_000_000)
+        XCTAssertEqual(canvasModel.desktopState, .idle)
+
+        // 3. Returning to standalone Remote Desktop tab MUST restart `start-streaming` and deliver live `mouse-move` events!
+        let startsBefore = world.wires[0].emitted("start-streaming").count
+        tabModel.hiddenChanged(false)
+        let startsAfter = world.wires[0].emitted("start-streaming").count
+        XCTAssertGreaterThan(startsAfter, startsBefore, "Returning to Remote Desktop tab must restart stream instead of stalling on stale state")
+
+        world.wires[0].deliver("screen-dimensions", [[
+            "width": 1280, "height": 720, "tileWidth": 640, "tileHeight": 360,
+            "tileCount": 4, "scaleFactor": 1.0, "originalWidth": 1280, "originalHeight": 720,
+            "cursorCaptured": false, "inputControlAllowed": true
+        ]])
+        world.wires[0].deliver("tiles-bin-v2", [makeTilePacket(ts: 200)])
+        try await Task.sleep(nanoseconds: 20_000_000)
+        XCTAssertTrue(tabModel.isStreaming)
+
+        let movesBefore = world.wires[0].emitted("mouse-move").count
+        tabModel.setCursor(x: 42, y: 68)
+        let movesAfter = world.wires[0].emitted("mouse-move").count
+        XCTAssertGreaterThan(movesAfter, movesBefore, "Moving pointer on iOS must emit mouse-move to host")
+
+        tabModel.disappeared()
+        canvasModel.disappeared()
+    }
+
+    func testFolderScopedCanvasPreservesAllLiveAgentSessionTabsAcrossHostAndCloudSync() async throws {
+        let profile = HostProfile(
+            id: UUID(),
+            name: "Mac",
+            serverURL: URL(string: "http://10.0.0.2:2308")!,
+            apiKeyHead: "sk-abcd1234-qrstuvwx",
+            hostX25519: nil,
+            addedAt: Date()
+        )
+        let world = HostSessionTests.World()
+        world.sessions = [
+            ["id": "zk-1", "name": "Zhimakankan 1", "workspaceId": "ws-zk", "workspacePath": "/Users/test/zk", "agent": "claude"],
+            ["id": "zk-2", "name": "Zhimakankan 2", "workspaceId": "ws-zk", "workspacePath": "/Users/test/zk", "agent": "codex"],
+            ["id": "rc-1", "name": "RemoteCoding 1", "workspaceId": "ws-rc", "workspacePath": "/Users/test/rc", "agent": "antigravity"],
+            ["id": "rc-2", "name": "RemoteCoding 2", "workspaceId": "ws-rc", "workspacePath": "/Users/test/rc", "agent": "antigravity"],
+            ["id": "rc-3", "name": "RemoteCoding 3", "workspaceId": "ws-rc", "workspacePath": "/Users/test/rc", "agent": "claude"]
+        ]
+        let secrets = InMemorySecretStore()
+        try secrets.set("mnpqrstu", for: profile.secretAccount)
+        let fast = HostSession.Timing(openTimeout: 0.3, probeTimeout: 0.2, reconnectDelays: [0.02])
+        let s = HostSession(profile: profile, deviceId: "ios-test", secrets: secrets, makeWire: { _ in world.make() }, timing: fast)
+        await s.connect()
+
+        let model = WorkspaceModel(session: s, store: nil)
+        _ = model.add(.files(path: "/Users/test/rc"))
+        model.addNote(title: "Todo", text: "Check sync")
+        model.setFolderScope(.folder(id: "ws-rc"), preservingFocusOn: "rc-2")
+
+        let initialRCBlockIDs = Dictionary(uniqueKeysWithValues: model.workspace.blocks.compactMap { b -> (String, UUID)? in
+            guard let sid = b.kind.terminalSessionID else { return nil }
+            return (sid, b.id)
+        })
+        XCTAssertEqual(Set(initialRCBlockIDs.keys), ["rc-1", "rc-2", "rc-3"])
+        let rc2BlockID = try XCTUnwrap(initialRCBlockIDs["rc-2"])
+        XCTAssertEqual(model.workspace.activeTabID, rc2BlockID)
+
+        // Build a remote / cloud workspace layout holding ONLY `.files`, `.note`, and the OTHER folder's (`ws-zk`) sessions!
+        var otherFolderWorkspace = Workspace(mode: .tabs)
+        let filesID = try XCTUnwrap(model.workspace.blocks.first(where: { if case .files = $0.kind { return true } else { return false } })?.id)
+        let noteID = try XCTUnwrap(model.workspace.blocks.first(where: { $0.kind.isNote })?.id)
+        _ = otherFolderWorkspace.add(.files(path: "/Users/test/zk"), id: filesID)
+        _ = otherFolderWorkspace.add(.note(title: "Todo", text: "Updated note"), id: noteID)
+        _ = otherFolderWorkspace.add(.terminal(sessionID: "zk-1"))
+        _ = otherFolderWorkspace.add(.terminal(sessionID: "zk-2"))
+
+        // 1. Simulate periodic 10s Cloud Vault sync (`applyCloudWorkspace`) while user is reading `rc-2`:
+        model.applyCloudWorkspace(otherFolderWorkspace, state: WorkspaceSyncState(revision: 10, layoutUpdatedAt: 99_999_999))
+        let afterCloudTerminalIDs = Set(model.workspace.blocks.compactMap(\.kind.terminalSessionID))
+        XCTAssertEqual(afterCloudTerminalIDs, ["rc-1", "rc-2", "rc-3"], "Cloud sync with another folder's layout must NEVER wipe active folder session tabs to [.files, .note]")
+        XCTAssertEqual(model.workspace.holder(of: "rc-2", on: nil), rc2BlockID, "Active session block UUID must stay stable so scroll state never resets")
+        XCTAssertEqual(model.workspace.activeTabID, rc2BlockID, "Active tab focus must stay on rc-2")
+
+        // 2. Simulate host `workspace:updated` broadcast with `otherFolderWorkspace`:
+        let remoteDoc = WorkspaceSync.extractPrimaryDocument(
+            workspace: otherFolderWorkspace,
+            state: WorkspaceSyncState(revision: 12, layoutUpdatedAt: 120_000_000),
+            deviceId: "other-device",
+            now: 120_000_000
+        )
+        let docData = try JSONEncoder().encode(remoteDoc)
+        model.applyRemoteUpdate(RemoteWorkspaceSync.LiveUpdate(revision: 12, originDeviceId: "other-device", docData: docData))
+
+        let afterRemoteTerminalIDs = Set(model.workspace.blocks.compactMap(\.kind.terminalSessionID))
+        XCTAssertEqual(afterRemoteTerminalIDs, ["rc-1", "rc-2", "rc-3"], "Host workspace sync must preserve all live session tabs in active folder")
+        XCTAssertEqual(model.workspace.activeTabID, rc2BlockID)
+
+        model.tearDownPanes()
+    }
+
+    func testIOSConversationModelPaginationLimitsReachFullHistoryCeiling() {
+        XCTAssertEqual(IOSConversationModel.baseItemLimit, 600)
+        XCTAssertEqual(IOSConversationModel.maxItemLimit, 20000)
+        XCTAssertEqual(IOSConversationModel.nextItemLimit(after: 300), 1000)
+        XCTAssertEqual(IOSConversationModel.nextItemLimit(after: 1000), 3500)
+        XCTAssertEqual(IOSConversationModel.nextItemLimit(after: 3500), 10000)
+        XCTAssertEqual(IOSConversationModel.nextItemLimit(after: 10000), 20000)
+    }
+}

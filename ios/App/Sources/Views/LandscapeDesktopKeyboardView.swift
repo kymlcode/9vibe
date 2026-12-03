@@ -878,7 +878,12 @@ final class LandscapeDraftController {
     var text: String = ""
     var isFocused: Bool = false
 
-    @ObservationIgnored weak var textView: UITextView?
+    @ObservationIgnored weak var textView: UITextView? {
+        didSet {
+            // Keep terminal/code token deletions exact on iPadOS (disable Smart Insert/Delete space collapsing).
+            textView?.smartInsertDeleteType = .no
+        }
+    }
 
     func focus() {
         guard let tv = textView else { return }
@@ -964,6 +969,7 @@ private struct NoKeyboardTextView: UIViewRepresentable {
         tv.spellCheckingType = .no
         tv.smartQuotesType = .no
         tv.smartDashesType = .no
+        tv.smartInsertDeleteType = .no
         tv.alwaysBounceVertical = true
         tv.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         tv.setContentHuggingPriority(.defaultLow, for: .horizontal)

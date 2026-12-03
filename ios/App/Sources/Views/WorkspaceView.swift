@@ -1,5 +1,6 @@
 import SwiftUI
 import UIKit
+import UniformTypeIdentifiers
 import VibeTransport
 import VibeWorkspace
 
@@ -34,11 +35,50 @@ struct WorkspaceView: View {
     @State private var activeDividerMetric: String?
     /// Programmatic scroll target when tapping a tab in the top strip while in a scrollable tiled mode.
     @State private var scrollTargetID: UUID?
+    /// Active tab being dragged in the top Canvas tab strip to reorder across devices.
+    @State private var draggingTabID: UUID?
     /// Presents the custom themed layout switcher sheet matching the rest of 9Vibe's sheets.
     @State private var showingLayoutPicker = false
+    /// Presents unified custom menu sheets (`VibeMenuSheet`) replacing native iOS system popups.
+    @State private var activeMenuSheet: VibeMenuSpec? = nil
+    /// Presents the shared New Terminal / Agent CLI launcher sheet (identical to Workspaces Hub).
+    @State private var newTerminalTarget: NewTerminalTarget?
+    /// Presents the full searchable AI conversation / output transcript viewer (Stage 6).
+    @State private var transcriptTarget: TranscriptTarget?
+    /// Presents the native Git Source Control sheet for the active folder / terminal CWD (Stage 6).
+    @State private var gitTarget: GitSheetTarget?
+    /// Presents the AI Quota & Host Runtime sheet for the active computer (Stage 8).
+    @State private var quotaTarget: QuotaSheetTarget?
     /// Measured resting height of `TerminalCommandBar` so the canvas keeps a constant frame across keyboard show/hide
     /// (preventing PTY row-resize & SIGWINCH redraw storms while keyboard overlap is applied via `contentInset.bottom`).
     @State private var commandBarHeight: CGFloat = 104
+
+    private struct NewTerminalTarget: Identifiable {
+        let id = UUID()
+        let session: HostSession
+        let workspaceId: String?
+        let workspaceName: String?
+        let cwd: String?
+        let replacePane: TerminalPane?
+    }
+
+    private struct TranscriptTarget: Identifiable {
+        let id = UUID()
+        let session: HostSession
+        let pane: TerminalPane
+        let title: String
+    }
+
+    private struct GitSheetTarget: Identifiable {
+        let id = UUID()
+        let session: HostSession
+        let initialPath: String?
+    }
+
+    private struct QuotaSheetTarget: Identifiable {
+        let id = UUID()
+        let session: HostSession
+    }
 
     struct Docking {
         let id: UUID
@@ -69,15 +109,24 @@ struct WorkspaceView: View {
         return session
     }
 
-    /// Active terminal bar descriptor when the focused block is a terminal (shown immediately with cached preview so
-    /// the canvas never shifts vertically when the connection completes).
-    private var activeCommandBarTarget: (pane: TerminalPane, cwd: String?, isConnected: Bool)? {
+    /// Active terminal bar descriptor when the focused block is a terminal in **CLI** mode (hidden in GUI mode because
+    /// `IOSConversationView` renders its own T3-style floating composer).
+    private var activeCommandBarTarget: (pane: TerminalPane, session: HostSession, cwd: String?, isConnected: Bool)? {
         guard let block = activeBlock, case .terminal = block.kind,
+              model.displayMode(for: block.id) == .cli,
               let blockSession = model.session(for: block),
               (blockSession.phase == .connected || blockSession.hasCachedCanvasPreview),
               let pane = model.pane(for: block.id) else { return nil }
         let cwd = blockSession.summary(for: pane.terminalID)?.cwd ?? blockSession.summary(for: pane.terminalID)?.workspacePath
-        return (pane, cwd, blockSession.phase == .connected)
+        return (pane, blockSession, cwd, blockSession.phase == .connected)
+    }
+
+    /// Terminal blocks move their own input above the keyboard (`TerminalHost` via `contentInset`, the GUI composer via
+    /// `IOSConversationView.keyboardLift`), so the canvas must not also shrink for it: that would resize the PTY or lift
+    /// the GUI composer twice.
+    private var activeBlockHandlesKeyboard: Bool {
+        guard let block = activeBlock, case .terminal = block.kind else { return false }
+        return true
     }
 
     var body: some View {
@@ -121,10 +170,10 @@ struct WorkspaceView: View {
                         .frame(height: commandBarHeight)
                 }
             }
-            .ignoresSafeArea(.keyboard, edges: .bottom)
+            .ignoresSafeArea(.keyboard, edges: (commandBar != nil || activeBlockHandlesKeyboard) ? .bottom : [])
 
             if let commandBar {
-                TerminalCommandBar(pane: commandBar.pane, cwd: commandBar.cwd, isConnected: commandBar.isConnected)
+                TerminalCommandBar(pane: commandBar.pane, cwd: commandBar.cwd, isConnected: commandBar.isConnected, session: commandBar.session)
                     .background(
                         GeometryReader { barGeo in
                             Color.clear
@@ -167,14 +216,21 @@ struct WorkspaceView: View {
             triggerEdgeExit()
         }
         .onChange(of: workspace.mode) { _, _ in dismissKeyboard() }
-        .onChange(of: workspace.activeTabID) { _, _ in dismissKeyboard() }
+        .onChange(of: workspace.activeTabID) { _, _ in
+            // Only Tabs mode hides the previous block; in tiled and window layouts tapping another block's composer
+            // focuses that block at the same moment, and dismissing here would close the keyboard it just opened.
+            if workspace.mode == .tabs { dismissKeyboard() }
+            clearActiveTerminalDoneStatus()
+        }
         .onChange(of: isCanvasVisible) { _, visible in
             if !visible { dismissKeyboard() }
+            else { clearActiveTerminalDoneStatus() }
         }
         .onAppear {
             if workspace.mode == .windows && workspace.windowsAreClustered {
                 model.update { $0.spreadWindows() }
             }
+            if isCanvasVisible { clearActiveTerminalDoneStatus() }
         }
         .alert("Could not save the layout", isPresented: Binding(get: { model.storageProblem != nil }, set: { if !$0 { model.storageProblem = nil } })) {
             Button("OK", role: .cancel) {}
@@ -225,6 +281,104 @@ struct WorkspaceView: View {
                 }
             )
         }
+        .sheet(item: $newTerminalTarget) { target in
+            NewTerminalSheet(
+                session: target.session,
+                workspaceName: target.workspaceName,
+                cwd: target.cwd,
+                nextNumber: target.session.terminals.count + 1,
+                onCreate: { name, agent, launchCommand in
+                    if let createdID = await target.session.createTerminal(
+                        name: name,
+                        workspaceId: target.workspaceId,
+                        cwd: target.cwd,
+                        agent: agent,
+                        launchCommand: launchCommand
+                    ) {
+                        if let replacePane = target.replacePane {
+                            _ = target.session.select(createdID, in: replacePane)
+                        } else {
+                            model.openTerminal(createdID, on: target.session.profile.id)
+                        }
+                    } else if target.replacePane == nil {
+                        _ = model.add(.terminal(sessionID: nil), on: target.session.profile.id)
+                    }
+                },
+                onResumeHistory: { item in
+                    if let id = await target.session.resumeHistoryItem(item, workspaceId: target.workspaceId, cwd: target.cwd) {
+                        if let replacePane = target.replacePane {
+                            _ = target.session.select(id, in: replacePane)
+                        } else {
+                            model.openTerminal(id, on: target.session.profile.id)
+                        }
+                    }
+                }
+            )
+        }
+        .sheet(item: $transcriptTarget) { target in
+            TranscriptViewerSheet(pane: target.pane, title: target.title)
+        }
+        .sheet(item: $gitTarget) { target in
+            GitView(session: target.session, initialPath: target.initialPath)
+        }
+        .sheet(item: $quotaTarget) { target in
+            QuotaDashboardSheet(initialSession: target.session)
+        }
+        .sheet(item: $activeMenuSheet) { spec in
+            VibeMenuSheet(spec: spec)
+        }
+    }
+
+    private func presentNewTerminalSheet(on computerID: UUID, replacePane: TerminalPane? = nil) {
+        guard let targetSession = model.session(forComputer: computerID) else { return }
+        let isPrimary = targetSession === session
+        let wsId: String? = isPrimary ? model.activeFolderWorkspaceID : nil
+        let wsName: String? = isPrimary ? model.activeFolderName : targetSession.profile.name
+        let cwd: String? = isPrimary ? model.activeFolderPath : nil
+        dismissKeyboard()
+        newTerminalTarget = NewTerminalTarget(
+            session: targetSession,
+            workspaceId: wsId,
+            workspaceName: wsName,
+            cwd: cwd,
+            replacePane: replacePane
+        )
+    }
+
+    private func presentTranscript(session targetSession: HostSession, pane: TerminalPane) {
+        let summary = targetSession.summary(for: pane.terminalID)
+        let title = HostSession.displayTitle(hostName: summary?.name, oscTitle: pane.title, agent: summary?.agent)
+        dismissKeyboard()
+        transcriptTarget = TranscriptTarget(session: targetSession, pane: pane, title: title)
+    }
+
+    private func clearActiveTerminalDoneStatus() {
+        guard let block = activeBlock, case .terminal = block.kind,
+              let blockSession = model.session(for: block),
+              let tid = model.pane(for: block.id)?.terminalID else { return }
+        blockSession.clearDoneStatus(for: tid)
+    }
+
+    private func presentGitSheet(for computerID: UUID) {
+        guard let targetSession = model.session(forComputer: computerID) else { return }
+        var path: String? = nil
+        if let block = activeBlock {
+            switch block.kind {
+            case .terminal:
+                if let pane = model.pane(for: block.id), let summary = targetSession.summary(for: pane.terminalID) {
+                    path = summary.cwd ?? summary.workspacePath
+                }
+            case .files(let folderPath):
+                path = folderPath
+            default:
+                break
+            }
+        }
+        if path == nil, targetSession === session {
+            path = model.activeFolderPath
+        }
+        dismissKeyboard()
+        gitTarget = GitSheetTarget(session: targetSession, initialPath: path)
     }
 
     // MARK: structured tiled canvas (Stacked / Grid / Main & Stack)
@@ -529,20 +683,22 @@ struct WorkspaceView: View {
     }
 
     /// Center horizontal swipe in Tabs mode switches adjacent blocks (disabled on Remote Desktop so touchpad drags stay intact).
+    /// Requires a clearly horizontal gesture (`abs(dx) >= 76`, `abs(dy) <= 36`, `abs(dx) > abs(dy) * 2.6`) so vertical
+    /// thumb-arc scrolling inside `IOSConversationView` or `TerminalHost` never misfires a tab switch.
     private var canvasSwipeGesture: some Gesture {
-        DragGesture(minimumDistance: 24, coordinateSpace: .local)
+        DragGesture(minimumDistance: 32, coordinateSpace: .local)
             .onEnded { value in
                 let dx = value.translation.width
                 let dy = value.translation.height
-                guard abs(dx) > abs(dy) * 1.4 else { return }
-                if value.startLocation.x <= 24 && dx > 56 {
+                if value.startLocation.x <= 24 && dx > 56 && abs(dx) > abs(dy) * 1.4 {
                     triggerEdgeExit()
                     return
                 }
+                guard abs(dy) <= 36, abs(dx) > abs(dy) * 2.6 else { return }
                 guard workspace.mode == .tabs, activeBlock?.kind.isDesktop != true else { return }
-                if dx < -56 {
+                if dx <= -76 {
                     triggerTabSwipe(delta: 1)
-                } else if dx > 56 {
+                } else if dx >= 76 {
                     triggerTabSwipe(delta: -1)
                 }
             }
@@ -648,6 +804,20 @@ struct WorkspaceView: View {
                                 .contentShape(Rectangle())
                             }
                             .buttonStyle(.plain)
+                            .opacity(draggingTabID == block.id ? 0.45 : 1)
+                            .onDrag {
+                                draggingTabID = block.id
+                                return NSItemProvider(object: block.id.uuidString as NSString)
+                            }
+                            .onDrop(of: [.plainText], delegate: CanvasTabReorderDropDelegate(
+                                targetID: block.id,
+                                draggingID: $draggingTabID,
+                                onReorder: { dragged, target in
+                                    withAnimation(.easeInOut(duration: 0.16)) {
+                                        model.reorderBlock(dragged, before: target)
+                                    }
+                                }
+                            ))
                             .contextMenu {
                                 if case .terminal = block.kind, let bs = blockSession, let tid = model.pane(for: block.id)?.terminalID {
                                     Button {
@@ -735,9 +905,31 @@ struct WorkspaceView: View {
     /// Row 2: slim status & quick action sub-bar (calm status dot + optional computer/folder switcher + active block title +
     /// divider sync toggle in tiled modes + sync + layout + files + desktop + smooth progress track while reconnecting).
     private var subStatusBar: some View {
+        let isWaitingConnection = activeSession.phase == .connecting || activeSession.isReconnecting || activeSession.isRetrying
+        // The running badge can make the controls wider than the window. Only the toolbar should scroll.
+        return GeometryReader { viewport in
+            ScrollView(.horizontal) {
+                statusBarControls(isWaitingConnection: isWaitingConnection)
+                    .padding(.horizontal, 12)
+                    .frame(minWidth: viewport.size.width, minHeight: 32)
+            }
+            .scrollIndicators(.hidden)
+            .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
+        }
+        .frame(height: 32)
+        .background(theme.swiftUIBackground)
+        .overlay(alignment: .bottom) {
+            if isWaitingConnection {
+                CalmProgressTrack(height: 2.5, accent: theme.swiftUIAccent)
+            } else {
+                theme.swiftUIBorder.frame(height: 0.5)
+            }
+        }
+    }
+
+    private func statusBarControls(isWaitingConnection: Bool) -> some View {
         let currentSession = activeSession
         let targetComputerID = activeBlock.map { model.effectiveComputerID(for: $0) } ?? model.computer
-        let isWaitingConnection = currentSession.phase == .connecting || currentSession.isReconnecting || currentSession.isRetrying
         let primaryWorkspaces = session.workspaces.isEmpty ? session.cachedWorkspaces : session.workspaces
         let showFolderPicker = targetComputerID == model.computer && !primaryWorkspaces.isEmpty
 
@@ -747,34 +939,48 @@ struct WorkspaceView: View {
                 .frame(width: 7, height: 7)
 
             if app.profiles.count > 1 {
-                Menu {
-                    Section("Switch computer") {
-                        ForEach(app.profiles) { profile in
-                            Button {
-                                app.open(profile, connect: true)
-                            } label: {
-                                if profile.id == model.computer { Label(profile.name, systemImage: "checkmark") }
-                                else { Label(profile.name, systemImage: "desktopcomputer") }
+                Button {
+                    dismissKeyboard()
+                    var sections: [VibeMenuSection] = [
+                        VibeMenuSection(
+                            id: "switch-computer",
+                            title: String(localized: "Switch computer"),
+                            items: app.profiles.map { profile in
+                                VibeMenuItem(
+                                    id: "comp-\(profile.id.uuidString)",
+                                    title: profile.name,
+                                    symbol: "desktopcomputer",
+                                    isSelected: profile.id == model.computer,
+                                    action: { app.open(profile, connect: true) }
+                                )
                             }
-                        }
-                    }
+                        )
+                    ]
                     if let block = activeBlock, !block.kind.isNote {
-                        Menu {
-                            ForEach(app.profiles) { profile in
+                        sections.append(VibeMenuSection(
+                            id: "move-block",
+                            title: String(localized: "Move block to"),
+                            items: app.profiles.map { profile in
                                 let stored = model.storedComputerID(for: profile.id)
                                 let blocked = block.kind.isDesktop && profile.id != targetComputerID && workspace.hasDesktop(on: stored)
-                                Button {
-                                    _ = model.switchComputer(of: block.id, to: profile.id)
-                                } label: {
-                                    if profile.id == targetComputerID { Label(profile.name, systemImage: "checkmark") }
-                                    else { Label(profile.name, systemImage: "rectangle.portrait.and.arrow.right") }
-                                }
-                                .disabled(blocked)
+                                return VibeMenuItem(
+                                    id: "move-\(profile.id.uuidString)",
+                                    title: profile.name,
+                                    symbol: "rectangle.portrait.and.arrow.right",
+                                    isSelected: profile.id == targetComputerID,
+                                    isDisabled: blocked,
+                                    action: { _ = model.switchComputer(of: block.id, to: profile.id) }
+                                )
                             }
-                        } label: {
-                            Label("Move block to", systemImage: "arrow.left.arrow.right")
-                        }
+                        ))
                     }
+                    activeMenuSheet = VibeMenuSpec(
+                        title: String(localized: "Switch computer"),
+                        subtitle: currentSession.profile.name,
+                        symbol: "desktopcomputer",
+                        accessibilityID: "computer-picker-sheet",
+                        sections: sections
+                    )
                 } label: {
                     HStack(spacing: 3) {
                         Text(verbatim: currentSession.profile.name)
@@ -789,6 +995,7 @@ struct WorkspaceView: View {
                     .background(theme.swiftUISurfaceElevated, in: Capsule())
                     .overlay(Capsule().strokeBorder(theme.swiftUIBorder, lineWidth: 0.7))
                 }
+                .buttonStyle(.plain)
                 .accessibilityIdentifier("active-computer-picker")
             }
 
@@ -801,14 +1008,59 @@ struct WorkspaceView: View {
                     .font(.system(size: 11.5, weight: .medium))
                     .foregroundStyle(theme.swiftUIAccent)
                     .lineLimit(1)
-            } else {
-                Text(verbatim: activeBlock.map(dockTitle) ?? currentSession.profile.name)
-                    .font(.system(size: 12.5, weight: .medium))
-                    .foregroundStyle(theme.swiftUIForeground)
-                    .lineLimit(1)
+            } else if let block = activeBlock, case .terminal = block.kind,
+                      let pane = model.pane(for: block.id),
+                      let agentStatus = currentSession.agentStatus(for: pane.terminalID) {
+                AgentStatusBadge(state: agentStatus.state, compact: true)
             }
 
             Spacer(minLength: 4)
+
+            // 1-tap Chat (GUI) / Terminal (CLI) mode switcher for the active terminal window (matching Desktop Workbench)
+            if workspace.mode == .tabs, let block = activeBlock, case .terminal = block.kind {
+                let currentMode = model.displayMode(for: block.id)
+                HStack(spacing: 1.5) {
+                    Button {
+                        dismissKeyboard()
+                        model.setDisplayMode(.gui, for: block.id)
+                    } label: {
+                        HStack(spacing: 3.5) {
+                            Image(systemName: "bubble.left.and.bubble.right")
+                                .font(.system(size: 9.5, weight: .semibold))
+                            Text("Chat")
+                                .font(.system(size: 10.5, weight: currentMode == .gui ? .semibold : .medium))
+                        }
+                        .foregroundStyle(currentMode == .gui ? theme.swiftUIForeground : theme.swiftUIMuted)
+                        .padding(.horizontal, 7.5)
+                        .padding(.vertical, 3)
+                        .background(currentMode == .gui ? theme.swiftUIForeground.opacity(0.14) : Color.clear, in: Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("canvas-mode-gui")
+
+                    Button {
+                        dismissKeyboard()
+                        model.setDisplayMode(.cli, for: block.id)
+                    } label: {
+                        HStack(spacing: 3.5) {
+                            Image(systemName: "terminal")
+                                .font(.system(size: 9.5, weight: .semibold))
+                            Text("Terminal")
+                                .font(.system(size: 10.5, weight: currentMode == .cli ? .semibold : .medium))
+                        }
+                        .foregroundStyle(currentMode == .cli ? theme.swiftUIForeground : theme.swiftUIMuted)
+                        .padding(.horizontal, 7.5)
+                        .padding(.vertical, 3)
+                        .background(currentMode == .cli ? theme.swiftUIForeground.opacity(0.14) : Color.clear, in: Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("canvas-mode-cli")
+                }
+                .padding(2)
+                .background(theme.swiftUISurfaceElevated, in: Capsule())
+                .overlay(Capsule().strokeBorder(theme.swiftUIBorder, lineWidth: 0.75))
+                .accessibilityIdentifier("canvas-mode-switcher")
+            }
 
             if workspace.activeTiledArrangement != nil {
                 Button {
@@ -863,7 +1115,17 @@ struct WorkspaceView: View {
             }
 
             if workspace.mode == .tabs, let block = activeBlock, case .terminal = block.kind, let pane = model.pane(for: block.id) {
-                TerminalMenu(model: model, session: currentSession, pane: pane)
+                TerminalMenu(
+                    model: model,
+                    session: currentSession,
+                    pane: pane,
+                    onNewTerminal: { presentNewTerminalSheet(on: currentSession.profile.id, replacePane: pane) },
+                    onShowTranscript: { presentTranscript(session: currentSession, pane: pane) },
+                    onShowQuota: {
+                        dismissKeyboard()
+                        quotaTarget = QuotaSheetTarget(session: currentSession)
+                    }
+                )
             }
 
             if workspace.mode == .tabs, let block = activeBlock, workspace.blocks.count > 1 {
@@ -881,6 +1143,16 @@ struct WorkspaceView: View {
             syncStatusMenu
 
             layoutMenu
+
+            Button { presentGitSheet(for: targetComputerID) } label: {
+                Image(systemName: "arrow.triangle.branch")
+                    .font(.system(size: 13.5, weight: .medium))
+                    .foregroundStyle(theme.swiftUIForeground.opacity(0.85))
+                    .frame(width: 26, height: 28)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Source control")
+            .accessibilityIdentifier("subbar-git")
 
             Button { model.openFiles(path: nil, on: targetComputerID) } label: {
                 Image(systemName: "folder")
@@ -909,16 +1181,6 @@ struct WorkspaceView: View {
             .accessibilityLabel("Remote desktop")
             .accessibilityIdentifier("subbar-desktop")
         }
-        .padding(.horizontal, 12)
-        .frame(height: 32)
-        .background(theme.swiftUIBackground)
-        .overlay(alignment: .bottom) {
-            if isWaitingConnection {
-                CalmProgressTrack(height: 2.5, accent: theme.swiftUIAccent)
-            } else {
-                theme.swiftUIBorder.frame(height: 0.5)
-            }
-        }
     }
 
     private func folderScopeMenu(workspaces: [TerminalSession.HostWorkspace]) -> some View {
@@ -928,27 +1190,34 @@ struct WorkspaceView: View {
             guard let wsId = t.workspaceId else { return true }
             return !knownIDs.contains(wsId)
         }
-        return Menu {
-            Section("Workspace folder") {
-                ForEach(workspaces) { ws in
-                    let isSelected = model.folderScope == .folder(id: ws.id)
-                    Button {
-                        model.setFolderScope(.folder(id: ws.id))
-                    } label: {
-                        if isSelected { Label(ws.name, systemImage: "checkmark") }
-                        else { Label(ws.name, systemImage: "folder") }
-                    }
-                }
-                if hasOtherTerminals || model.folderScope == .folder(id: nil) {
-                    let isOtherSelected = model.folderScope == .folder(id: nil)
-                    Button {
-                        model.setFolderScope(.folder(id: nil))
-                    } label: {
-                        if isOtherSelected { Label("Other terminals", systemImage: "checkmark") }
-                        else { Label("Other terminals", systemImage: "terminal") }
-                    }
-                }
+        return Button {
+            dismissKeyboard()
+            var items: [VibeMenuItem] = workspaces.map { ws in
+                VibeMenuItem(
+                    id: "ws-\(ws.id)",
+                    title: ws.name,
+                    subtitle: ws.path,
+                    symbol: "folder",
+                    isSelected: model.folderScope == .folder(id: ws.id),
+                    action: { model.setFolderScope(.folder(id: ws.id)) }
+                )
             }
+            if hasOtherTerminals || model.folderScope == .folder(id: nil) {
+                items.append(VibeMenuItem(
+                    id: "ws-other",
+                    title: String(localized: "Other terminals"),
+                    symbol: "terminal",
+                    isSelected: model.folderScope == .folder(id: nil),
+                    action: { model.setFolderScope(.folder(id: nil)) }
+                ))
+            }
+            activeMenuSheet = VibeMenuSpec(
+                title: String(localized: "Workspace folder"),
+                subtitle: session.profile.name,
+                symbol: "folder",
+                accessibilityID: "folder-scope-sheet",
+                sections: [VibeMenuSection(items: items)]
+            )
         } label: {
             HStack(spacing: 3.5) {
                 Image(systemName: "folder")
@@ -967,6 +1236,7 @@ struct WorkspaceView: View {
             .background(theme.swiftUISurfaceElevated, in: Capsule())
             .overlay(Capsule().strokeBorder(theme.swiftUIBorder, lineWidth: 0.7))
         }
+        .buttonStyle(.plain)
         .accessibilityLabel("Workspace folder")
         .accessibilityIdentifier("active-folder-picker")
     }
@@ -1002,64 +1272,65 @@ struct WorkspaceView: View {
             theme.swiftUIMuted
         }
 
-        return Menu {
-            Section("Host sync") {
-                switch model.syncStatus {
-                case .synced(let rev):
-                    Text("Synced with \(session.profile.name) (rev #\(rev))")
+        return Button {
+            dismissKeyboard()
+            let hostLine: String = switch model.syncStatus {
+            case .synced(let rev): String(localized: "Synced with \(session.profile.name) (rev #\(rev))")
+            case .syncing: String(localized: "Syncing workspace…")
+            case .localOnly: String(localized: "Saved locally (offline or host sync unavailable)")
+            case .error(let msg): String(localized: "Sync issue: \(msg)")
+            }
+            var cloudLines: [String] = []
+            if app.isCloudSyncEnabled {
+                switch app.cloudSyncStatus {
+                case .synced(let rev, _):
+                    cloudLines.append(rev > 0
+                        ? String(localized: "Encrypted cloud vault synced (rev #\(rev))")
+                        : String(localized: "Encrypted cloud vault ready"))
                 case .syncing:
-                    Text("Syncing workspace…")
-                case .localOnly:
-                    Text("Saved locally (offline or host sync unavailable)")
+                    cloudLines.append(String(localized: "Syncing encrypted cloud vault…"))
+                case .idle, .disabled:
+                    cloudLines.append(String(localized: "Encrypted cloud vault ready"))
                 case .error(let msg):
-                    Text("Sync issue: \(msg)")
+                    cloudLines.append(String(localized: "Cloud sync issue: \(msg)"))
+                }
+            } else {
+                cloudLines.append(String(localized: "Cloud Sync off — enable in Settings"))
+                if model.isMultiComputer {
+                    cloudLines.append(String(localized: "Blocks on other computers remain local until Cloud Sync is enabled."))
                 }
             }
-
-            Section("Cloud Sync") {
-                if app.isCloudSyncEnabled {
-                    switch app.cloudSyncStatus {
-                    case .synced(let rev, _):
-                        if rev > 0 {
-                            Text("Encrypted cloud vault synced (rev #\(rev))")
-                        } else {
-                            Text("Encrypted cloud vault ready")
-                        }
-                    case .syncing:
-                        Text("Syncing encrypted cloud vault…")
-                    case .idle, .disabled:
-                        Text("Encrypted cloud vault ready")
-                    case .error(let msg):
-                        Text("Cloud sync issue: \(msg)")
-                    }
-                } else {
-                    Text("Cloud Sync off — enable in Settings")
-                    if model.isMultiComputer {
-                        Text("Blocks on other computers remain local until Cloud Sync is enabled.")
-                    }
-                }
-            }
-
-            Divider()
-            Button {
-                Task {
-                    if session.phase == .connected {
-                        await model.syncNow()
-                    }
-                    if app.isCloudSyncEnabled {
-                        await app.syncCloudNow()
-                    }
-                }
-            } label: {
-                Label("Sync now", systemImage: "arrow.triangle.2.circlepath")
-            }
-            .disabled(session.phase != .connected && !app.isCloudSyncEnabled)
+            activeMenuSheet = VibeMenuSpec(
+                title: String(localized: "Workspace sync"),
+                subtitle: session.profile.name,
+                symbol: icon,
+                accessibilityID: "workspace-sync-sheet",
+                sections: [
+                    VibeMenuSection(id: "host-sync", title: String(localized: "Host sync"), infoLines: [hostLine]),
+                    VibeMenuSection(id: "cloud-sync", title: String(localized: "Cloud Sync"), infoLines: cloudLines),
+                    VibeMenuSection(id: "sync-actions", items: [
+                        VibeMenuItem(
+                            id: "sync-now",
+                            title: String(localized: "Sync now"),
+                            symbol: "arrow.triangle.2.circlepath",
+                            isDisabled: session.phase != .connected && !app.isCloudSyncEnabled,
+                            action: {
+                                Task {
+                                    if session.phase == .connected { await model.syncNow() }
+                                    if app.isCloudSyncEnabled { await app.syncCloudNow() }
+                                }
+                            }
+                        )
+                    ])
+                ]
+            )
         } label: {
             Image(systemName: icon)
                 .font(.system(size: 13.5, weight: .medium))
                 .foregroundStyle(tint)
                 .frame(width: 26, height: 28)
         }
+        .buttonStyle(.plain)
         .accessibilityLabel("Workspace sync")
         .accessibilityIdentifier("workspace-sync-button")
     }
@@ -1069,7 +1340,14 @@ struct WorkspaceView: View {
                            allowTerminalScrollHandoff: Bool = false) -> some View {
         let showingCommandBar = activeCommandBarTarget != nil
         let effectiveHidden = hidden || !isCanvasVisible
-        return BlockView(block: block, model: model, focused: workspace.focused == block.id && isCanvasVisible, maximised: workspace.maximised == block.id,
+        let isFocusedBlock: Bool = {
+            guard isCanvasVisible else { return false }
+            if workspace.mode == .tabs {
+                return workspace.activeTabID == block.id || workspace.focused == block.id
+            }
+            return workspace.focused == block.id
+        }()
+        return BlockView(block: block, model: model, focused: isFocusedBlock, maximised: workspace.maximised == block.id,
                          mode: workspace.mode, hidden: effectiveHidden, hasCommandBar: showingCommandBar,
                          commandBarHeight: showingCommandBar ? commandBarHeight : 0,
                          disableHeaderDrag: disableHeaderDrag,
@@ -1077,7 +1355,13 @@ struct WorkspaceView: View {
                          onDrag: { value in titleDragged(block.id, value, size: size, tiled: tiled) },
                          onDragEnd: { value in titleDropped(block.id, value) },
                          onResize: { value in cornerDragged(block.id, value, size: size) },
-                         onResizeEnd: { _ in dragStart = nil; model.persist() })
+                         onResizeEnd: { _ in dragStart = nil; model.persist() },
+                         onNewTerminal: { hostSession, pane in
+                             presentNewTerminalSheet(on: hostSession.profile.id, replacePane: pane)
+                         },
+                         onShowTranscript: { hostSession, pane in
+                             presentTranscript(session: hostSession, pane: pane)
+                         })
     }
 
     // MARK: fingers
@@ -1175,9 +1459,16 @@ struct WorkspaceView: View {
         switch block.kind {
         case .terminal:
             let pane = model.pane(for: block.id)
-            let summary = model.session(for: block)?.summary(for: pane?.terminalID)
+            let blockSession = model.session(for: block)
+            let summary = blockSession?.summary(for: pane?.terminalID)
+            let status = blockSession?.agentStatus(for: pane?.terminalID)
             let raw = pane?.title ?? summary?.name
-            AgentIconView(kind: AgentKind.from(agent: summary?.agent, title: raw), size: 14)
+            let tabKinds = AgentKind.resolveAll(agentsUsed: summary?.agentsUsed, agent: summary?.agent ?? status?.tool, title: raw)
+            ZStack(alignment: .bottomTrailing) {
+                StackedAgentIconsView(kinds: tabKinds.isEmpty ? [AgentKind.from(agent: summary?.agent ?? status?.tool, title: raw)] : tabKinds, size: 14, maxVisible: 3)
+                AgentStatusDot(state: status?.state, size: 5.5, hideWhenIdle: true)
+                    .offset(x: 2, y: 2)
+            }
         case .files, .desktop, .port, .note:
             Image(systemName: BlockView.symbol(for: block.kind))
                 .font(.system(size: 13))
@@ -1204,50 +1495,112 @@ struct WorkspaceView: View {
     private var addMenu: some View {
         let targetID = activeBlock.map { model.effectiveComputerID(for: $0) } ?? model.computer
         let storedTarget = model.storedComputerID(for: targetID)
+        let targetName = model.session(forComputer: targetID)?.profile.name ?? session.profile.name
         let others = app.profiles.filter { $0.id != targetID }
-        return Menu {
-            Button { Task { await model.createTerminalInActiveScope(on: targetID) } } label: { Label("Terminal", systemImage: "terminal") }
-                .disabled(!workspace.canAdd(.terminal(sessionID: nil), on: storedTarget))
-                .accessibilityIdentifier("add-terminal")
-            Button { model.add(.files(path: nil), on: targetID) } label: { Label("Files", systemImage: "folder") }
-                .disabled(!workspace.canAdd(.files(path: nil), on: storedTarget))
-                .accessibilityIdentifier("add-files")
-            Button { model.add(.desktop, on: targetID) } label: { Label("Remote desktop", systemImage: "display") }
-                .disabled(!workspace.canAdd(.desktop, on: storedTarget))
-                .accessibilityIdentifier("add-desktop")
-            Button { model.openPort(on: targetID) } label: { Label("Port page", systemImage: "network") }
-                .disabled(!workspace.canAdd(.port(number: nil, path: nil), on: storedTarget))
-                .accessibilityIdentifier("add-port")
-            Button { model.addNote() } label: { Label("Note", systemImage: "note.text") }
-                .disabled(!workspace.canAdd(.note(title: "", text: "")))
-                .accessibilityIdentifier("add-note")
-
-            if !others.isEmpty {
-                Section("Other computers") {
-                    ForEach(others) { other in
-                        let otherStored = model.storedComputerID(for: other.id)
-                        Menu {
-                            Button { model.add(.terminal(sessionID: nil), on: other.id) } label: { Label("Terminal", systemImage: "terminal") }
-                                .disabled(!workspace.canAdd(.terminal(sessionID: nil), on: otherStored))
-                            Button { model.add(.files(path: nil), on: other.id) } label: { Label("Files", systemImage: "folder") }
-                                .disabled(!workspace.canAdd(.files(path: nil), on: otherStored))
-                            Button { model.add(.desktop, on: other.id) } label: { Label("Remote desktop", systemImage: "display") }
-                                .disabled(!workspace.canAdd(.desktop, on: otherStored))
-                            Button { model.openPort(on: other.id) } label: { Label("Port page", systemImage: "network") }
-                                .disabled(!workspace.canAdd(.port(number: nil, path: nil), on: otherStored))
-                        } label: {
-                            Label(other.name, systemImage: "desktopcomputer")
-                        }
-                    }
-                }
+        return Button {
+            dismissKeyboard()
+            var sections: [VibeMenuSection] = [
+                VibeMenuSection(
+                    id: "add-primary",
+                    title: others.isEmpty ? nil : targetName,
+                    items: [
+                        VibeMenuItem(
+                            id: "add-terminal",
+                            title: String(localized: "Terminal"),
+                            symbol: "terminal",
+                            isDisabled: !workspace.canAdd(.terminal(sessionID: nil), on: storedTarget),
+                            deferAction: true,
+                            accessibilityID: "add-terminal",
+                            action: { presentNewTerminalSheet(on: targetID) }
+                        ),
+                        VibeMenuItem(
+                            id: "add-files",
+                            title: String(localized: "Files"),
+                            symbol: "folder",
+                            isDisabled: !workspace.canAdd(.files(path: nil), on: storedTarget),
+                            accessibilityID: "add-files",
+                            action: { model.add(.files(path: nil), on: targetID) }
+                        ),
+                        VibeMenuItem(
+                            id: "add-desktop",
+                            title: String(localized: "Remote desktop"),
+                            symbol: "display",
+                            isDisabled: !workspace.canAdd(.desktop, on: storedTarget),
+                            accessibilityID: "add-desktop",
+                            action: { model.add(.desktop, on: targetID) }
+                        ),
+                        VibeMenuItem(
+                            id: "add-port",
+                            title: String(localized: "Port page"),
+                            symbol: "network",
+                            isDisabled: !workspace.canAdd(.port(number: nil, path: nil), on: storedTarget),
+                            accessibilityID: "add-port",
+                            action: { model.openPort(on: targetID) }
+                        ),
+                        VibeMenuItem(
+                            id: "add-note",
+                            title: String(localized: "Note"),
+                            symbol: "note.text",
+                            isDisabled: !workspace.canAdd(.note(title: "", text: "")),
+                            accessibilityID: "add-note",
+                            action: { model.addNote() }
+                        ),
+                    ]
+                )
+            ]
+            for other in others {
+                let otherStored = model.storedComputerID(for: other.id)
+                sections.append(VibeMenuSection(
+                    id: "add-other-\(other.id.uuidString)",
+                    title: other.name,
+                    items: [
+                        VibeMenuItem(
+                            id: "add-term-\(other.id.uuidString)",
+                            title: String(localized: "Terminal"),
+                            symbol: "terminal",
+                            isDisabled: !workspace.canAdd(.terminal(sessionID: nil), on: otherStored),
+                            deferAction: true,
+                            action: { presentNewTerminalSheet(on: other.id) }
+                        ),
+                        VibeMenuItem(
+                            id: "add-files-\(other.id.uuidString)",
+                            title: String(localized: "Files"),
+                            symbol: "folder",
+                            isDisabled: !workspace.canAdd(.files(path: nil), on: otherStored),
+                            action: { model.add(.files(path: nil), on: other.id) }
+                        ),
+                        VibeMenuItem(
+                            id: "add-desk-\(other.id.uuidString)",
+                            title: String(localized: "Remote desktop"),
+                            symbol: "display",
+                            isDisabled: !workspace.canAdd(.desktop, on: otherStored),
+                            action: { model.add(.desktop, on: other.id) }
+                        ),
+                        VibeMenuItem(
+                            id: "add-port-\(other.id.uuidString)",
+                            title: String(localized: "Port page"),
+                            symbol: "network",
+                            isDisabled: !workspace.canAdd(.port(number: nil, path: nil), on: otherStored),
+                            action: { model.openPort(on: other.id) }
+                        ),
+                    ]
+                ))
             }
+            activeMenuSheet = VibeMenuSpec(
+                title: String(localized: "Add block"),
+                subtitle: targetName,
+                symbol: "plus.rectangle.on.rectangle",
+                accessibilityID: "workspace-add-sheet",
+                sections: sections
+            )
         } label: {
             Image(systemName: "plus")
                 .font(.system(size: 18, weight: .medium))
                 .foregroundStyle(theme.swiftUIForeground)
-                .accessibilityLabel("Add block")
-                .accessibilityIdentifier("workspace-add")
         }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Add block")
+        .accessibilityIdentifier("workspace-add")
     }
 
     /// Opens the custom themed layout switcher sheet (Tabs, Stacked, Main & Stack, Grid, Windows).
@@ -1280,7 +1633,7 @@ struct WorkspaceView: View {
         } description: {
             Text("Add a terminal, the files or the remote desktop of this computer.")
         } actions: {
-            Button { Task { await model.createTerminalInActiveScope() } } label: { Label("Terminal", systemImage: "terminal") }.buttonStyle(.borderedProminent)
+            Button { presentNewTerminalSheet(on: model.computer) } label: { Label("Terminal", systemImage: "terminal") }.buttonStyle(.borderedProminent)
             Button { model.add(.files(path: nil)) } label: { Label("Files", systemImage: "folder") }
             Button { model.add(.desktop) } label: { Label("Remote desktop", systemImage: "display") }
         }
@@ -1726,5 +2079,25 @@ private struct LayoutPickerSheet: View {
         }
         .clipShape(RoundedRectangle(cornerRadius: 3, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 3, style: .continuous).strokeBorder(stroke, lineWidth: 0.85))
+    }
+}
+
+private struct CanvasTabReorderDropDelegate: DropDelegate {
+    let targetID: UUID
+    @Binding var draggingID: UUID?
+    let onReorder: (UUID, UUID) -> Void
+
+    func dropEntered(info: DropInfo) {
+        guard let dragged = draggingID, dragged != targetID else { return }
+        onReorder(dragged, targetID)
+    }
+
+    func performDrop(info: DropInfo) -> Bool {
+        draggingID = nil
+        return true
+    }
+
+    func dropUpdated(info: DropInfo) -> DropProposal? {
+        DropProposal(operation: .move)
     }
 }

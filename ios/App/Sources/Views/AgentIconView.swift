@@ -1,10 +1,21 @@
 import SwiftUI
+import UIKit
+import VibeTransport
 
 /// Which AI agent (if any) runs in a terminal session, used to show the right icon (never an emoji).
 enum AgentKind: Equatable, Sendable {
     case claude
     case codex
     case antigravity
+    case opencode
+    case omp
+    case pi
+    case devin
+    case hermes
+    case cursor
+    case grok
+    case gemini
+    case kimi
     case terminal
 
     /// Infers the agent from the host's `agent` tag, falling back to OSC title prefixes when untagged.
@@ -13,6 +24,15 @@ enum AgentKind: Equatable, Sendable {
             if raw.hasPrefix("claude") { return .claude }
             if raw.hasPrefix("codex") || raw.hasPrefix("openai") { return .codex }
             if raw.hasPrefix("antigravity") || raw == "agy" { return .antigravity }
+            if raw.hasPrefix("opencode") { return .opencode }
+            if raw == "omp" || raw.hasPrefix("omp-") || raw.hasPrefix("oh-my-pi") { return .omp }
+            if raw == "pi" || raw.hasPrefix("pi-") { return .pi }
+            if raw.hasPrefix("devin") { return .devin }
+            if raw.hasPrefix("hermes") { return .hermes }
+            if raw.hasPrefix("cursor") { return .cursor }
+            if raw.hasPrefix("grok") || raw == "xai" { return .grok }
+            if raw.hasPrefix("gemini") { return .gemini }
+            if raw.hasPrefix("kimi") || raw.hasPrefix("moonshot") { return .kimi }
         }
         if let title {
             let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -21,6 +41,15 @@ enum AgentKind: Equatable, Sendable {
             if lower == "claude" || lower.hasPrefix("claude ") || lower.hasPrefix("claude-") { return .claude }
             if lower == "codex" || lower.hasPrefix("codex ") { return .codex }
             if lower == "antigravity" || lower.hasPrefix("antigravity ") || lower == "agy" { return .antigravity }
+            if lower == "opencode" || lower.hasPrefix("opencode ") { return .opencode }
+            if lower == "omp" || lower.hasPrefix("omp ") { return .omp }
+            if lower == "pi" || lower.hasPrefix("pi ") { return .pi }
+            if lower == "devin" || lower.hasPrefix("devin ") { return .devin }
+            if lower == "hermes" || lower.hasPrefix("hermes ") { return .hermes }
+            if lower == "cursor" || lower.hasPrefix("cursor ") { return .cursor }
+            if lower == "grok" || lower.hasPrefix("grok ") { return .grok }
+            if lower == "gemini" || lower.hasPrefix("gemini ") { return .gemini }
+            if lower == "kimi" || lower.hasPrefix("kimi ") { return .kimi }
         }
         return .terminal
     }
@@ -45,12 +74,109 @@ enum AgentKind: Equatable, Sendable {
         let cleaned = String(scalars).trimmingCharacters(in: .whitespacesAndNewlines)
         return cleaned.isEmpty ? trimmed : cleaned
     }
+
+    var engineId: String? {
+        switch self {
+        case .claude: "claude"
+        case .codex: "codex"
+        case .antigravity: "antigravity"
+        case .opencode: "opencode"
+        case .omp: "omp"
+        case .pi: "pi"
+        case .devin: "devin"
+        case .hermes: "hermes"
+        case .cursor: "cursor"
+        case .grok: "grok"
+        case .gemini: "gemini"
+        case .kimi: "kimi"
+        case .terminal: nil
+        }
+    }
+
+    var displayName: String {
+        switch self {
+        case .claude: "Claude Code"
+        case .codex: "Codex"
+        case .antigravity: "Antigravity"
+        case .opencode: "OpenCode"
+        case .omp: "Oh My Pi"
+        case .pi: "Pi"
+        case .devin: "Devin"
+        case .hermes: "Hermes"
+        case .cursor: "Cursor"
+        case .grok: "Grok"
+        case .gemini: "Gemini"
+        case .kimi: "Kimi"
+        case .terminal: "Terminal"
+        }
+    }
+
+    /// Resolves all unique non-shell AI providers that ACTUALLY sent conversation turns in a session,
+    /// falling back to the current active agent ONLY when no conversed history exists yet.
+    static func resolveAll(agentsUsed: [String]?, agent: String?, title: String? = nil) -> [AgentKind] {
+        var out: [AgentKind] = []
+        func append(_ raw: String?) {
+            let kind = AgentKind.from(agent: raw, title: nil)
+            guard kind != .terminal, !out.contains(kind) else { return }
+            out.append(kind)
+        }
+        if let agentsUsed {
+            for raw in agentsUsed { append(raw) }
+        }
+        if out.isEmpty {
+            append(agent)
+        }
+        if out.isEmpty {
+            let inferred = AgentKind.from(agent: agent, title: title)
+            if inferred != .terminal { out.append(inferred) }
+        }
+        return out
+    }
 }
 
-/// Crisp icon for a session: official pixel-art Claude mascot, geometric Codex knot, Antigravity mark, or `>_` terminal badge.
+/// Renders one crisp provider logo or overlapping stacked provider logos when a session used multiple models/vendors.
+struct StackedAgentIconsView: View {
+    let kinds: [AgentKind]
+    var size: CGFloat = 16
+    var maxVisible: Int = 3
+    @Environment(\.colorScheme) private var colorScheme
+
+    var body: some View {
+        let nonTerminal = kinds.filter { $0 != .terminal }
+        if nonTerminal.count <= 1 {
+            AgentIconView(kind: nonTerminal.first ?? .terminal, size: size)
+        } else {
+            let visible = Array(nonTerminal.prefix(maxVisible))
+            let badgeDim = max(14, size + 3)
+            let iconDim = max(9, size * 0.76)
+            HStack(spacing: -badgeDim * 0.34) {
+                ForEach(Array(visible.enumerated()), id: \.offset) { idx, kind in
+                    ZStack {
+                        Circle()
+                            .fill(colorScheme == .dark ? Color(uiColor: .secondarySystemBackground) : Color.white)
+                        AgentIconView(kind: kind, size: iconDim)
+                        Circle()
+                            .strokeBorder(
+                                colorScheme == .dark ? Color.white.opacity(0.20) : Color.black.opacity(0.12),
+                                lineWidth: 1.1
+                            )
+                    }
+                    .frame(width: badgeDim, height: badgeDim)
+                    .zIndex(Double(visible.count - idx))
+                }
+            }
+            .accessibilityHidden(true)
+        }
+    }
+}
+
+/// Crisp brand icon for every AI agent:
+/// - **Claude Code**: retains 9Vibe's official 16×10 pixel-art terracotta mascot (`ClaudePixelMascot`).
+/// - **All other agents**: 1:1 exact T3 Code provider logos (OpenAI/Codex, Antigravity, Cursor, OpenCode, Grok, Gemini, Kimi).
 struct AgentIconView: View {
     let kind: AgentKind
     var size: CGFloat = 16
+    @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
         Group {
@@ -58,9 +184,37 @@ struct AgentIconView: View {
             case .claude:
                 ClaudePixelMascot()
             case .codex:
-                CodexKnotBadge()
+                SVGVectorShape(path: T3VectorPaths.openAI, viewBox: CGRect(x: 100, y: 100, width: 411, height: 411))
+                    .fill(colorScheme == .dark ? Color.white : Color.black, style: FillStyle(eoFill: true))
             case .antigravity:
-                AntigravityLogoView()
+                T3AntigravityIcon()
+            case .cursor:
+                SVGVectorShape(path: T3VectorPaths.cursor, viewBox: CGRect(x: 0, y: 0, width: 466.73, height: 532.09))
+                    .fill(colorScheme == .dark ? Color(iosHex: 0xEDECEC) : Color(iosHex: 0x26251E))
+            case .opencode:
+                ZStack {
+                    SVGVectorShape(path: T3VectorPaths.openCodeInner, viewBox: CGRect(x: 0, y: 0, width: 32, height: 40))
+                        .fill(colorScheme == .dark ? Color(iosHex: 0x4B4646) : Color(iosHex: 0xCFCECD))
+                    SVGVectorShape(path: T3VectorPaths.openCodeOuter, viewBox: CGRect(x: 0, y: 0, width: 32, height: 40))
+                        .fill(colorScheme == .dark ? Color(iosHex: 0xF1ECEC) : Color(iosHex: 0x211E1E), style: FillStyle(eoFill: true))
+                }
+            case .grok:
+                ZStack {
+                    SVGVectorShape(path: T3VectorPaths.grokPrimary, viewBox: CGRect(x: 0, y: 0, width: 24, height: 24))
+                        .fill(colorScheme == .dark ? Color(iosHex: 0xF5F5F5) : Color(iosHex: 0x0F0F0F))
+                    SVGVectorShape(path: T3VectorPaths.grokSecondary, viewBox: CGRect(x: 0, y: 0, width: 24, height: 24))
+                        .fill(colorScheme == .dark ? Color(iosHex: 0xF5F5F5) : Color(iosHex: 0x0F0F0F))
+                }
+            case .gemini:
+                GeminiSparkleIcon()
+            case .kimi:
+                KimiLogoView()
+            case .omp, .pi, .devin, .hermes:
+                Image(systemName: "sparkles")
+                    .resizable()
+                    .scaledToFit()
+                    .padding(size * 0.12)
+                    .foregroundStyle(colorScheme == .dark ? Color.white.opacity(0.88) : Color.black.opacity(0.82))
             case .terminal:
                 TerminalBadge()
             }
@@ -70,65 +224,8 @@ struct AgentIconView: View {
     }
 }
 
-/// Official Antigravity vector silhouette (from viewBox 0 0 180 180) with its 4-color gradient mesh.
-struct AntigravityLogoShape: Shape {
-    func path(in rect: CGRect) -> Path {
-        let sx = rect.width / 180
-        let sy = rect.height / 180
-        func pt(_ x: CGFloat, _ y: CGFloat) -> CGPoint {
-            CGPoint(x: rect.minX + x * sx, y: rect.minY + y * sy)
-        }
-        var p = Path()
-        p.move(to: pt(144.248, 149.062))
-        p.addCurve(to: pt(152.685, 140.625), control1: pt(151.748, 154.688), control2: pt(162.998, 150.938))
-        p.addCurve(to: pt(89.8727, 28.125), control1: pt(121.748, 110.625), control2: pt(128.31, 28.125))
-        p.addCurve(to: pt(27.0602, 140.625), control1: pt(51.4352, 28.125), control2: pt(57.9977, 110.625))
-        p.addCurve(to: pt(35.4977, 149.062), control1: pt(15.8102, 151.875), control2: pt(27.9977, 154.688))
-        p.addCurve(to: pt(89.8727, 94.6875), control1: pt(64.5602, 129.375), control2: pt(62.6852, 94.6875))
-        p.addCurve(to: pt(144.248, 149.062), control1: pt(117.06, 94.6875), control2: pt(115.185, 129.375))
-        p.closeSubpath()
-        return p
-    }
-}
+// MARK: - Official Claude Code Pixel Mascot (exact 16×10 pixel grid in #D97757)
 
-struct AntigravityLogoView: View {
-    var body: some View {
-        GeometryReader { geo in
-            let s = min(geo.size.width, geo.size.height)
-            ZStack {
-                Color(red: 49 / 255, green: 134 / 255, blue: 255 / 255)
-                // Green left glow (#00B95C)
-                Circle()
-                    .fill(Color(red: 0, green: 185 / 255, blue: 92 / 255))
-                    .frame(width: s * 0.72, height: s * 0.72)
-                    .offset(x: -s * 0.36, y: -s * 0.08)
-                    .blur(radius: s * 0.18)
-                // Yellow top glow (#FFE432 / #FBBC04)
-                Circle()
-                    .fill(Color(red: 255 / 255, green: 224 / 255, blue: 50 / 255))
-                    .frame(width: s * 0.62, height: s * 0.62)
-                    .offset(x: -s * 0.14, y: -s * 0.34)
-                    .blur(radius: s * 0.16)
-                // Red top-right glow (#FC413D)
-                Circle()
-                    .fill(Color(red: 252 / 255, green: 65 / 255, blue: 61 / 255))
-                    .frame(width: s * 0.72, height: s * 0.72)
-                    .offset(x: s * 0.32, y: -s * 0.22)
-                    .blur(radius: s * 0.18)
-                // Blue bottom-right lift (#3186FF / #749BFF)
-                Circle()
-                    .fill(Color(red: 49 / 255, green: 134 / 255, blue: 255 / 255))
-                    .frame(width: s * 0.75, height: s * 0.75)
-                    .offset(x: s * 0.12, y: s * 0.36)
-                    .blur(radius: s * 0.18)
-            }
-            .frame(width: s, height: s)
-            .clipShape(AntigravityLogoShape())
-        }
-    }
-}
-
-/// Official Claude Code pixel-art mascot rendered on its exact 16x10 pixel grid in terracotta (#D97757).
 struct ClaudePixelMascot: View {
     static let terracotta = Color(red: 217 / 255, green: 119 / 255, blue: 87 / 255)
 
@@ -153,46 +250,387 @@ struct ClaudePixelMascot: View {
     }
 }
 
-/// Crisp monochrome Codex geometric 6-loop knot inside a rounded white badge.
-struct CodexKnotBadge: View {
-    private var theme: AppTheme { TerminalSettings.shared.appTheme }
+// MARK: - 1:1 T3 Code Antigravity Icon (exact 128×128 artwork from T3 Code Icons.tsx)
+
+private struct T3AntigravityIcon: View {
+    private static let cachedImage: UIImage? = {
+        guard let data = Data(base64Encoded: T3VectorPaths.antigravityBase64PNG) else { return nil }
+        return UIImage(data: data)
+    }()
 
     var body: some View {
-        ZStack {
-            RoundedRectangle(cornerRadius: 4, style: .continuous)
-                .fill(Color.white)
-                .overlay(RoundedRectangle(cornerRadius: 4, style: .continuous).strokeBorder(theme.swiftUIBorder, lineWidth: theme.isLight ? 0.75 : 0))
-            Canvas { ctx, size in
-                let c = CGPoint(x: size.width / 2, y: size.height / 2)
-                let radius = min(size.width, size.height) * 0.25
-                let strokeWidth = max(1.1, min(size.width, size.height) * 0.085)
-                let style = StrokeStyle(lineWidth: strokeWidth, lineCap: .round, lineJoin: .round)
-                for i in 0..<6 {
-                    let angle = CGFloat(i) * (.pi / 3)
-                    let center = CGPoint(x: c.x + cos(angle) * radius * 0.62, y: c.y + sin(angle) * radius * 0.62)
-                    var arc = Path()
-                    arc.addArc(center: center, radius: radius * 0.72,
-                               startAngle: .radians(angle - .pi * 0.68),
-                               endAngle: .radians(angle + .pi * 0.62), clockwise: false)
-                    ctx.stroke(arc, with: .color(.black), style: style)
-                }
-            }
-            .padding(1.5)
+        if let img = Self.cachedImage {
+            Image(uiImage: img)
+                .resizable()
+                .interpolation(.high)
+                .aspectRatio(contentMode: .fit)
+        } else {
+            Image(systemName: "sparkles")
+                .foregroundStyle(Color(iosHex: 0x5B87BF))
         }
     }
 }
 
-/// Compact rounded badge with `>_` for plain shell terminals, adapting to the active app Day/Night theme.
-struct TerminalBadge: View {
-    private var theme: AppTheme { TerminalSettings.shared.appTheme }
+// MARK: - Gemini, Kimi & Terminal Badges
+
+private struct GeminiSparkleIcon: View {
+    var body: some View {
+        SVGVectorShape(
+            path: "M12 1C12 7.2 16.8 12 23 12C16.8 12 12 16.8 12 23C12 16.8 7.2 12 1 12C7.2 12 12 7.2 12 1Z",
+            viewBox: CGRect(x: 0, y: 0, width: 24, height: 24)
+        )
+        .fill(
+            LinearGradient(
+                colors: [Color(iosHex: 0x4285F4), Color(iosHex: 0x9B72CB), Color(iosHex: 0xD96570)],
+                startPoint: .topLeading,
+                endPoint: .bottomTrailing
+            )
+        )
+    }
+}
+
+private struct KimiLogoView: View {
+    @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
         ZStack {
             RoundedRectangle(cornerRadius: 4, style: .continuous)
-                .fill(theme.swiftUIForeground.opacity(0.14))
-            Image(systemName: "apple.terminal")
-                .font(.system(size: 9, weight: .bold))
-                .foregroundStyle(theme.swiftUIForeground.opacity(0.9))
+                .fill(colorScheme == .dark ? Color.white.opacity(0.14) : Color.black.opacity(0.08))
+            Text("K")
+                .font(.system(size: 11, weight: .black, design: .rounded))
+                .foregroundStyle(colorScheme == .dark ? .white : .black)
         }
     }
+}
+
+/// Compact rounded badge with `>_` for plain shell terminals, adapting to light/dark colorScheme.
+struct TerminalBadge: View {
+    @Environment(\.colorScheme) private var colorScheme
+
+    var body: some View {
+        ZStack {
+            RoundedRectangle(cornerRadius: 4, style: .continuous)
+                .fill((colorScheme == .dark ? Color.white : Color.black).opacity(0.14))
+            Image(systemName: "apple.terminal")
+                .font(.system(size: 9, weight: .bold))
+                .foregroundStyle((colorScheme == .dark ? Color.white : Color.black).opacity(0.9))
+        }
+    }
+}
+
+// MARK: - Stage 7 Live Agent Status Indicators
+
+/// Live activity dot for a terminal session (`working` pulses accent, `blocked` amber, `done` emerald, `idle` green or hidden).
+struct AgentStatusDot: View {
+    let state: TerminalSession.AgentStatus.State?
+    var size: CGFloat = 7
+    /// When true (e.g. on Canvas tabs), only renders for non-idle states (`working`, `blocked`, `done`).
+    var hideWhenIdle: Bool = false
+
+    @State private var pulse = false
+    private var theme: AppTheme { TerminalSettings.shared.appTheme }
+
+    private var effectiveState: TerminalSession.AgentStatus.State { state ?? .idle }
+
+    var body: some View {
+        if hideWhenIdle && (effectiveState == .idle || effectiveState == .sleep) {
+            EmptyView()
+        } else {
+            ZStack {
+                if effectiveState == .working {
+                    Circle()
+                        .fill(theme.swiftUIAccent.opacity(pulse ? 0.15 : 0.45))
+                        .frame(width: size * 1.9, height: size * 1.9)
+                        .scaleEffect(pulse ? 1.2 : 0.85)
+                }
+                Circle()
+                    .fill(dotColor)
+                    .frame(width: size, height: size)
+            }
+            .frame(width: size, height: size)
+            .onAppear { startPulseIfNeeded() }
+            .onChange(of: effectiveState) { _, _ in startPulseIfNeeded() }
+            .accessibilityHidden(true)
+        }
+    }
+
+    private var dotColor: Color {
+        switch effectiveState {
+        case .working: theme.swiftUIAccent
+        case .blocked: .orange
+        case .done: .green
+        case .sleep: theme.swiftUIMuted.opacity(0.6)
+        case .idle: .green
+        }
+    }
+
+    private func startPulseIfNeeded() {
+        if effectiveState == .working {
+            withAnimation(.easeInOut(duration: 0.9).repeatForever(autoreverses: true)) {
+                pulse = true
+            }
+        } else {
+            pulse = false
+        }
+    }
+}
+
+/// Compact pill badge shown on Hub rows and Canvas sub-bar when an AI agent is Working, Blocked, or Done.
+struct AgentStatusBadge: View {
+    let state: TerminalSession.AgentStatus.State?
+    var compact: Bool = true
+
+    private var theme: AppTheme { TerminalSettings.shared.appTheme }
+
+    @ViewBuilder
+    var body: some View {
+        if let state, state == .working || state == .blocked || state == .done {
+            HStack(spacing: 3.5) {
+                Image(systemName: symbol(for: state))
+                    .font(.system(size: compact ? 8.5 : 9.5, weight: .bold))
+                Text(label(for: state))
+                    .font(.system(size: compact ? 9.5 : 10.5, weight: .semibold))
+                    .lineLimit(1)
+            }
+            .fixedSize()
+            .foregroundStyle(tint(for: state))
+            .padding(.horizontal, compact ? 6 : 7.5)
+            .padding(.vertical, compact ? 2 : 3)
+            .background(tint(for: state).opacity(0.14), in: Capsule())
+            .overlay(Capsule().strokeBorder(tint(for: state).opacity(0.35), lineWidth: 0.6))
+            .accessibilityIdentifier("agent-status-badge-\(state.rawValue)")
+        }
+    }
+
+    private func symbol(for state: TerminalSession.AgentStatus.State) -> String {
+        switch state {
+        case .working: "sparkles"
+        case .blocked: "exclamationmark.bubble.fill"
+        case .done: "checkmark.circle.fill"
+        case .idle, .sleep: "circle.fill"
+        }
+    }
+
+    private func label(for state: TerminalSession.AgentStatus.State) -> LocalizedStringKey {
+        switch state {
+        case .working: "Working"
+        case .blocked: "Needs input"
+        case .done: "Done"
+        case .idle: "Active"
+        case .sleep: "Asleep"
+        }
+    }
+
+    private func tint(for state: TerminalSession.AgentStatus.State) -> Color {
+        switch state {
+        case .working: theme.swiftUIAccent
+        case .blocked: .orange
+        case .done: .green
+        case .idle, .sleep: theme.swiftUIMuted
+        }
+    }
+
+    static func gridLabel(for state: TerminalSession.AgentStatus.State?) -> LocalizedStringKey {
+        switch state {
+        case .working: "Working"
+        case .blocked: "Needs input"
+        case .done: "Done"
+        case .sleep: "Asleep"
+        case .idle, .none: "Active"
+        }
+    }
+}
+
+// MARK: - Lightweight SVG Path Shape (M/m, L/l, H/h, V/v, C/c, S/s, Z/z)
+
+private struct SVGVectorShape: Shape {
+    let path: String
+    let viewBox: CGRect
+
+    func path(in rect: CGRect) -> Path {
+        let raw = SVGPathParser.parse(path)
+        let scale = min(rect.width / viewBox.width, rect.height / viewBox.height)
+        let renderedW = viewBox.width * scale
+        let renderedH = viewBox.height * scale
+        let tx = rect.minX + (rect.width - renderedW) / 2 - viewBox.minX * scale
+        let ty = rect.minY + (rect.height - renderedH) / 2 - viewBox.minY * scale
+        var transform = CGAffineTransform(translationX: tx, y: ty)
+        transform = transform.scaledBy(x: scale, y: scale)
+        return raw.applying(transform)
+    }
+}
+
+private enum SVGPathParser {
+    private static let cache = NSCache<NSString, CGPathBox>()
+
+    private final class CGPathBox: NSObject {
+        let path: CGPath
+        init(_ path: CGPath) { self.path = path }
+    }
+
+    static func parse(_ d: String) -> Path {
+        let key = d as NSString
+        if let hit = cache.object(forKey: key) { return Path(hit.path) }
+
+        let cg = CGMutablePath()
+        let chars = Array(d.utf8)
+        let n = chars.count
+        var i = 0
+
+        func skipSep() {
+            while i < n {
+                let c = chars[i]
+                if c == 32 || c == 9 || c == 10 || c == 13 || c == 44 { i += 1 } else { break }
+            }
+        }
+
+        func isCommand(_ b: UInt8) -> Bool {
+            (b >= 65 && b <= 90) || (b >= 97 && b <= 122)
+        }
+
+        func readNumber() -> CGFloat? {
+            skipSep()
+            guard i < n else { return nil }
+            let start = i
+            if chars[i] == 43 || chars[i] == 45 { i += 1 }
+            var hasDot = false
+            var hasDigit = false
+            while i < n {
+                let c = chars[i]
+                if c >= 48 && c <= 57 {
+                    hasDigit = true
+                    i += 1
+                } else if c == 46 && !hasDot {
+                    hasDot = true
+                    i += 1
+                } else {
+                    break
+                }
+            }
+            if hasDigit && i < n && (chars[i] == 101 || chars[i] == 69) {
+                i += 1
+                if i < n && (chars[i] == 43 || chars[i] == 45) { i += 1 }
+                while i < n && chars[i] >= 48 && chars[i] <= 57 { i += 1 }
+            }
+            guard hasDigit else { i = start; return nil }
+            let str = String(decoding: chars[start..<i], as: UTF8.self)
+            return Double(str).map { CGFloat($0) }
+        }
+
+        var current = CGPoint.zero
+        var subpathStart = CGPoint.zero
+        var lastControl = CGPoint.zero
+        var prevCmd: UInt8 = 0
+        var cmd: UInt8 = 0
+
+        while i < n {
+            skipSep()
+            guard i < n else { break }
+            if isCommand(chars[i]) {
+                cmd = chars[i]
+                i += 1
+            } else if cmd == 0 {
+                break
+            }
+
+            switch cmd {
+            case 77, 109: // M / m
+                guard let x = readNumber(), let y = readNumber() else { cmd = 0; continue }
+                let pt = cmd == 109 ? CGPoint(x: current.x + x, y: current.y + y) : CGPoint(x: x, y: y)
+                cg.move(to: pt)
+                current = pt
+                subpathStart = pt
+                lastControl = pt
+                prevCmd = cmd
+                cmd = (cmd == 109) ? 108 : 76
+            case 76, 108: // L / l
+                guard let x = readNumber(), let y = readNumber() else { cmd = 0; continue }
+                let pt = cmd == 108 ? CGPoint(x: current.x + x, y: current.y + y) : CGPoint(x: x, y: y)
+                cg.addLine(to: pt)
+                current = pt
+                lastControl = pt
+                prevCmd = cmd
+            case 72, 104: // H / h
+                guard let x = readNumber() else { cmd = 0; continue }
+                let pt = CGPoint(x: cmd == 104 ? current.x + x : x, y: current.y)
+                cg.addLine(to: pt)
+                current = pt
+                lastControl = pt
+                prevCmd = cmd
+            case 86, 118: // V / v
+                guard let y = readNumber() else { cmd = 0; continue }
+                let pt = CGPoint(x: current.x, y: cmd == 118 ? current.y + y : y)
+                cg.addLine(to: pt)
+                current = pt
+                lastControl = pt
+                prevCmd = cmd
+            case 67, 99: // C / c
+                guard let x1 = readNumber(), let y1 = readNumber(),
+                      let x2 = readNumber(), let y2 = readNumber(),
+                      let x = readNumber(), let y = readNumber() else { cmd = 0; continue }
+                let rel = cmd == 99
+                let c1 = rel ? CGPoint(x: current.x + x1, y: current.y + y1) : CGPoint(x: x1, y: y1)
+                let c2 = rel ? CGPoint(x: current.x + x2, y: current.y + y2) : CGPoint(x: x2, y: y2)
+                let end = rel ? CGPoint(x: current.x + x, y: current.y + y) : CGPoint(x: x, y: y)
+                cg.addCurve(to: end, control1: c1, control2: c2)
+                current = end
+                lastControl = c2
+                prevCmd = cmd
+            case 83, 115: // S / s
+                guard let x2 = readNumber(), let y2 = readNumber(),
+                      let x = readNumber(), let y = readNumber() else { cmd = 0; continue }
+                let rel = cmd == 115
+                let isPrevCubic = prevCmd == 67 || prevCmd == 99 || prevCmd == 83 || prevCmd == 115
+                let c1 = isPrevCubic
+                    ? CGPoint(x: 2 * current.x - lastControl.x, y: 2 * current.y - lastControl.y)
+                    : current
+                let c2 = rel ? CGPoint(x: current.x + x2, y: current.y + y2) : CGPoint(x: x2, y: y2)
+                let end = rel ? CGPoint(x: current.x + x, y: current.y + y) : CGPoint(x: x, y: y)
+                cg.addCurve(to: end, control1: c1, control2: c2)
+                current = end
+                lastControl = c2
+                prevCmd = cmd
+            case 90, 122: // Z / z
+                cg.closeSubpath()
+                current = subpathStart
+                lastControl = subpathStart
+                prevCmd = cmd
+                cmd = 0
+            default:
+                cmd = 0
+            }
+        }
+
+        let immutable = cg.copy() ?? cg
+        cache.setObject(CGPathBox(immutable), forKey: key)
+        return Path(immutable)
+    }
+}
+
+private extension Color {
+    init(iosHex hex: UInt32, alpha: Double = 1.0) {
+        self.init(
+            .sRGB,
+            red: Double((hex >> 16) & 0xFF) / 255.0,
+            green: Double((hex >> 8) & 0xFF) / 255.0,
+            blue: Double(hex & 0xFF) / 255.0,
+            opacity: alpha
+        )
+    }
+}
+
+// MARK: - Exact Provider Artwork from T3 Code (MIT)
+
+private enum T3VectorPaths {
+    static let openAI = "M252.794 108.802C289.191 99.0484 326.265 110.305 351.148 135.135C385.113 126.072 422.85 134.862 449.492 161.505C476.136 188.149 484.925 225.888 475.862 259.85V259.854C500.696 284.735 511.95 321.81 502.198 358.207C492.447 394.602 464.161 421.084 430.215 430.217C421.083 464.162 394.603 492.448 358.206 502.199C321.812 511.951 284.734 500.693 259.852 475.864C225.887 484.927 188.15 476.137 161.507 449.495C134.864 422.851 126.073 385.111 135.136 351.149C110.304 326.266 99.0496 289.192 108.801 252.795C118.552 216.4 146.84 189.918 180.784 180.785C189.917 146.841 216.396 118.553 252.794 108.802ZM374.292 407.145C374.292 411.271 372.092 415.086 368.517 417.148L283.723 466.102C302.487 480.585 327.555 486.459 352.217 479.852C386.997 470.532 410.068 439.312 410.555 405.006V317.717C410.555 315.08 409.125 312.621 406.843 311.303L374.292 292.509V407.145ZM251.868 415.897C248.296 417.959 243.893 417.959 240.317 415.897L155.526 366.942C152.366 390.436 159.811 415.08 177.866 433.136H177.863C203.325 458.594 241.896 462.962 271.85 446.232L347.449 402.586C349.735 401.268 351.148 398.8 351.148 396.163V358.579L251.868 415.897ZM368.602 220.628C366.319 219.309 363.474 219.318 361.191 220.637L328.641 239.431L427.921 296.749C431.496 298.811 433.697 302.627 433.697 306.752V404.661C455.622 395.654 473.244 376.881 479.851 352.218C489.169 317.442 473.668 281.85 444.201 264.274L368.602 220.628ZM177.303 206.34C155.377 215.348 137.756 234.122 131.148 258.783C121.832 293.561 137.331 329.153 166.799 346.727L242.398 390.373C244.68 391.692 247.525 391.684 249.807 390.366L282.357 371.572L183.078 314.253C179.504 312.189 177.303 308.375 177.303 304.251V206.34ZM259.849 279.145V331.858L305.5 358.213L351.15 331.858V279.145L305.5 252.789L259.849 279.145ZM327.276 144.9C308.512 130.418 283.445 124.543 258.782 131.15C224.002 140.471 200.931 171.691 200.445 205.995V293.286C200.445 295.923 201.875 298.381 204.158 299.7L236.707 318.493V203.856C236.707 199.731 238.909 195.916 242.483 193.853L327.276 144.9ZM433.137 177.867C407.675 152.407 369.103 148.038 339.149 164.769L263.55 208.415C261.265 209.734 259.852 212.202 259.852 214.838V252.423L359.132 195.105C362.703 193.041 367.108 193.041 370.682 195.105L455.473 244.06C458.635 220.567 451.189 195.922 433.135 177.867H433.137Z"
+
+    static let cursor = "M457.43,125.94L244.42,2.96c-6.84-3.95-15.28-3.95-22.12,0L9.3,125.94c-5.75,3.32-9.3,9.46-9.3,16.11v247.99c0,6.65,3.55,12.79,9.3,16.11l213.01,122.98c6.84,3.95,15.28,3.95,22.12,0l213.01-122.98c5.75-3.32,9.3-9.46,9.3-16.11v-247.99c0-6.65-3.55-12.79-9.3-16.11h-.01ZM444.05,151.99l-205.63,356.16c-1.39,2.4-5.06,1.42-5.06-1.36v-233.21c0-4.66-2.49-8.97-6.53-11.31L24.87,145.67c-2.4-1.39-1.42-5.06,1.36-5.06h411.26c5.84,0,9.49,6.33,6.57,11.39h-.01Z"
+
+    static let openCodeInner = "M24 32H8V16H24V32Z"
+    static let openCodeOuter = "M24 8H8V32H24V8ZM32 40H0V0H32V40Z"
+
+    static let grokPrimary = "M9.26905 15.284L17.2479 9.36086C17.6391 9.07047 18.1981 9.18374 18.3845 9.63478C19.3655 12.0135 18.9272 14.8721 16.9755 16.8349C15.0238 18.7976 12.3082 19.228 9.8261 18.2477L7.1146 19.5102C11.0037 22.1834 15.7263 21.5223 18.6774 18.5525C21.0182 16.1985 21.7432 12.9897 21.0653 10.0961L21.0714 10.1023C20.0884 5.85143 21.3131 4.15233 23.8218 0.677913C23.8812 0.595532 23.9406 0.513151 24 0.428711L20.6987 3.74866V3.73836L9.267 15.2861"
+    static let grokSecondary = "M7.62249 16.7237C4.83113 14.0422 5.3124 9.89222 7.69417 7.49905C9.45541 5.72786 12.341 5.00497 14.86 6.06768L17.5653 4.81138C17.0779 4.45714 16.4533 4.07613 15.7365 3.80839C12.4966 2.46764 8.6178 3.13492 5.98413 5.78141C3.45081 8.32904 2.65415 12.2463 4.02219 15.5889C5.04412 18.0871 3.36889 19.8541 1.68137 21.6377C1.08337 22.2699 0.483318 22.9022 0 23.5716L7.62045 16.7257"
+
+    static let antigravityBase64PNG = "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"
 }

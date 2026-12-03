@@ -1,5 +1,6 @@
 import Foundation
 import Observation
+import UIKit
 import VibeProtocol
 import VibeTransport
 
@@ -10,8 +11,18 @@ protocol TerminalSink: AnyObject {
     /// Old output the host replays after a join. Show it, but do not send the host what the terminal answers to it:
     /// replayed queries ("which terminal are you?") would otherwise be answered again, into whatever runs now.
     func feedReplay(_ data: Data)
+    /// Full mirrored scrollback after an older history chunk was prepended; replace the terminal buffer while
+    /// preserving the user's current reading position.
+    func feedHistoryPrepended(_ fullData: Data)
     /// Clear the screen: the host is about to replay the scrollback (every join, including after a reconnect).
     func reset()
+}
+
+extension TerminalSink {
+    func feedHistoryPrepended(_ fullData: Data) {
+        reset()
+        feedReplay(fullData)
+    }
 }
 
 /// One computer, from "user tapped it" to "user left": connect, wait for the host's user, list and open terminals (one
@@ -56,8 +67,8 @@ final class HostSession {
         var reconnectDelays: [TimeInterval] = [0.05, 0.35, 1.0, 2.5, 5.0, 10.0]
         /// Minimum duration to hold the calm progress bar on a manual Retry that still fails (prevents instant jitter).
         var minManualRetryDisplaySeconds: TimeInterval = 0.25
-        /// Fast-path dial timeout when trying a cached tunnel URL before falling back to parallel backend resolution.
-        var fastDirectTimeout: TimeInterval = 2.0
+        /// Fast-path dial timeout when trying a cached tunnel URL before falling over to the concurrently resolved backend URL.
+        var fastDirectTimeout: TimeInterval = 1.2
     }
 
     private(set) var profile: HostProfile
@@ -66,6 +77,12 @@ final class HostSession {
     private(set) var workspaces: [TerminalSession.HostWorkspace] = []
     /// Auto-discovered external live sessions (tmux) & AI CLI session history per workspace id (`ws.id` or `"__other__"`).
     private(set) var agentHistoryByWorkspace: [String: [TerminalSession.AgentHistoryItem]] = [:]
+    /// Live AI agent activity status (`idle` / `working` / `blocked` / `done` / `sleep`) keyed by host terminal ID (Stage 7).
+    private(set) var agentStatuses: [String: TerminalSession.AgentStatus] = [:]
+    /// Latest host runtime info broadcast via `serverInfo` (version, platform, daemon mode, Artifact MCP; Stage 8).
+    private(set) var hostServerInfo: TerminalSession.HostServerInfo?
+    /// Most recent text observed from the remote computer's OS clipboard (`clipboard:sync`, Stage 7).
+    private(set) var lastRemoteClipboardText: String?
     /// Maps live terminal IDs on this host to the `AgentHistoryItem.id` they resumed/attached, so resumed sessions
     /// immediately disappear from "External & past sessions" and show inside the workspace folder instead.
     private(set) var claimedHistoryByTerminal: [String: String] = [:]
@@ -81,6 +98,13 @@ final class HostSession {
     private(set) var isRetrying = false
     /// Runs when a first pairing is complete (the computer handed over its key), with the updated profile, so the app can save it.
     var onProfileChanged: ((HostProfile) -> Void)?
+    /// Runs once when a QR / one-time-code pairing completes (`device:keyIssued` after `pendingTempKey`),
+    /// so `AppModel` can confirm the user's first QR pairing on the backend and unlock Cloud Connect for future devices.
+    @ObservationIgnored var onQRPairingCompleted: ((HostProfile) -> Void)?
+    /// Single-use DPoP-bound Cloud Connect bootstrap proof pre-minted by `AppModel` for the first dial before `tail` is stored.
+    @ObservationIgnored var pendingCloudBootstrap: Credentials.CloudBootstrap?
+    /// Mints a fresh single-use Cloud Connect bootstrap proof (and updated tunnel URL) when retrying before `tail` is stored.
+    @ObservationIgnored var requestCloudBootstrap: (@MainActor () async throws -> (tunnelURL: URL?, bootstrap: Credentials.CloudBootstrap))?
     /// Runs once after the first terminal has been joined, with its pane. Used by the debug auto-connect to type a command.
     var afterFirstJoin: ((TerminalPane) -> Void)?
     /// Runs whenever the computer's live terminal list is refreshed, so the canvas stays in sync with the hub.
@@ -89,6 +113,14 @@ final class HostSession {
     @ObservationIgnored var onWorkspaceRemoteUpdated: ((RemoteWorkspaceSync.LiveUpdate) -> Void)?
     /// Runs once the session finishes connecting/reconnecting and binding terminals, so `WorkspaceModel` can pull/merge sync state.
     @ObservationIgnored var onConnectedForSync: (() -> Void)?
+    /// Set by the open Canvas: which live terminals an empty pane may be handed automatically (its active workspace
+    /// folder, minus dismissed ones). `nil` allows any terminal.
+    @ObservationIgnored var autoAssignFilter: ((TerminalSession.Summary) -> Bool)?
+    /// Set by the open Canvas: where a terminal auto-created for an empty pane goes (the active workspace folder and its
+    /// path), so entering Canvas never spawns a stray terminal outside the workspace.
+    @ObservationIgnored var autoCreateScope: (() -> (workspaceId: String?, cwd: String?))?
+    /// Runs whenever an agent terminal transitions into a new live status (e.g. `working` -> `done` / `blocked`) after initial hydration (Stage 8).
+    @ObservationIgnored var onAgentStatusTransition: ((_ terminalID: String, _ previous: TerminalSession.AgentStatus.State?, _ next: TerminalSession.AgentStatus) -> Void)?
     /// Commands queued to run right after a newly created agent CLI session finishes joining (e.g. `claude` / `codex`).
     @ObservationIgnored private var pendingLaunchCommands: [String: String] = [:]
 
@@ -109,19 +141,38 @@ final class HostSession {
     /// the user left (or retried) in the meantime and does nothing.
     @ObservationIgnored private var attempt = 0
     @ObservationIgnored private var connection: HostConnection?
+    fileprivate var liveConnection: HostConnection? { connection }
     @ObservationIgnored private var hostSubscriptions: [HostConnection.Subscription] = []
     /// File browsing on this computer. It asks for the CURRENT connection on every call: `connection` is replaced on each
     /// reconnect, so anything holding the old object would be talking to a dead socket.
     @ObservationIgnored private(set) lazy var files = RemoteFiles(connection: { [weak self] in self?.connection })
+    /// Native Git source control on this computer (Stage 6).
+    @ObservationIgnored private(set) lazy var git = RemoteGit(connection: { [weak self] in self?.connection })
     /// Remote desktop on this computer. Like `files` it finds the CURRENT connection on every call.
     @ObservationIgnored private(set) lazy var remoteDesktop = RemoteDesktopSession(connection: { [weak self] in self?.connection })
     /// Persistent Remote Desktop UI model & frame cache for the standalone Remote Desktop tab so switching
     /// between Workspaces, Canvas, and Remote Desktop is 0ms instant with zero blank/reconnecting flash.
     @ObservationIgnored private(set) lazy var tabDesktopModel = RemoteDesktopModel(host: self)
+    /// The Canvas remote desktop block's model, kept per computer like `tabDesktopModel` so the block's stream, frame
+    /// cache and ownership survive the block's view being rebuilt (cached preview -> connected, layout switches).
+    @ObservationIgnored private(set) lazy var canvasDesktopModel = RemoteDesktopModel(host: self)
+    /// True from the moment a (re)connect is admitted until its terminals have joined (capped at a few seconds). The
+    /// remote desktop waits for it so its first frame does not compete with every terminal's history replay.
+    private(set) var isWarmingUp = false
     /// Loopback-only HTTP port forwarding on this computer (Stage 3: Port pages).
     @ObservationIgnored private(set) lazy var ports = RemotePort(connection: { [weak self] in self?.connection })
     /// Host-side workspace layout & notes sync on this computer (Stage 4: Sync).
     @ObservationIgnored private(set) lazy var workspaceSync = RemoteWorkspaceSync(connection: { [weak self] in self?.connection })
+    /// Live AI subscription quota tracker on this computer (Stage 8: `quota:get`).
+    @ObservationIgnored private(set) lazy var quota = RemoteQuota(connection: { [weak self] in self?.connection })
+    /// Live AI cost & token usage scanner on this computer (`usage:get`).
+    @ObservationIgnored private(set) lazy var usage = RemoteUsage(connection: { [weak self] in self?.connection })
+    /// Structured AI protocol client on this computer (`ai:create` / `ai:models` / `ai:options` / `ai:prompt` / `ai:stop` / `ai:event`).
+    @ObservationIgnored private(set) lazy var ai = RemoteAI(connection: { [weak self] in self?.connection })
+    /// Cached per-terminal GUI conversation models so switching tabs or toggling GUI ↔ CLI preserves drafts, citations & timeline state.
+    @ObservationIgnored private var conversationsByTerminal: [String: IOSConversationModel] = [:]
+    /// Cached remote `SKILL.md` catalog keyed by workspace root path (or `"__global__"`).
+    @ObservationIgnored private var cachedRemoteSkills: [String: [IOSRemoteSkill]] = [:]
     /// One per terminal block on screen, in the order they were made.
     @ObservationIgnored private(set) var panes: [TerminalPane] = []
     @ObservationIgnored private var creatingTerminal = false
@@ -132,6 +183,11 @@ final class HostSession {
     /// Last tunnel URL verified against our pinned host keys during this session — lets in-session reconnects
     /// skip the backend `/api/connect` round-trip and re-dial directly in ~50ms, falling back cleanly if stale.
     @ObservationIgnored private var lastResolvedURL: URL?
+    @ObservationIgnored private var clipboardGate = ClipboardSyncGate()
+    @ObservationIgnored private var hasHydratedInitialStatusState = false
+    /// Injectable hooks for deterministic unit tests of Mac <-> iPhone clipboard sync.
+    @ObservationIgnored var isClipboardAutoSyncEnabled: () -> Bool = { TerminalSettings.shared.clipboardSyncEnabled }
+    @ObservationIgnored var writeLocalClipboard: (String) -> Void = { UIPasteboard.general.string = $0 }
 
     /// Calm status tone used across all UI indicators (avoids alarming red dots while connecting or reconnecting).
     enum CalmStatusTone: Equatable {
@@ -206,10 +262,10 @@ final class HostSession {
         }
         defer { if keepFailureVisible { isRetrying = false } }
 
-        let tail: String
+        let tail: String?
         do {
-            guard let stored = try secrets.get(profile.secretAccount), !stored.isEmpty else { phase = .failed(.noKey); return }
-            tail = stored
+            let stored = try secrets.get(profile.secretAccount)
+            tail = (stored?.isEmpty == false) ? stored : nil
         } catch {
             phase = .failed(.other(String(describing: error)))
             return
@@ -217,14 +273,61 @@ final class HostSession {
 
         attempt += 1
         let mine = attempt
-        var address = profile.serverURL
+
+        var cloudBootstrap: Credentials.CloudBootstrap?
+        var preResolvedCloudURL: URL?
+        if tail == nil {
+            if let preMinted = pendingCloudBootstrap {
+                pendingCloudBootstrap = nil
+                cloudBootstrap = preMinted
+                preResolvedCloudURL = profile.serverURL
+            } else if let mintBootstrap = requestCloudBootstrap {
+                do {
+                    let minted = try await mintBootstrap()
+                    guard mine == attempt, (keepFailureVisible || phase == .connecting) else { return }
+                    cloudBootstrap = minted.bootstrap
+                    preResolvedCloudURL = minted.tunnelURL
+                } catch AuthError.serviceUnavailable {
+                    guard mine == attempt, (keepFailureVisible || phase == .connecting) else { return }
+                    phase = .failed(.hostOffline)
+                    if !inReconnectLoop { scheduleReconnect() }
+                    return
+                } catch AuthError.forbidden(let message, _) {
+                    guard mine == attempt, (keepFailureVisible || phase == .connecting) else { return }
+                    phase = .failed(.other(message))
+                    return
+                } catch {
+                    guard mine == attempt, (keepFailureVisible || phase == .connecting) else { return }
+                    phase = .failed(.unreachable)
+                    if !inReconnectLoop { scheduleReconnect() }
+                    return
+                }
+            } else {
+                phase = .failed(.noKey)
+                return
+            }
+        }
+
+        var address = preResolvedCloudURL ?? profile.serverURL
         var usedFastCachedURL = false
-        if let backendURL = profile.backendURL {
+        var parallelResolveTask: Task<Result<URL, Failure>, Never>?
+        var parallelResolveStarted = false
+        if let backendURL = profile.backendURL, preResolvedCloudURL == nil {
             if let cached = lastResolvedURL, profile.pendingTempKey == nil {
-                // Fast-path cold start & reconnect: skip backend /api/connect round-trip using the tunnel URL already
-                // verified against pinned host keys (persisted in snapshot cache; credentials remain sealed to hostX25519).
+                // Fast-path cold start & reconnect: dial the cached verified tunnel URL immediately with a brief
+                // head-start so healthy URLs never hit the backend at all, while slow/blackholed stale tunnels warm up
+                // backend resolution in parallel before `fastDirectTimeout` elapses (0ms failover wait).
                 address = cached
                 usedFastCachedURL = true
+                let resolveHeadStartNs = UInt64(min(0.35, timing.fastDirectTimeout * 0.4) * 1_000_000_000)
+                parallelResolveTask = Task { @MainActor [weak self] in
+                    if resolveHeadStartNs > 0 {
+                        try? await Task.sleep(nanoseconds: resolveHeadStartNs)
+                    }
+                    guard !Task.isCancelled, let self else { return .failure(.unreachable) }
+                    parallelResolveStarted = true
+                    return await self.resolveAddress(via: backendURL)
+                }
             } else {
                 switch await resolveAddress(via: backendURL) {
                 case .success(let url):
@@ -238,30 +341,40 @@ final class HostSession {
                 }
                 guard mine == attempt, (keepFailureVisible || phase == .connecting) else { return }     // the user left while the backend was answering
             }
+        } else if let preResolvedCloudURL {
+            lastResolvedURL = preResolvedCloudURL
         }
 
         let dialTimeout = usedFastCachedURL ? min(timing.openTimeout, timing.fastDirectTimeout) : timing.openTimeout
         do {
-            let conn = try await dialHost(at: address, tail: tail, timeout: dialTimeout)
+            let conn = try await dialHost(at: address, tail: tail, cloudBootstrap: cloudBootstrap, timeout: dialTimeout)
+            parallelResolveTask?.cancel()
             guard connection === conn else { return }                  // the user left or a newer attempt took over
             await finishConnected(on: conn)
         } catch {
             let wasWaitingForPerson = phase == .awaitingApproval
             let mapped = Self.failure(for: error, wasWaitingForPerson: wasWaitingForPerson, pendingCode: profile.pendingTempKey != nil)
             // If fast-cached direct dial failed because the computer restarted on a new tunnel URL,
-            // fall back seamlessly to backend resolution inside the SAME connect() attempt.
+            // fall over immediately using the backend resolution already running in parallel.
             if usedFastCachedURL, !wasWaitingForPerson,
                mapped == .unreachable || mapped == .lost || mapped == .hostOffline,
                mine == attempt,
                let backendURL = profile.backendURL {
                 lastResolvedURL = nil
-                switch await resolveAddress(via: backendURL) {
+                let resolved: Result<URL, Failure>
+                if parallelResolveStarted, let task = parallelResolveTask {
+                    resolved = await task.value
+                } else {
+                    parallelResolveTask?.cancel()
+                    resolved = await resolveAddress(via: backendURL)
+                }
+                switch resolved {
                 case .success(let freshURL):
                     guard mine == attempt, (keepFailureVisible || phase == .connecting) else { return }
                     if freshURL != address {
                         lastResolvedURL = freshURL
                         do {
-                            let freshConn = try await dialHost(at: freshURL, tail: tail, timeout: timing.openTimeout)
+                            let freshConn = try await dialHost(at: freshURL, tail: tail, cloudBootstrap: cloudBootstrap, timeout: timing.openTimeout)
                             guard connection === freshConn else { return }
                             await finishConnected(on: freshConn)
                             return
@@ -281,6 +394,8 @@ final class HostSession {
                     if !inReconnectLoop { scheduleReconnect() }
                     return
                 }
+            } else {
+                parallelResolveTask?.cancel()
             }
             guard mine == attempt else { return }
             phase = .failed(mapped)
@@ -288,11 +403,21 @@ final class HostSession {
         }
     }
 
-    private func dialHost(at address: URL, tail: String, timeout: TimeInterval) async throws -> HostConnection {
+    private func dialHost(
+        at address: URL,
+        tail: String?,
+        cloudBootstrap: Credentials.CloudBootstrap?,
+        timeout: TimeInterval
+    ) async throws -> HostConnection {
         let endpoint = HostEndpoint.resolved(address: address, backend: profile.backendURL, apiKeyHead: profile.apiKeyHead)
-        let credentials = Credentials(apiKeyHead: profile.apiKeyHead, tail: tail, pinnedHostX25519: profile.hostX25519,
-                                      tempKey: profile.pendingTempKey)
-        let conn = HostConnection(endpoint: endpoint, identity: DeviceIdentity(deviceId: deviceId), credentials: credentials,
+        let credentials = Credentials(
+            apiKeyHead: profile.apiKeyHead,
+            tail: tail,
+            pinnedHostX25519: profile.hostX25519,
+            tempKey: profile.pendingTempKey,
+            cloudBootstrap: cloudBootstrap
+        )
+        let conn = HostConnection(endpoint: endpoint, identity: DeviceIdentity.fresh(deviceId: deviceId, prefix: "ios"), credentials: credentials,
                                   wire: makeWire(endpoint))
         conn.onStateChange = { [weak self, weak conn] state in
             guard let self, let conn else { return }
@@ -319,10 +444,17 @@ final class HostSession {
     private func finishConnected(on conn: HostConnection) async {
         // Fetch live sessions & workspaces BEFORE flipping `phase = .connected` so Canvas views mount once with
         // authoritative folder scopes and live terminal IDs instead of churning through an empty-list frame and
-        // triggering redundant joins.
+        // triggering redundant joins. Defer workspace-history disk scans until AFTER active terminal panes finish
+        // joining so cold-start terminal replay gets 100% of host CPU and tunnel bandwidth.
+        hasHydratedInitialStatusState = false
+        if let info = conn.lastServerInfo {
+            hostServerInfo = info
+        }
+        beginWarmUp(for: conn)
         subscribeToHostChanges(on: conn)
+        try? TerminalSession.requestStatusState(on: conn)
         remoteDesktop.releaseOwed()                                // a mouse button the old connection left down on the computer
-        await refreshTerminals(on: conn, markConnectedBeforeSync: true)
+        await refreshTerminals(on: conn, markConnectedBeforeSync: true, deferWorkspaceHistory: true)
         guard connection === conn else { return }
         if phase != .connected {
             phase = .connected
@@ -330,8 +462,25 @@ final class HostSession {
             reconnectAttempt = 0
         }
         await bindAll()
+        guard connection === conn else { return }
+        isWarmingUp = false
         onConnectedForSync?()
+        Task { [weak self] in await self?.refreshAllWorkspaceHistory() }
     }
+
+    /// Marks the connection as warming up, and ends that after `warmUpCap` even if the terminal joins are slow, so the
+    /// remote desktop never waits long.
+    private func beginWarmUp(for conn: HostConnection) {
+        isWarmingUp = true
+        let cap = Self.warmUpCap
+        Task { [weak self, weak conn] in
+            try? await Task.sleep(nanoseconds: UInt64(cap * 1_000_000_000))
+            guard let self, let conn, self.connection === conn else { return }
+            self.isWarmingUp = false
+        }
+    }
+
+    static let warmUpCap: TimeInterval = 3.5
 
     /// Where the computer is right now, according to the backend, accepted only if the keys it names are the pinned ones.
     private func resolveAddress(via backendURL: URL) async -> Result<URL, Failure> {
@@ -356,12 +505,14 @@ final class HostSession {
         }
     }
 
-    /// The computer redeemed the code and handed over the real key (already stored by the caller): from now on this is
-    /// an ordinary paired computer, and a reconnect must not send the code again.
+    /// The computer redeemed the code or Cloud Connect bootstrap and handed over the real key (already stored by the
+    /// caller): from now on this is an ordinary paired computer, and a reconnect must not send the code/bootstrap again.
     private func pairingCompleted() {
+        pendingCloudBootstrap = nil
         guard profile.pendingTempKey != nil else { return }
         profile.pendingTempKey = nil
         onProfileChanged?(profile)
+        onQRPairingCompleted?(profile)
     }
 
     /// The user leaves this computer.
@@ -375,12 +526,22 @@ final class HostSession {
         reconnectAttempt = 0
         lastResolvedURL = nil
         tabDesktopModel.resetCachedState()
+        canvasDesktopModel.resetCachedState()
+        isWarmingUp = false
         tearDown()
         phase = .idle
         terminals = []
         workspaces = []
         agentHistoryByWorkspace = [:]
+        agentStatuses = [:]
+        hostServerInfo = nil
+        hasHydratedInitialStatusState = false
+        lastRemoteClipboardText = nil
+        clipboardGate.reset()
         claimedHistoryByTerminal = [:]
+        for convo in conversationsByTerminal.values { convo.stopLive() }
+        conversationsByTerminal.removeAll()
+        cachedRemoteSkills.removeAll()
     }
 
     /// Retry button. Keeps the failure card steady in-place (no screen flash!) while probing,
@@ -429,13 +590,218 @@ final class HostSession {
                 Task { await self.refreshTerminals() }
             }
         }
+        subs.append(conn.on("sessionAgentChanged") { [weak self, weak conn] items in
+            guard let self, let conn, self.connection === conn, self.phase == .connected else { return }
+            if let dict = items.first as? [String: Any],
+               let sid = dict["sessionId"] as? String {
+                let agent = dict["agent"] as? String
+                let used = dict["agentsUsed"] as? [String]
+                self.applyLocalAgentUpdate(sessionId: sid, agent: agent, agentsUsed: used)
+            }
+            Task { await self.refreshTerminals() }
+        })
         subs.append(conn.on("workspace:updated") { [weak self, weak conn] items in
             guard let self, let conn, self.connection === conn, self.phase == .connected else { return }
             if let update = RemoteWorkspaceSync.parseUpdate(items) {
                 self.onWorkspaceRemoteUpdated?(update)
             }
         })
+        subs.append(conn.on("statusState") { [weak self, weak conn] items in
+            guard let self, let conn, self.connection === conn else { return }
+            let parsed = TerminalSession.parseStatusState(items)
+            let previousMap = self.agentStatuses
+            let shouldNotify = self.hasHydratedInitialStatusState
+            self.hasHydratedInitialStatusState = true
+            if previousMap != parsed {
+                self.agentStatuses = parsed
+            }
+            if shouldNotify {
+                for (sid, next) in parsed {
+                    let prevState = previousMap[sid]?.state
+                    if prevState != next.state {
+                        self.onAgentStatusTransition?(sid, prevState, next)
+                    }
+                }
+            }
+        })
+        subs.append(conn.on("statusChange") { [weak self, weak conn] items in
+            guard let self, let conn, self.connection === conn else { return }
+            if let (sid, status) = TerminalSession.parseStatusChange(items) {
+                self.applyAgentStatusChange(sessionId: sid, status: status)
+            }
+        })
+        subs.append(conn.on("serverInfo") { [weak self, weak conn] items in
+            guard let self, let conn, self.connection === conn else { return }
+            if let info = TerminalSession.parseServerInfo(items), self.hostServerInfo != info {
+                self.hostServerInfo = info
+            }
+        })
+        for clearEvent in ["statusCleared", "notificationCleared"] {
+            subs.append(conn.on(clearEvent) { [weak self, weak conn] items in
+                guard let self, let conn, self.connection === conn else { return }
+                guard let sid = items.first as? String, !sid.isEmpty else { return }
+                self.applyAgentStatusCleared(sessionId: sid)
+            })
+        }
+        subs.append(conn.on("clipboard:sync") { [weak self, weak conn] items in
+            guard let self, let conn, self.connection === conn else { return }
+            guard let text = RemoteClipboard.parseSync(items), !text.isEmpty else { return }
+            if self.lastRemoteClipboardText != text {
+                self.lastRemoteClipboardText = text
+            }
+            if self.isClipboardAutoSyncEnabled(), self.clipboardGate.acceptFromHost(text) {
+                self.writeLocalClipboard(text)
+            }
+        })
         hostSubscriptions = subs
+    }
+
+    // MARK: Stage 7 live agent status, clipboard sync & global search
+
+    func agentStatus(for terminalID: String?) -> TerminalSession.AgentStatus? {
+        guard let terminalID else { return nil }
+        return agentStatuses[terminalID]
+    }
+
+    /// Counts terminals currently working, blocked (waiting for user input), or freshly completed on this host.
+    var agentActivityCounts: (working: Int, blocked: Int, done: Int) {
+        var working = 0, blocked = 0, done = 0
+        for terminal in terminals {
+            guard let state = agentStatuses[terminal.id]?.state else { continue }
+            switch state {
+            case .working: working += 1
+            case .blocked: blocked += 1
+            case .done: done += 1
+            case .idle, .sleep: break
+            }
+        }
+        return (working, blocked, done)
+    }
+
+    /// Marks a `done` agent session as seen locally and tells the host (`clearStatus`). Working/blocked stay active.
+    func clearDoneStatus(for terminalID: String?) {
+        guard let tid = terminalID else { return }
+        AgentNotificationManager.shared.clearDelivered(computerID: profile.id, terminalID: tid)
+        guard var cur = agentStatuses[tid], cur.state == .done else { return }
+        cur.state = .idle
+        cur.message = nil
+        agentStatuses[tid] = cur
+        if let conn = connection, phase == .connected {
+            try? TerminalSession.clearStatus(on: conn, sessionId: tid)
+        }
+    }
+
+    private func applyAgentStatusChange(sessionId: String, status: TerminalSession.AgentStatus) {
+        let prev = agentStatuses[sessionId]
+        var next = status
+        if next.state != .idle {
+            if next.tool == nil { next.tool = prev?.tool }
+            if next.conversationId == nil { next.conversationId = prev?.conversationId }
+        }
+        if next.state == .idle && next.tool == nil && next.conversationId == nil {
+            if prev != nil { agentStatuses.removeValue(forKey: sessionId) }
+        } else if prev != next {
+            agentStatuses[sessionId] = next
+        }
+        hasHydratedInitialStatusState = true
+        if prev?.state != next.state {
+            onAgentStatusTransition?(sessionId, prev?.state, next)
+        }
+    }
+
+    private func applyAgentStatusCleared(sessionId: String) {
+        guard var cur = agentStatuses[sessionId], cur.state == .done else { return }
+        cur.state = .idle
+        cur.message = nil
+        agentStatuses[sessionId] = cur
+    }
+
+    /// Pushes UTF-8 text from this iOS device to the remote computer's OS clipboard (`clipboard:set`).
+    func pushClipboardToHost(_ text: String, respectGate: Bool = false) throws {
+        guard phase == .connected, let conn = connection else { throw HostError.notAdmitted }
+        if respectGate {
+            guard clipboardGate.shouldPushToHost(text) else { return }
+        } else {
+            _ = clipboardGate.shouldPushToHost(text)
+        }
+        try RemoteClipboard.push(text, on: conn)
+        lastRemoteClipboardText = text
+    }
+
+    /// Searches AI agent conversation transcripts across ALL directories on this computer (`searchAgentSessions`).
+    func searchAgentSessions(query: String) async throws -> TerminalSession.AgentSearchResult {
+        guard phase == .connected, let conn = connection else { throw HostError.notAdmitted }
+        return try await TerminalSession.searchAgentSessions(on: conn, query: query)
+    }
+
+    /// Toggles the host's Artifact MCP integration (`setArtifactEnabled`, Stage 8).
+    @discardableResult
+    func setArtifactEnabled(_ enabled: Bool) async throws -> Bool {
+        guard phase == .connected, let conn = connection else { throw HostError.notAdmitted }
+        let value = try await TerminalSession.setArtifactEnabled(on: conn, enabled: enabled)
+        if var info = hostServerInfo {
+            info.artifactEnabled = value
+            hostServerInfo = info
+        }
+        return value
+    }
+
+    /// Requests a graceful host agent restart (running PTY daemon terminals survive; Stage 8).
+    func requestHostRestart() throws {
+        guard phase == .connected, let conn = connection else { throw HostError.notAdmitted }
+        try TerminalSession.requestHostRestart(on: conn)
+    }
+
+    // MARK: Canvas GUI conversation helpers (1:1 Desktop Workbench parity)
+
+    /// Returns (creating once) the persistent GUI conversation model for `terminalID` on this host.
+    func conversation(for terminalID: String) -> IOSConversationModel {
+        if let existing = conversationsByTerminal[terminalID] {
+            return existing
+        }
+        let created = IOSConversationModel(session: self, terminalID: terminalID)
+        conversationsByTerminal[terminalID] = created
+        return created
+    }
+
+    /// Scans remote `~/.claude/skills`, `~/.agents/skills`, and `<workspace>/.{claude,agents}/skills` over `RemoteFiles`
+    /// with per-workspace caching so `#skill` autocomplete and quick previews work identically to the Mac app.
+    func remoteSkills(for workspaceRoot: String?, force: Bool = false) async -> [IOSRemoteSkill] {
+        let key = workspaceRoot?.isEmpty == false ? workspaceRoot! : "__global__"
+        if !force, let cached = cachedRemoteSkills[key] {
+            return cached
+        }
+        guard phase == .connected else { return cachedRemoteSkills[key] ?? [] }
+        let scanned = await IOSRemoteSkill.scanRemote(files: files, workspaceRoot: workspaceRoot)
+        cachedRemoteSkills[key] = scanned
+        return scanned
+    }
+
+    func fetchTranscript(for terminalID: String, maxItems: Int = 600, beforeIndex: Int? = nil) async throws -> TerminalSession.SessionTranscript {
+        guard phase == .connected, let conn = connection else { throw HostError.notAdmitted }
+        return try await TerminalSession.attach(to: terminalID, on: conn).fetchTranscript(maxItems: maxItems, beforeIndex: beforeIndex)
+    }
+
+    func setSessionMode(_ terminalID: String, mode: String) async throws {
+        guard phase == .connected, let conn = connection else { throw HostError.notAdmitted }
+        if mode == "terminal" {
+            // Host `setSessionMode("terminal")` resumes/launches the agent CLI when the PTY is at bare shell,
+            // so drop any queued client-side launch line to avoid typing the command twice.
+            pendingLaunchCommands.removeValue(forKey: terminalID)
+        }
+        try await TerminalSession.setSessionMode(on: conn, sessionId: terminalID, mode: mode)
+    }
+
+    func sendRawInput(_ text: String, to terminalID: String) throws {
+        guard phase == .connected, let conn = connection else { throw HostError.notAdmitted }
+        clearDoneStatus(for: terminalID)
+        try TerminalSession.attach(to: terminalID, on: conn).input(text)
+    }
+
+    func attachFileToTerminal(filename: String, mimeType: String, data: Data, to terminalID: String) async throws {
+        guard phase == .connected, let conn = connection else { throw HostError.notAdmitted }
+        clearDoneStatus(for: terminalID)
+        try await TerminalSession.attach(to: terminalID, on: conn).attachFile(filename: filename, mimeType: mimeType, data: data)
     }
 
     private func connectionStateChanged(_ state: HostConnection.State, from conn: HostConnection) {
@@ -454,6 +820,9 @@ final class HostSession {
         for sub in hostSubscriptions { sub.cancel() }
         hostSubscriptions.removeAll()
         detachAll()
+        agentStatuses = [:]
+        hasHydratedInitialStatusState = false
+        clipboardGate.reset()
         connection = nil
         phase = .failed(.lost)
         scheduleReconnect()
@@ -556,10 +925,10 @@ final class HostSession {
 
     func refreshTerminals() async {
         guard phase == .connected, let conn = connection else { return }
-        await refreshTerminals(on: conn, markConnectedBeforeSync: false)
+        await refreshTerminals(on: conn, markConnectedBeforeSync: false, deferWorkspaceHistory: false)
     }
 
-    private func refreshTerminals(on conn: HostConnection, markConnectedBeforeSync: Bool) async {
+    private func refreshTerminals(on conn: HostConnection, markConnectedBeforeSync: Bool, deferWorkspaceHistory: Bool) async {
         guard connection === conn else { return }
         async let sessionsReq = try? TerminalSession.list(on: conn)
         async let workspacesReq = try? TerminalSession.listWorkspaces(on: conn)
@@ -598,7 +967,9 @@ final class HostSession {
             reconnectAttempt = 0
         }
         onTerminalsUpdated?(list)
-        Task { [weak self] in await self?.refreshAllWorkspaceHistory() }
+        if !deferWorkspaceHistory {
+            Task { [weak self] in await self?.refreshAllWorkspaceHistory() }
+        }
         await assignTerminals()
     }
 
@@ -653,8 +1024,44 @@ final class HostSession {
         let liveIDs = Set(terminals.map(\.id))
         let claimedIDs = Set(claimedHistoryByTerminal.compactMap { liveIDs.contains($0.key) ? $0.value : nil })
         if claimedIDs.contains(item.id) { return true }
-        if let openSid = item.openSessionId, liveIDs.contains(openSid) { return true }
+        if let openSid = item.openSessionId, !openSid.isEmpty, liveIDs.contains(openSid) { return true }
+        if !item.sessionId.isEmpty {
+            for (tid, st) in agentStatuses where liveIDs.contains(tid) {
+                if st.conversationId == item.sessionId { return true }
+            }
+        }
+        let itemEngine = RemoteAI.normalizedEngine(from: item.agent) ?? item.agent.lowercased()
+        let itemKind = AgentKind.from(agent: item.agent, title: item.title)
+        let itemTitle = Self.normalizeHistoryCompareTitle(AgentKind.cleanTitle(item.title, kind: itemKind))
+        if itemTitle.count >= 4 {
+            for t in terminals {
+                guard !Self.isGenericDefaultName(t.name) else { continue }
+                let termEngine = RemoteAI.normalizedEngine(from: t.agent)
+                    ?? RemoteAI.normalizedEngine(from: agentStatuses[t.id]?.tool)
+                    ?? t.agent?.lowercased()
+                guard termEngine == nil || termEngine == itemEngine else { continue }
+                if let itemCwd = item.cwd, !itemCwd.isEmpty {
+                    let tCwd = t.cwd ?? t.workspacePath ?? ""
+                    if !tCwd.isEmpty && tCwd != itemCwd && !tCwd.hasPrefix(itemCwd + "/") && !itemCwd.hasPrefix(tCwd + "/") {
+                        continue
+                    }
+                }
+                let termTitle = Self.normalizeHistoryCompareTitle(Self.displayTitle(hostName: t.name, oscTitle: nil, agent: t.agent))
+                if termTitle == itemTitle
+                    || (termTitle.count >= 14 && itemTitle.count >= 14 && (termTitle.hasPrefix(itemTitle) || itemTitle.hasPrefix(termTitle))) {
+                    return true
+                }
+            }
+        }
         return false
+    }
+
+    private static func normalizeHistoryCompareTitle(_ raw: String) -> String {
+        raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            .replacingOccurrences(of: "…", with: "")
+            .split(whereSeparator: \.isWhitespace)
+            .joined(separator: " ")
+            .lowercased()
     }
 
     /// External & past sessions for a workspace folder, excluding items already resumed/open in a live terminal
@@ -743,6 +1150,16 @@ final class HostSession {
         }
         HostSessionSnapshotCache.save(terminals: terminals, workspaces: workspaces, claimedHistory: claimedHistoryByTerminal, lastResolvedURL: lastResolvedURL, for: profile.id)
         return createdID
+    }
+
+    func applyLocalAgentUpdate(sessionId: String, agent: String?, agentsUsed: [String]?) {
+        guard let idx = terminals.firstIndex(where: { $0.id == sessionId }) else { return }
+        if let agent, !agent.isEmpty {
+            terminals[idx].agent = agent
+        }
+        if let agentsUsed {
+            terminals[idx].agentsUsed = agentsUsed
+        }
     }
 
     func summary(for terminalID: String?) -> TerminalSession.Summary? {
@@ -847,6 +1264,25 @@ final class HostSession {
         await refreshTerminals()
     }
 
+    /// Reorders sessions locally (immediately updating Hub & Canvas tab bar) and syncs the order to the host
+    /// (`reorderSession`) so connected Mac and mobile devices stay in sync.
+    func reorderTerminals(_ orderedIds: [String]) async {
+        guard !orderedIds.isEmpty else { return }
+        let moving = Set(orderedIds)
+        let byID = Dictionary(uniqueKeysWithValues: terminals.map { ($0.id, $0) })
+        let rest = terminals.filter { !moving.contains($0.id) }
+        let moved = orderedIds.compactMap { byID[$0] }
+        let next = rest + moved
+        if next != terminals {
+            terminals = next
+            cachedTerminals = next
+            onTerminalsUpdated?(next)
+        }
+        guard phase == .connected, let conn = connection else { return }
+        try? await TerminalSession.reorderSessions(on: conn, orderedIds: orderedIds)
+        await refreshTerminals()
+    }
+
     /// Every pane gets a terminal: the one it has if the computer still has it, else one no other pane shows, else a new
     /// one (a terminal block with nothing in it is useless).
     private func assignTerminals() async {
@@ -856,7 +1292,14 @@ final class HostSession {
         creatingTerminal = true
         defer { creatingTerminal = false }
         while phase == .connected, let conn = connection, panes.contains(where: Self.wantsNewTerminal) {
-            guard let created = try? await TerminalSession.create(on: conn, name: "Terminal \(terminals.count + 1)") else { return }
+            // Created inside the Canvas's active workspace folder, never as a stray terminal outside it.
+            let scope = autoCreateScope?()
+            guard let created = try? await TerminalSession.create(
+                on: conn,
+                name: "Terminal \(terminals.count + 1)",
+                cwd: scope?.cwd,
+                workspaceId: scope?.workspaceId
+            ) else { return }
             if let list = try? await TerminalSession.list(on: conn) { terminals = list }
             guard let pane = panes.first(where: Self.wantsNewTerminal) else { return }
             pane.show(created.id)
@@ -882,7 +1325,10 @@ final class HostSession {
             pane.show(nil)
         }
         for pane in panes where Self.canTakeFreeTerminal(pane) {
-            guard let free = terminals.first(where: { t in !panes.contains { $0.terminalID == t.id } }) else { break }
+            // Only terminals the open Canvas shows (its workspace folder, not dismissed) may be handed to an empty pane.
+            guard let free = terminals.first(where: { t in
+                !panes.contains { $0.terminalID == t.id } && (autoAssignFilter?(t) ?? true)
+            }) else { break }
             pane.show(free.id)
         }
     }
@@ -957,23 +1403,36 @@ final class HostSession {
         let session = TerminalSession.attach(to: id, on: conn)
         session.onData = { [weak sink, weak pane] data in
             pane?.recordOutput(data, isReplay: false)
+            pane?.syncHistoryMeta()
             sink?.feed(data)
         }
         session.onReplayData = { [weak sink, weak pane] data in
             pane?.recordOutput(data, isReplay: true)
+            pane?.syncHistoryMeta()
             sink?.feedReplay(data)
+        }
+        session.onHistoryReplay = { [weak sink, weak pane] fullData in
+            pane?.syncHistoryMeta()
+            sink?.feedHistoryPrepended(fullData)
         }
         session.onReset = { [weak sink, weak pane] in
             pane?.resetOutputCacheForReplay()
+            pane?.syncHistoryMeta()
             sink?.reset()
         }
         pane.session = session
         pane.boundSink = sink
+        let joinCols = pane.size.cols
+        let joinRows = pane.size.rows
         do {
-            try await session.join(cols: pane.size.cols, rows: pane.size.rows)
+            try await session.join(cols: joinCols, rows: joinRows)
             guard pane.session === session else { return }
-            // Ensure the host PTY matches the real viewport dimensions BEFORE running any resume CLI command.
-            try? session.resize(cols: pane.size.cols, rows: pane.size.rows)
+            pane.syncHistoryMeta()
+            // `joinSession` already applied `(joinCols, joinRows)` on the host — only send a follow-up `resize`
+            // if the view actually changed size while join was in flight (avoids spurious SIGWINCH redraw storms!).
+            if pane.size.cols != joinCols || pane.size.rows != joinRows {
+                try? session.resize(cols: pane.size.cols, rows: pane.size.rows)
+            }
             pane.failedJoins = 0
             if let cmd = pendingLaunchCommands.removeValue(forKey: id) {
                 // Give the fresh shell a beat to finish sizing and show its prompt before launching the CLI.
@@ -1021,6 +1480,12 @@ final class TerminalPane {
     var title: String?
     /// Last few plain-text output lines for the Hub's grid preview cards.
     private(set) var previewLines: [String] = []
+    /// True whenever the host daemon still holds older scrollback preceding what this pane currently displays.
+    private(set) var hasMoreHistory: Bool = false
+    /// True while fetching an older scrollback chunk via `requestHistory`.
+    private(set) var isLoadingOlderHistory: Bool = false
+    private(set) var historyTotalBytes: Int = 0
+    private(set) var historyHaveBytes: Int = 0
     /// Runs when the pane shows another terminal (so a saved layout can remember it).
     @ObservationIgnored var onTerminalChanged: ((String?) -> Void)?
 
@@ -1041,6 +1506,8 @@ final class TerminalPane {
     @ObservationIgnored private var snapshotSaveTask: Task<Void, Never>?
 
     var computerID: UUID? { host?.profile.id }
+    /// True when this pane's host session is already connected and ready to stream live replay immediately.
+    var isHostConnected: Bool { host?.phase == .connected }
 
     /// True when this pane has either live in-memory output or an on-disk cached terminal snapshot for instant cold start.
     var hasCachedPreview: Bool {
@@ -1072,9 +1539,51 @@ final class TerminalPane {
         sink = nil
         boundSink = nil
         title = nil
+        hasMoreHistory = false
+        isLoadingOlderHistory = false
+        historyTotalBytes = 0
+        historyHaveBytes = 0
         recentOutput.removeAll(keepingCapacity: false)
         self.terminalID = terminalID
         onTerminalChanged?(terminalID)
+    }
+
+    fileprivate func syncHistoryMeta() {
+        let nextTotal = session?.historyTotalBytes ?? 0
+        let nextHave = session?.historyHaveBytes ?? 0
+        let nextMore = session?.hasMoreHistory ?? false
+        if historyTotalBytes != nextTotal { historyTotalBytes = nextTotal }
+        if historyHaveBytes != nextHave { historyHaveBytes = nextHave }
+        if hasMoreHistory != nextMore { hasMoreHistory = nextMore }
+    }
+
+    /// Requests all remaining older scrollback from the host PTY daemon and prepends it into the terminal.
+    @discardableResult
+    func loadOlderHistory() async -> Bool {
+        guard !isLoadingOlderHistory, let s = session, s.hasMoreHistory else { return false }
+        isLoadingOlderHistory = true
+        defer {
+            isLoadingOlderHistory = false
+            syncHistoryMeta()
+        }
+        do {
+            let loaded = try await s.requestOlderHistory(loadAll: true)
+            syncHistoryMeta()
+            return loaded
+        } catch {
+            return false
+        }
+    }
+
+    /// Fetches the structured full AI conversation transcript (or ANSI-stripped PTY log) for this pane.
+    func fetchTranscript(maxItems: Int = 400) async throws -> TerminalSession.SessionTranscript {
+        if let s = session {
+            return try await s.fetchTranscript(maxItems: maxItems)
+        }
+        guard let host, host.phase == .connected, let tid = terminalID, let conn = host.liveConnection else {
+            throw HostError.notAdmitted
+        }
+        return try await TerminalSession.attach(to: tid, on: conn).fetchTranscript(maxItems: maxItems)
     }
 
     /// The terminal view is on screen and knows its size: start receiving output into it.
@@ -1084,7 +1593,34 @@ final class TerminalPane {
 
     func sendInput(_ data: Data) {
         // The host takes text. A terminal sends UTF-8; an invalid byte (rare legacy mouse reports) becomes U+FFFD.
+        host?.clearDoneStatus(for: terminalID)
         try? session?.input(String(decoding: data, as: UTF8.self))
+    }
+
+    /// Uploads a photo or file directly into the running terminal / agent CLI via `clipboard-attach`.
+    func attachFile(filename: String, mimeType: String, data: Data) async throws {
+        host?.clearDoneStatus(for: terminalID)
+        if let s = session {
+            try await s.attachFile(filename: filename, mimeType: mimeType, data: data)
+            return
+        }
+        guard let host, host.phase == .connected, let tid = terminalID, let conn = host.liveConnection else {
+            throw HostError.notAdmitted
+        }
+        try await TerminalSession.attach(to: tid, on: conn).attachFile(filename: filename, mimeType: mimeType, data: data)
+    }
+
+    /// Asks the host to cleanly restart & re-resume the running agent CLI conversation at the current mobile width.
+    @discardableResult
+    func resumeTUI() -> Bool {
+        host?.clearDoneStatus(for: terminalID)
+        if let s = session {
+            return (try? s.resumeTUI()) != nil
+        }
+        guard let host, host.phase == .connected, let tid = terminalID, let conn = host.liveConnection else {
+            return false
+        }
+        return (try? TerminalSession.attach(to: tid, on: conn).resumeTUI()) != nil
     }
 
     func resize(cols: Int, rows: Int) {
@@ -1185,6 +1721,7 @@ enum HostSessionSnapshotCache {
             let workspaceId: String?
             let workspacePath: String?
             let agent: String?
+            let agentsUsed: [String]?
             let createdAt: Double?
             let shellLabel: String?
         }
@@ -1211,7 +1748,9 @@ enum HostSessionSnapshotCache {
         let snap = Snapshot(
             terminals: terminals.map {
                 .init(id: $0.id, name: $0.name, cwd: $0.cwd, workspaceId: $0.workspaceId,
-                      workspacePath: $0.workspacePath, agent: $0.agent, createdAt: $0.createdAt, shellLabel: $0.shellLabel)
+                      workspacePath: $0.workspacePath, agent: $0.agent,
+                      agentsUsed: $0.agentsUsed.isEmpty ? nil : $0.agentsUsed,
+                      createdAt: $0.createdAt, shellLabel: $0.shellLabel)
             },
             workspaces: workspaces.map {
                 .init(id: $0.id, name: $0.name, path: $0.path, createdAt: $0.createdAt)
@@ -1231,7 +1770,8 @@ enum HostSessionSnapshotCache {
         return (
             terminals: snap.terminals.map {
                 TerminalSession.Summary(id: $0.id, name: $0.name, cwd: $0.cwd, workspaceId: $0.workspaceId,
-                                        workspacePath: $0.workspacePath, agent: $0.agent, createdAt: $0.createdAt,
+                                        workspacePath: $0.workspacePath, agent: $0.agent,
+                                        agentsUsed: $0.agentsUsed ?? [], createdAt: $0.createdAt,
                                         shellLabel: $0.shellLabel)
             },
             workspaces: snap.workspaces.map {

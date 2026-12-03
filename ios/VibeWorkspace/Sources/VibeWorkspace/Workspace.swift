@@ -164,6 +164,40 @@ public struct Workspace: Equatable, Sendable {
         if focused == id { focused = nil }
     }
 
+    /// Moves `sourceID` to the position of `targetID` in the block list (used by Canvas tab bar drag-to-reorder).
+    @discardableResult
+    public mutating func moveBlock(_ sourceID: UUID, before targetID: UUID) -> Bool {
+        guard sourceID != targetID,
+              let from = blocks.firstIndex(where: { $0.id == sourceID }),
+              let to = blocks.firstIndex(where: { $0.id == targetID }) else { return false }
+        let item = blocks.remove(at: from)
+        blocks.insert(item, at: to)
+        return true
+    }
+
+    /// Reorders primary-computer terminal blocks so their relative order matches `orderedTerminalIDs` (from host `sessionOrder`),
+    /// leaving non-terminal blocks and secondary-computer blocks in their existing slots.
+    @discardableResult
+    public mutating func alignPrimaryTerminalOrder(with orderedTerminalIDs: [String]) -> Bool {
+        guard !orderedTerminalIDs.isEmpty else { return false }
+        let rank = Dictionary(uniqueKeysWithValues: orderedTerminalIDs.enumerated().map { ($1, $0) })
+        let slots = blocks.indices.filter { idx in
+            blocks[idx].computerID == nil && blocks[idx].kind.terminalSessionID != nil
+        }
+        guard slots.count > 1 else { return false }
+        let current = slots.map { blocks[$0] }
+        let sorted = current.enumerated().sorted { lhs, rhs in
+            let lRank = lhs.element.kind.terminalSessionID.flatMap { rank[$0] } ?? Int.max
+            let rRank = rhs.element.kind.terminalSessionID.flatMap { rank[$0] } ?? Int.max
+            return lRank != rRank ? lRank < rRank : lhs.offset < rhs.offset
+        }.map(\.element)
+        guard sorted.map(\.id) != current.map(\.id) else { return false }
+        for (slot, block) in zip(slots, sorted) {
+            blocks[slot] = block
+        }
+        return true
+    }
+
     /// Removes every block tied to a specific secondary computer (e.g., when that computer is deleted).
     public mutating func removeBlocks(on computerID: UUID) {
         let targets = blocks.filter { $0.computerID == computerID }.map(\.id)

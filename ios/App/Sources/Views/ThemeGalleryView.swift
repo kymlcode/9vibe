@@ -1,11 +1,13 @@
 import SwiftUI
 import UIKit
 
-/// Settings -> Themes screen with two clearly separated sections:
-/// 1. **App appearance** (Follow system / Day / Night) — controls neutral app UI chrome only.
-/// 2. **Terminal window colors** — controls canvas terminal windows only, with a toggle to preserve native
-///    agent CLI text colors (Claude Code, Antigravity, Codex, etc.), Day/Night terminal slots with an instant
-///    live terminal preview, and the 18-scheme terminal palette library.
+/// Settings -> Appearance ("主题配色") redesigned 1:1 after T3 Code Mobile (`SettingsAppearanceRouteScreen.tsx`,
+/// `ThemeAppearanceSection.tsx`, `AppearancePreviews.tsx`, `TerminalAppearanceSection.tsx`):
+/// 1. **Color scheme** — 3 interactive mini-phone preview cards (`System` split Light/Dark, `Light`, `Dark`).
+/// 2. **Themes** — 2-column grid of T3 Code's 6 built-in themes (`T3 Code`, `T3 Chat`, `Grove`, `Ocean`, `Ember`, `Iris`),
+///    each with dual radial-glow Light/Dark orbs (`PreviewOrb`) + active primary ring + `sun.max`/`moon` badge.
+/// 3. **Terminal** — clean T3 grouped card with live terminal preview, font size control, native CLI color toggle,
+///    and compact Day/Night terminal palette selector.
 struct ThemeGalleryView: View {
     enum Filter: String, CaseIterable, Identifiable {
         case all, dark, light
@@ -17,6 +19,7 @@ struct ThemeGalleryView: View {
     private var settings: TerminalSettings { TerminalSettings.shared }
     @State private var selectedSlot: TerminalSettings.Slot = .night
     @State private var filter: Filter = .all
+    @State private var showAllTerminalSchemes = false
 
     private var theme: AppTheme { settings.appTheme }
 
@@ -37,14 +40,15 @@ struct ThemeGalleryView: View {
     }
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 20) {
-                appAppearanceSection
-                terminalWindowSection
+        ScrollView(showsIndicators: false) {
+            VStack(alignment: .leading, spacing: 26) {
+                colorSchemeSection
+                themesGridSection
+                terminalAppearanceSection
             }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 14)
-            .padding(.bottom, 88)
+            .padding(.horizontal, 18)
+            .padding(.top, 14)
+            .padding(.bottom, 96)
         }
         .background(theme.swiftUIBackground.ignoresSafeArea())
         .modifier(ThemeGalleryNavChrome(embedded: embedded, theme: theme))
@@ -58,265 +62,212 @@ struct ThemeGalleryView: View {
         }
     }
 
-    // MARK: Section 1 — App Interface Appearance
+    // MARK: 1. Color scheme (T3 Code `ModeCard` + `ModePreview`)
 
-    private var appAppearanceSection: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack(spacing: 8) {
-                Image(systemName: "circle.lefthalf.filled")
-                    .font(.system(size: 14, weight: .semibold))
-                    .foregroundStyle(theme.swiftUIAccent)
-                Text("App appearance")
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(theme.swiftUIForeground)
-                Spacer(minLength: 4)
-                appearanceStatusPill
+    private var colorSchemeSection: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            sectionLabel("Color scheme")
+
+            HStack(spacing: 10) {
+                modeCard(mode: .system, label: "System", id: "theme-mode-system")
+                modeCard(mode: .day, label: "Light", id: "theme-mode-day")
+                modeCard(mode: .night, label: "Dark", id: "theme-mode-night")
             }
-
-            Text("Controls navigation bars, lists and cards in light or dark mode, independent of terminal window colors.")
-                .font(.caption)
-                .foregroundStyle(theme.swiftUIMuted)
-                .fixedSize(horizontal: false, vertical: true)
-
-            Picker("Appearance mode", selection: Binding(
-                get: { settings.appearanceMode },
-                set: { mode in
-                    withAnimation(.easeInOut(duration: 0.18)) {
-                        settings.appearanceMode = mode
-                        switch mode {
-                        case .day: selectedSlot = .day
-                        case .night: selectedSlot = .night
-                        case .system: selectedSlot = settings.systemIsLight ? .day : .night
-                        }
-                    }
-                }
-            )) {
-                Text("Follow system").tag(TerminalSettings.AppearanceMode.system)
-                Text("Day").tag(TerminalSettings.AppearanceMode.day)
-                Text("Night").tag(TerminalSettings.AppearanceMode.night)
-            }
-            .pickerStyle(.segmented)
+            .accessibilityElement(children: .contain)
             .accessibilityIdentifier("theme-mode-picker")
         }
-        .padding(14)
-        .background(theme.swiftUISurfaceElevated, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .strokeBorder(theme.swiftUIBorder, lineWidth: 1)
-        )
     }
 
-    private var appearanceStatusPill: some View {
-        let label: LocalizedStringKey = switch settings.appearanceMode {
-        case .system: settings.systemIsLight ? "Follow system · Day" : "Follow system · Night"
-        case .day: "Day"
-        case .night: "Night"
-        }
-        return HStack(spacing: 4) {
-            Image(systemName: settings.isAppLight ? "sun.max.fill" : "moon.stars.fill")
-                .font(.system(size: 9.5, weight: .semibold))
-                .foregroundStyle(settings.isAppLight ? Color.orange : theme.swiftUIAccent)
-            Text(label)
-                .font(.system(size: 10.5, weight: .semibold))
-                .foregroundStyle(theme.swiftUIForeground)
-        }
-        .padding(.horizontal, 8)
-        .padding(.vertical, 4)
-        .background(theme.swiftUIBackground, in: Capsule())
-        .overlay(Capsule().strokeBorder(theme.swiftUIBorder, lineWidth: 0.8))
-    }
-
-    // MARK: Section 2 — Terminal Window Color Scheme
-
-    private var terminalWindowSection: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            // Prominent section header separating terminal window colors from app UI chrome
-            VStack(alignment: .leading, spacing: 4) {
-                HStack(spacing: 7) {
-                    Image(systemName: "apple.terminal")
-                        .font(.system(size: 14, weight: .semibold))
-                        .foregroundStyle(theme.swiftUIAccent)
-                    Text("Terminal window colors")
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(theme.swiftUIForeground)
-                }
-                Text("Applies only to terminal windows in the canvas (background, cursor and terminal palette).")
-                    .font(.caption)
-                    .foregroundStyle(theme.swiftUIMuted)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            .padding(.horizontal, 2)
-
-            // Native CLI text color preservation toggle (Claude Code, Antigravity, Codex, etc.)
-            preserveNativeCLIColorsCard
-
-            // Day / Night terminal slot selector
-            VStack(alignment: .leading, spacing: 8) {
-                if settings.appearanceMode == .system {
-                    Text("System auto-switches between Day and Night terminal palettes; tap either card below to configure.")
-                        .font(.caption2)
-                        .foregroundStyle(theme.swiftUIMuted)
-                        .padding(.horizontal, 2)
-                }
-                HStack(spacing: 10) {
-                    slotCard(slot: .day, symbol: "sun.max.fill", title: "Day terminal", bound: settings.dayTheme)
-                    slotCard(slot: .night, symbol: "moon.stars.fill", title: "Night terminal", bound: settings.nightTheme)
-                }
-            }
-
-            // Live terminal window preview reflecting the selected slot + CLI color mode immediately
-            liveTerminalPreviewCard
-
-            // Active editing indicator + All / Dark / Light filter pills
-            VStack(alignment: .leading, spacing: 10) {
-                HStack(spacing: 6) {
-                    Circle()
-                        .fill(selectedSlot == .day ? Color.orange : theme.swiftUIAccent)
-                        .frame(width: 7, height: 7)
-                    Text(selectedSlot == .day ? "Editing Day terminal palette" : "Editing Night terminal palette")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(theme.swiftUIForeground)
-                    Spacer(minLength: 4)
-                    Text("Tap a color scheme below to assign it")
-                        .font(.caption2)
-                        .foregroundStyle(theme.swiftUIMuted)
-                        .lineLimit(1)
-                }
-                .padding(.horizontal, 2)
-
-                HStack(spacing: 8) {
-                    filterPill(.all, title: "All", count: TerminalTheme.catalog.count)
-                    filterPill(.dark, title: "Dark", count: TerminalTheme.catalog.filter { !$0.isLight }.count)
-                    filterPill(.light, title: "Light", count: TerminalTheme.catalog.filter { $0.isLight }.count)
-                    Spacer()
-                }
-            }
-
-            // 2-column terminal theme cards grid
-            let columns = [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)]
-            LazyVGrid(columns: columns, spacing: 12) {
-                ForEach(filteredThemes) { candidate in
-                    themeCard(candidate)
-                }
-            }
-        }
-    }
-
-    private var preserveNativeCLIColorsCard: some View {
-        Toggle(isOn: Binding(
-            get: { settings.preserveNativeCLIColors },
-            set: { next in
-                UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                withAnimation(.easeInOut(duration: 0.16)) {
-                    settings.preserveNativeCLIColors = next
-                }
-            }
-        )) {
-            VStack(alignment: .leading, spacing: 3) {
-                Text("Preserve native CLI text colors")
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(theme.swiftUIForeground)
-                Text("Keep native syntax colors from Claude Code, Antigravity, Codex and other CLIs; themes only adjust window background and cursor.")
-                    .font(.caption)
-                    .foregroundStyle(theme.swiftUIMuted)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-        }
-        .tint(theme.swiftUIAccent)
-        .padding(14)
-        .background(theme.swiftUISurfaceElevated, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .strokeBorder(settings.preserveNativeCLIColors ? theme.swiftUIAccent.opacity(0.45) : theme.swiftUIBorder, lineWidth: 1)
-        )
-        .accessibilityIdentifier("theme-preserve-cli-colors")
-    }
-
-    // MARK: dual terminal slot card
-
-    private func slotCard(slot: TerminalSettings.Slot, symbol: String, title: LocalizedStringKey, bound: TerminalTheme) -> some View {
-        let editing = selectedSlot == slot
-        let currentlyActive = (activeSlot == slot)
-
+    private func modeCard(mode: TerminalSettings.AppearanceMode, label: LocalizedStringKey, id: String) -> some View {
+        let selected = settings.appearanceMode == mode
         return Button {
-            UIImpactFeedbackGenerator(style: .light).impactOccurred()
-            withAnimation(.easeInOut(duration: 0.18)) {
-                selectedSlot = slot
-                // In manual mode, switching slot also switches active Day/Night mode right away.
-                // In Follow System mode, keep Follow System intact and immediately update the live preview below.
-                if settings.appearanceMode != .system {
-                    settings.appearanceMode = (slot == .day ? .day : .night)
+            UISelectionFeedbackGenerator().selectionChanged()
+            withAnimation(.spring(response: 0.28, dampingFraction: 0.86)) {
+                settings.appearanceMode = mode
+                switch mode {
+                case .day: selectedSlot = .day
+                case .night: selectedSlot = .night
+                case .system: selectedSlot = settings.systemIsLight ? .day : .night
                 }
             }
         } label: {
-            VStack(alignment: .leading, spacing: 8) {
-                HStack(spacing: 5) {
-                    Image(systemName: symbol)
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(slot == .day ? Color.orange : theme.swiftUIAccent)
-                    Text(title)
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(theme.swiftUIForeground)
-                        .lineLimit(1)
-                    Spacer(minLength: 2)
-                    if currentlyActive {
-                        Circle().fill(Color.green).frame(width: 7, height: 7)
-                    }
-                }
+            VStack(spacing: 9) {
+                T3PhoneModePreview(
+                    mode: mode,
+                    lightSpec: settings.lightAppPreset.lightPreview,
+                    darkSpec: settings.darkAppPreset.darkPreview,
+                    bezelBorder: theme.swiftUIBorder,
+                    bezelFill: theme.swiftUISurface
+                )
 
-                HStack(spacing: 7) {
-                    RoundedRectangle(cornerRadius: 5, style: .continuous)
-                        .fill(bound.swiftUIBackground)
-                        .frame(width: 26, height: 20)
-                        .overlay(
-                            HStack(spacing: 2) {
-                                Circle().fill(bound.effectivePreviewColor(ansiIndex: 1, preserveNativeCLIColors: settings.preserveNativeCLIColors)).frame(width: 4, height: 4)
-                                Circle().fill(bound.effectivePreviewColor(ansiIndex: 2, preserveNativeCLIColors: settings.preserveNativeCLIColors)).frame(width: 4, height: 4)
-                                Circle().fill(bound.swiftUIAccent).frame(width: 4, height: 4)
-                            }
-                        )
-                        .overlay(RoundedRectangle(cornerRadius: 5, style: .continuous).strokeBorder(bound.swiftUIBorder, lineWidth: 0.8))
-
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text(verbatim: bound.name)
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(theme.swiftUIForeground)
-                            .lineLimit(1)
-                        HStack(spacing: 4) {
-                            if editing {
-                                Text("Editing")
-                                    .font(.system(size: 9.5, weight: .semibold))
-                                    .foregroundStyle(theme.swiftUIAccent)
-                            } else if currentlyActive {
-                                Text("Active")
-                                    .font(.system(size: 9.5, weight: .semibold))
-                                    .foregroundStyle(.green)
-                            } else {
-                                Text(verbatim: bound.family)
-                                    .font(.system(size: 9.5))
-                                    .foregroundStyle(theme.swiftUIMuted)
-                            }
-                        }
-                        .lineLimit(1)
-                    }
-                }
+                Text(label)
+                    .font(.system(size: 14, weight: selected ? .semibold : .regular))
+                    .foregroundStyle(selected ? theme.swiftUIForeground : theme.swiftUIMuted)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.85)
             }
-            .padding(11)
-            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 11)
+            .frame(maxWidth: .infinity)
             .background(
-                editing ? theme.swiftUIAccent.opacity(theme.isLight ? 0.08 : 0.14) : theme.swiftUISurfaceElevated,
-                in: RoundedRectangle(cornerRadius: 12, style: .continuous)
+                RoundedRectangle(cornerRadius: 22, style: .continuous)
+                    .fill(selected ? theme.swiftUIAccent.opacity(theme.isLight ? 0.08 : 0.14) : theme.swiftUISurfaceElevated)
             )
             .overlay(
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .strokeBorder(editing ? theme.swiftUIAccent : theme.swiftUIBorder, lineWidth: editing ? 2 : 1)
+                RoundedRectangle(cornerRadius: 22, style: .continuous)
+                    .strokeBorder(selected ? theme.swiftUIAccent : theme.swiftUIBorder.opacity(0.85), lineWidth: selected ? 2 : 1)
             )
         }
-        .buttonStyle(.plain)
-        .accessibilityIdentifier("theme-slot-\(slot.rawValue)")
+        .buttonStyle(T3PressableScaleStyle(scale: 0.97))
+        .accessibilityAddTraits(selected ? .isSelected : [])
+        .accessibilityIdentifier(id)
     }
 
-    // MARK: live terminal window preview
+    // MARK: 2. Themes (T3 Code `ThemeCard` + dual `PreviewOrb`)
+
+    private var themesGridSection: some View {
+        let columns = [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)]
+        return VStack(alignment: .leading, spacing: 10) {
+            sectionLabel("Themes")
+
+            LazyVGrid(columns: columns, spacing: 12) {
+                ForEach(AppThemePreset.catalog) { preset in
+                    t3PresetCard(preset)
+                }
+            }
+        }
+    }
+
+    private func t3PresetCard(_ preset: AppThemePreset) -> some View {
+        let lightSelected = settings.lightAppPresetID == preset.id
+        let darkSelected = settings.darkAppPresetID == preset.id
+        let bothSelected = lightSelected && darkSelected
+
+        return ZStack {
+            RoundedRectangle(cornerRadius: 22, style: .continuous)
+                .fill(bothSelected ? theme.swiftUIAccent.opacity(theme.isLight ? 0.07 : 0.12) : theme.swiftUISurfaceElevated)
+                .overlay(
+                    RoundedRectangle(cornerRadius: 22, style: .continuous)
+                        .strokeBorder(
+                            (lightSelected || darkSelected) ? theme.swiftUIAccent.opacity(bothSelected ? 0.9 : 0.45) : theme.swiftUIBorder.opacity(0.85),
+                            lineWidth: bothSelected ? 1.6 : 1
+                        )
+                )
+                .contentShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+                .onTapGesture {
+                    UISelectionFeedbackGenerator().selectionChanged()
+                    withAnimation(.spring(response: 0.28, dampingFraction: 0.86)) {
+                        settings.assignAppPreset(preset.id, to: nil)
+                    }
+                }
+
+            VStack(alignment: .leading, spacing: 12) {
+                HStack(spacing: 8) {
+                    orbChoiceButton(
+                        preset: preset,
+                        slot: .day,
+                        selected: lightSelected
+                    )
+                    orbChoiceButton(
+                        preset: preset,
+                        slot: .night,
+                        selected: darkSelected
+                    )
+                }
+                .frame(maxWidth: .infinity, alignment: .center)
+                .padding(.top, 2)
+
+                Text(verbatim: preset.name)
+                    .font(.system(size: 15, weight: .medium))
+                    .foregroundStyle(theme.swiftUIForeground)
+                    .lineLimit(1)
+                    .padding(.horizontal, 6)
+                    .allowsHitTesting(false)
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 14)
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("app-theme-preset-\(preset.id)")
+    }
+
+    private func orbChoiceButton(preset: AppThemePreset, slot: TerminalSettings.Slot, selected: Bool) -> some View {
+        let isLightOrb = (slot == .day)
+        let spec = isLightOrb ? preset.lightPreview : preset.darkPreview
+        return Button {
+            UISelectionFeedbackGenerator().selectionChanged()
+            withAnimation(.spring(response: 0.26, dampingFraction: 0.84)) {
+                settings.assignAppPreset(preset.id, to: slot)
+            }
+        } label: {
+            ZStack(alignment: .bottomTrailing) {
+                ZStack {
+                    T3ThemePreviewOrb(spec: spec, isLight: isLightOrb)
+                        .frame(width: 52, height: 52)
+
+                    Circle()
+                        .strokeBorder(selected ? theme.swiftUIAccent : Color.clear, lineWidth: 2.5)
+                        .frame(width: 60, height: 60)
+                }
+                .frame(width: 60, height: 60)
+
+                if selected {
+                    ZStack {
+                        Circle()
+                            .fill(theme.swiftUISurfaceElevated)
+                        Circle()
+                            .strokeBorder(theme.swiftUIBorder, lineWidth: 1)
+                        Image(systemName: isLightOrb ? "sun.max" : "moon")
+                            .font(.system(size: 10.5, weight: .semibold))
+                            .foregroundStyle(theme.swiftUIAccent)
+                    }
+                    .frame(width: 20, height: 20)
+                    .shadow(color: .black.opacity(0.12), radius: 2, y: 1)
+                    .offset(x: 1, y: 1)
+                    .transition(.scale(scale: 0.7).combined(with: .opacity))
+                }
+            }
+        }
+        .buttonStyle(T3PressableScaleStyle(scale: 0.94))
+        .accessibilityLabel(isLightOrb ? Text("\(preset.name) Light") : Text("\(preset.name) Dark"))
+        .accessibilityAddTraits(selected ? .isSelected : [])
+        .accessibilityIdentifier("app-theme-orb-\(preset.id)-\(isLightOrb ? "light" : "dark")")
+    }
+
+    // MARK: 3. Terminal (T3 Code `TerminalAppearanceSection` + `AppearancePreviews`)
+
+    private var terminalAppearanceSection: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            sectionLabel("Terminal")
+
+            VStack(alignment: .leading, spacing: 0) {
+                liveTerminalPreviewCard
+
+                rowDivider
+
+                fontSizeRow
+
+                rowDivider
+
+                preserveNativeCLIColorsRow
+
+                rowDivider
+
+                terminalSlotsAndCatalogBlock
+            }
+            .background(theme.swiftUISurfaceElevated, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 20, style: .continuous)
+                    .strokeBorder(theme.swiftUIBorder.opacity(0.85), lineWidth: 1)
+            )
+        }
+    }
+
+    private var rowDivider: some View {
+        Rectangle()
+            .fill(theme.swiftUIBorder.opacity(0.65))
+            .frame(height: 0.6)
+    }
 
     private var liveTerminalPreviewCard: some View {
         let preview = editingTheme
@@ -326,235 +277,502 @@ struct ThemeGalleryView: View {
         let green = preview.effectivePreviewColor(ansiIndex: 2, preserveNativeCLIColors: keepCLI)
         let yellow = preview.effectivePreviewColor(ansiIndex: 3, preserveNativeCLIColors: keepCLI)
         let blue = preview.effectivePreviewColor(ansiIndex: 4, preserveNativeCLIColors: keepCLI)
-        let magenta = preview.effectivePreviewColor(ansiIndex: 5, preserveNativeCLIColors: keepCLI)
         let cyan = preview.effectivePreviewColor(ansiIndex: 6, preserveNativeCLIColors: keepCLI)
-        let showModeSwitchHint = settings.appearanceMode == .system && selectedSlot != activeSlot
+        let previewFont = CGFloat(min(max(settings.fontSize, 11), 17))
 
-        return VStack(alignment: .leading, spacing: 0) {
+        return VStack(alignment: .leading, spacing: 5) {
+            (Text(verbatim: "→ ").foregroundStyle(green)
+             + Text(verbatim: "tao ").foregroundStyle(cyan)
+             + Text(verbatim: "git:(").foregroundStyle(blue)
+             + Text(verbatim: "main").foregroundStyle(red)
+             + Text(verbatim: ") ").foregroundStyle(blue)
+             + Text(verbatim: "✗ ").foregroundStyle(yellow)
+             + Text(verbatim: "swift test").foregroundStyle(fg))
+
+            (Text(verbatim: "✓ 85 passed").foregroundStyle(green)
+             + Text(verbatim: "  △ 0 warnings").foregroundStyle(yellow)
+             + Text(verbatim: "  ✗ 0 failed").foregroundStyle(preview.swiftUIMuted))
+
             HStack(spacing: 6) {
-                Circle().fill(red).frame(width: 8, height: 8)
-                Circle().fill(yellow).frame(width: 8, height: 8)
-                Circle().fill(green).frame(width: 8, height: 8)
-
-                Text(selectedSlot == .day ? "Day terminal" : "Night terminal")
-                    .font(.system(size: 10.5, weight: .semibold))
-                    .foregroundStyle(preview.swiftUIForeground)
-                    .padding(.leading, 2)
-                Text(verbatim: "· \(preview.name)")
-                    .font(.system(size: 10.5, design: .monospaced))
+                Text(verbatim: " READY ")
+                    .font(.system(size: max(10, previewFont - 1.5), weight: .bold, design: .monospaced))
+                    .foregroundStyle(preview.swiftUIBackground)
+                    .padding(.horizontal, 3)
+                    .padding(.vertical, 1)
+                    .background(green, in: RoundedRectangle(cornerRadius: 3, style: .continuous))
+                Text(verbatim: "\(preview.name)")
                     .foregroundStyle(preview.swiftUIMuted)
-                    .lineLimit(1)
-
-                Spacer(minLength: 4)
-
-                if showModeSwitchHint {
-                    Button {
-                        withAnimation(.easeInOut(duration: 0.18)) {
-                            settings.appearanceMode = (selectedSlot == .day ? .day : .night)
-                        }
-                    } label: {
-                        Text(selectedSlot == .day ? "Preview as Day" : "Preview as Night")
-                            .font(.system(size: 9.5, weight: .semibold))
-                            .foregroundStyle(preview.swiftUIAccent)
-                            .padding(.horizontal, 7)
-                            .padding(.vertical, 2.5)
-                            .background(preview.swiftUIAccent.opacity(0.16), in: Capsule())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityIdentifier("theme-preview-switch-mode")
-                } else {
-                    Text(keepCLI ? "Native CLI colors" : "Theme palette")
-                        .font(.system(size: 9.5, weight: .semibold))
-                        .foregroundStyle(keepCLI ? green : preview.swiftUIAccent)
-                        .padding(.horizontal, 7)
-                        .padding(.vertical, 2.5)
-                        .background((keepCLI ? green : preview.swiftUIAccent).opacity(0.15), in: Capsule())
-                }
+                Text(verbatim: "▏")
+                    .foregroundStyle(preview.swiftUIAccent)
             }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 8)
-            .background(preview.swiftUISurface)
-
-            VStack(alignment: .leading, spacing: 4) {
-                (Text(verbatim: "claude ").foregroundStyle(Color(red: 217 / 255, green: 119 / 255, blue: 87 / 255))
-                 + Text(verbatim: "❯ ").foregroundStyle(magenta)
-                 + Text(verbatim: "Fix terminal color contrast").foregroundStyle(fg))
-
-                (Text(verbatim: "● ").foregroundStyle(cyan)
-                 + Text(verbatim: "Updated ").foregroundStyle(fg)
-                 + Text(verbatim: "TerminalHost.swift ").foregroundStyle(blue)
-                 + Text(verbatim: "+42 ").foregroundStyle(green)
-                 + Text(verbatim: "-11").foregroundStyle(red))
-
-                (Text(verbatim: "✓ ").foregroundStyle(green)
-                 + Text(verbatim: "codex / agy / claude ").foregroundStyle(yellow)
-                 + Text(verbatim: "CLI colors preserved").foregroundStyle(fg))
-            }
-            .font(.system(size: 11.5, design: .monospaced))
-            .lineSpacing(2)
-            .padding(.horizontal, 12)
-            .padding(.vertical, 11)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(preview.swiftUIBackground)
         }
-        .clipShape(RoundedRectangle(cornerRadius: 13, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 13, style: .continuous)
-                .strokeBorder(theme.swiftUIBorder, lineWidth: 1)
+        .font(.system(size: previewFont, design: .monospaced))
+        .lineSpacing(3)
+        .padding(.horizontal, 16)
+        .padding(.vertical, 15)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(preview.swiftUIBackground)
+        .clipShape(
+            UnevenRoundedRectangle(
+                topLeadingRadius: 20,
+                bottomLeadingRadius: 0,
+                bottomTrailingRadius: 0,
+                topTrailingRadius: 20,
+                style: .continuous
+            )
         )
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("theme-live-terminal-preview")
     }
 
-    // MARK: filter pill
+    private var fontSizeRow: some View {
+        HStack(spacing: 12) {
+            Image(systemName: "textformat.size")
+                .font(.system(size: 15, weight: .medium))
+                .foregroundStyle(theme.swiftUIMuted)
+                .frame(width: 22)
+
+            Text("Font size")
+                .font(.system(size: 15, weight: .regular))
+                .foregroundStyle(theme.swiftUIForeground)
+
+            Spacer(minLength: 8)
+
+            Text(verbatim: "\(Int(settings.fontSize)) pt")
+                .font(.system(size: 13, weight: .medium, design: .monospaced))
+                .foregroundStyle(theme.swiftUIMuted)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 3)
+                .background(theme.swiftUISurface, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+
+            HStack(spacing: 0) {
+                Button {
+                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                    settings.fontSize = max(TerminalSettings.minFontSize, settings.fontSize - 1)
+                } label: {
+                    Image(systemName: "minus")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(settings.fontSize <= TerminalSettings.minFontSize ? theme.swiftUIMuted.opacity(0.4) : theme.swiftUIForeground)
+                        .frame(width: 34, height: 30)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .disabled(settings.fontSize <= TerminalSettings.minFontSize)
+
+                Rectangle()
+                    .fill(theme.swiftUIBorder)
+                    .frame(width: 0.6, height: 16)
+
+                Button {
+                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                    settings.fontSize = min(TerminalSettings.maxFontSize, settings.fontSize + 1)
+                } label: {
+                    Image(systemName: "plus")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(settings.fontSize >= TerminalSettings.maxFontSize ? theme.swiftUIMuted.opacity(0.4) : theme.swiftUIForeground)
+                        .frame(width: 34, height: 30)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .disabled(settings.fontSize >= TerminalSettings.maxFontSize)
+            }
+            .background(theme.swiftUISurface, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(theme.swiftUIBorder, lineWidth: 0.8))
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 12)
+    }
+
+    private var preserveNativeCLIColorsRow: some View {
+        Toggle(isOn: Binding(
+            get: { settings.preserveNativeCLIColors },
+            set: { next in
+                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                withAnimation(.easeInOut(duration: 0.16)) {
+                    settings.preserveNativeCLIColors = next
+                }
+            }
+        )) {
+            HStack(spacing: 12) {
+                Image(systemName: "terminal")
+                    .font(.system(size: 15, weight: .medium))
+                    .foregroundStyle(theme.swiftUIMuted)
+                    .frame(width: 22)
+
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Preserve native CLI text colors")
+                        .font(.system(size: 15, weight: .regular))
+                        .foregroundStyle(theme.swiftUIForeground)
+                    Text("Keep Claude, Codex, and Antigravity syntax colors")
+                        .font(.caption)
+                        .foregroundStyle(theme.swiftUIMuted)
+                        .lineLimit(1)
+                }
+            }
+        }
+        .tint(theme.swiftUIAccent)
+        .padding(.horizontal, 16)
+        .padding(.vertical, 11)
+        .accessibilityIdentifier("theme-preserve-cli-colors")
+    }
+
+    private var terminalSlotsAndCatalogBlock: some View {
+        let visibleCandidates = showAllTerminalSchemes ? filteredThemes : Array(filteredThemes.prefix(6))
+        let columns = [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)]
+
+        return VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 8) {
+                slotCard(slot: .day, symbol: "sun.max", title: "Day terminal", bound: settings.dayTheme)
+                slotCard(slot: .night, symbol: "moon", title: "Night terminal", bound: settings.nightTheme)
+            }
+
+            HStack(spacing: 6) {
+                filterPill(.all, title: "All", count: TerminalTheme.catalog.count)
+                filterPill(.dark, title: "Dark", count: TerminalTheme.catalog.filter { !$0.isLight }.count)
+                filterPill(.light, title: "Light", count: TerminalTheme.catalog.filter { $0.isLight }.count)
+                Spacer()
+                if filteredThemes.count > 6 {
+                    Button {
+                        withAnimation(.spring(response: 0.26, dampingFraction: 0.86)) {
+                            showAllTerminalSchemes.toggle()
+                        }
+                    } label: {
+                        HStack(spacing: 3) {
+                            Text(showAllTerminalSchemes ? "Show less" : "All \(filteredThemes.count)")
+                                .font(.caption.weight(.medium))
+                            Image(systemName: showAllTerminalSchemes ? "chevron.up" : "chevron.down")
+                                .font(.system(size: 10, weight: .semibold))
+                        }
+                        .foregroundStyle(theme.swiftUIAccent)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+
+            LazyVGrid(columns: columns, spacing: 8) {
+                ForEach(visibleCandidates) { candidate in
+                    themeCard(candidate)
+                }
+            }
+        }
+        .padding(14)
+    }
+
+    private func slotCard(slot: TerminalSettings.Slot, symbol: String, title: LocalizedStringKey, bound: TerminalTheme) -> some View {
+        let editing = selectedSlot == slot
+        return Button {
+            UISelectionFeedbackGenerator().selectionChanged()
+            withAnimation(.easeInOut(duration: 0.18)) {
+                selectedSlot = slot
+            }
+        } label: {
+            HStack(spacing: 8) {
+                Circle()
+                    .fill(bound.swiftUIBackground)
+                    .frame(width: 24, height: 24)
+                    .overlay(
+                        Circle()
+                            .fill(bound.swiftUIAccent)
+                            .frame(width: 8, height: 8)
+                    )
+                    .overlay(Circle().strokeBorder(bound.swiftUIBorder, lineWidth: 1))
+
+                VStack(alignment: .leading, spacing: 1) {
+                    HStack(spacing: 4) {
+                        Image(systemName: symbol)
+                            .font(.system(size: 10, weight: .semibold))
+                            .foregroundStyle(editing ? theme.swiftUIAccent : theme.swiftUIMuted)
+                        Text(title)
+                            .font(.system(size: 11, weight: .medium))
+                            .foregroundStyle(theme.swiftUIMuted)
+                            .lineLimit(1)
+                    }
+                    Text(verbatim: bound.name)
+                        .font(.system(size: 12.5, weight: .semibold))
+                        .foregroundStyle(theme.swiftUIForeground)
+                        .lineLimit(1)
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 9)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(
+                editing ? theme.swiftUIAccent.opacity(theme.isLight ? 0.09 : 0.15) : theme.swiftUISurface,
+                in: RoundedRectangle(cornerRadius: 12, style: .continuous)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .strokeBorder(editing ? theme.swiftUIAccent : theme.swiftUIBorder.opacity(0.8), lineWidth: editing ? 1.5 : 0.8)
+            )
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("theme-slot-\(slot.rawValue)")
+    }
 
     private func filterPill(_ value: Filter, title: LocalizedStringKey, count: Int) -> some View {
         let selected = filter == value
-        return Button { filter = value } label: {
+        return Button {
+            UISelectionFeedbackGenerator().selectionChanged()
+            withAnimation(.easeInOut(duration: 0.16)) {
+                filter = value
+            }
+        } label: {
             HStack(spacing: 4) {
                 Text(title)
                 Text(verbatim: "\(count)")
                     .font(.caption2.monospacedDigit())
-                    .opacity(0.8)
+                    .opacity(0.75)
             }
             .font(.caption.weight(selected ? .semibold : .medium))
-            .foregroundStyle(selected ? Color.white : theme.swiftUIForeground)
-            .padding(.horizontal, 12)
-            .padding(.vertical, 6)
-            .background(selected ? theme.swiftUIAccent : theme.swiftUISurfaceElevated, in: Capsule())
-            .overlay(Capsule().strokeBorder(selected ? Color.clear : theme.swiftUIBorder, lineWidth: 1))
+            .foregroundStyle(selected ? theme.swiftUIForeground : theme.swiftUIMuted)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 5)
+            .background(selected ? theme.swiftUISurface : Color.clear, in: Capsule())
+            .overlay(Capsule().strokeBorder(selected ? theme.swiftUIBorder : Color.clear, lineWidth: 0.8))
         }
         .buttonStyle(.plain)
         .accessibilityIdentifier("theme-filter-\(value.rawValue)")
     }
 
-    // MARK: terminal theme card
-
     private func themeCard(_ candidate: TerminalTheme) -> some View {
-        let isActive = settings.activeTheme.id == candidate.id
-        let isDay = settings.dayThemeID == candidate.id
-        let isNight = settings.nightThemeID == candidate.id
-        let isEditingSlotMatch = (selectedSlot == .day ? isDay : isNight)
-        let isDefault = candidate.id == TerminalTheme.defaultDayID || candidate.id == TerminalTheme.defaultNightID
-        let keepCLI = settings.preserveNativeCLIColors
-
-        let fg = candidate.effectiveSwiftUIForeground(preserveNativeCLIColors: keepCLI)
-        let red = candidate.effectivePreviewColor(ansiIndex: 1, preserveNativeCLIColors: keepCLI)
-        let green = candidate.effectivePreviewColor(ansiIndex: 2, preserveNativeCLIColors: keepCLI)
-        let yellow = candidate.effectivePreviewColor(ansiIndex: 3, preserveNativeCLIColors: keepCLI)
-        let blue = candidate.effectivePreviewColor(ansiIndex: 4, preserveNativeCLIColors: keepCLI)
-        let magenta = candidate.effectivePreviewColor(ansiIndex: 5, preserveNativeCLIColors: keepCLI)
-        let cyan = candidate.effectivePreviewColor(ansiIndex: 6, preserveNativeCLIColors: keepCLI)
+        let isEditingSlotMatch = (selectedSlot == .day ? settings.dayThemeID : settings.nightThemeID) == candidate.id
 
         return Button {
-            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+            UISelectionFeedbackGenerator().selectionChanged()
             withAnimation(.easeInOut(duration: 0.16)) {
                 settings.assign(candidate, to: selectedSlot)
             }
         } label: {
-            VStack(alignment: .leading, spacing: 0) {
-                // 1. Simulated terminal code preview
-                VStack(alignment: .leading, spacing: 3) {
-                    HStack(spacing: 4) {
-                        Circle().fill(red).frame(width: 6, height: 6)
-                        Circle().fill(yellow).frame(width: 6, height: 6)
-                        Circle().fill(green).frame(width: 6, height: 6)
-                        Spacer()
-                        Text(verbatim: candidate.isLight ? "LIGHT" : "DARK")
-                            .font(.system(size: 8.5, weight: .bold, design: .monospaced))
-                            .foregroundStyle(candidate.swiftUIMuted)
+            HStack(spacing: 9) {
+                ZStack {
+                    Circle()
+                        .fill(candidate.swiftUIBackground)
+                    HStack(spacing: 2) {
+                        Circle().fill(candidate.previewGreen).frame(width: 4.5, height: 4.5)
+                        Circle().fill(candidate.swiftUIAccent).frame(width: 4.5, height: 4.5)
                     }
-                    .padding(.bottom, 3)
+                }
+                .frame(width: 26, height: 26)
+                .overlay(Circle().strokeBorder(candidate.swiftUIBorder, lineWidth: 0.9))
 
-                    (Text(verbatim: "$ ").foregroundStyle(green)
-                     + Text(verbatim: "git ").foregroundStyle(fg)
-                     + Text(verbatim: "status").foregroundStyle(cyan))
-                        .font(.system(size: 10, design: .monospaced))
+                VStack(alignment: .leading, spacing: 1.5) {
+                    Text(verbatim: candidate.name)
+                        .font(.system(size: 12.5, weight: isEditingSlotMatch ? .semibold : .medium))
+                        .foregroundStyle(theme.swiftUIForeground)
                         .lineLimit(1)
-
-                    (Text(verbatim: "func ").foregroundStyle(magenta)
-                     + Text(verbatim: "vibe").foregroundStyle(blue)
-                     + Text(verbatim: "() -> ").foregroundStyle(fg)
-                     + Text(verbatim: "Bool").foregroundStyle(yellow))
-                        .font(.system(size: 10, design: .monospaced))
-                        .lineLimit(1)
-
-                    (Text(verbatim: "✓ ").foregroundStyle(green)
-                     + Text(verbatim: "24 passed").foregroundStyle(fg))
-                        .font(.system(size: 10, design: .monospaced))
+                    Text(verbatim: candidate.isLight ? "Light" : "Dark")
+                        .font(.system(size: 10))
+                        .foregroundStyle(theme.swiftUIMuted)
                         .lineLimit(1)
                 }
-                .padding(9)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(candidate.swiftUIBackground)
 
-                // 2. Palette dots + title + family + badges
-                VStack(alignment: .leading, spacing: 6) {
-                    HStack(spacing: 4) {
-                        ForEach(Array(candidate.corePalette8.enumerated()), id: \.offset) { _, swatch in
-                            Circle()
-                                .fill(swatch)
-                                .frame(width: 11, height: 11)
-                                .overlay(Circle().strokeBorder(candidate.swiftUIBorder, lineWidth: 0.5))
-                        }
-                        Spacer(minLength: 0)
-                        if isEditingSlotMatch {
-                            Image(systemName: "checkmark.circle.fill")
-                                .font(.system(size: 12, weight: .semibold))
-                                .foregroundStyle(theme.swiftUIAccent)
-                        }
-                    }
+                Spacer(minLength: 2)
 
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text(verbatim: candidate.name)
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(theme.swiftUIForeground)
-                            .lineLimit(1)
-                        Text(verbatim: candidate.family)
-                            .font(.system(size: 10))
-                            .foregroundStyle(theme.swiftUIMuted)
-                            .lineLimit(1)
-                    }
-
-                    // Status badges: Active / Day / Night / Default
-                    HStack(spacing: 4) {
-                        if isActive {
-                            badge("Active", fill: theme.swiftUIAccent, fg: .white)
-                        }
-                        if isDay {
-                            badge("Day", fill: Color.orange.opacity(0.22), fg: Color.orange)
-                        }
-                        if isNight {
-                            badge("Night", fill: Color.indigo.opacity(0.28), fg: theme.isLight ? .indigo : Color(red: 165 / 255, green: 180 / 255, blue: 252 / 255))
-                        }
-                        if isDefault && !isActive && !isDay && !isNight {
-                            badge("Default", fill: theme.swiftUIBorder.opacity(0.5), fg: theme.swiftUIMuted)
-                        }
-                        Spacer(minLength: 0)
-                    }
-                    .frame(minHeight: 16)
+                if isEditingSlotMatch {
+                    Image(systemName: "checkmark.circle.fill")
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(theme.swiftUIAccent)
                 }
-                .padding(9)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(theme.swiftUISurfaceElevated)
             }
-            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .padding(.horizontal, 10)
+            .padding(.vertical, 9)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(
+                isEditingSlotMatch ? theme.swiftUIAccent.opacity(theme.isLight ? 0.08 : 0.14) : theme.swiftUISurface,
+                in: RoundedRectangle(cornerRadius: 12, style: .continuous)
+            )
             .overlay(
                 RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .strokeBorder(isEditingSlotMatch ? theme.swiftUIAccent : theme.swiftUIBorder, lineWidth: isEditingSlotMatch ? 2 : 1)
+                    .strokeBorder(isEditingSlotMatch ? theme.swiftUIAccent : theme.swiftUIBorder.opacity(0.7), lineWidth: isEditingSlotMatch ? 1.5 : 0.8)
             )
         }
-        .buttonStyle(.plain)
+        .buttonStyle(T3PressableScaleStyle(scale: 0.97))
         .accessibilityIdentifier("theme-card-\(candidate.id)")
     }
 
-    private func badge(_ text: LocalizedStringKey, fill: Color, fg: Color) -> some View {
-        Text(text)
-            .font(.system(size: 9.5, weight: .semibold))
-            .foregroundStyle(fg)
-            .padding(.horizontal, 6)
-            .padding(.vertical, 2)
-            .background(fill, in: Capsule())
+    private func sectionLabel(_ title: LocalizedStringKey) -> some View {
+        Text(title)
+            .font(.system(size: 13.5, weight: .medium))
+            .foregroundStyle(theme.swiftUIMuted)
+            .padding(.horizontal, 4)
+    }
+}
+
+// MARK: - 1:1 T3 Code `PreviewOrb` (`THEME_PREVIEW_RENDER_SPECS` radial glow orb)
+
+private struct T3ThemePreviewOrb: View {
+    let spec: AppThemePreset.PreviewSpec
+    let isLight: Bool
+
+    private var baseColor: Color {
+        // Mix canvas 80% toward #FFFFFF (light) or #09090B (dark), matching `mixThemePreviewBase` in `themePreview.ts`.
+        let r = Double((spec.canvas >> 16) & 0xFF) / 255.0
+        let g = Double((spec.canvas >> 8) & 0xFF) / 255.0
+        let b = Double(spec.canvas & 0xFF) / 255.0
+        let tr = isLight ? 1.0 : (9.0 / 255.0)
+        let tg = isLight ? 1.0 : (9.0 / 255.0)
+        let tb = isLight ? 1.0 : (11.0 / 255.0)
+        return Color(red: r * 0.8 + tr * 0.2, green: g * 0.8 + tg * 0.2, blue: b * 0.8 + tb * 0.2)
+    }
+
+    var body: some View {
+        let accent = TerminalTheme.color(spec.accent)
+        let action = TerminalTheme.color(spec.messageAction)
+        let accentCenter = isLight ? UnitPoint(x: 0.72, y: 0.22) : UnitPoint(x: 0.28, y: 0.78)
+        let actionCenter = isLight ? UnitPoint(x: 0.18, y: 0.82) : UnitPoint(x: 0.82, y: 0.18)
+        let middleOpacity = isLight ? 0.72 : 0.62
+
+        ZStack {
+            baseColor
+
+            RadialGradient(
+                stops: [
+                    .init(color: action.opacity(0.52), location: 0.0),
+                    .init(color: action.opacity(0.0), location: 0.62),
+                ],
+                center: actionCenter,
+                startRadius: 0,
+                endRadius: 34
+            )
+
+            RadialGradient(
+                stops: [
+                    .init(color: accent, location: 0.0),
+                    .init(color: accent.opacity(middleOpacity), location: 0.30),
+                    .init(color: accent.opacity(0.0), location: 0.64),
+                ],
+                center: accentCenter,
+                startRadius: 0,
+                endRadius: 36
+            )
+        }
+        .scaleEffect(1.12)
+        .blur(radius: 2.6)
+        .clipShape(Circle())
+        .overlay(
+            Circle()
+                .strokeBorder(
+                    isLight ? Color.black.opacity(0.10) : Color.white.opacity(0.15),
+                    lineWidth: 1
+                )
+        )
+        .shadow(color: .black.opacity(isLight ? 0.07 : 0.22), radius: 2, y: 1)
+    }
+}
+
+// MARK: - 1:1 T3 Code Mobile `ModePreview` + `PreviewPane` (`ThemeAppearanceSection.tsx:208-271`)
+
+private struct T3PhoneModePreview: View {
+    let mode: TerminalSettings.AppearanceMode
+    let lightSpec: AppThemePreset.PreviewSpec
+    let darkSpec: AppThemePreset.PreviewSpec
+    let bezelBorder: Color
+    let bezelFill: Color
+
+    var body: some View {
+        ZStack(alignment: .bottom) {
+            RoundedRectangle(cornerRadius: 15, style: .continuous)
+                .fill(bezelFill)
+                .overlay(
+                    RoundedRectangle(cornerRadius: 15, style: .continuous)
+                        .strokeBorder(bezelBorder, lineWidth: 1.4)
+                )
+
+            Group {
+                switch mode {
+                case .system:
+                    HStack(spacing: 0) {
+                        T3PhoneScreenHalf(spec: lightSpec, isLight: true, compact: true)
+                        Rectangle()
+                            .fill(Color.gray.opacity(0.28))
+                            .frame(width: 0.8)
+                        T3PhoneScreenHalf(spec: darkSpec, isLight: false, compact: true)
+                    }
+                case .day:
+                    T3PhoneScreenHalf(spec: lightSpec, isLight: true, compact: false)
+                case .night:
+                    T3PhoneScreenHalf(spec: darkSpec, isLight: false, compact: false)
+                }
+            }
+            .clipShape(RoundedRectangle(cornerRadius: 11.5, style: .continuous))
+            .padding(3)
+
+            Capsule()
+                .fill(Color.gray.opacity(0.45))
+                .frame(width: 16, height: 3)
+                .padding(.bottom, 5.5)
+        }
+        .frame(width: 56, height: 92)
+        .accessibilityHidden(true)
+    }
+}
+
+private struct T3PhoneScreenHalf: View {
+    let spec: AppThemePreset.PreviewSpec
+    let isLight: Bool
+    let compact: Bool
+
+    var body: some View {
+        let screenBg = TerminalTheme.color(spec.canvas)
+        let cardBg = TerminalTheme.color(spec.card)
+        let dotColor = TerminalTheme.color(spec.primaryDot)
+        let subtle = TerminalTheme.color(spec.subtleStrong)
+        let bubble = TerminalTheme.color(spec.userBubble)
+        let mutedBar = isLight ? Color.black.opacity(0.22) : Color.white.opacity(0.26)
+
+        VStack(spacing: 0) {
+            HStack(spacing: compact ? 2.5 : 4) {
+                Circle()
+                    .fill(dotColor)
+                    .frame(width: 5, height: 5)
+                Capsule()
+                    .fill(mutedBar)
+                    .frame(height: 3.2)
+            }
+            .padding(.horizontal, compact ? 3.5 : 5.5)
+            .padding(.top, 3)
+            .frame(height: 17)
+            .frame(maxWidth: .infinity)
+            .background(cardBg)
+
+            VStack(alignment: .leading, spacing: 0) {
+                VStack(alignment: .leading, spacing: 3.5) {
+                    Capsule()
+                        .fill(subtle)
+                        .frame(width: compact ? 16 : 32, height: 4.5)
+                    Capsule()
+                        .fill(subtle.opacity(0.8))
+                        .frame(width: compact ? 11 : 21, height: 4.5)
+                }
+                .padding(.top, 7)
+
+                Spacer(minLength: 4)
+
+                VStack(alignment: .trailing, spacing: 3) {
+                    Capsule()
+                        .fill(bubble)
+                        .frame(width: compact ? 18 : 35, height: 9.5)
+                    Capsule()
+                        .fill(mutedBar)
+                        .frame(width: compact ? 9 : 17, height: 3)
+                }
+                .frame(maxWidth: .infinity, alignment: .trailing)
+                .padding(.bottom, 10)
+            }
+            .padding(.horizontal, compact ? 3.5 : 5.5)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(screenBg)
+        }
+    }
+}
+
+private struct T3PressableScaleStyle: ButtonStyle {
+    var scale: CGFloat = 0.96
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .scaleEffect(configuration.isPressed ? scale : 1.0)
+            .animation(.spring(response: 0.2, dampingFraction: 0.78), value: configuration.isPressed)
     }
 }
 

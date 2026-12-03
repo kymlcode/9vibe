@@ -275,8 +275,8 @@ final class DesktopInputTests: XCTestCase {
 
     func testTwoFingersMovingTogetherAreAScrollAfterTheyHaveBeenDownAMoment() {
         var g = TwoFingerGesture(distance: 100, centroidX: 0, centroidY: 0, time: 0)
-        XCTAssertEqual(g.update(distance: 101, centroidX: 0, centroidY: 30, time: 0.05), .undecided, "a third finger may still land")
-        XCTAssertEqual(g.update(distance: 102, centroidX: 0, centroidY: 40, time: 0.13), .scroll)
+        XCTAssertEqual(g.update(distance: 101, centroidX: 0, centroidY: 30, time: 0.015), .undecided, "a third finger may still land")
+        XCTAssertEqual(g.update(distance: 102, centroidX: 0, centroidY: 40, time: 0.03), .scroll)
         XCTAssertEqual(g.update(distance: 160, centroidX: 0, centroidY: 40, time: 0.3), .scroll, "stays a scroll")
     }
 
@@ -302,6 +302,60 @@ final class DesktopInputTests: XCTestCase {
         XCTAssertEqual(acc.add(.nan), nil)
         acc.reset()
         XCTAssertNil(acc.add(14))
+    }
+
+    func testTrackpadScrollEngineScalesWithSpeedAndKeepsSubpixelRemainder() {
+        var slow = TrackpadScrollEngine()
+        var fast = TrackpadScrollEngine()
+        // Slow 1pt/frame movement (60 pt/s): gain ~2.8x, zero 15pt deadzone -> produces pixels immediately.
+        let s1 = slow.add(dx: 0, dy: 1.0, time: 0.0)
+        let s2 = slow.add(dx: 0, dy: 1.0, time: 1.0 / 60.0)
+        XCTAssertGreaterThanOrEqual(s1.dy + s2.dy, 5, "slow 2pt drag should produce ~5-6px without deadzone")
+
+        // Brisk flick (15pt in 16ms = 900+ pt/s): significantly higher per-point gain than slow drag.
+        _ = fast.add(dx: 0, dy: 15.0, time: 0.0)
+        let f2 = fast.add(dx: 0, dy: 15.0, time: 1.0 / 60.0)
+        XCTAssertGreaterThan(Double(f2.dy) / 15.0, Double(s2.dy) / 1.0, "faster swipe accelerates like Apple Trackpad")
+        XCTAssertGreaterThan(f2.dy, 100, "brisk flick moves generous distance")
+    }
+
+    func testScrollMomentumCoastsWithAppleDecelerationAndBrakesOnStopOrPause() {
+        var mom = ScrollMomentum()
+        mom.record(scaledDX: 0, scaledDY: -30, time: 0.0)
+        mom.record(scaledDX: 0, scaledDY: -35, time: 0.016)
+        mom.record(scaledDX: 0, scaledDY: -40, time: 0.032)
+        XCTAssertTrue(mom.beginCoast(at: 0.040), "lifting after a brisk flick launches momentum")
+        XCTAssertTrue(mom.isCoasting)
+
+        var totalDY = 0
+        var ticks = 0
+        var lastMag: Int? = nil
+        while mom.isCoasting && ticks < 400 {
+            let tick = mom.step(dt: 1.0 / 60.0)
+            totalDY += tick.dy
+            let mag = abs(tick.dy)
+            if let prev = lastMag {
+                XCTAssertLessThanOrEqual(mag, prev + 1, "momentum monotonically decelerates")
+            }
+            lastMag = mag
+            ticks += 1
+        }
+        XCTAssertFalse(mom.isCoasting, "momentum comes cleanly to rest")
+        XCTAssertLessThan(totalDY, -200, "coasting covers substantial distance")
+
+        // Resting fingers >95ms before lift does NOT launch momentum.
+        mom.reset()
+        mom.record(scaledDX: 0, scaledDY: -40, time: 1.0)
+        XCTAssertFalse(mom.beginCoast(at: 1.20), "pausing before lift suppresses inertia")
+
+        // Touch-down brake stops momentum immediately.
+        mom.reset()
+        mom.record(scaledDX: 0, scaledDY: -40, time: 2.0)
+        mom.record(scaledDX: 0, scaledDY: -40, time: 2.016)
+        XCTAssertTrue(mom.beginCoast(at: 2.020))
+        mom.stop()
+        XCTAssertFalse(mom.isCoasting)
+        XCTAssertEqual(mom.step(dt: 1.0 / 60.0).finished, true)
     }
 
     // MARK: mapping a touch onto the screen

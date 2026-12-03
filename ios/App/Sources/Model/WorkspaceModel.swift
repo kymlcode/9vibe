@@ -28,11 +28,19 @@ final class WorkspaceModel {
         case folder(id: String?)
     }
 
+    /// Display presentation mode for a terminal block on the iOS Canvas (defaults to `.gui`, freely toggleable to `.cli`).
+    enum TerminalDisplayMode: String, Equatable, Hashable, Sendable {
+        case gui
+        case cli
+    }
+
     private(set) var workspace: Workspace
     /// Primary computer's session (owns the saved layout file; blocks with `computerID == nil` belong to this computer).
     let session: HostSession
     /// Active workspace folder filter for Canvas tabs and windows on the primary computer.
     private(set) var folderScope: FolderScope = .all
+    /// Per-block GUI/CLI display mode (defaults to `.gui` for every terminal window so Canvas opens in rich GUI mode).
+    private(set) var terminalDisplayModes: [UUID: TerminalDisplayMode] = [:]
     /// Set when the layout could not be saved; shown once.
     var storageProblem: String?
     /// Live Stage 4 workspace sync state with the primary computer's host.
@@ -130,6 +138,8 @@ final class WorkspaceModel {
         session.onTerminalsUpdated = nil
         session.onConnectedForSync = nil
         session.onWorkspaceRemoteUpdated = nil
+        session.autoAssignFilter = nil
+        session.autoCreateScope = nil
         for cid in observedComputers where cid != computer {
             existingSessionResolver(cid)?.onTerminalsUpdated = nil
         }
@@ -178,6 +188,51 @@ final class WorkspaceModel {
         return s.panes.first { $0.id == id }
     }
 
+    /// Active GUI/CLI mode for a terminal block (defaults to `.gui`, matching Desktop Workbench).
+    func displayMode(for blockID: UUID) -> TerminalDisplayMode {
+        terminalDisplayModes[blockID] ?? .gui
+    }
+
+    func setDisplayMode(_ mode: TerminalDisplayMode, for blockID: UUID) {
+        let changed = terminalDisplayModes[blockID] != mode
+        if changed {
+            terminalDisplayModes[blockID] = mode
+        }
+        if mode == .cli {
+            ensureTerminalAgentReady(for: blockID)
+        } else if changed,
+                  let block = workspace.block(blockID),
+                  let hostSession = session(for: block),
+                  let tid = pane(for: blockID)?.terminalID {
+            let convo = hostSession.conversation(for: tid)
+            Task { await convo.syncOnReturnFromTerminal() }
+        }
+    }
+
+    /// Ensures an AI agent session's PTY is actually running its CLI TUI when viewed in Terminal (CLI) mode.
+    /// Safe and idempotent: the host leaves already-running CLI TUIs untouched and resumes bare-shell PTYs in place.
+    func ensureTerminalAgentReady(for blockID: UUID) {
+        guard let block = workspace.block(blockID),
+              let hostSession = session(for: block),
+              hostSession.phase == .connected,
+              let tid = pane(for: blockID)?.terminalID else { return }
+        let summary = hostSession.summary(for: tid)
+        let convo = hostSession.conversation(for: tid)
+        let hasAgent = summary?.agent.flatMap({ $0.isEmpty ? nil : $0 }) != nil
+            || convo.engineId != nil
+        guard hasAgent else { return }
+        if summary?.agent?.lowercased().hasSuffix("-ui") == true || convo.isStructuredAI {
+            convo.detachStructuredAIForTerminalMode()
+        }
+        Task {
+            try? await hostSession.setSessionMode(tid, mode: "terminal")
+        }
+    }
+
+    func toggleDisplayMode(for blockID: UUID) {
+        setDisplayMode(displayMode(for: blockID) == .gui ? .cli : .gui, for: blockID)
+    }
+
     // MARK: folder scoping
 
     /// Workspace folder ID when scoped to a specific folder (`nil` when `.all` or ungrouped `"Other terminals"`).
@@ -207,12 +262,38 @@ final class WorkspaceModel {
         case .all:
             return true
         case .folder(let targetID):
+            let knownList = session.workspaces.isEmpty ? session.cachedWorkspaces : session.workspaces
+            let knownWorkspaces = Set(knownList.map(\.id))
             if let targetID {
-                return summary.workspaceId == targetID
+                if summary.workspaceId == targetID { return true }
+                if let folder = knownList.first(where: { $0.id == targetID }),
+                   let folderPath = folder.path, !folderPath.isEmpty,
+                   let path = summary.workspacePath ?? summary.cwd,
+                   (path == folderPath || path.hasPrefix(folderPath + "/")),
+                   (summary.workspaceId == nil || summary.workspaceId?.isEmpty == true) {
+                    return true
+                }
+                // Self-heal if the saved targetID folder was deleted on the computer and no terminal references it.
+                let allTerminals = session.terminals.isEmpty ? session.cachedTerminals : session.terminals
+                if !knownWorkspaces.isEmpty && !knownWorkspaces.contains(targetID)
+                    && !allTerminals.contains(where: { $0.workspaceId == targetID }) {
+                    return true
+                }
+                return false
             }
-            let knownWorkspaces = Set((session.workspaces.isEmpty ? session.cachedWorkspaces : session.workspaces).map(\.id))
-            guard let wsId = summary.workspaceId else { return true }
+            guard let wsId = summary.workspaceId, !wsId.isEmpty else { return true }
             return !knownWorkspaces.contains(wsId)
+        }
+    }
+
+    /// Stamps `blockTimestamps` for every primary block currently present in `target` without adding deletion tombstones
+    /// for out-of-scope folders' blocks (preventing folder switches from tombstoning another folder's sessions).
+    private func stampPresentBlocksInSyncState(on target: Workspace, state: inout WorkspaceSyncState, now: Int64) {
+        for block in target.blocks where block.computerID == nil {
+            if state.blockTimestamps[block.id] == nil {
+                state.blockTimestamps[block.id] = max(state.layoutUpdatedAt, now)
+            }
+            state.tombstones.removeValue(forKey: block.id)
         }
     }
 
@@ -220,6 +301,7 @@ final class WorkspaceModel {
     /// Releases out-of-scope terminal panes without terminating their remote PTYs, and keeps non-terminal blocks
     /// (Files, Desktop, Ports, Notes) and secondary-computer blocks intact.
     func setFolderScope(_ scope: FolderScope, preservingFocusOn preferredTerminalID: String? = nil) {
+        let priorFocus = workspace.activeTabID ?? workspace.focused
         folderScope = scope
         if store != nil { Self.saveFolderScope(scope, for: computer) }
         let sourceTerminals = (session.phase == .connected || session.cachedTerminals.isEmpty)
@@ -252,15 +334,19 @@ final class WorkspaceModel {
             }
         }
 
-        // 3. Focus preferred terminal if already present, otherwise first valid block.
+        // 3. Focus preferred terminal if already present, otherwise preserve prior non-terminal/in-scope focus.
         if let pid = preferredTerminalID, let holder = workspace.holder(of: pid, on: nil) {
             workspace.focus(holder)
+        } else if let priorFocus, workspace.block(priorFocus) != nil {
+            workspace.focus(priorFocus)
         } else if let focused = workspace.focused, workspace.block(focused) != nil {
             workspace.focus(focused)
         } else if let first = workspace.blocks.first {
             workspace.focus(first.id)
         }
 
+        stampPresentBlocksInSyncState(on: workspace, state: &syncState, now: nowMs())
+        saveSyncStateQuietly()
         saveWorkspaceFile()
         lastRecordedWorkspace = workspace
     }
@@ -276,6 +362,14 @@ final class WorkspaceModel {
             else { self.syncSecondaryHost(cid, terminals: list) }
         }
         if isPrimary {
+            hostSession.autoAssignFilter = { [weak self] summary in
+                guard let self else { return true }
+                return self.matchesScope(summary) && !self.dismissedTerminalIDs.contains(summary.id)
+            }
+            hostSession.autoCreateScope = { [weak self] in
+                guard let self else { return (nil, nil) }
+                return (self.activeFolderWorkspaceID, self.activeFolderPath)
+            }
             hostSession.onConnectedForSync = { [weak self] in
                 guard let self else { return }
                 Task { await self.syncNow() }
@@ -360,23 +454,30 @@ final class WorkspaceModel {
             return
         }
         guard let remoteDoc = try? JSONDecoder().decode(WorkspaceSyncDocument.self, from: update.docData) else { return }
+        applyRemoteUpdateDocument(remoteDoc)
+    }
+
+    private func applyRemoteUpdateDocument(_ remoteDoc: WorkspaceSyncDocument) {
         applyRemoteDocument(remoteDoc, allowPushBack: true)
     }
 
     private func applyRemoteDocument(_ remoteDoc: WorkspaceSyncDocument, allowPushBack: Bool) {
         let oldWorkspace = workspace
+        let now = nowMs()
         let merged = WorkspaceSync.merge(
             localWorkspace: workspace,
             localState: syncState,
             remoteDoc: remoteDoc,
-            now: nowMs()
+            now: now
         )
 
-        syncState = merged.state
+        let sanitized = sanitizePrimaryTerminalsForLiveState(merged.workspace)
+        var nextSyncState = merged.state
+        stampPresentBlocksInSyncState(on: sanitized, state: &nextSyncState, now: now)
+        syncState = nextSyncState
         saveSyncStateQuietly()
 
-        if merged.changedLocally {
-            let sanitized = sanitizePrimaryTerminalsForLiveState(merged.workspace)
+        if sanitized != oldWorkspace {
             reconcilePanes(from: oldWorkspace, to: sanitized)
             isApplyingRemoteSync = true
             defer { isApplyingRemoteSync = false }
@@ -388,7 +489,9 @@ final class WorkspaceModel {
         syncStatus = .synced(revision: syncState.revision)
         lastSyncedAt = Date()
 
-        if allowPushBack && merged.needsPush {
+        // When scoped to a single workspace folder, do not echo-push back solely because another folder's terminal
+        // blocks were filtered out locally — that would clobber the other folder's tabs on the host!
+        if allowPushBack && merged.needsPush && folderScope == .all {
             schedulePush(immediate: true)
         }
     }
@@ -434,17 +537,64 @@ final class WorkspaceModel {
         }
     }
 
-    /// Filters out dead or out-of-scope primary terminal blocks coming from remote sync when already connected,
-    /// so syncing an older layout from host/cloud never resurrects closed sessions or spawns blank terminals.
+    /// Reconciles a merged remote/cloud workspace with the live terminals in the active `folderScope`:
+    /// 1. Strips dead or out-of-scope primary terminal blocks (and remote-only empty placeholders).
+    /// 2. Re-attaches every non-dismissed live terminal in `folderScope` (preserving existing local `Block.id`s so
+    ///    active `TerminalPane`s and `IOSConversationView` scroll positions never remount or jump!).
+    /// 3. Preserves the user's currently active Canvas tab / focus when that block still exists.
     private func sanitizePrimaryTerminalsForLiveState(_ candidate: Workspace) -> Workspace {
         guard session.phase == .connected else { return candidate }
-        let allowedIDs = Set(session.terminals.filter { matchesScope($0) }.map(\.id))
+        let scopedList = session.terminals.filter { matchesScope($0) }
+        let allowedIDs = Set(scopedList.map(\.id))
+        let localIDs = Set(workspace.blocks.map(\.id))
+        let priorActiveID = workspace.activeTabID ?? workspace.focused
+        let priorActiveTerminalID = priorActiveID.flatMap { workspace.block($0)?.kind.terminalSessionID }
+        let priorMaximisedID = workspace.maximised
+
         var result = candidate
-        for block in candidate.blocks {
-            guard block.computerID == nil, let sid = block.kind.terminalSessionID else { continue }
-            if !allowedIDs.contains(sid) {
+        for block in candidate.blocks where block.computerID == nil {
+            guard case .terminal(let sid) = block.kind else { continue }
+            if let sid {
+                if !allowedIDs.contains(sid) { result.remove(block.id) }
+            } else if !localIDs.contains(block.id) {
                 result.remove(block.id)
             }
+        }
+
+        // Re-populate every live primary terminal in the active folder scope that isn't dismissed,
+        // so host/cloud sync with another folder's layout can NEVER leave Canvas with only Files & Notes!
+        for item in scopedList where !dismissedTerminalIDs.contains(item.id) && result.holder(of: item.id, on: nil) == nil {
+            if let existingLocal = workspace.blocks.first(where: { $0.computerID == nil && $0.kind.terminalSessionID == item.id }),
+               result.block(existingLocal.id) == nil,
+               result.blocks.count < Workspace.maxBlocks {
+                _ = result.add(.terminal(sessionID: item.id), on: nil, id: existingLocal.id)
+            } else if let placeholder = result.blocks.first(where: { $0.computerID == nil && $0.kind == .terminal(sessionID: nil) }) {
+                result.setTerminal(placeholder.id, sessionID: item.id)
+            } else if result.blocks.count < Workspace.maxBlocks {
+                _ = result.add(.terminal(sessionID: item.id), on: nil)
+            }
+        }
+
+        if !scopedList.isEmpty {
+            let leftoverPlaceholders = result.blocks.filter { $0.computerID == nil && $0.kind == .terminal(sessionID: nil) }
+            for placeholder in leftoverPlaceholders where result.blocks.count > 1 {
+                result.remove(placeholder.id)
+            }
+        }
+
+        _ = result.alignPrimaryTerminalOrder(with: scopedList.map(\.id))
+
+        if let priorActiveID, result.block(priorActiveID) != nil {
+            result.focus(priorActiveID)
+        } else if let priorActiveTerminalID, let holder = result.holder(of: priorActiveTerminalID, on: nil) {
+            result.focus(holder)
+        } else if let focused = result.focused, result.block(focused) != nil {
+            result.focus(focused)
+        } else if let first = result.blocks.first {
+            result.focus(first.id)
+        }
+        if let priorMaximisedID, result.block(priorMaximisedID) != nil, result.maximised != priorMaximisedID {
+            result.toggleMaximised(priorMaximisedID)
         }
         return result
     }
@@ -495,6 +645,11 @@ final class WorkspaceModel {
             }
         }
 
+        // 4. Keep Canvas top tab bar terminal order aligned with the host's synced `sessionOrder`.
+        if workspace.alignPrimaryTerminalOrder(with: scopedList.map(\.id)) {
+            changed = true
+        }
+
         if let savedFocus, workspace.block(savedFocus) != nil {
             workspace.focus(savedFocus)
         }
@@ -502,6 +657,8 @@ final class WorkspaceModel {
             workspace.toggleMaximised(savedMaximised)
         }
         if changed {
+            stampPresentBlocksInSyncState(on: workspace, state: &syncState, now: nowMs())
+            saveSyncStateQuietly()
             if folderScope == .all {
                 persist(userInitiated: false)
             } else {
@@ -547,6 +704,20 @@ final class WorkspaceModel {
         }
         workspace.remove(id)
         persist()
+    }
+
+    /// Reorders a Canvas tab via drag-and-drop and syncs the resulting primary terminal order back to the host
+    /// (`reorderSession`), keeping iOS Hub, iOS Canvas tabs, and Mac Workbench sidebar in sync.
+    func reorderBlock(_ sourceID: UUID, before targetID: UUID) {
+        guard workspace.moveBlock(sourceID, before: targetID) else { return }
+        persist()
+        let orderedPrimaryTerminals = workspace.blocks.compactMap { block -> String? in
+            guard block.computerID == nil else { return nil }
+            return block.kind.terminalSessionID
+        }
+        if orderedPrimaryTerminals.count > 1 {
+            Task { await session.reorderTerminals(orderedPrimaryTerminals) }
+        }
     }
 
     /// Removes all blocks belonging to a secondary computer that was deleted from the phone.
@@ -696,19 +867,20 @@ final class WorkspaceModel {
         let preservedHostRev = syncState.revision
         var mergedState = nextCloudState
         mergedState.revision = preservedHostRev
+        let sanitized = sanitizePrimaryTerminalsForLiveState(nextWorkspace)
+        stampPresentBlocksInSyncState(on: sanitized, state: &mergedState, now: nowMs())
         syncState = mergedState
         saveSyncStateQuietly()
 
-        guard nextWorkspace != workspace else { return }
+        guard sanitized != workspace else { return }
         let old = workspace
-        let sanitized = sanitizePrimaryTerminalsForLiveState(nextWorkspace)
         reconcilePanes(from: old, to: sanitized)
         isApplyingRemoteSync = true
         defer { isApplyingRemoteSync = false }
         workspace = sanitized
         lastRecordedWorkspace = sanitized
         saveWorkspaceFile()
-        if session.phase == .connected {
+        if session.phase == .connected && folderScope == .all {
             schedulePush()
         }
     }

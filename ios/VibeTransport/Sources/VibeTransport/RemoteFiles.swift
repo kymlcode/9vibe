@@ -1,15 +1,10 @@
 import Foundation
 
-/// Read-only browsing of the computer's files (shared/protocol.md section 10): list a folder, read a small text file,
-/// download a larger file into memory (`download`, FileDownload.swift).
+/// Browsing, editing, and project-wide search over the computer's files (shared/protocol.md section 10).
 ///
 /// It holds a way to FIND the connection, not a connection: the app replaces its `HostConnection` on every reconnect,
 /// so an object bound to one would go stale after the first drop. Every call asks for the current one and fails with
-/// `FileError.notConnected` when there is none.
-///
-/// What it deliberately does not use: `getFileTree`, `watchDir` and `searchFiles`, which the host serves without its
-/// path check (the gap is recorded in shared/protocol.md section 10), and anything that writes. Names and contents are
-/// host strings: the UI shows them as plain text.
+/// `FileError.notConnected` when there is none. Names and contents are host strings: the UI shows them as plain text.
 @MainActor
 public struct RemoteFiles {
     public enum Kind: Hashable, Sendable { case folder, file, binary }
@@ -62,6 +57,60 @@ public struct RemoteFiles {
     public struct TextFile: Equatable, Sendable {
         public var path: String
         public var content: String
+    }
+
+    public struct FileSearchHit: Hashable, Sendable, Identifiable {
+        public var name: String
+        public var path: String
+        public var relativePath: String
+        public var kind: Kind
+        public var size: Int?
+        public var id: String { path }
+
+        public init(name: String, path: String, relativePath: String, kind: Kind = .file, size: Int? = nil) {
+            self.name = name
+            self.path = path
+            self.relativePath = relativePath
+            self.kind = kind
+            self.size = size
+        }
+
+        public var asEntry: Entry {
+            Entry(name: name, path: path, kind: kind, size: size, modified: nil)
+        }
+    }
+
+    public struct ContentMatch: Hashable, Sendable, Identifiable {
+        public var line: Int
+        public var column: Int
+        public var lineText: String
+        public var matchLength: Int
+        public var id: String { "\(line):\(column)" }
+
+        public init(line: Int, column: Int, lineText: String, matchLength: Int) {
+            self.line = line
+            self.column = column
+            self.lineText = lineText
+            self.matchLength = matchLength
+        }
+    }
+
+    public struct ContentSearchResult: Hashable, Sendable, Identifiable {
+        public var path: String
+        public var relativePath: String
+        public var matches: [ContentMatch]
+        public var id: String { path }
+
+        public init(path: String, relativePath: String, matches: [ContentMatch]) {
+            self.path = path
+            self.relativePath = relativePath
+            self.matches = matches
+        }
+
+        public var asEntry: Entry {
+            let name = (path as NSString).lastPathComponent
+            return Entry(name: name.isEmpty ? path : name, path: path, kind: .file, size: 1, modified: nil)
+        }
     }
 
     public enum FileError: Error, Equatable {
@@ -144,6 +193,64 @@ public struct RemoteFiles {
     /// Deletes a file or folder (recursively for folders) on the host.
     public func deleteItem(at path: String, timeout: TimeInterval = 15) async throws {
         _ = try await ask("deleteItem", ["itemPath": path], timeout: timeout)
+    }
+
+    /// Recursively searches file names under `workspace` (guarded by `isSensitivePath` and symlink checks on the host).
+    public func searchFiles(workspace: String, query: String, timeout: TimeInterval = 15) async throws -> [FileSearchHit] {
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed.count >= 2 else { return [] }
+        let dict = try await ask("searchFiles", ["workspace": workspace, "query": trimmed], timeout: timeout)
+        guard let rows = dict["files"] as? [[String: Any]] else { throw HostError.badReply("searchFiles: \(dict)") }
+        return rows.compactMap { row in
+            guard let name = row["name"] as? String, let path = row["path"] as? String else { return nil }
+            let kind: Kind = (row["type"] as? String) == "binary" ? .binary : .file
+            let size = Self.int(row["size"]).flatMap { $0 >= 0 ? $0 : nil }
+            return FileSearchHit(
+                name: name,
+                path: path,
+                relativePath: Self.relativePath(of: path, from: workspace),
+                kind: kind,
+                size: size
+            )
+        }
+    }
+
+    /// Searches text contents across files under `workspace` (uses ripgrep when available, guarded by `isSensitivePath`).
+    public func searchInFiles(workspace: String, query: String, caseSensitive: Bool = false,
+                              timeout: TimeInterval = 20) async throws -> [ContentSearchResult] {
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return [] }
+        let dict = try await ask(
+            "searchInFiles",
+            ["workspace": workspace, "query": trimmed, "caseSensitive": caseSensitive],
+            timeout: timeout
+        )
+        guard let rows = dict["results"] as? [[String: Any]] else { throw HostError.badReply("searchInFiles: \(dict)") }
+        return rows.compactMap { row in
+            guard let path = row["path"] as? String, !path.isEmpty,
+                  let rawMatches = row["matches"] as? [[String: Any]] else { return nil }
+            let matches: [ContentMatch] = rawMatches.compactMap { m in
+                guard let line = Self.int(m["line"]), line > 0 else { return nil }
+                let col = Self.int(m["column"]) ?? 1
+                let text = (m["lineText"] as? String) ?? ""
+                let len = Self.int(m["matchLength"]) ?? 0
+                return ContentMatch(line: line, column: col, lineText: text, matchLength: len)
+            }
+            guard !matches.isEmpty else { return nil }
+            return ContentSearchResult(
+                path: path,
+                relativePath: Self.relativePath(of: path, from: workspace),
+                matches: matches
+            )
+        }
+    }
+
+    public nonisolated static func relativePath(of path: String, from root: String) -> String {
+        let trimmedRoot = root.hasSuffix("/") || root.hasSuffix("\\") ? String(root.dropLast()) : root
+        if path.hasPrefix(trimmedRoot + "/") || path.hasPrefix(trimmedRoot + "\\") {
+            return String(path.dropFirst(trimmedRoot.count + 1))
+        }
+        return path
     }
 
     /// Safely joins a single child name onto `parentDir`, refusing path separators, `.`/`..`, and NUL bytes.

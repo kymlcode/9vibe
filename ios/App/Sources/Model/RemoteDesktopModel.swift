@@ -30,6 +30,7 @@ final class RemoteDesktopModel {
     private static let modeKey = "remoteDesktopMode"
     private static let controlKey = "remoteDesktopControlShortcuts"
     private static let qualityKey = "remoteDesktopQualityMode"
+    private static func monitorKey(for profileID: UUID) -> String { "remoteDesktopMonitor.\(profileID.uuidString)" }
 
     @ObservationIgnored let host: HostSession
     @ObservationIgnored private let desktop: RemoteDesktopSession
@@ -79,6 +80,12 @@ final class RemoteDesktopModel {
     @ObservationIgnored private var isNetworkConstrained = false
     @ObservationIgnored private var hostReportedQuality = false
     @ObservationIgnored private var graceStopTask: Task<Void, Never>?
+    @ObservationIgnored private var startWatchdogTask: Task<Void, Never>?
+    @ObservationIgnored private var liveHealthTask: Task<Void, Never>?
+    @ObservationIgnored private var lastPaintedAt: Date = .distantPast
+    /// Active view mount tokens sharing this model (e.g. `canvasDesktopModel` across Canvas remounts).
+    /// Prevents a retiring view's delayed `onDisappear` from tearing down a newly mounted view's active stream.
+    @ObservationIgnored private var mountTokens: Set<UUID> = []
     /// Keep the remote screen stream warm briefly when switching tabs (Workspaces <-> Canvas <-> Remote Desktop)
     /// so returning within 20 seconds is 0ms instant with zero capture restart; after 20s it pauses to save battery
     /// while keeping the last rendered screen cached in `renderer`!
@@ -88,6 +95,11 @@ final class RemoteDesktopModel {
 
     /// Observed by the view (controls is not): the same fact as `controls.allowsInput`, which the key rules use.
     var isStreaming: Bool { desktopState == .streaming }
+
+    /// True when frames are streaming from a macOS host whose Accessibility permission is currently off (blocking mouse/keyboard).
+    var isMacInputBlockedByAccessibility: Bool {
+        isStreaming && screen?.inputControlAllowed == false
+    }
 
     /// The app is the active scene (not inactive, not in the background). A held hardware key stops repeating otherwise.
     @ObservationIgnored private(set) var sceneActive = true
@@ -126,13 +138,37 @@ final class RemoteDesktopModel {
             .flatMap(RemoteDesktopSession.QualityMode.init(rawValue:)) ?? .auto
         qualityMode = savedQuality
         activeQualityTier = savedQuality.fixedTier ?? .ultra
+
+        let key = Self.monitorKey(for: host.profile.id)
+        if let saved = UserDefaults.standard.object(forKey: key) as? Int, saved >= 0 {
+            if desktop.preferredMonitorIndex == nil {
+                desktop.preferredMonitorIndex = saved
+            }
+        }
+        monitors = desktop.monitors
+        activeMonitor = desktop.activeMonitorIndex ?? desktop.preferredMonitorIndex
     }
 
     // MARK: lifecycle
 
     /// The screen is on display. Streaming starts as soon as the view's size is known (unless hidden in the workspace).
-    func appeared(hidden: Bool = false) {
-        // Wired here, not in init: SwiftUI may build a view (and so a model) that is never shown, and it must not take over the session.
+    func appeared(token: UUID = UUID(), hidden: Bool = false) {
+        mountTokens.insert(token)
+        graceStopTask?.cancel()
+        graceStopTask = nil
+        startNetworkMonitor()
+        obscured = hidden
+        visible = true
+        UIApplication.shared.isIdleTimerDisabled = !obscured
+        if !obscured {
+            ensureLiveStream()
+            startLiveHealthLoop()
+        } else if desktop.isOwner(self) || desktop.state == .idle {
+            wireDesktopCallbacks()
+        }
+    }
+
+    private func wireDesktopCallbacks() {
         desktop.begin(owner: self)
         desktop.onBatch = { [weak self] batch in self?.renderer.draw(batch) }
         desktop.onStateChange = { [weak self] state in
@@ -151,19 +187,76 @@ final class RemoteDesktopModel {
         desktop.onMonitors = { [weak self] in
             guard let self else { return }
             self.monitors = self.desktop.monitors
-            self.activeMonitor = self.desktop.activeMonitorIndex
+            self.activeMonitor = self.desktop.activeMonitorIndex ?? self.desktop.preferredMonitorIndex
+            if let preferred = self.desktop.preferredMonitorIndex {
+                UserDefaults.standard.set(preferred, forKey: Self.monitorKey(for: self.host.profile.id))
+            }
         }
+        // Immediately mirror current session state, screen info, and monitors onto this model so switching between
+        // the standalone Remote Desktop tab and a Canvas desktop block never leaves `desktopState` out of sync.
+        self.desktopState = desktop.state
+        if desktop.state == .streaming { self.hasCachedFrame = true }
+        self.controls.streamingChanged(desktop.state)
+        if !self.controls.allowsInput { self.armed = [] }
+        if let info = desktop.screen { self.screenChanged(info) }
+        self.monitors = desktop.monitors
+        self.activeMonitor = desktop.activeMonitorIndex ?? desktop.preferredMonitorIndex
         desktop.onQualityChange = { [weak self] info in
             guard let self else { return }
             self.hostReportedQuality = true
             self.activeQualityTier = info.tier
             self.streamRttMs = info.rttMs
         }
-        startNetworkMonitor()
-        obscured = hidden
-        visible = true
-        UIApplication.shared.isIdleTimerDisabled = !obscured
-        startIfPossible()
+    }
+
+    /// Ensures the visible Remote Desktop view owns `desktop`, is bound to the current admitted `HostConnection`,
+    /// and is actively receiving live frames into its own `renderer`.
+    private func ensureLiveStream() {
+        guard visible, !obscured, foreground else { return }
+        let tookOwnership = !desktop.isOwner(self)
+        if tookOwnership {
+            wireDesktopCallbacks()
+        }
+        guard host.phase == .connected else { return }
+        if !desktop.isBoundToCurrentConnection || desktop.state != .streaming {
+            if desktop.state != .idle || !desktop.isBoundToCurrentConnection {
+                desktop.stop()
+            }
+            desktopState = desktop.state
+            controls.streamingChanged(desktop.state)
+            startIfPossible()
+            scheduleStartWatchdog()
+        } else {
+            desktopState = .streaming
+            controls.streamingChanged(.streaming)
+            renderer.markDirtyForReattach()
+            try? desktop.boostStream()
+            // Request a full tile frame whenever ownership moved from another desktop view or no recent paint arrived,
+            // because this model owns a separate `DesktopRenderer` instance from the other tab.
+            if tookOwnership || Date().timeIntervalSince(lastPaintedAt) > 0.8 {
+                try? desktop.requestFullFrame()
+            }
+        }
+    }
+
+    private func startLiveHealthLoop() {
+        liveHealthTask?.cancel()
+        guard visible, !obscured, foreground else { return }
+        liveHealthTask = Task { @MainActor [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 2_500_000_000)
+                guard !Task.isCancelled, let self, self.visible, !self.obscured, self.foreground else { return }
+                guard self.host.phase == .connected else { continue }
+                if !self.desktop.isOwner(self) || !self.desktop.isBoundToCurrentConnection || self.desktop.state == .idle {
+                    self.ensureLiveStream()
+                }
+            }
+        }
+    }
+
+    private func stopLiveHealthLoop() {
+        liveHealthTask?.cancel()
+        liveHealthTask = nil
     }
 
     /// Hidden behind another tab, Canvas, or a maximised block: keep the stream warm for `hiddenGraceSeconds`
@@ -174,6 +267,9 @@ final class RemoteDesktopModel {
         if hidden { disarm(.screenClosed) }
         if hidden {
             UIApplication.shared.isIdleTimerDisabled = false
+            startWatchdogTask?.cancel()
+            startWatchdogTask = nil
+            stopLiveHealthLoop()
             graceStopTask?.cancel()
             let delay = hiddenGraceSeconds
             graceStopTask = Task { [weak self] in
@@ -184,42 +280,62 @@ final class RemoteDesktopModel {
         } else {
             graceStopTask?.cancel()
             graceStopTask = nil
-            // Reclaim session ownership if another view (e.g. a Canvas desktop block) temporarily took over.
-            if !desktop.isOwner(self) {
-                appeared(hidden: false)
-                renderer.markDirtyForReattach()
-                return
-            }
             UIApplication.shared.isIdleTimerDisabled = true
-            renderer.markDirtyForReattach()
-            if desktopState == .idle {
-                startIfPossible()
-            } else if desktopState == .streaming {
-                // Ask host for a fresh crisp frame right away when returning to Remote Desktop.
-                try? desktop.boostStream()
-            }
+            ensureLiveStream()
+            startLiveHealthLoop()
         }
     }
 
-    /// Only the current owner stops the session: a screen that closes after a newer one opened leaves the newer one alone.
-    func disappeared() {
+    /// Only the last mounted view instance and current owner stops the session: when SwiftUI remounts `RemoteDesktopView`
+    /// over a shared `canvasDesktopModel` during cold-start workspace sync, the retiring view's delayed `onDisappear`
+    /// leaves the newly mounted view's stream intact.
+    func disappeared(token: UUID? = nil) {
+        if let token {
+            mountTokens.remove(token)
+            if !mountTokens.isEmpty {
+                return
+            }
+        } else {
+            mountTokens.removeAll()
+        }
         visible = false
+        startWatchdogTask?.cancel()
+        startWatchdogTask = nil
+        stopLiveHealthLoop()
         graceStopTask?.cancel()
         graceStopTask = nil
         stopNetworkMonitor()
         disarm(.screenClosed)
         // An older screen that closes after a newer one opened leaves the idle timer and the stream to the newer one.
-        guard desktop.isOwner(self) else { return }
+        guard desktop.isOwner(self) else {
+            desktopState = .idle
+            controls.streamingChanged(.idle)
+            return
+        }
         UIApplication.shared.isIdleTimerDisabled = false
         desktop.end(owner: self)
+        desktopState = .idle
+        controls.streamingChanged(.idle)
     }
 
     /// Explicitly clears cached state when the underlying host disconnects cleanly.
     func resetCachedState() {
+        startWatchdogTask?.cancel()
+        startWatchdogTask = nil
+        stopLiveHealthLoop()
         graceStopTask?.cancel()
         graceStopTask = nil
         hasCachedFrame = false
         desktopState = .idle
+        controls.streamingChanged(.idle)
+    }
+
+    /// Asks the remote Mac to open System Settings -> Accessibility and trigger the permission prompt.
+    func requestMacAccessibility() {
+        if visible && !obscured && !desktop.isOwner(self) {
+            wireDesktopCallbacks()
+        }
+        try? desktop.requestHostAccessibilityPrompt()
     }
 
     /// Switches stream clarity mode (Auto / Ultra HD / HD / Standard / Smooth) immediately and persists the choice.
@@ -271,8 +387,10 @@ final class RemoteDesktopModel {
         let first = viewer == nil
         let widthChanged = viewer.map { abs($0.width - width) > 0.5 } ?? true
         viewer = (width, dpr)
-        if first { startIfPossible() } else if widthChanged, desktop.isOwner(self) {
-            // Rotation: the host picks its sharpness from the width, so it has to hear about the new one.
+        if desktopState == .idle {
+            startIfPossible()
+        } else if (first || widthChanged), desktop.isOwner(self) {
+            // Initial fallback-started stream or rotation: inform the host of the exact measured viewport width.
             try? desktop.setViewport(zoom: relativeZoom, viewerWidth: width, dpr: dpr, quality: effectiveWireQuality)
         }
     }
@@ -287,35 +405,108 @@ final class RemoteDesktopModel {
     func appPhaseChanged(background: Bool) {
         foreground = !background
         disarm(.appLeftForeground)
-        guard desktop.isOwner(self) else { return }
         if background {
             graceStopTask?.cancel()
             graceStopTask = nil
-            desktop.stop()
-        } else if desktopState == .idle {
-            startIfPossible()
+            startWatchdogTask?.cancel()
+            startWatchdogTask = nil
+            stopLiveHealthLoop()
+            if desktop.isOwner(self) {
+                desktop.stop()
+            }
+            desktopState = .idle
+            controls.streamingChanged(.idle)
+        } else if visible && !obscured {
+            ensureLiveStream()
+            startLiveHealthLoop()
         }
     }
 
     /// The connection came back (or went away): restart the stream on the new one, or let go of the old one.
     func connectionPhaseChanged() {
         disarm(.connectionChanged)
-        guard desktop.isOwner(self) else { return }
-        if host.phase == .connected { startIfPossible() } else { desktop.connectionLost() }
+        if host.phase == .connected {
+            if visible && !obscured {
+                ensureLiveStream()
+                startLiveHealthLoop()
+            }
+        } else {
+            if desktop.isOwner(self) {
+                desktop.connectionLost()
+            }
+            desktopState = .idle
+            controls.streamingChanged(.idle)
+        }
     }
 
     func retry() {
+        if visible && !obscured && !desktop.isOwner(self) {
+            wireDesktopCallbacks()
+        }
         guard desktop.isOwner(self) else { return }
         desktop.stop()
+        desktopState = .idle
+        controls.streamingChanged(.idle)
         startIfPossible()
+        scheduleStartWatchdog()
+    }
+
+    /// The connection finished warming up (its terminals joined): ensure any still-idle or unbound stream is active.
+    func warmUpEnded() {
+        guard visible, !obscured else { return }
+        ensureLiveStream()
+    }
+
+    private func scheduleStartWatchdog() {
+        startWatchdogTask?.cancel()
+        guard visible, !obscured else { return }
+        startWatchdogTask = Task { @MainActor [weak self] in
+            for delayNs: UInt64 in [220_000_000, 650_000_000, 1_300_000_000, 2_200_000_000] {
+                try? await Task.sleep(nanoseconds: delayNs)
+                guard !Task.isCancelled, let self, self.visible, !self.obscured, self.foreground else { return }
+                guard self.host.phase == .connected else { continue }
+                if !self.desktop.isOwner(self) {
+                    self.wireDesktopCallbacks()
+                }
+                switch self.desktopState {
+                case .idle:
+                    self.startIfPossible()
+                case .waitingForHost, .stillWaiting:
+                    if delayNs >= 1_300_000_000 {
+                        // Re-kick start-stream if the initial fastStart request raced cold-start admission.
+                        self.desktop.stop()
+                        self.startIfPossible()
+                    }
+                case .streaming:
+                    // Ensure renderer wakes its CADisplayLink and requests a fresh live frame if no ack occurred recently.
+                    if Date().timeIntervalSince(self.lastPaintedAt) > 1.4 {
+                        self.renderer.markDirtyForReattach()
+                        try? self.desktop.boostStream()
+                        try? self.desktop.requestFullFrame()
+                    } else {
+                        return
+                    }
+                case .unavailable:
+                    return
+                }
+            }
+        }
     }
 
     private func startIfPossible() {
-        guard visible, !obscured, foreground, host.phase == .connected, let viewer, desktop.isOwner(self) else { return }
+        // Start immediately with `fastStart: true` (lightweight Frame 1 preview) whenever the Remote Desktop view is
+        // visible and connected — never block an on-screen desktop window behind terminal warm-up replay or an unmeasured
+        // initial SwiftUI layout pass on cold start.
+        guard visible, !obscured, foreground, host.phase == .connected, desktop.isOwner(self) else { return }
+        guard desktopState == .idle else { return }
+        let effectiveViewer = viewer ?? (
+            width: Double(max(UIScreen.main.bounds.width, 320)),
+            dpr: Double(max(UIScreen.main.scale, 2))
+        )
         hostReportedQuality = false
         activeQualityTier = qualityMode.fixedTier ?? (isNetworkConstrained ? .standard : .ultra)
         // Fast-start delivers Frame 1 immediately at lightweight preview then upgrades automatically on Frame 1 ack.
-        try? desktop.start(viewerWidth: viewer.width, dpr: viewer.dpr, quality: effectiveWireQuality, fastStart: true)
+        try? desktop.start(viewerWidth: effectiveViewer.width, dpr: effectiveViewer.dpr, quality: effectiveWireQuality, fastStart: true)
     }
 
     private func screenChanged(_ info: RemoteDesktopSession.ScreenInfo) {
@@ -328,6 +519,8 @@ final class RemoteDesktopModel {
     func selectMonitor(_ index: Int) {
         guard desktop.isOwner(self) else { return }
         disarm(.monitorPicked)
+        activeMonitor = index
+        UserDefaults.standard.set(index, forKey: Self.monitorKey(for: host.profile.id))
         try? desktop.selectMonitor(index)
     }
 
@@ -335,7 +528,10 @@ final class RemoteDesktopModel {
     func fill() { fillRequest += 1 }
 
     /// A frame is on screen: let the host send the next one.
-    func painted(_ timestamp: Double) { desktop.acknowledge(timestamp: timestamp) }
+    func painted(_ timestamp: Double) {
+        lastPaintedAt = Date()
+        desktop.acknowledge(timestamp: timestamp)
+    }
 
     /// Frames were dropped to keep up: ask for the whole screen again (at most every 2 seconds).
     func resyncNeeded() {
@@ -346,18 +542,28 @@ final class RemoteDesktopModel {
 
     // MARK: pointer (percent of the screen)
 
+    private func recoverOwnershipIfNeededForInput() {
+        guard visible, !obscured, foreground, host.phase == .connected else { return }
+        if !desktop.isOwner(self) || !desktop.isBoundToCurrentConnection {
+            ensureLiveStream()
+        }
+    }
+
     func moveCursor(byPercent dx: Double, _ dy: Double) {
+        recoverOwnershipIfNeededForInput()
         guard isStreaming else { return }
         setCursor(x: cursor.x + dx, y: cursor.y + dy)
     }
 
     func setCursor(x: Double, y: Double) {
+        recoverOwnershipIfNeededForInput()
         guard isStreaming else { return }
         cursor = CGPoint(x: min(max(x, 0), 100), y: min(max(y, 0), 100))
         try? desktop.moveMouse(x: cursor.x, y: cursor.y)
     }
 
     func click(button: RemoteDesktopSession.Button = .left, double: Bool = false, at point: CGPoint? = nil) {
+        recoverOwnershipIfNeededForInput()
         guard isStreaming else { return }
         if let point { cursor = clamped(point) }
         try? desktop.boostStream()
@@ -365,6 +571,7 @@ final class RemoteDesktopModel {
     }
 
     func beginDrag(at point: CGPoint? = nil) {
+        recoverOwnershipIfNeededForInput()
         guard isStreaming else { return }
         if let point { cursor = clamped(point) }
         try? desktop.press(x: cursor.x, y: cursor.y)
@@ -379,6 +586,13 @@ final class RemoteDesktopModel {
     func scroll(_ direction: RemoteDesktopSession.ScrollDirection, amount: Int) {
         guard isStreaming else { return }
         try? desktop.scroll(direction, amount: amount)
+    }
+
+    func scrollTrackpad(deltaX: Int, deltaY: Int,
+                        phase: RemoteDesktopSession.ScrollPhase = .changed,
+                        momentumPhase: RemoteDesktopSession.MomentumPhase = .none) {
+        guard isStreaming else { return }
+        try? desktop.scrollTrackpad(deltaX: deltaX, deltaY: deltaY, phase: phase, momentumPhase: momentumPhase)
     }
 
     /// A scroll acts where the pointer is: put it under the fingers (or where the cursor mark is) first, like the web client.

@@ -432,6 +432,17 @@ final class AppUITests: XCTestCase {
         let item = app.buttons[id]
         XCTAssertTrue(item.waitForExistence(timeout: 5), "\(id) in the add menu", file: file, line: line)
         item.tap()
+        if id == "add-terminal" {
+            // Canvas `+ -> Terminal` now opens the shared NewTerminalSheet (identical to Workspaces Hub).
+            let termEngine = app.buttons["new-terminal-engine-terminal"]
+            if termEngine.waitForExistence(timeout: 5) {
+                termEngine.tap()
+            }
+            let confirm = app.buttons["new-terminal-confirm"]
+            if confirm.waitForExistence(timeout: 5) {
+                confirm.tap()
+            }
+        }
     }
 
     /// Because all tests in one `run-with-host.mjs` run share one host with Stage 4 workspace sync enabled,
@@ -747,9 +758,12 @@ extension AppUITests {
         XCTAssertTrue(app.buttons["theme-slot-night"].exists)
         shot("91-settings-themes-tab")
 
-        // Switch Day slot to Everforest Light & filter Light
+        // Switch Day slot to Everforest Light & filter Light (scroll past the native-colors toggle card so filter pills sit clear of the floating tab bar)
         app.buttons["theme-slot-day"].tap()
-        app.buttons["theme-filter-light"].tap()
+        app.swipeUp()
+        let lightFilter = app.buttons["theme-filter-light"]
+        XCTAssertTrue(lightFilter.waitForExistence(timeout: 5))
+        lightFilter.tap()
         let everforestLight = app.buttons["theme-card-everforest-light"]
         XCTAssertTrue(everforestLight.waitForExistence(timeout: 5))
         everforestLight.tap()
@@ -764,11 +778,14 @@ extension AppUITests {
         shot("93-settings-font-preview-18pt")
         app.buttons["font-preset-14"].tap()
 
-        // Switch back to Themes -> Night slot -> Ayu Dark (comfortably above the floating bottom bar)
+        // Switch back to Themes -> Night slot -> Ayu Dark (scroll clear of the floating bottom bar)
         app.buttons["settings-tab-themes"].tap()
         XCTAssertTrue(app.buttons["theme-slot-night"].waitForExistence(timeout: 8))
         app.buttons["theme-slot-night"].tap()
-        app.buttons["theme-filter-dark"].tap()
+        app.swipeUp()
+        let darkFilter = app.buttons["theme-filter-dark"]
+        XCTAssertTrue(darkFilter.waitForExistence(timeout: 5))
+        darkFilter.tap()
         let ayuDark = app.buttons["theme-card-ayu-dark"]
         XCTAssertTrue(ayuDark.waitForExistence(timeout: 5))
         ayuDark.tap()
@@ -1542,11 +1559,20 @@ extension AppUITests {
         XCTAssertTrue(waitForStatus(app, containing: "Waiting for approval"))
         XCTAssertTrue(try approvePendingDevice())
         let term = app.descendants(matching: .any)["terminal"].firstMatch
+        if !term.waitForExistence(timeout: 6) {
+            let firstTab = app.buttons.matching(identifier: "workspace-tab").firstMatch
+            if firstTab.waitForExistence(timeout: 6) { firstTab.tap() }
+        }
         XCTAssertTrue(term.waitForExistence(timeout: 20))
         Thread.sleep(forTimeInterval: 0.8)
 
         // Generate 120 numbered lines via TerminalCommandBar so the terminal has ample scrollback history.
         let inputField = app.textFields["terminal-command-input"]
+        if !inputField.waitForExistence(timeout: 4) {
+            // If an earlier test on the shared sandbox host left a non-terminal tab focused in synced workspace, focus Terminal tab.
+            let firstTab = app.buttons.matching(identifier: "workspace-tab").firstMatch
+            if firstTab.exists { firstTab.tap() }
+        }
         XCTAssertTrue(inputField.waitForExistence(timeout: 8))
         inputField.tap()
         inputField.typeText("seq 1 120 | while read n; do echo \"LINE_$n: remote coding session log\"; done")
@@ -1574,5 +1600,317 @@ extension AppUITests {
         Thread.sleep(forTimeInterval: 0.5)
         XCTAssertFalse(jumpBtn.exists && jumpBtn.isHittable, "Tapping Jump to bottom snaps back to bottom and hides button")
         shot("128-canvas-after-jump-to-bottom")
+    }
+
+    /// End-to-end 0.1.28 verification against a real sandboxed host:
+    /// 1. Canvas keyboard bar: Left/Right arrows beside Up/Down, Select All / Copy / Paste directly in scrollable row,
+    ///    no `•••` More menu, and dynamic Show Keyboard (`command-bar-show-keyboard`) <-> Hide Keyboard (`command-bar-hide-keyboard`) toggle.
+    /// 2. Canvas `+ -> Terminal` opens the shared Agent CLI launcher sheet (`NewTerminalSheet`) matching Hub.
+    /// 3. Stage 6: Full Transcript Viewer sheet, Global Project File & Code Search in FilesView, and Native Git Source Control sheet.
+    func testCanvasKeyboardBarNewAgentSheetAndStage6UI() throws {
+        XCUIDevice.shared.orientation = .portrait
+        let workdir = try XCTUnwrap(ProcessInfo.processInfo.environment["VIBE_WORKDIR"], "VIBE_WORKDIR required")
+        // Seed a small real Git repo inside the sandbox workdir for Stage 6 search & Git UI tests.
+        let repoDir = URL(fileURLWithPath: workdir).appendingPathComponent("stage6-repo")
+        try FileManager.default.createDirectory(at: repoDir, withIntermediateDirectories: true)
+        let sampleFile = repoDir.appendingPathComponent("helloStage6.swift")
+        try "let greeting = \"helloStage6World\"\n".write(to: sampleFile, atomically: true, encoding: .utf8)
+
+        let app = launch(try devEnvironment())
+        XCTAssertTrue(waitForStatus(app, containing: "Waiting for approval"))
+        XCTAssertTrue(try approvePendingDevice())
+        let term = app.descendants(matching: .any)["terminal"].firstMatch
+        XCTAssertTrue(term.waitForExistence(timeout: 20))
+        Thread.sleep(forTimeInterval: 0.6)
+
+        // 1. Keyboard bar: arrows, Select All/Copy/Paste, and Show <-> Hide keyboard toggle
+        XCTAssertTrue(app.buttons["command-bar-key-up"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["command-bar-key-down"].exists)
+        XCTAssertTrue(app.buttons["command-bar-key-left"].exists)
+        XCTAssertTrue(app.buttons["command-bar-key-right"].exists)
+        XCTAssertTrue(app.buttons["command-bar-select-all"].exists)
+        XCTAssertTrue(app.buttons["command-bar-copy"].exists)
+        XCTAssertTrue(app.buttons["command-bar-paste"].exists)
+        let showKb = app.buttons["command-bar-show-keyboard"]
+        XCTAssertTrue(showKb.waitForExistence(timeout: 5), "Show keyboard button must exist when keyboard is hidden")
+        shot("129-canvas-keyboard-bar-collapsed")
+
+        showKb.tap()
+        let hideKb = app.buttons["command-bar-hide-keyboard"]
+        XCTAssertTrue(hideKb.waitForExistence(timeout: 5), "Tapping Show keyboard raises keyboard and switches to Hide keyboard")
+        shot("130-canvas-keyboard-bar-expanded")
+        hideKb.tap()
+        XCTAssertTrue(showKb.waitForExistence(timeout: 5), "Tapping Hide keyboard dismisses keyboard and returns Show keyboard")
+
+        // 2. Canvas `+ -> Terminal` opens the shared NewTerminalSheet with all agent CLI options
+        let addBtn = app.buttons["workspace-add"]
+        XCTAssertTrue(addBtn.waitForExistence(timeout: 5))
+        addBtn.tap()
+        let addTerm = app.buttons["add-terminal"]
+        XCTAssertTrue(addTerm.waitForExistence(timeout: 5))
+        addTerm.tap()
+        XCTAssertTrue(app.buttons["new-terminal-engine-claude"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["new-terminal-engine-antigravity"].exists)
+        XCTAssertTrue(app.buttons["new-terminal-engine-codex"].exists)
+        XCTAssertTrue(app.buttons["new-terminal-engine-terminal"].exists)
+        shot("131-canvas-new-agent-sheet")
+        app.buttons["new-terminal-cancel"].tap()
+        Thread.sleep(forTimeInterval: 0.4)
+
+        // 3. Stage 6A: Full Transcript Viewer via TerminalMenu
+        let termMenu = app.buttons["terminal-menu"].firstMatch
+        XCTAssertTrue(termMenu.waitForExistence(timeout: 5))
+        termMenu.tap()
+        let transcriptBtn = app.buttons["terminal-menu-transcript"]
+        XCTAssertTrue(transcriptBtn.waitForExistence(timeout: 5))
+        transcriptBtn.tap()
+        XCTAssertTrue(app.otherElements["transcript-viewer-sheet"].waitForExistence(timeout: 8))
+        shot("132-stage6-transcript-viewer")
+        app.buttons["transcript-close"].tap()
+        Thread.sleep(forTimeInterval: 0.4)
+
+        // 4. Stage 6B: Native Git Source Control (init repo from shell first so host git sees it)
+        let inputField = app.textFields["terminal-command-input"]
+        XCTAssertTrue(inputField.waitForExistence(timeout: 5))
+        inputField.tap()
+        inputField.typeText("cd \"\(repoDir.path)\" && git init -b main && git config user.email t@e.io && git config user.name T && git add . && git commit -m init && echo '// edit' >> helloStage6.swift")
+        app.buttons["terminal-command-send"].tap()
+        if app.buttons["command-bar-hide-keyboard"].exists { app.buttons["command-bar-hide-keyboard"].tap() }
+        Thread.sleep(forTimeInterval: 1.5)
+
+        // Open Files block at workdir -> navigate to stage6-repo -> test Stage 6C Find files + Search code + Git sheet
+        app.buttons["subbar-files"].tap()
+        let searchInput = app.textFields["files-search-input"]
+        XCTAssertTrue(searchInput.waitForExistence(timeout: 10))
+        searchInput.tap()
+        searchInput.typeText("\(repoDir.path)\n")
+        Thread.sleep(forTimeInterval: 0.8)
+
+        let findFilesScope = app.buttons["files-search-scope-files"]
+        XCTAssertTrue(findFilesScope.waitForExistence(timeout: 5))
+        findFilesScope.tap()
+        searchInput.tap()
+        searchInput.typeText("helloStage6")
+        XCTAssertTrue(app.buttons["search-file-hit-helloStage6.swift"].waitForExistence(timeout: 8), "Global file search finds helloStage6.swift")
+        shot("133-stage6-files-search")
+
+        let codeScope = app.buttons["files-search-scope-code"]
+        codeScope.tap()
+        XCTAssertTrue(app.buttons["search-code-hit-helloStage6.swift"].waitForExistence(timeout: 8), "Global code search displays snippet results")
+        shot("134-stage6-code-search")
+
+        let filesGit = app.buttons["files-git"]
+        XCTAssertTrue(filesGit.waitForExistence(timeout: 5))
+        filesGit.tap()
+        XCTAssertTrue(app.buttons["git-branch-button"].waitForExistence(timeout: 10), "Git sheet loads real repository branch")
+        XCTAssertTrue(app.buttons["git-file-helloStage6.swift"].waitForExistence(timeout: 8), "Git sheet lists modified file")
+        shot("135-stage6-git-changes")
+        app.buttons["git-file-helloStage6.swift"].tap()
+        XCTAssertTrue(app.descendants(matching: .any)["git-diff-body"].waitForExistence(timeout: 8), "Colorized diff sheet opens for modified file")
+        shot("136-stage6-git-diff")
+
+        // Leave the terminal tab focused so subsequent tests against the same sandboxed host start cleanly on Terminal.
+        let diffClose = app.buttons["git-diff-close"]
+        if diffClose.waitForExistence(timeout: 3) { diffClose.tap() }
+        let gitClose = app.buttons["git-close"]
+        if gitClose.waitForExistence(timeout: 3) { gitClose.tap() }
+        Thread.sleep(forTimeInterval: 0.4)
+        let firstTab = app.buttons.matching(identifier: "workspace-tab").firstMatch
+        if firstTab.waitForExistence(timeout: 4) && firstTab.isHittable { firstTab.tap() }
+    }
+
+    /// End-to-end cold-start verification against a real sandboxed host:
+    /// 1. Populates an active running terminal session with 140 distinct lines (including ANSI colors and clear-scrollback ESC[3J),
+    /// 2. Fully terminates and cold-launches the app back into that SAME running host session,
+    /// 3. Measures cold-start load speed into Canvas, verifies content renders cleanly, and confirms upward scrolling
+    ///    through full scrollback history works smoothly right after cold start (revealing Jump to bottom and snapping back).
+    func testColdStartIntoActiveSessionLoadsFastAndScrollsUpUI() throws {
+        XCUIDevice.shared.orientation = .portrait
+        let env = try devEnvironment()
+
+        // Launch 1: create & populate an active session with 140 lines of multi-screen output.
+        let app1 = launch(env)
+        XCTAssertTrue(waitForStatus(app1, containing: "Waiting for approval"))
+        XCTAssertTrue(try approvePendingDevice())
+        let term1 = app1.descendants(matching: .any)["terminal"].firstMatch
+        XCTAssertTrue(term1.waitForExistence(timeout: 20))
+        let input1 = app1.textFields["terminal-command-input"]
+        if !input1.waitForExistence(timeout: 4) {
+            let firstTab = app1.buttons.matching(identifier: "workspace-tab").firstMatch
+            if firstTab.exists { firstTab.tap() }
+        }
+        XCTAssertTrue(input1.waitForExistence(timeout: 8))
+        input1.tap()
+        input1.typeText("seq 1 140 | while read n; do printf '\\033[36mCOLD_ROW_%03d\\033[0m: active session history\\n' \"$n\"; done")
+        app1.buttons["terminal-command-send"].tap()
+        if app1.buttons["command-bar-hide-keyboard"].exists { app1.buttons["command-bar-hide-keyboard"].tap() }
+        Thread.sleep(forTimeInterval: 1.5)
+        app1.terminate()
+
+        // Launch 2: cold start into the already-running host session!
+        let coldStartAt = Date()
+        let app2 = launch(env)
+        XCTAssertTrue(waitForStatus(app2, containing: "Waiting for approval"))
+        XCTAssertTrue(try approvePendingDevice())
+        let term2 = app2.descendants(matching: .any)["terminal"].firstMatch
+        XCTAssertTrue(term2.waitForExistence(timeout: 15), "Cold start into active Canvas terminal must complete quickly")
+        let elapsed = Date().timeIntervalSince(coldStartAt)
+        XCTAssertLessThan(elapsed, 15.0, "Cold start elapsed \(elapsed)s exceeded budget")
+        Thread.sleep(forTimeInterval: 0.8)
+        shot("137-cold-start-active-session")
+
+        // Scroll UP immediately after cold start — full scrollback must be reachable and reveal Jump to bottom!
+        let topPt = term2.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.22))
+        let botPt = term2.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.82))
+        topPt.press(forDuration: 0.05, thenDragTo: botPt)
+        topPt.press(forDuration: 0.05, thenDragTo: botPt)
+        let jumpBtn = app2.buttons["terminal-scroll-to-bottom"]
+        XCTAssertTrue(jumpBtn.waitForExistence(timeout: 5), "Cold-started active session must allow scrolling up through full scrollback")
+        shot("138-cold-start-scrolled-up")
+
+        jumpBtn.tap()
+        Thread.sleep(forTimeInterval: 0.5)
+        XCTAssertFalse(jumpBtn.exists && jumpBtn.isHittable, "Jump to bottom snaps cleanly back after cold-start scroll up")
+    }
+
+    /// Stage 7 end-to-end UI verification against a real sandboxed host:
+    /// 1) Verifies TerminalCommandBar paperclip attachment menu (`Attach photo or screenshot` / `Attach file…`).
+    /// 2) Verifies TerminalMenu exposes `Re-fit agent TUI` and `Clipboard sync` controls.
+    /// 3) Opens a Port preview block and verifies live local dev server auto-discovery (`getLocalSites`) runs cleanly.
+    /// 4) Returns to Workspaces Hub, opens Global Session Search (`hub-global-search`), searches live terminals & remote
+    ///    conversations cleanly, and verifies Settings -> Computers exposes the opt-in Mac <-> iPhone Clipboard Sync toggle.
+    func testStage7AttachRefitClipboardLocalSitesAndGlobalSearchUI() throws {
+        XCUIDevice.shared.orientation = .portrait
+        let app = launch(try devEnvironment())
+        XCTAssertTrue(waitForStatus(app, containing: "Waiting for approval"))
+        XCTAssertTrue(try approvePendingDevice())
+        resetToSingleTerminalTab(app)
+        XCTAssertTrue(app.descendants(matching: .any)["terminal"].firstMatch.waitForExistence(timeout: 20))
+
+        // 1. TerminalCommandBar attachment menu (photo/screenshot + file).
+        let attachBtn = app.buttons["command-bar-attach"]
+        XCTAssertTrue(attachBtn.waitForExistence(timeout: 8), "Attachment paperclip menu button visible in command bar")
+        attachBtn.tap()
+        XCTAssertTrue(app.buttons["command-bar-attach-photo"].waitForExistence(timeout: 5), "Attach photo option present")
+        XCTAssertTrue(app.buttons["command-bar-attach-file"].exists, "Attach file option present")
+        shot("139-stage7-attach-menu")
+        // Dismiss menu cleanly by tapping neutral top area.
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.25)).tap()
+        Thread.sleep(forTimeInterval: 0.35)
+
+        // 2. TerminalMenu Stage 7 controls: Re-fit agent TUI & Clipboard sync.
+        let termMenu = app.buttons["terminal-menu"].firstMatch
+        XCTAssertTrue(termMenu.waitForExistence(timeout: 5))
+        termMenu.tap()
+        XCTAssertTrue(app.buttons["terminal-menu-refit-tui"].waitForExistence(timeout: 5), "Re-fit agent TUI option present")
+        XCTAssertTrue(app.buttons["terminal-menu-clipboard"].exists, "Clipboard sync menu present")
+        shot("140-stage7-terminal-menu")
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: 0.25)).tap()
+        Thread.sleep(forTimeInterval: 0.35)
+
+        // 3. Port preview block with live `getLocalSites` scan.
+        addBlock(app, "add-port")
+        XCTAssertTrue(app.textFields["port-number-input"].waitForExistence(timeout: 10), "Port preview landing rendered")
+        Thread.sleep(forTimeInterval: 0.8)
+        shot("141-stage7-port-discovery")
+        // Focus back on terminal tab before leaving Canvas.
+        let firstTab = app.buttons.matching(identifier: "workspace-tab").firstMatch
+        if firstTab.waitForExistence(timeout: 4) && firstTab.isHittable { firstTab.tap() }
+
+        // 4. Workspaces Hub Global Session Search sheet.
+        app.buttons["canvas-back"].tap()
+        let searchBtn = app.buttons["hub-global-search"].firstMatch
+        XCTAssertTrue(searchBtn.waitForExistence(timeout: 10), "Global search icon visible on Hub when connected")
+        searchBtn.tap()
+        let searchField = app.textFields["global-search-input"]
+        XCTAssertTrue(searchField.waitForExistence(timeout: 5), "Global search sheet opened")
+        searchField.tap()
+        searchField.typeText("Terminal")
+        XCTAssertTrue(app.descendants(matching: .any)["global-search-results"].firstMatch.waitForExistence(timeout: 8), "Live terminal search results displayed")
+        shot("142-stage7-global-search")
+        app.buttons["global-search-close"].tap()
+        Thread.sleep(forTimeInterval: 0.35)
+
+        // 5. Settings -> Computers -> opt-in Mac <-> iPhone Clipboard Sync toggle.
+        app.buttons["tab-settings"].tap()
+        let computersTab = app.buttons["settings-tab-computers"]
+        XCTAssertTrue(computersTab.waitForExistence(timeout: 5))
+        if computersTab.frame.midX > app.frame.width - 12 {
+            let strip = app.scrollViews["settings-section-strip"].firstMatch
+            if strip.exists {
+                strip.swipeLeft()
+            } else {
+                app.buttons["settings-tab-alerts"].swipeLeft()
+            }
+            Thread.sleep(forTimeInterval: 0.3)
+        }
+        computersTab.tap()
+        let clipToggle = app.switches["settings-clipboard-sync-toggle"].firstMatch
+        XCTAssertTrue(clipToggle.waitForExistence(timeout: 5), "Clipboard sync toggle visible in Computers settings")
+        XCTAssertEqual(clipToggle.value as? String, "0", "Clipboard sync defaults to OFF for privacy")
+        clipToggle.tap()
+        Thread.sleep(forTimeInterval: 0.25)
+        XCTAssertEqual(clipToggle.value as? String, "1", "Clipboard sync toggles ON cleanly")
+        shot("143-stage7-clipboard-settings")
+        clipToggle.tap()
+    }
+
+    /// Stage 8 end-to-end UI verification against a real sandboxed host:
+    /// 1) Opens AI Quota & Host Runtime sheet from Canvas `TerminalMenu`, verifies live `quota:get` response and host info/controls.
+    /// 2) Verifies Workspaces Hub top bar exposes the AI Quota shortcut (`hub-quota-button`).
+    /// 3) Opens Settings -> Alerts (`settings-tab-alerts`), verifies local task completion/input alert toggles and test-alert button.
+    func testStage8LocalAlertsSettingsAndAIQuotaHostSheetUI() throws {
+        XCUIDevice.shared.orientation = .portrait
+        let app = launch(try devEnvironment())
+        XCTAssertTrue(waitForStatus(app, containing: "Waiting for approval"))
+        XCTAssertTrue(try approvePendingDevice())
+        resetToSingleTerminalTab(app)
+        XCTAssertTrue(app.descendants(matching: .any)["terminal"].firstMatch.waitForExistence(timeout: 20))
+
+        // 1. Open AI Quota & Host sheet from Canvas TerminalMenu.
+        let termMenu = app.buttons["terminal-menu"].firstMatch
+        XCTAssertTrue(termMenu.waitForExistence(timeout: 8))
+        termMenu.tap()
+        let quotaMenuBtn = app.buttons["terminal-menu-quota"]
+        XCTAssertTrue(quotaMenuBtn.waitForExistence(timeout: 5), "AI Quota & Host item present in TerminalMenu")
+        quotaMenuBtn.tap()
+
+        XCTAssertTrue(app.buttons["quota-close"].waitForExistence(timeout: 8), "AI Quota & Host sheet opened")
+        XCTAssertTrue(app.buttons["quota-refresh"].exists, "Refresh quota button visible")
+        XCTAssertTrue(app.buttons["host-restart-button"].waitForExistence(timeout: 8), "Host runtime card loaded")
+        // Wait briefly for live `quota:get` response from sandboxed host.
+        _ = app.descendants(matching: .any)["quota-unavailable-list"].firstMatch.waitForExistence(timeout: 6)
+        Thread.sleep(forTimeInterval: 0.4)
+        shot("144-stage8-quota-host-sheet")
+        app.buttons["quota-close"].tap()
+        Thread.sleep(forTimeInterval: 0.35)
+
+        // 2. Back to Workspaces Hub -> verify top-bar AI Quota button exists.
+        app.buttons["canvas-back"].tap()
+        XCTAssertTrue(app.buttons["hub-quota-button"].firstMatch.waitForExistence(timeout: 8), "AI Quota button visible on Hub top bar")
+
+        // 3. Settings -> Alerts pane: verify all 3 task-alert toggles and test-alert CTA.
+        app.buttons["tab-settings"].tap()
+        let alertsTab = app.buttons["settings-tab-alerts"]
+        XCTAssertTrue(alertsTab.waitForExistence(timeout: 5), "Alerts tab visible in Settings")
+        alertsTab.tap()
+
+        let doneToggle = app.switches["settings-notify-done"].firstMatch
+        let blockedToggle = app.switches["settings-notify-blocked"].firstMatch
+        let soundToggle = app.switches["settings-notify-sound"].firstMatch
+        XCTAssertTrue(doneToggle.waitForExistence(timeout: 5), "Notify on task complete toggle visible")
+        XCTAssertTrue(blockedToggle.exists, "Notify on needs input toggle visible")
+        XCTAssertTrue(soundToggle.exists, "Notification sound toggle visible")
+        XCTAssertTrue(app.buttons["alerts-send-test"].exists, "Send test alert button visible")
+
+        // Toggle done notification off & back on to verify persistence wiring cleanly without triggering system alert dialog.
+        XCTAssertEqual(doneToggle.value as? String, "1")
+        doneToggle.tap()
+        Thread.sleep(forTimeInterval: 0.25)
+        XCTAssertEqual(doneToggle.value as? String, "0")
+        doneToggle.tap()
+        Thread.sleep(forTimeInterval: 0.25)
+        XCTAssertEqual(doneToggle.value as? String, "1")
+        shot("145-stage8-alerts-settings")
     }
 }

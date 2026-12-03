@@ -16,7 +16,7 @@ struct QRScannerView: View {
         NavigationStack {
             Group {
                 switch state {
-                case .checking: ProgressView()
+                case .checking: TaoGeometricLoader(size: .regular)
                 case .ready:
                     ScannerRepresentable { text in
                         dismiss()
@@ -28,7 +28,7 @@ struct QRScannerView: View {
                             .font(.subheadline).padding(10).background(.thinMaterial, in: Capsule()).padding(.bottom, 32)
                     }
                 case .denied:
-                    notice("Camera access is off for 9Vibe. Turn it on in Settings, or type the code instead.", symbol: "camera.fill")
+                    notice("Camera access is off for TAO. Turn it on in Settings, or type the code instead.", symbol: "camera.fill")
                 case .unavailable:
                     notice("This device has no camera to scan with. Type or paste the code instead.", symbol: "camera.fill")
                 }

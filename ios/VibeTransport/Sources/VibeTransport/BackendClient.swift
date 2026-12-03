@@ -53,6 +53,7 @@ public enum BackendError: Error, Equatable {
 public struct BackendClient: Sendable {
     public let baseURL: URL
     private let session: URLSession
+    private let accessTokenProvider: (@Sendable () async -> String?)?
 
     /// Shared low-latency HTTP/2 keep-alive session (no disk cache, fast failure on offline networks).
     public static let fastSession: URLSession = {
@@ -66,9 +67,14 @@ public struct BackendClient: Sendable {
         return URLSession(configuration: cfg)
     }()
 
-    public init(baseURL: URL, session: URLSession = BackendClient.fastSession) {
+    public init(
+        baseURL: URL,
+        session: URLSession = BackendClient.fastSession,
+        accessTokenProvider: (@Sendable () async -> String?)? = nil
+    ) {
         self.baseURL = baseURL
         self.session = session
+        self.accessTokenProvider = accessTokenProvider
     }
 
     /// First pairing: the 6-character part of a one-time code.
@@ -86,6 +92,9 @@ public struct BackendClient: Sendable {
         request.httpMethod = "POST"
         request.timeoutInterval = 15
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        if let token = await accessTokenProvider?(), !token.isEmpty {
+            request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        }
         request.httpBody = try JSONSerialization.data(withJSONObject: body)
 
         let data: Data, http: HTTPURLResponse

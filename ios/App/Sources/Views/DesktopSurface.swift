@@ -151,21 +151,64 @@ final class DesktopTapRecognizer: UIGestureRecognizer {
 struct DesktopSurface: UIViewRepresentable {
     let model: RemoteDesktopModel
     var canvasBackground: UIColor = .black
+    var centerInWindowVertically: Bool = false
 
     func makeCoordinator() -> Coordinator { Coordinator(model: model) }
 
     func makeUIView(context: Context) -> DesktopScrollView {
         let view = DesktopScrollView()
         view.setCanvasBackground(canvasBackground)
+        view.centerInWindowVertically = centerInWindowVertically
         context.coordinator.attach(to: view)
         return view
     }
 
     func updateUIView(_ view: DesktopScrollView, context: Context) {
         view.setCanvasBackground(canvasBackground)
+        view.centerInWindowVertically = centerInWindowVertically
+        if view.renderer !== model.renderer {
+            view.renderer = model.renderer
+        }
+        view.ensureDisplayLinkWired(wake: model.isStreaming)
         context.coordinator.update(mode: model.mode, screen: model.screen, fitRequest: model.fitRequest,
                                    fillRequest: model.fillRequest,
                                    keyboardVisible: model.keyboardVisible, streaming: model.isStreaming)
+    }
+
+    static func dismantleUIView(_ uiView: DesktopScrollView, coordinator: Coordinator) {
+        coordinator.teardown()
+    }
+
+    /// Bridges `CADisplayLink` without creating a retain cycle with `Coordinator`.
+    private final class MomentumDriver: NSObject {
+        private var link: CADisplayLink?
+        private let onTick: @MainActor (TimeInterval) -> Void
+
+        init(onTick: @escaping @MainActor (TimeInterval) -> Void) {
+            self.onTick = onTick
+            super.init()
+        }
+
+        @MainActor func start() {
+            guard link == nil else { return }
+            let dl = CADisplayLink(target: self, selector: #selector(fired(_:)))
+            dl.add(to: .main, forMode: .common)
+            link = dl
+        }
+
+        @MainActor func stop() {
+            link?.invalidate()
+            link = nil
+        }
+
+        @objc private func fired(_ dl: CADisplayLink) {
+            let ts = dl.timestamp
+            MainActor.assumeIsolated { onTick(ts) }
+        }
+
+        deinit {
+            link?.invalidate()
+        }
     }
 
     @MainActor
@@ -186,9 +229,12 @@ struct DesktopSurface: UIViewRepresentable {
         private var doubleTapTask: Task<Void, Never>?
         private var longPressDrag = LongPressDrag()
         private var twoFinger: TwoFingerGesture?
-        private var scrollX = ScrollAccumulator()
-        private var scrollY = ScrollAccumulator()
-        private var scrollTotal = CGPoint.zero
+        private var trackpadScroll = TrackpadScrollEngine()
+        private var scrollMomentum = ScrollMomentum()
+        private var momentumDriver: MomentumDriver?
+        private var momentumLastTimestamp: TimeInterval = 0
+        private var momentumFirstTick = true
+        private var scrollStartCentroid = CGPoint.zero
         private var scrollStarted = false
         private var scrollStartOffset: CGPoint?
         private var scrollStartZoomScale: CGFloat?
@@ -201,6 +247,12 @@ struct DesktopSurface: UIViewRepresentable {
         init(model: RemoteDesktopModel) { self.model = model }
 
         private var now: Double { ProcessInfo.processInfo.systemUptime }
+
+        func teardown() {
+            cancelPending()
+            momentumDriver?.stop()
+            momentumDriver = nil
+        }
 
         func attach(to view: DesktopScrollView) {
             self.view = view
@@ -274,8 +326,13 @@ struct DesktopSurface: UIViewRepresentable {
                 // Touchpad: the picture moves with three fingers from the start. Direct: one finger moves it (only when zoomed in).
                 view.panGestureRecognizer.minimumNumberOfTouches = touchpad ? 3 : 1
                 view.panGestureRecognizer.maximumNumberOfTouches = touchpad ? 3 : 1
-                view.cursorView.isHidden = !touchpad
                 view.placeCursor(percent: model.cursor, follow: false)
+            }
+            // Hide the local synthetic pointer whenever Direct mode is active OR the host capture backend already burns
+            // the OS hardware cursor into the streamed pixels (preventing duplicate mouse pointers on screen).
+            let showLocalCursor = (mode == .touchpad) && (screen?.cursorCaptured != true)
+            if view.cursorView.isHidden != !showLocalCursor {
+                view.cursorView.isHidden = !showLocalCursor
             }
             if !streaming { cancelPending(); keyInput.stopAllRepeats() }          // a disconnect ends a held key at once
             if keyboardVisible != keyInput.isFirstResponder {
@@ -287,7 +344,53 @@ struct DesktopSurface: UIViewRepresentable {
         private func cancelPending() {
             doubleTapTask?.cancel(); doubleTapTask = nil
             sequencer.cancel()
+            stopMomentum(sendEnd: false)
             unlockViewportIfNeeded()
+        }
+
+        private func startMomentumCoast() {
+            momentumLastTimestamp = 0
+            momentumFirstTick = true
+            if momentumDriver == nil {
+                momentumDriver = MomentumDriver { [weak self] ts in
+                    self?.momentumTick(ts)
+                }
+            }
+            momentumDriver?.start()
+        }
+
+        private func stopMomentum(sendEnd: Bool) {
+            let wasCoasting = scrollMomentum.isCoasting
+            scrollMomentum.stop()
+            momentumDriver?.stop()
+            momentumLastTimestamp = 0
+            momentumFirstTick = true
+            if sendEnd && wasCoasting && model.isStreaming {
+                model.scrollTrackpad(deltaX: 0, deltaY: 0, phase: .none, momentumPhase: .end)
+            }
+        }
+
+        private func momentumTick(_ timestamp: TimeInterval) {
+            guard model.isStreaming, scrollMomentum.isCoasting else {
+                stopMomentum(sendEnd: false)
+                return
+            }
+            let dt = momentumLastTimestamp > 0 ? max(0.004, min(0.05, timestamp - momentumLastTimestamp)) : (1.0 / 60.0)
+            momentumLastTimestamp = timestamp
+            let tick = scrollMomentum.step(dt: dt)
+            if tick.dx != 0 || tick.dy != 0 {
+                let phase: RemoteDesktopSession.MomentumPhase = momentumFirstTick ? .begin : .continue
+                momentumFirstTick = false
+                model.scrollTrackpad(deltaX: tick.dx, deltaY: tick.dy, phase: .none, momentumPhase: phase)
+            }
+            if tick.finished {
+                momentumDriver?.stop()
+                momentumLastTimestamp = 0
+                if !momentumFirstTick {
+                    model.scrollTrackpad(deltaX: 0, deltaY: 0, phase: .none, momentumPhase: .end)
+                }
+                momentumFirstTick = true
+            }
         }
 
         private func unlockViewportIfNeeded() {
@@ -331,6 +434,7 @@ struct DesktopSurface: UIViewRepresentable {
             let t = now
             switch g.state {
             case .began:
+                stopMomentum(sendEnd: true)
                 lastPoint = pt
                 lastMoveTime = t
             case .changed:
@@ -353,6 +457,7 @@ struct DesktopSurface: UIViewRepresentable {
 
         @objc private func tapped(_ g: DesktopTapRecognizer) {
             guard g.state == .ended, let view, model.isStreaming else { return }
+            stopMomentum(sendEnd: true)
             let direct = model.mode == .direct
             // A tap in the black margin around the picture is not a tap on the screen.
             let target: CGPoint? = direct ? view.percent(of: g.contentLocation) : nil
@@ -396,6 +501,7 @@ struct DesktopSurface: UIViewRepresentable {
             switch g.state {
             case .began:
                 guard model.isStreaming else { return }
+                stopMomentum(sendEnd: true)
                 UIImpactFeedbackGenerator(style: .medium).impactOccurred()
                 lastPoint = windowPoint(g)
                 lastMoveTime = now
@@ -447,10 +553,14 @@ struct DesktopSurface: UIViewRepresentable {
             guard let view else { return }
             switch g.state {
             case .began:
+                // Placing two fingers down immediately brakes any active momentum coast (1:1 Apple Trackpad behavior).
+                stopMomentum(sendEnd: true)
                 guard g.numberOfTouches == 2 else { return }
                 let (a, b) = (g.location(ofTouch: 0, in: nil), g.location(ofTouch: 1, in: nil))
-                twoFinger = TwoFingerGesture(distance: Double(hypot(a.x - b.x, a.y - b.y)), centroidX: Double((a.x + b.x) / 2),
-                                             centroidY: Double((a.y + b.y) / 2), time: now)
+                let cx = Double((a.x + b.x) / 2), cy = Double((a.y + b.y) / 2)
+                scrollStartCentroid = CGPoint(x: cx, y: cy)
+                twoFinger = TwoFingerGesture(distance: Double(hypot(a.x - b.x, a.y - b.y)), centroidX: cx,
+                                             centroidY: cy, time: now)
                 scrollStarted = false
                 scrollStartOffset = view.contentOffset
                 scrollStartZoomScale = view.zoomScale
@@ -460,14 +570,16 @@ struct DesktopSurface: UIViewRepresentable {
                     view.panGestureRecognizer.isEnabled = false
                     view.panGestureRecognizer.isEnabled = true
                 }
-                scrollX.reset(); scrollY.reset()
-                scrollTotal = .zero
+                trackpadScroll.reset()
+                scrollMomentum.reset()
                 g.setTranslation(.zero, in: nil)
             case .changed:
                 guard var gesture = twoFinger, g.numberOfTouches == 2 else { return }
                 let (a, b) = (g.location(ofTouch: 0, in: nil), g.location(ofTouch: 1, in: nil))
-                let intent = gesture.update(distance: Double(hypot(a.x - b.x, a.y - b.y)), centroidX: Double((a.x + b.x) / 2),
-                                            centroidY: Double((a.y + b.y) / 2), time: now)
+                let cx = Double((a.x + b.x) / 2), cy = Double((a.y + b.y) / 2)
+                let time = now
+                let intent = gesture.update(distance: Double(hypot(a.x - b.x, a.y - b.y)), centroidX: cx,
+                                            centroidY: cy, time: time)
                 twoFinger = gesture
                 // Undecided and pinch send nothing: no scroll, and no mouse move either.
                 guard intent == .scroll, model.isStreaming else { g.setTranslation(.zero, in: nil); return }
@@ -488,21 +600,39 @@ struct DesktopSurface: UIViewRepresentable {
                     let centre = view.percent(of: g.location(in: view.contentView), clamped: true)
                     model.prepareScroll(at: direct ? centre : nil)
                     view.placeCursor(percent: model.cursor, follow: false)
+                    // Feed the initial finger travel since touch-down so scroll engages instantaneously with zero jump.
+                    let initDX = cx - Double(scrollStartCentroid.x)
+                    let initDY = cy - Double(scrollStartCentroid.y)
+                    let step = trackpadScroll.add(dx: initDX, dy: initDY, time: time)
+                    scrollMomentum.record(scaledDX: step.scaledDX, scaledDY: step.scaledDY, time: time)
+                    model.scrollTrackpad(deltaX: step.dx, deltaY: step.dy, phase: .began, momentumPhase: .none)
                     g.setTranslation(.zero, in: nil)
                     return
                 }
                 let t = g.translation(in: nil)
                 g.setTranslation(.zero, in: nil)
-                scrollTotal.x += t.x; scrollTotal.y += t.y
-                // Along the axis the fingers mostly travel; the other is left alone. The page follows the fingers:
-                // fingers moving down scroll up, fingers moving right scroll left.
-                if abs(scrollTotal.x) > abs(scrollTotal.y) * 1.5 {
-                    if let step = scrollX.add(Double(t.x)) { model.scroll(step > 0 ? .left : .right, amount: abs(step)) }
-                } else {
-                    if let step = scrollY.add(Double(t.y)) { model.scroll(step > 0 ? .up : .down, amount: abs(step)) }
+                let step = trackpadScroll.add(dx: Double(t.x), dy: Double(t.y), time: time)
+                scrollMomentum.record(scaledDX: step.scaledDX, scaledDY: step.scaledDY, time: time)
+                if step.dx != 0 || step.dy != 0 {
+                    model.scrollTrackpad(deltaX: step.dx, deltaY: step.dy, phase: .changed, momentumPhase: .none)
                 }
-            default:
+            case .ended:
+                if scrollStarted && model.isStreaming {
+                    model.scrollTrackpad(deltaX: 0, deltaY: 0, phase: .ended, momentumPhase: .none)
+                    if scrollMomentum.beginCoast(at: now) {
+                        startMomentumCoast()
+                    }
+                }
                 twoFinger = nil
+                scrollStarted = false
+                unlockViewportIfNeeded()
+            default:
+                if scrollStarted && model.isStreaming {
+                    model.scrollTrackpad(deltaX: 0, deltaY: 0, phase: .cancelled, momentumPhase: .none)
+                }
+                stopMomentum(sendEnd: false)
+                twoFinger = nil
+                scrollStarted = false
                 unlockViewportIfNeeded()
             }
         }

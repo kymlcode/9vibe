@@ -16,9 +16,11 @@ struct PortPageView: View {
     @State private var activePort: Int?
     @State private var pathText: String
     @State private var allowedStatuses: [RemotePort.PortStatus] = []
+    @State private var discoveredSites: [RemotePort.LocalSite] = []
     @State private var hostPort: Int?
     @State private var newPortInput = ""
     @State private var loadingList = false
+    @State private var scanningSites = false
     @State private var errorMessage: String?
     @State private var blockedBanner: String?
     @State private var reloadToken = 0
@@ -26,6 +28,7 @@ struct PortPageView: View {
     @State private var canGoBack = false
     @State private var canGoForward = false
     @State private var pageLoading = false
+    @State private var activeMenuSheet: VibeMenuSpec?
 
     private var theme: AppTheme { TerminalSettings.shared.appTheme }
     private static let quickPorts = [3000, 5173, 8000, 8080, 8888]
@@ -90,6 +93,9 @@ struct PortPageView: View {
         }
         .background(theme.swiftUIBackground)
         .task { await refreshPorts() }
+        .sheet(item: $activeMenuSheet) { spec in
+            VibeMenuSheet(spec: spec)
+        }
     }
 
     // MARK: top bar
@@ -97,37 +103,65 @@ struct PortPageView: View {
     private var topBar: some View {
         HStack(spacing: 6) {
             // Port switcher menu
-            Menu {
+            Button {
+                var sections: [VibeMenuSection] = []
                 if !allowedStatuses.isEmpty {
-                    Section("Allowed ports") {
-                        ForEach(allowedStatuses) { item in
-                            Button {
-                                selectPort(item.port)
-                            } label: {
-                                let label = ":\(item.port) " + (item.listening ? "●" : "○")
-                                if item.port == activePort { Label(label, systemImage: "checkmark") }
-                                else { Text(verbatim: label) }
-                            }
+                    let allowedItems = allowedStatuses.map { item in
+                        VibeMenuItem(
+                            id: "port-allowed-\(item.port)",
+                            title: ":\(item.port) " + (item.listening ? "●" : "○"),
+                            symbol: "network",
+                            tint: item.listening ? .green : theme.swiftUIMuted,
+                            isSelected: item.port == activePort
+                        ) {
+                            selectPort(item.port)
                         }
                     }
-                    Divider()
+                    sections.append(VibeMenuSection(title: String(localized: "Allowed ports"), items: allowedItems))
                 }
-                if let activePort {
-                    Button(role: .destructive) {
-                        Task { await disallowPort(activePort) }
-                    } label: {
-                        Label("Remove :\(activePort) from allow-list", systemImage: "trash")
+                let extraSites = discoveredSites.filter { site in !allowedStatuses.contains(where: { $0.port == site.port }) }
+                if !extraSites.isEmpty {
+                    let discoveredItems = extraSites.map { site in
+                        VibeMenuItem(
+                            id: "port-site-\(site.port)",
+                            title: "\(site.name) (:\(site.port))",
+                            symbol: "bolt.horizontal.circle"
+                        ) {
+                            Task { await allowAndOpen(port: site.port) }
+                        }
                     }
-                    Button {
+                    sections.append(VibeMenuSection(title: String(localized: "Detected dev servers"), items: discoveredItems))
+                }
+                var actionItems: [VibeMenuItem] = []
+                if let activePort {
+                    actionItems.append(VibeMenuItem(
+                        title: String(localized: "Remove :\(activePort) from allow-list"),
+                        symbol: "trash",
+                        isDestructive: true
+                    ) {
+                        Task { await disallowPort(activePort) }
+                    })
+                    actionItems.append(VibeMenuItem(
+                        title: String(localized: "Manage ports…"),
+                        symbol: "slider.horizontal.3"
+                    ) {
                         self.activePort = nil
                         onChange(nil, nil)
-                    } label: {
-                        Label("Manage ports…", systemImage: "slider.horizontal.3")
-                    }
+                    })
                 }
-                Button { Task { await refreshPorts() } } label: {
-                    Label("Refresh ports", systemImage: "arrow.clockwise")
-                }
+                actionItems.append(VibeMenuItem(
+                    title: String(localized: "Refresh ports"),
+                    symbol: "arrow.clockwise"
+                ) {
+                    Task { await refreshPorts() }
+                })
+                sections.append(VibeMenuSection(items: actionItems))
+                activeMenuSheet = VibeMenuSpec(
+                    title: String(localized: "Select port"),
+                    symbol: "network",
+                    accessibilityID: "port-picker-sheet",
+                    sections: sections
+                )
             } label: {
                 HStack(spacing: 4) {
                     Image(systemName: "network")
@@ -142,6 +176,7 @@ struct PortPageView: View {
                 .frame(height: 30)
                 .background(activePort != nil ? theme.swiftUIAccent : theme.swiftUISurfaceElevated, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
             }
+            .buttonStyle(.plain)
             .accessibilityIdentifier("port-picker")
 
             // Path bar
@@ -161,7 +196,7 @@ struct PortPageView: View {
                     .accessibilityIdentifier("port-path-input")
 
                 if pageLoading {
-                    ProgressView().controlSize(.mini)
+                    TaoGeometricLoader(size: .mini)
                 }
             }
             .padding(.horizontal, 8)
@@ -251,6 +286,55 @@ struct PortPageView: View {
                     .accessibilityIdentifier("port-open-button")
                 }
 
+                // Auto-discovered live local dev servers on the host (Stage 7: `getLocalSites`)
+                if !discoveredSites.isEmpty {
+                    VStack(alignment: .leading, spacing: 8) {
+                        HStack {
+                            Text("Detected on \(session.profile.name)")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(theme.swiftUIMuted)
+                            Spacer()
+                            if scanningSites {
+                                TaoGeometricLoader(size: .mini)
+                            }
+                        }
+                        ForEach(discoveredSites) { site in
+                            HStack(spacing: 10) {
+                                Circle()
+                                    .fill(Color.green)
+                                    .frame(width: 8, height: 8)
+                                VStack(alignment: .leading, spacing: 1) {
+                                    Text(verbatim: site.name)
+                                        .font(.subheadline.weight(.semibold))
+                                        .foregroundStyle(theme.swiftUIForeground)
+                                        .lineLimit(1)
+                                    Text(verbatim: "\(site.protocolName)://127.0.0.1:\(site.port)")
+                                        .font(.caption2.monospaced())
+                                        .foregroundStyle(theme.swiftUIMuted)
+                                }
+                                Spacer()
+                                Button("Open") {
+                                    Task { await allowAndOpen(port: site.port) }
+                                }
+                                .font(.caption.weight(.semibold))
+                                .buttonStyle(.borderedProminent)
+                                .controlSize(.small)
+                                .accessibilityIdentifier("port-discovered-\(site.port)")
+                            }
+                            .padding(10)
+                            .background(theme.swiftUISurfaceElevated, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                            .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(theme.swiftUIBorder, lineWidth: 0.8))
+                        }
+                    }
+                } else if scanningSites {
+                    HStack(spacing: 8) {
+                        TaoGeometricLoader(size: .mini)
+                        Text("Scanning local dev servers…")
+                            .font(.caption)
+                            .foregroundStyle(theme.swiftUIMuted)
+                    }
+                }
+
                 // Quick dev port presets
                 VStack(alignment: .leading, spacing: 8) {
                     Text("Common dev ports")
@@ -314,7 +398,7 @@ struct PortPageView: View {
                         }
                     }
                 } else if loadingList {
-                    ProgressView().frame(maxWidth: .infinity).padding()
+                    TaoGeometricLoader(size: .regular).frame(maxWidth: .infinity).padding()
                 }
             }
             .padding(16)
@@ -335,14 +419,26 @@ struct PortPageView: View {
 
     private func refreshPorts() async {
         loadingList = true
-        defer { loadingList = false }
-        do {
-            let result = try await session.ports.list()
+        scanningSites = true
+        defer {
+            loadingList = false
+            scanningSites = false
+        }
+        async let listTask: Result<RemotePort.PortListResult, Error> = {
+            do { return .success(try await session.ports.list()) }
+            catch { return .failure(error) }
+        }()
+        async let sitesTask: [RemotePort.LocalSite]? = try? session.ports.discoverLocalSites()
+        switch await listTask {
+        case .success(let result):
             allowedStatuses = result.statuses
             hostPort = result.hostPort
             errorMessage = nil
-        } catch {
+        case .failure(let error):
             errorMessage = error.localizedDescription
+        }
+        if let sites = await sitesTask {
+            discoveredSites = sites
         }
     }
 

@@ -283,9 +283,10 @@ public enum TouchPolicy {
     public static let dragStartSlop = 4.0
     /// Two fingers: the distance between them changing this much is a pinch, the pair moving together this far is a scroll.
     public static let pinchThreshold = 14.0
-    public static let scrollThreshold = 10.0
-    /// A scroll only begins after two fingers have been down this long, so a third finger that lands a moment later makes it a pan.
-    public static let scrollMinHold = 0.12
+    public static let scrollThreshold = 5.0
+    /// A scroll begins after two fingers have been down briefly, fast enough to feel instant like a trackpad
+    /// while still giving a third finger time to land for a 3-finger pan.
+    public static let scrollMinHold = 0.025
     /// Two fingers must land within this window to count as a simultaneous two-finger tap (right-click).
     public static let twoFingerTouchDownWindow = 0.14
     /// Two fingers must also lift within this window (prevents a resting thumb/palm + single tap from right-clicking).
@@ -431,6 +432,227 @@ public struct ScrollAccumulator: Sendable {
     }
 
     public mutating func reset() { accumulated = 0 }
+}
+
+/// 1:1 Apple Trackpad two-finger scroll physics: velocity-adaptive acceleration curve, sub-pixel remainder
+/// accumulation (zero deadzone), and gentle off-axis wobble damping that still permits smooth 2D scrolling.
+public struct TrackpadScrollEngine: Sendable {
+    public struct Step: Equatable, Sendable {
+        /// Signed pixel deltas in natural trackpad space (+Y = finger down / scroll up, +X = finger right / scroll left).
+        public var dx: Int
+        public var dy: Int
+        /// Unrounded scaled pixel deltas for feeding velocity into `ScrollMomentum`.
+        public var scaledDX: Double
+        public var scaledDY: Double
+    }
+
+    private var remainderX = 0.0
+    private var remainderY = 0.0
+    private var totalX = 0.0
+    private var totalY = 0.0
+    private var lastTime: TimeInterval?
+
+    public init() {}
+
+    /// Apple Trackpad-inspired velocity gain: responsive precision at low speed, sweeping distance on brisk flicks.
+    public static func gain(pointsPerSecond speed: Double) -> Double {
+        let v = max(0, speed.isFinite ? speed : 0)
+        if v <= 90 {
+            return 2.8
+        }
+        if v <= 600 {
+            let t = (v - 90) / 510.0
+            return 2.8 + 4.4 * (t * t * (3 - 2 * t))
+        }
+        let t = min(1.0, (v - 600) / 1100.0)
+        return 7.2 + 6.3 * (1 - pow(1 - t, 1.8))
+    }
+
+    public mutating func reset() {
+        remainderX = 0
+        remainderY = 0
+        totalX = 0
+        totalY = 0
+        lastTime = nil
+    }
+
+    /// Consumes a two-finger translation delta in iOS screen points and returns pixel deltas to send to the host.
+    public mutating func add(dx: Double, dy: Double, time: TimeInterval) -> Step {
+        guard dx.isFinite, dy.isFinite, time.isFinite else {
+            return Step(dx: 0, dy: 0, scaledDX: 0, scaledDY: 0)
+        }
+        let dt = lastTime.map { max(0.004, min(0.12, time - $0)) } ?? (1.0 / 60.0)
+        lastTime = time
+
+        totalX += dx
+        totalY += dy
+
+        // Gentle off-axis stabilization for straight vertical or horizontal reading without locking out diagonal 2D scroll.
+        var effDX = dx
+        var effDY = dy
+        let absTotalX = abs(totalX)
+        let absTotalY = abs(totalY)
+        if absTotalY > 10, absTotalX < 10, abs(dx) < abs(dy) * 0.25 {
+            effDX = 0
+        } else if absTotalX > 10, absTotalY < 10, abs(dy) < abs(dx) * 0.25 {
+            effDY = 0
+        }
+
+        let speed = hypot(effDX, effDY) / dt
+        let g = Self.gain(pointsPerSecond: speed)
+        let sx = effDX * g
+        let sy = effDY * g
+
+        remainderX += sx
+        remainderY += sy
+
+        let outX = remainderX >= 0 ? Int(floor(remainderX)) : Int(ceil(remainderX))
+        let outY = remainderY >= 0 ? Int(floor(remainderY)) : Int(ceil(remainderY))
+        remainderX -= Double(outX)
+        remainderY -= Double(outY)
+
+        return Step(dx: outX, dy: outY, scaledDX: sx, scaledDY: sy)
+    }
+}
+
+/// Apple UIScrollView / macOS Trackpad inertia physics using exact exponential deceleration
+/// (`0.998` per millisecond, matching `UIScrollView.DecelerationRate.normal`).
+public struct ScrollMomentum: Sendable {
+    public struct Tick: Equatable, Sendable {
+        public var dx: Int
+        public var dy: Int
+        public var finished: Bool
+    }
+
+    /// Apple's canonical normal deceleration rate per millisecond.
+    public static let decelerationRatePerMs = 0.998
+    /// Minimum velocity (host scroll px/sec) required to launch momentum on finger lift.
+    public static let minLaunchSpeed = 140.0
+    /// Velocity cap (host scroll px/sec) to prevent runaway teleports from noisy touch timestamps.
+    public static let maxLaunchSpeed = 14_000.0
+    /// Speed threshold (px/sec) at which inertia glides cleanly to rest.
+    public static let stopSpeed = 18.0
+    /// Hard duration cap (seconds) for any single inertia coast.
+    public static let maxDuration = 3.8
+    /// If fingers pause longer than this before lifting, inertia does NOT launch (matches real macOS trackpad).
+    public static let pauseCutoff: TimeInterval = 0.095
+
+    public private(set) var isCoasting = false
+    public private(set) var velocityX = 0.0
+    public private(set) var velocityY = 0.0
+
+    private var lastSampleTime: TimeInterval?
+    private var remainderX = 0.0
+    private var remainderY = 0.0
+    private var coastElapsed = 0.0
+
+    public init() {}
+
+    public mutating func reset() {
+        isCoasting = false
+        velocityX = 0
+        velocityY = 0
+        lastSampleTime = nil
+        remainderX = 0
+        remainderY = 0
+        coastElapsed = 0
+    }
+
+    /// Records a scaled host-pixel delta during active finger tracking to estimate lift-off velocity.
+    public mutating func record(scaledDX: Double, scaledDY: Double, time: TimeInterval) {
+        guard scaledDX.isFinite, scaledDY.isFinite, time.isFinite else { return }
+        if let prev = lastSampleTime {
+            let dt = time - prev
+            if dt > 0.002 {
+                if dt > Self.pauseCutoff {
+                    velocityX = 0
+                    velocityY = 0
+                }
+                let clampedDt = min(dt, 0.08)
+                let instVX = scaledDX / clampedDt
+                let instVY = scaledDY / clampedDt
+                // Exponential moving average favoring the most recent ~30ms of finger motion.
+                let alpha = min(1.0, clampedDt / 0.032)
+                velocityX = velocityX * (1 - alpha) + instVX * alpha
+                velocityY = velocityY * (1 - alpha) + instVY * alpha
+                lastSampleTime = time
+            }
+        } else {
+            lastSampleTime = time
+            velocityX = scaledDX * 60.0
+            velocityY = scaledDY * 60.0
+        }
+    }
+
+    /// Attempts to start momentum coast at finger lift. Returns `true` if inertia engaged.
+    @discardableResult
+    public mutating func beginCoast(at time: TimeInterval) -> Bool {
+        if let last = lastSampleTime, time - last > Self.pauseCutoff {
+            stop()
+            return false
+        }
+        let speed = hypot(velocityX, velocityY)
+        guard speed.isFinite, speed >= Self.minLaunchSpeed else {
+            stop()
+            return false
+        }
+        if speed > Self.maxLaunchSpeed {
+            let scale = Self.maxLaunchSpeed / speed
+            velocityX *= scale
+            velocityY *= scale
+        }
+        isCoasting = true
+        coastElapsed = 0
+        remainderX = 0
+        remainderY = 0
+        return true
+    }
+
+    /// Advances inertia by `dt` seconds using the exact integral of `v0 * d^(1000*t)`.
+    public mutating func step(dt: TimeInterval) -> Tick {
+        guard isCoasting, dt.isFinite, dt > 0 else {
+            return Tick(dx: 0, dy: 0, finished: true)
+        }
+        let clampedDt = min(dt, 0.05)
+        coastElapsed += clampedDt
+
+        let dtMs = clampedDt * 1000.0
+        let d = Self.decelerationRatePerMs
+        let factor = pow(d, dtMs)
+        let lnD = log(d)
+        // Exact displacement integral over [0, dt] in seconds: v * (d^(1000*dt) - 1) / (1000 * ln(d))
+        let integralScale = (factor - 1.0) / (1000.0 * lnD)
+
+        remainderX += velocityX * integralScale
+        remainderY += velocityY * integralScale
+
+        let outX = remainderX >= 0 ? Int(floor(remainderX)) : Int(ceil(remainderX))
+        let outY = remainderY >= 0 ? Int(floor(remainderY)) : Int(ceil(remainderY))
+        remainderX -= Double(outX)
+        remainderY -= Double(outY)
+
+        velocityX *= factor
+        velocityY *= factor
+
+        let speed = hypot(velocityX, velocityY)
+        if speed < Self.stopSpeed || coastElapsed >= Self.maxDuration {
+            isCoasting = false
+            velocityX = 0
+            velocityY = 0
+            return Tick(dx: outX, dy: outY, finished: true)
+        }
+        return Tick(dx: outX, dy: outY, finished: false)
+    }
+
+    /// Immediately stops inertia (called on touch-down brake or disconnect).
+    public mutating func stop() {
+        isCoasting = false
+        velocityX = 0
+        velocityY = 0
+        remainderX = 0
+        remainderY = 0
+        coastElapsed = 0
+    }
 }
 
 /// A point on the picture as percent of the screen. The picture sits in a window with black margins: a point in the margin
