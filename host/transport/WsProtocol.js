@@ -1,5 +1,5 @@
 import { BaseProtocol } from "./BaseProtocol.js";
-import { ADAPTER_STATE, CHANNELS, WS_BINARY_BACKPRESSURE_BYTES } from "../lib/transportConstants.js";
+import { ADAPTER_STATE, CHANNELS, WS_BINARY_BACKPRESSURE_BYTES, WS_VIDEO_BACKPRESSURE_BYTES } from "../lib/transportConstants.js";
 import { createLogger } from "../lib/logger.js";
 
 const logger = createLogger("wsProtocol");
@@ -45,7 +45,7 @@ export class WsProtocol extends BaseProtocol {
   // when a flush callback is lost on a half-open link (socket stays
   // "connected"), so gate on the ws library's buffered bytes instead. Polling
   // transports keep the writable check — there it legitimately toggles.
-  _backpressured() {
+  _backpressured(limit = WS_BINARY_BACKPRESSURE_BYTES) {
     const transport = this._socket?.conn?.transport;
     if (!transport) return false;
     if (transport.name === "websocket") {
@@ -53,9 +53,19 @@ export class WsProtocol extends BaseProtocol {
       const buffered = typeof sock?.getBufferedAmount === "function"
         ? sock.getBufferedAmount()
         : sock?.bufferedAmount ?? 0;
-      return buffered > WS_BINARY_BACKPRESSURE_BYTES;
+      return buffered > limit;
     }
     return transport.writable === false;
+  }
+
+  /** One screen video packet. The sender already limits what is on the way; this only stops a link that stands still. */
+  sendVideo(packet) {
+    if (!this._socket?.connected || this._backpressured(WS_VIDEO_BACKPRESSURE_BYTES)) return false;
+    const emit = this._socket._rawEmit || this._socket.emit.bind(this._socket);
+    // Encoded video does not get smaller; deflating it at 60 pictures/s only costs time.
+    this._socket.compress?.(false);
+    emit("video-bin-v1", packet);
+    return true;
   }
 
   send(channel, payload) {

@@ -1,4 +1,5 @@
 import AppKit
+import MacCore
 import SwiftTerm
 import SwiftUI
 import VibeTransport
@@ -154,31 +155,37 @@ final class TerminalPaddedContainerView: NSView {
 /// The raw terminal of a session (SwiftTerm, AppKit), joined live: replay on attach, output as it comes, keystrokes and
 /// resizes back to the host. The same PTY the conversation view types into.
 struct TerminalPaneView: NSViewRepresentable {
+    static let background = NSColor(calibratedRed: 0.08, green: 0.09, blue: 0.11, alpha: 1)
+    static let foreground = NSColor(calibratedWhite: 0.9, alpha: 1)
+
     let session: ComputerSession
     let terminalID: String
+    /// Read where the pane is created, so changing it in the settings updates a terminal that is already open.
+    var font = DesktopAppearancePanel.terminalFont(MacAppearance.shared.preferences)
 
     func makeCoordinator() -> Coordinator { Coordinator(session: session, terminalID: terminalID) }
 
     func makeNSView(context: Context) -> TerminalPaddedContainerView {
-        let bgColor = NSColor(calibratedRed: 0.08, green: 0.09, blue: 0.11, alpha: 1)
         let view = WorkbenchTerminalView(frame: NSRect(x: 0, y: 0, width: 800, height: 500),
-                                         font: NSFont.monospacedSystemFont(ofSize: 12.5, weight: .regular))
+                                         font: font)
         view.terminalDelegate = context.coordinator
         view.optionAsMetaKey = true
         view.getTerminal().changeHistorySize(50_000)
-        view.nativeBackgroundColor = bgColor
-        view.nativeForegroundColor = NSColor(calibratedWhite: 0.9, alpha: 1)
+        view.nativeBackgroundColor = Self.background
+        view.nativeForegroundColor = Self.foreground
         context.coordinator.view = view
         let container = TerminalPaddedContainerView(
             terminalView: view,
             contentInsets: NSEdgeInsets(top: 10, left: 16, bottom: 10, right: 16),
-            backgroundColor: bgColor
+            backgroundColor: Self.background
         )
         DispatchQueue.main.async { context.coordinator.bindIfReady() }
         return container
     }
 
-    func updateNSView(_ nsView: TerminalPaddedContainerView, context: Context) {}
+    func updateNSView(_ nsView: TerminalPaddedContainerView, context: Context) {
+        if nsView.terminalView.font != font { nsView.terminalView.font = font }
+    }
 
     static func dismantleNSView(_ nsView: TerminalPaddedContainerView, coordinator: Coordinator) {
         coordinator.detach()

@@ -26,11 +26,33 @@ packages:
     path: ../../ios/VibeTransport
   VibeProtocol:
     path: ../../ios/VibeProtocol
+  DesktopStream:
+    path: ../../host/native/desktop-stream
   SwiftTerm:
     url: https://github.com/migueldeicaza/SwiftTerm
     exactVersion: 1.20.0
 
 targets:
+  desktop-stream:
+    type: tool
+    platform: macOS
+    sources:
+      - path: ../../host/native/desktop-stream/Sources/desktop-stream
+        name: CaptureProgram
+        createIntermediateGroups: false
+    dependencies:
+      - package: DesktopStream
+        product: DesktopStreamCore
+    settings:
+      base:
+        PRODUCT_NAME: desktop-stream
+        PRODUCT_MODULE_NAME: desktop_stream
+        PRODUCT_BUNDLE_IDENTIFIER: cc.9vibe.mac.desktop-stream
+        DEVELOPMENT_TEAM: AQ63PRVMQC
+        CODE_SIGN_STYLE: Automatic
+        ENABLE_HARDENED_RUNTIME: YES
+        SKIP_INSTALL: YES
+
   NineVibeMac:
     type: application
     platform: macOS
@@ -51,6 +73,14 @@ targets:
         product: VibeTransport
       - package: VibeProtocol
       - package: SwiftTerm
+      # The capture program for remote desktop video; the host this app starts finds it through VIBE9_DESKTOP_STREAM.
+      - target: desktop-stream
+        embed: true
+        codeSign: true
+        link: false
+        copy:
+          destination: wrapper
+          subpath: Contents/Helpers
     settings:
       base:
         PRODUCT_NAME: TAO

@@ -135,3 +135,37 @@ The screen content differed between runs (a moving area of the desktop), so the 
 
 - Sent `SIGTERM` to the Host listening on `127.0.0.1:2308`. The existing supervisor started PID `228` in place of PID `60717`.
 - Verified `/api/health` returned `ok`, all eight session IDs were preserved, and the PTY daemon remained at PID `13770`. Interactive terminal input was not part of the restart check.
+
+## 2026-12-04 — Remote desktop as hardware video (macOS)
+
+Wire format and rules: `shared/protocol.md` 11a-2. The tile path (previous section) is unchanged and stays the fallback.
+
+- `host/native/desktop-stream` is a small Swift program: ScreenCaptureKit captures the display, VideoToolbox encodes it (HEVC or H.264, low-latency rate control), and it writes packets to stdout. It takes one-line JSON commands on stdin (`credit`, `key`, `tune`, `stop`) and ends when stdin closes. A picture is encoded only when the host gave it a credit, so a slow link drops pictures before they cost bandwidth.
+- `host/features/remote/video/`: `startVideo.js` decides whether a viewer gets video, `VideoStreamer.js` runs the program, `VideoRateController.js` (pure) turns ack times into bitrate, size and frame rate, `videoPacket.js` reads the headers. Tunables: `REMOTE_CONFIG.video`.
+- Build the program once per checkout: `(cd host/native/desktop-stream && swift build -c release)`. TAO.app carries its own copy in `Contents/Helpers/desktop-stream` and passes the path in `VIBE9_DESKTOP_STREAM`. Without the program, on Windows and Linux, and for the web client the host sends tiles as before.
+
+Measured 2026-12-04 through a real sandboxed host on an M4 Max (macOS 26.6.2, main display 2992x1934, a window of scrolling text) with `shared/tools/remote-view-probe.mjs --video …`. The slow links are a local TCP proxy that limits the rate and adds delay. The probe acknowledges but does not draw. The rows for 0.6 and 0.3 Mbit/s and the second local one were measured after the changes from the review (small first picture); the others before them.
+
+| Run | Pictures/s | Notes |
+|---|---|---|
+| Tiles, same content (`VIBE9_DESKTOP_STREAM=off`) | 3.2 | host CPU about 30 % |
+| HEVC, local | 56.9 | 2271 kbit/s, capture to encoded 15 ms median, 18.4 ms p95, first picture after 544 ms |
+| H.264, local | 56.8 | 3591 kbit/s |
+| HEVC, acks 150 ms late | 56.5 | host CPU about 3.7 % |
+| HEVC, 4 Mbit/s, 40 ms round trip | 52.8 | settles at 0.75 size, ack round trip 60 to 200 ms |
+| HEVC, 1.5 Mbit/s, 100 ms round trip | 27.9 | settles at 0.4 size |
+| HEVC, 0.6 Mbit/s, 120 ms round trip | 27.9 | first picture after 1.5 s (before: 2.8 s); settles at 0.4 size |
+| HEVC, 0.3 Mbit/s, 120 ms round trip | 5.4 | below what this is made for (the lowest bitrate is 0.4 Mbit/s): first picture after 2.3 s (before: 5.7 s), pictures 0.3 to 1.2 s late |
+| HEVC, local | 56.3 | first picture after 522 ms, full size from the second key frame on |
+| HEVC, 30 Mbit/s dropping to 2 Mbit/s after 8 s, 50 ms round trip | 56.9 | this content needs only about 2.1 Mbit/s |
+
+Verified:
+- `node shared/tools/run-tests.mjs . host --files videoRate.test.mjs,videoStream.test.mjs`: the rate logic in a simulated link (11 checks); the streamer and the real socket handlers against fake programs (24 checks: numbering across restarts, a refused send, key-frame throttling, a lost display, quick display changes, a program that cannot be started, one that goes silent, "Stop Sharing", giving up, stop, the fallback conditions).
+- `(cd host/native/desktop-stream && swift test)`: 7 tests.
+- On a still screen ScreenCaptureKit keeps calling at the frame rate with "nothing changed" (measured on both displays). The program uses that: no call for 5 s while the display is awake means that capture has died, and it ends so that the host starts a new one. That path itself was not provoked.
+- The whole host suite, run before the changes from the review: 122 of 144 files passed. `browserHostFeature` is flaky and passed when run again. The other 21 (`aiDaemonSession`, `aiHookSessionEnv`, `aiModels`, `aiTurnSpan`, `browserOneShot`, `browserOneShotLong`, `browserUse`, `browserUseCases`, `browserUseEval`, `claudeSessionState`, `codexRewind`, `mdnsResolver`, `opencodeAdapterCommands`, `opencodeGates`, `opencodeModels`, `opencodeModes`, `opencodeServerCommands`, `originGuard`, `pathGuard`, `portScan`, `proxySession`) fail on the commit before this change too. Web: 80 of 83, the three known ones. After the changes from the review the remote-desktop files were run again (6 files plus the two video ones, all pass), not the whole suite.
+
+NOT verified:
+- A phone, the relay, a real mobile network, and how the picture looks.
+- The program started by a host that TAO.app started. Screen Recording permission belongs to the app that started the host, which is how `screencapture` already works; the measurements ran under a terminal that has the permission.
+- Permission denied, a locked screen, display sleep, plugging a display in or out while streaming, Intel Macs, macOS 14 and 15.

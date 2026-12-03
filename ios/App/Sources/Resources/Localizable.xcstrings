@@ -6440,6 +6440,17 @@
         }
       }
     },
+    "Screen sharing was stopped on the computer.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "电脑那边停止了屏幕共享。"
+          }
+        }
+      }
+    },
     "SD": {
       "extractionState": "manual",
       "localizations": {
@@ -9773,6 +9784,28 @@
           "stringUnit": {
             "state": "translated",
             "value": "扫码配对新电脑"
+          }
+        }
+      }
+    },
+    "Show frame rate and delay": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "显示帧率和延迟"
+          }
+        }
+      }
+    },
+    "Delay %lld ms": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "延迟 %lld 毫秒"
           }
         }
       }

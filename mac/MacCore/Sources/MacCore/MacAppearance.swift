@@ -28,7 +28,7 @@ public struct AppearancePreferences: Codable, Equatable {
     public var glassOpacity = 80.0
     public var chatWidth = "comfortable"
     public var panelDuration = 0.0
-    public var terminalSize = 14.0
+    public var terminalSize = 12.5
     public var terminalFamily = ""
     public init() {}
 }

@@ -357,6 +357,13 @@ struct RemoteDesktopView: View {
             .allowsHitTesting(controlling)
             .accessibilityIdentifier("desktop-surface")
 
+            if model.showsStats && model.isStreaming {
+                DesktopStatsReadout(stats: { model.stats() })
+                    .padding(8)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                    .allowsHitTesting(false)
+            }
+
             if embedded && !focused && model.notice == .none {
                 Color.black.opacity(0.01).contentShape(Rectangle())
                     .onTapGesture { onFocus() }
@@ -690,6 +697,17 @@ struct RemoteDesktopView: View {
                         qualityMenuItem(.high, title: String(localized: "HD"), symbol: "tv"),
                         qualityMenuItem(.standard, title: String(localized: "Standard"), symbol: "rectangle.on.rectangle"),
                         qualityMenuItem(.smooth, title: String(localized: "Smooth"), symbol: "bolt")
+                    ]),
+                    VibeMenuSection(items: [
+                        VibeMenuItem(
+                            id: "desktop-stats",
+                            title: String(localized: "Show frame rate and delay"),
+                            symbol: "gauge.with.dots.needle.67percent",
+                            isSelected: model.showsStats,
+                            accessibilityID: "desktop-stats"
+                        ) {
+                            model.showsStats.toggle()
+                        }
                     ])
                 ]
             )
@@ -1055,5 +1073,28 @@ private struct MinimalScreenLoadingOverlay: View {
             .accessibilityIdentifier("desktop-status")
         }
         .onAppear { startedAt = Date() }
+    }
+}
+
+/// What the stream does right now, updated once a second.
+private struct DesktopStatsReadout: View {
+    let stats: () -> StreamStats?
+
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: 1)) { _ in
+            if let s = stats() {
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(verbatim: s.rateText)
+                    if let delay = s.delayMs { Text("Delay \(delay) ms") }
+                    Text(verbatim: s.pictureText).opacity(0.75)
+                }
+                .font(.system(size: 10.5, weight: .medium, design: .monospaced))
+                .foregroundStyle(.white)
+                .padding(.horizontal, 8).padding(.vertical, 5)
+                .background(.black.opacity(0.6), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                .accessibilityElement(children: .combine)
+                .accessibilityIdentifier("desktop-stats-readout")
+            }
+        }
     }
 }

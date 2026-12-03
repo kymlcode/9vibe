@@ -168,7 +168,9 @@ struct DesktopSurface: UIViewRepresentable {
         view.centerInWindowVertically = centerInWindowVertically
         if view.renderer !== model.renderer {
             view.renderer = model.renderer
+            view.setVideo(model.video.makeLayer())
         }
+        view.showsVideo = model.showsVideo
         view.ensureDisplayLinkWired(wake: model.isStreaming)
         context.coordinator.update(mode: model.mode, screen: model.screen, fitRequest: model.fitRequest,
                                    fillRequest: model.fillRequest,
@@ -258,6 +260,7 @@ struct DesktopSurface: UIViewRepresentable {
             self.view = view
             view.delegate = self
             view.renderer = model.renderer
+            view.setVideo(model.video.makeLayer())
             view.onSnapshot = { [weak self] timestamp, needsResync in
                 guard let self else { return }
                 if timestamp > 0 { self.model.painted(timestamp) }

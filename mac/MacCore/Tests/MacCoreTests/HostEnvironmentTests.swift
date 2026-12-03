@@ -28,6 +28,12 @@ final class HostEnvironmentTests: XCTestCase {
         XCTAssertEqual(env["VIBE9_BIND_HOST"], "127.0.0.1")
     }
 
+    func testTheCaptureProgramIsTheAppsOwnAndNeverAnInheritedOne() {
+        let base = ["VIBE9_DESKTOP_STREAM": "/tmp/something"]
+        XCTAssertNil(HostEnvironment.make(base: base, home: "/Users/me")["VIBE9_DESKTOP_STREAM"])
+        XCTAssertEqual(HostEnvironment.make(base: base, home: "/Users/me", captureProgram: "/A.app/x")["VIBE9_DESKTOP_STREAM"], "/A.app/x")
+    }
+
     func testTheRemovedListCoversTheVariablesTheShellLauncherClears() throws {
         // shared/tools/host-real.sh `unset`s these; the app must do the same or the two launchers would differ.
         let script = try String(contentsOfFile: URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()

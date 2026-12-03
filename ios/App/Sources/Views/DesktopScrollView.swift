@@ -59,7 +59,8 @@ enum PointerAcceleration {
 
 /// The computer's screen in a zoomable, pannable view. The picture is one layer whose contents are replaced by finished
 /// snapshots from `DesktopRenderer`, at most once per display refresh; each snapshot's frame timestamp is then reported
-/// through `onPainted` so the host can send the next frame.
+/// through `onSnapshot` so the host can send the next frame. Hardware video has its own layer on top of that one
+/// (`setVideo`), which the player fills by itself.
 ///
 /// The content is sized in points as pixels / screen scale, so at zoom 1 one captured pixel is one device pixel. The
 /// minimum zoom is "the whole screen fits" and is where the view starts, and stays through rotation until the person zooms.
@@ -152,6 +153,34 @@ final class DesktopScrollView: UIScrollView {
 
     deinit { link?.invalidate() }
 
+    private var videoLayer: CALayer?
+
+    /// Above the tile picture, below the pointer mark.
+    func setVideo(_ layer: CALayer) {
+        videoLayer?.removeFromSuperlayer()
+        videoLayer = layer
+        withoutAnimation {
+            layer.frame = contentView.bounds
+            layer.isHidden = !showsVideo
+            contentView.layer.insertSublayer(layer, at: 0)
+        }
+    }
+
+    var showsVideo = false {
+        didSet {
+            guard showsVideo != oldValue else { return }
+            withoutAnimation { videoLayer?.isHidden = !showsVideo }
+            recenterIfNeeded()
+        }
+    }
+
+    private func withoutAnimation(_ change: () -> Void) {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        change()
+        CATransaction.commit()
+    }
+
     func setCanvasBackground(_ color: UIColor) {
         if backgroundColor != color { backgroundColor = color }
         if contentView.backgroundColor != color { contentView.backgroundColor = color }
@@ -226,6 +255,7 @@ final class DesktopScrollView: UIScrollView {
         contentPoints = size
         zoomScale = 1                                         // set the frame at scale 1, or it would be scaled twice
         contentView.frame = CGRect(origin: .zero, size: size)
+        withoutAnimation { videoLayer?.frame = contentView.bounds }
         contentSize = size
         isAutoZoomed = true
         updateZoomLimits()

@@ -12,7 +12,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 - `mac/`: native SwiftUI menu bar app for the computer side (starts or attaches to the host, pairing code and QR, device approval, permission status); `docs/mac-app.md`. Logic in `mac/MacCore` (`swift test`), the app in `mac/App`.
 - `ios/`: native SwiftUI client (ours, not from upstream). Three layers: `VibeProtocol` -> `VibeTransport` -> `App`.
 - `shared/`: `protocol.md` (the wire spec, read from source and corrected by live runs), golden vectors, and the tools that run tests and hosts in a sandbox.
-- `docs/`: decision records and the verified / not-verified state of each part. Read the relevant one before changing an area.
+- `docs/`: decision records and the verified / not-verified state of each part. Read the relevant one before changing an area. `docs/roadmap.md` is the plan: what is being built, in which order, and what is done.
 - `gitbook/` and `host/README.md`: still upstream text, to be rewritten; do not treat them as accurate.
 
 npm workspaces: `host`, `web`, `gitbook`, `desktop`. `ios/` is Swift packages plus an Xcode project.
@@ -67,6 +67,7 @@ npx eslint .                            # eslint-config-next; there is no other 
 
 # Swift packages (macOS host)
 (cd mac/MacCore && swift test)                                   # the Mac app's logic (see docs/mac-app.md)
+(cd host/native/desktop-stream && swift build -c release && swift test)   # the macOS capture program for remote desktop video
 (cd ios/VibeProtocol && swift test)
 (cd ios/VibeTransport && swift test)                             # live-host tests skip
 (cd ios/VibeTransport && swift test --filter OutputSequencerTests)   # one test class
@@ -94,7 +95,7 @@ Upstream workflow scripts in the root `package.json` (`host:dev`, `web:dev`, `de
 
 ### Test baseline
 
-Host and web suites are not all green, and were not upstream either: `docs/dev-setup.md` item 5 lists the known-red files (host 100 of 121 files pass, web 77 of 80, every failure reproduced on an untouched upstream copy). A red file outside that list is a regression.
+Host and web suites are not all green, and were not upstream either: `docs/dev-setup.md` item 5 lists the known-red files (on 2026-12-04 host 122 of 144 files pass, web 80 of 83; the list is in `docs/host-real.md`, section 2026-12-04). A red file outside that list is a regression.
 
 ### iOS build notes
 
@@ -119,7 +120,7 @@ node shared/tools/gen-vectors.mjs <repoRoot> <scratchDir>
 
 ### Connections and carriers
 
-A connection is a device's presence on the host, not a socket. Two carriers sit under it: **WS** (Socket.IO v4, reaching the host through the tunnel) and **RTC** (WebRTC DataChannels; `node-datachannel` on the host). `ProtocolManager` routes each channel (`control`, `binary`, `file`, `mobile`, `browser`) to the preferred carrier: control prefers WS, bulk data prefers RTC. `codec.js` has a JSON envelope (v1) and a binary envelope with fragmentation (v2) for the RTC carrier. Remote desktop is image tiles (WebP/JPEG) with ack-window flow control, not a video track.
+A connection is a device's presence on the host, not a socket. Two carriers sit under it: **WS** (Socket.IO v4, reaching the host through the tunnel) and **RTC** (WebRTC DataChannels; `node-datachannel` on the host). `ProtocolManager` routes each channel (`control`, `binary`, `file`, `mobile`, `browser`) to the preferred carrier: control prefers WS, bulk data prefers RTC. `codec.js` has a JSON envelope (v1) and a binary envelope with fragmentation (v2) for the RTC carrier. Remote desktop is HEVC/H.264 packets over the WebSocket where host and client can (macOS host, native client), else image tiles (WebP/JPEG); both with ack-window flow control, neither a WebRTC video track.
 
 ### Keys, pairing, admission
 
@@ -131,7 +132,7 @@ A connection is a device's presence on the host, not a socket. Two carriers sit 
 ### Host
 
 - `host/cli/index.js` dispatches by argv into `cli/modes/` (tui, ui, tray, auto, headless, background). `cli/core/` is lifecycle and the local API; `cli/tunnel/` manages `cloudflared`; headless commands drive an already-running server through the local API.
-- `host/features/<name>/`: each feature registers handlers through its `*Socket.js`. `terminal/` keeps PTYs in a separate daemon over a unix socket so sessions survive host restarts, and numbers output with a contiguous `seq` (clients fill gaps with `requestGap`, check with `peekSeq`). `remote/` does dirty-tile capture with per-OS adapters (tunables in `REMOTE_CONFIG.js`). `fileExplorer/pathGuard.js` is a denylist (a few secret folders), not a jail; `getFileTree`, `searchFiles` and `watchDir` skip it (`shared/protocol.md` section 10). `mobile/` is Android mirroring through scrcpy; there is no iOS Simulator streaming.
+- `host/features/<name>/`: each feature registers handlers through its `*Socket.js`. `terminal/` keeps PTYs in a separate daemon over a unix socket so sessions survive host restarts, and numbers output with a contiguous `seq` (clients fill gaps with `requestGap`, check with `peekSeq`). `remote/` does dirty-tile capture with per-OS adapters (tunables in `REMOTE_CONFIG.js`), and on macOS hardware video through the Swift program `host/native/desktop-stream` for native clients (`remote/video/`, `shared/protocol.md` 11a-2), with tiles as the fallback. `fileExplorer/pathGuard.js` is a denylist (a few secret folders), not a jail; `getFileTree`, `searchFiles` and `watchDir` skip it (`shared/protocol.md` section 10). `mobile/` is Android mirroring through scrcpy; there is no iOS Simulator streaming.
 - `host/lib/constants.js` and `host/cli/config.js` hold the defaults that matter for isolation (port, state dir, package name, worker URL). `host/lib/integrations.js` gates writes into other tools' configs.
 - `host/ui/` is the host's own Vite/React UI.
 

@@ -177,7 +177,7 @@ export async function setupRemoteHandlers(socket, apiKey) {
           scaleFactor: tm.scaleFactor,
           originalWidth: tm.screenWidth,
           originalHeight: tm.screenHeight,
-          cursorCaptured: Boolean(tm.cursorCaptured),
+          cursorCaptured: Boolean(tm.cursorCaptured) && !cd.video,
           inputControlAllowed,
         });
       }

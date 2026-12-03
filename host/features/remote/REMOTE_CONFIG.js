@@ -188,6 +188,80 @@ export const REMOTE_CONFIG = {
     // to cross a slow link, or the window opens again while the data is still on the way.
     ackTimeoutMs: 8000
   },
+  // Hardware-encoded video for viewers that can decode it (macOS only; shared/protocol.md 11a-2). Everything else gets tiles.
+  video: {
+    // The capture program: this environment variable, else the build output in the checkout. "off" turns video off.
+    binaryEnv: "VIBE9_DESKTOP_STREAM",
+    defaultBinary: "../../../native/desktop-stream/.build/release/desktop-stream",
+    codecs: ["hevc", "h264"],
+    maxFps: 60,
+    firstCredits: 3,
+    // No picture this long after the program started, or after a key frame it could make was asked for: something is wrong.
+    firstPictureMs: 4000,
+    // A program that ended is started again after these pauses before the viewer gets tiles. They leave time for a display that
+    // is being unplugged or woken. A program that never showed anything gets at most the first one.
+    restartPausesMs: [300, 1500, 3000],
+    restartWindowMs: 60000,
+    // Choosing displays quickly starts one program per this time, not one per choice.
+    minStartIntervalMs: 400,
+    // At most one key frame per this time, however often the viewer asks.
+    keyEveryMs: 250,
+    // After a picture could not be handed to the connection.
+    resendMs: 250,
+    // Display plugged in, unplugged or resized while streaming.
+    monitorCheckMs: 3000,
+    qualityEveryMs: 1000,
+    killAfterMs: 1500,
+    rate: {
+      startBitrate: 8_000_000,
+      // Size and bitrate of the pictures until the first ack, and how fast that ack must be for the full start bitrate.
+      probeScale: 0.5,
+      probeBitrate: 2_000_000,
+      probeFastMs: 300,
+      minBitrate: 400_000,
+      maxBitrate: 20_000_000,
+      smoothing: 0.25,
+      assumedRoundTripMs: 50,
+      roundTripWindowMs: 30000,
+      // Time the pictures wait on the way: above high the link is too slow for the bitrate, below low it has room.
+      highQueueMs: 90,
+      lowQueueMs: 30,
+      keyQueueMs: 400,
+      decreaseEveryMs: 300,
+      increaseEveryMs: 1000,
+      recoverAfterMs: 5000,
+      headroom: 0.85,
+      maxDecrease: 0.5,
+      minDecrease: 0.9,
+      increase: 1.15,
+      usedShare: 0.5,
+      // Pictures on the way at once: enough to fill one round trip, never so many that they pile up.
+      windowMarginMs: 50,
+      minWindow: 3,
+      maxWindow: 16,
+      shrinkQueueMs: 150,
+      minWindowBytes: 64 * 1024,
+      byteWindowMarginMs: 200,
+      fullFpsBitrate: 1_500_000,
+      lowFps: 30,
+      scaleEveryMs: 4000,
+      scaleUpMargin: 1.3,
+      scales: [
+        { scale: 1.0, minBitrate: 5_000_000 },
+        { scale: 0.75, minBitrate: 2_500_000 },
+        { scale: 0.55, minBitrate: 1_200_000 },
+        { scale: 0.4, minBitrate: 0 }
+      ],
+      // The names a viewer can ask for in set-focus { quality }: the size is fixed, the bitrate still follows the link.
+      presets: {
+        ultra: { scale: 1.0, bitrate: 30_000_000 },
+        high: { scale: 0.8, bitrate: 12_000_000 },
+        standard: { scale: 0.6, bitrate: 6_000_000 },
+        smooth: { scale: 0.42, bitrate: 2_000_000 }
+      }
+    }
+  },
+
   robotSettings: {
     mouseDelay: 2,
     keyboardDelay: 2

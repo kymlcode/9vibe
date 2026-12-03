@@ -41,6 +41,8 @@ public final class RemoteDesktopSession {
         case hostUnavailable
         /// The host reported a capture error before any frame.
         case captureFailed(String)
+        /// Somebody at the computer chose "Stop Sharing".
+        case stoppedAtComputer
     }
 
     /// The capture size and tiling the host announces (`screen-dimensions`).
@@ -156,13 +158,21 @@ public final class RemoteDesktopSession {
         public var outputScale: Double
         public var jpegQuality: Int
         public var rttMs: Int?
+        /// Only for hardware video: the codec and what the host currently allows itself (bits per second, pictures per second).
+        public var codec: DesktopVideoPacket.Codec?
+        public var bitrate: Int?
+        public var fps: Int?
 
-        public init(mode: QualityMode, tier: QualityTier, outputScale: Double, jpegQuality: Int, rttMs: Int? = nil) {
+        public init(mode: QualityMode, tier: QualityTier, outputScale: Double, jpegQuality: Int, rttMs: Int? = nil,
+                    codec: DesktopVideoPacket.Codec? = nil, bitrate: Int? = nil, fps: Int? = nil) {
             self.mode = mode
             self.tier = tier
             self.outputScale = outputScale
             self.jpegQuality = jpegQuality
             self.rttMs = rttMs
+            self.codec = codec
+            self.bitrate = bitrate
+            self.fps = fps
         }
     }
 
@@ -182,6 +192,8 @@ public final class RemoteDesktopSession {
         public var slowHint: TimeInterval = 10
         /// With no tile yet after this long, report `.unavailable(.noFrames)`. A tile that arrives later still works.
         public var noFrameTimeout: TimeInterval = 60
+        /// Minimum gap between two requests for a key frame.
+        public var videoKeyInterval: TimeInterval = 0.4
         public init() {}
     }
 
@@ -227,6 +239,18 @@ public final class RemoteDesktopSession {
     /// The host announced the active encoding clarity tier (`stream-quality`).
     public var onQualityChange: ((StreamQuality) -> Void)?
 
+    /// What this device can play (`DesktopVideoPlayer.codecs`), offered to the host when the stream starts. A host that can
+    /// encode answers with video packets (`onVideo`), any other with image tiles (`onBatch`). Empty: tiles only.
+    public var videoCodecs: [DesktopVideoPacket.Codec] = []
+    /// The next picture, in order and decodable after the ones before it. Report it with `videoShown` or `videoFailed`.
+    public var onVideo: ((DesktopVideoPacket) -> Void)?
+    /// The host gave up on video: image tiles follow.
+    public var onVideoStopped: (() -> Void)?
+    /// The picture that shows now came as video.
+    public private(set) var isVideo = false
+    /// The host has announced the screen since the last `start`: it works on the first picture, and asking again only delays that.
+    public var isAnswered: Bool { started && !awaitingScreen }
+
     private let connection: @MainActor () -> HostConnection?
     private let timing: Timing
     private let clock: () -> TimeInterval
@@ -270,6 +294,20 @@ public final class RemoteDesktopSession {
     private var lastKeySent: TimeInterval = -.infinity
     private var lastKeyGap: TimeInterval = 0
 
+    /// The newest video picture passed on; the next one builds on it.
+    private var lastVideo: UInt32?
+    private var needsVideoKey = true
+    /// The first picture of this screen; one shown from before it proves nothing.
+    private var firstVideo: UInt32?
+    /// Key frames (and unreadable packets) since a picture last showed.
+    private var unshownKeys = 0
+    private var lastVideoKeyRequest: TimeInterval = -.infinity
+    private var videoKeyTask: Task<Void, Never>?
+    private var meter = StreamMeter()
+    private var lastTileTimestamp: Double?
+    private var quality: StreamQuality?
+    private var videoSize: (width: Int, height: Int)?
+
     public init(connection: @escaping @MainActor () -> HostConnection?, timing: Timing = Timing(),
                 clock: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime },
                 sleep: @escaping Sleeper = RemoteDesktopSession.realSleep) {
@@ -304,6 +342,7 @@ public final class RemoteDesktopSession {
         stop()
         owner = nil
         onBatch = nil; onStateChange = nil; onScreen = nil; onReset = nil; onMonitors = nil; onInputRejected = nil; onQualityChange = nil
+        onVideo = nil; onVideoStopped = nil
     }
 
     // MARK: lifecycle
@@ -311,14 +350,19 @@ public final class RemoteDesktopSession {
     /// Ask the host to stream. `viewerWidth` is the view's width in points and `dpr` the screen scale: the host picks
     /// how sharp to encode from them (`set-focus`). Safe to call again (after a reconnect, or coming back to the
     /// foreground): the host restarts with a full frame. A mouse button still owed a release goes first.
-    public func start(viewerWidth: Double, dpr: Double, quality: QualityMode? = nil, fastStart: Bool = false) throws {
+    public func start(viewerWidth: Double, dpr: Double, quality requestedQuality: QualityMode? = nil, fastStart: Bool = false) throws {
         let conn = try current()
         bind(to: conn)
         started = true
         sawFrame = false
         awaitingScreen = true
+        needsVideoKey = true
+        firstVideo = nil
+        unshownKeys = 0
+        quality = nil
+        meter.clear()
         fastStartEnabled = fastStart
-        focus = (1, viewerWidth, dpr, quality)
+        focus = (1, viewerWidth, dpr, requestedQuality)
         state = .waitingForHost
         releaseOwed()
         // Order matters: the size first (the host also re-sends the monitor list with it), then the quality profile, then frames.
@@ -327,16 +371,17 @@ public final class RemoteDesktopSession {
         } else {
             try conn.send("get-screen-dimensions")
         }
-        try conn.send("set-focus", Self.focusPayload(zoom: 1, viewerWidth: viewerWidth, dpr: dpr, quality: quality, fastStart: fastStart))
-        var streamPayload: [String: Any] = [:]
-        if fastStart { streamPayload["fastStart"] = true }
-        if let preferred = preferredMonitorIndex { streamPayload["monitorIndex"] = preferred }
-        if streamPayload.isEmpty {
-            try conn.send("start-streaming")
-        } else {
-            try conn.send("start-streaming", streamPayload)
-        }
+        try conn.send("set-focus", Self.focusPayload(zoom: 1, viewerWidth: viewerWidth, dpr: dpr, quality: requestedQuality, fastStart: fastStart))
+        try conn.send("start-streaming", streamPayload())
         armNoFrameTimer()
+    }
+
+    private func streamPayload() -> [String: Any]? {
+        var payload: [String: Any] = [:]
+        if fastStartEnabled { payload["fastStart"] = true }
+        if let preferred = preferredMonitorIndex { payload["monitorIndex"] = preferred }
+        if !videoCodecs.isEmpty { payload["video"] = ["codecs": videoCodecs.map(\.name), "maxFps": 60] as [String: Any] }
+        return payload.isEmpty ? nil : payload
     }
 
     /// The view is zoomed or resized: the host re-picks the encoding sharpness (it only changes when the tier does).
@@ -356,6 +401,7 @@ public final class RemoteDesktopSession {
 
     /// Ask for a whole frame again (an empty hash list means "I have nothing").
     public func requestFullFrame() throws {
+        if isVideo { return try send("video-key") }
         try current().send("request-screen-with-hashes", ["tileHashes": [Any]()])
     }
 
@@ -369,6 +415,7 @@ public final class RemoteDesktopSession {
         releaseHeld()
         try current().send("select_monitor", ["index": index])
         sawFrame = false
+        firstVideo = nil
         if started { awaitingScreen = true; state = .waitingForHost; armNoFrameTimer() }
     }
 
@@ -398,6 +445,7 @@ public final class RemoteDesktopSession {
         noFrameTask?.cancel(); noFrameTask = nil
         ackTask?.cancel(); ackTask = nil
         pendingAck = nil
+        videoKeyTask?.cancel(); videoKeyTask = nil
         moveTask?.cancel(); moveTask = nil
         pendingMove = nil
         keyTask?.cancel(); keyTask = nil
@@ -429,6 +477,119 @@ public final class RemoteDesktopSession {
         pendingAck = nil
         // The exact f64 the host sent: it releases every in-flight frame with a timestamp up to it.
         try? send("tile-ack", ["ts": ts])
+    }
+
+    // MARK: video
+
+    /// The picture is on screen. Acknowledged at once: the time until the host hears it is how it learns what the link carries.
+    public func videoShown(_ sequence: UInt32, decodeMs: Double) {
+        guard started else { return }
+        unshownKeys = 0
+        if !awaitingScreen, let firstVideo, sequence >= firstVideo { frameArrived() }
+        meter.decoded(at: clock(), ms: decodeMs)
+        acknowledgeVideo(sequence)
+    }
+
+    /// The picture could not be decoded. It still counts as received; what follows is useless until a key frame.
+    public func videoFailed(_ sequence: UInt32) {
+        guard started else { return }
+        needsVideoKey = true
+        acknowledgeVideo(sequence)
+        if unshownKeys >= Self.maxUnshownKeys { refuseVideo() } else { requestVideoKey() }
+    }
+
+    /// So many pictures that need nothing before them, and not one showed: this device cannot play what the host sends.
+    nonisolated static let maxUnshownKeys = 3
+
+    private func refuseVideo() {
+        videoCodecs = []
+        leaveVideo()
+        awaitingScreen = true
+        try? send("start-streaming", streamPayload())
+    }
+
+    private func acknowledgeVideo(_ sequence: UInt32) { try? send("video-ack", ["seq": Int(sequence)]) }
+
+    private func requestVideoKey() {
+        guard videoKeyTask == nil else { return }
+        let wait = lastVideoKeyRequest + timing.videoKeyInterval - clock()
+        guard wait > 0 else {
+            lastVideoKeyRequest = clock()
+            try? send("video-key")
+            return
+        }
+        // Not dropped: on a still screen nothing else would ever ask again.
+        let sleep = self.sleep
+        videoKeyTask = Task { [weak self] in
+            try? await sleep(wait)
+            guard !Task.isCancelled, let self else { return }
+            self.videoKeyTask = nil
+            if self.started, self.needsVideoKey { self.requestVideoKey() }
+        }
+    }
+
+    private func handleVideo(_ items: [Any]) {
+        guard started, let data = Self.binary(in: items) else { return }
+        guard let packet = DesktopVideoPacket.parse(data) else {
+            malformedFrames += 1
+            unshownKeys += 1
+            if let sequence = DesktopVideoPacket.sequence(in: data) { videoFailed(sequence) }
+            return
+        }
+        // From before the host announced this screen, or after a hole: it cannot be drawn, but the host waits for the answer.
+        let follows = packet.isKey || (!needsVideoKey && lastVideo.map { $0 &+ 1 == packet.sequence } == true)
+        guard !awaitingScreen, follows, let onVideo else {
+            needsVideoKey = true
+            acknowledgeVideo(packet.sequence)
+            if !awaitingScreen, onVideo != nil { requestVideoKey() }
+            return
+        }
+        needsVideoKey = false
+        lastVideo = packet.sequence
+        if firstVideo == nil { firstVideo = packet.sequence }
+        if packet.isKey { unshownKeys += 1 }
+        isVideo = true
+        videoSize = (packet.width, packet.height)
+        meter.received(at: clock(), bytes: data.count, isNew: !packet.isRefinement, hostDelay: packet.hostDelayMs)
+        onVideo(packet)
+    }
+
+    private func handleVideoStopped(_ items: [Any]) {
+        guard started else { return }
+        leaveVideo()
+        guard (items.first as? [String: Any])?["reason"] as? String == "user-stopped" else { return }
+        noFrameTask?.cancel(); noFrameTask = nil
+        state = .unavailable(.stoppedAtComputer)
+    }
+
+    private func leaveVideo() {
+        videoKeyTask?.cancel(); videoKeyTask = nil
+        needsVideoKey = true
+        firstVideo = nil
+        isVideo = false
+        quality = nil
+        meter.clear()
+        onVideoStopped?()
+    }
+
+    private func frameArrived() {
+        guard state != .streaming else { return }
+        noFrameTask?.cancel(); noFrameTask = nil
+        sawFrame = true
+        state = .streaming
+    }
+
+    /// What the stream does right now; nil while nothing streams.
+    public func stats() -> StreamStats? {
+        guard state == .streaming else { return nil }
+        let sum = meter.summary(at: clock())
+        // Tiles are placed on the full canvas, but their pictures are made smaller on a slow link.
+        func tiles(_ edge: Int?) -> Int { Int((Double(edge ?? 0) * min(quality?.outputScale ?? 1, 1)).rounded()) }
+        return StreamStats(picturesPerSecond: sum.picturesPerSecond, kbps: sum.kbps, hostDelayMs: isVideo ? sum.hostDelay : nil,
+                           roundTripMs: isVideo ? quality?.rttMs : nil, decodeMs: isVideo ? sum.decodeMs : nil,
+                           codec: isVideo ? quality?.codec?.name.uppercased() : nil,
+                           width: isVideo ? videoSize?.width ?? 0 : tiles(screen?.width), height: isVideo ? videoSize?.height ?? 0 : tiles(screen?.height),
+                           limitKbps: quality?.bitrate.map { $0 / 1000 })
     }
 
     // MARK: mouse
@@ -720,6 +881,8 @@ public final class RemoteDesktopSession {
             conn.on("screen-error") { [weak self] items in self?.handleScreenError(items) },
             conn.on("input:rejected") { [weak self] items in self?.handleInputRejected(items) },
             conn.on("stream-quality") { [weak self] items in self?.handleStreamQuality(items) },
+            conn.on("video-bin-v1") { [weak self] items in self?.handleVideo(items) },
+            conn.on("video-stopped") { [weak self] items in self?.handleVideoStopped(items) },
         ]
     }
 
@@ -812,11 +975,10 @@ public final class RemoteDesktopSession {
             acknowledge(timestamp: batch.timestamp)
             return
         }
-        if state != .streaming {
-            noFrameTask?.cancel(); noFrameTask = nil
-            sawFrame = true
-            state = .streaming
-        }
+        if isVideo { leaveVideo() }
+        meter.received(at: clock(), bytes: data.count, isNew: batch.timestamp != lastTileTimestamp)
+        lastTileTimestamp = batch.timestamp
+        frameArrived()
         onBatch?(batch)
     }
 
@@ -831,14 +993,7 @@ public final class RemoteDesktopSession {
             try? conn.send("get-screen-dimensions")
         }
         try? conn.send("set-focus", Self.focusPayload(zoom: focus.zoom, viewerWidth: focus.viewerWidth, dpr: focus.dpr, quality: focus.quality, fastStart: fastStartEnabled))
-        var streamPayload: [String: Any] = [:]
-        if fastStartEnabled { streamPayload["fastStart"] = true }
-        if let preferred = preferredMonitorIndex { streamPayload["monitorIndex"] = preferred }
-        if streamPayload.isEmpty {
-            try? conn.send("start-streaming")
-        } else {
-            try? conn.send("start-streaming", streamPayload)
-        }
+        try? conn.send("start-streaming", streamPayload())
     }
 
     private func handleStreamQuality(_ items: [Any]) {
@@ -847,9 +1002,13 @@ public final class RemoteDesktopSession {
               let tier = QualityTier(rawValue: tierRaw) else { return }
         let mode = (d["mode"] as? String).flatMap(QualityMode.init(rawValue:)) ?? (focus.quality ?? .auto)
         let scale = WireNumber.double(d["outputScale"], in: 0.1...4.0) ?? tier.targetScale
-        let quality = WireNumber.int(d["jpegQuality"], in: 10...100) ?? tier.targetQuality
-        let rtt = WireNumber.int(d["rttMs"], in: 0...60_000)
-        onQualityChange?(StreamQuality(mode: mode, tier: tier, outputScale: scale, jpegQuality: quality, rttMs: rtt))
+        let info = StreamQuality(mode: mode, tier: tier, outputScale: scale,
+                                 jpegQuality: WireNumber.int(d["jpegQuality"], in: 10...100) ?? tier.targetQuality,
+                                 rttMs: WireNumber.int(d["rttMs"], in: 0...60_000),
+                                 codec: (d["codec"] as? String).flatMap(DesktopVideoPacket.Codec.init(name:)),
+                                 bitrate: WireNumber.int(d["bitrate"], in: 0...1_000_000_000), fps: WireNumber.int(d["fps"], in: 0...240))
+        quality = info
+        onQualityChange?(info)
     }
 
     private static func isRelease(_ action: KeyAction) -> Bool {

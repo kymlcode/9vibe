@@ -196,6 +196,15 @@ export class ProtocolManager {
     return this._emitTilesChunked(tiles, frameTs, channel);
   }
 
+  /** Screen video goes over the WebSocket only: one ordered carrier, and never through the control buffer. */
+  canSendVideo() {
+    return Boolean(this._adapters.get("ws")?.ready);
+  }
+
+  sendVideo(packet) {
+    return this._adapters.get("ws")?.sendVideo(packet) ?? false;
+  }
+
   close() {
     this._closed = true;
     clearInterval(this._statsTimer);

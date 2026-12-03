@@ -33,7 +33,9 @@ public enum HostEnvironment {
     static let removed = ["VIBE9_SIGNALING_DO_URL", "VIBE9_LOCAL_API_PORT", "VIBE9_BROWSER_PROFILES_DIR", "VIBE9_SESSION_ID",
                           "VIBE9_DESKTOP", "MACHINE_ID_SALT", "NODE_OPTIONS", "PORT", "AGENT_DEBUG"]
 
-    public static func make(base: [String: String], home: String, workerURL: String = defaultWorkerURL) -> [String: String] {
+    /// `captureProgram`: the app's own copy of the remote desktop capture program; without one the host looks in its checkout.
+    public static func make(base: [String: String], home: String, workerURL: String = defaultWorkerURL,
+                            captureProgram: String? = nil) -> [String: String] {
         var env = base
         for key in removed { env[key] = nil }
         env["HOME"] = home
@@ -46,6 +48,7 @@ public enum HostEnvironment {
         // A source checkout has no built server; `development` makes the CLI run host/index.js directly.
         env["VIBE9_ENV"] = "development"
         env["NO_COLOR"] = "1"
+        env["VIBE9_DESKTOP_STREAM"] = captureProgram
         return env
     }
 

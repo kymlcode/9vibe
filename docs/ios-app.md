@@ -1122,3 +1122,18 @@ NOT verified: on-device physical iPhone cold-start into a multi-pane Canvas cont
 - Ran `xcodebuild test-without-building -only-testing:VibeAppTests -parallel-testing-enabled NO` on the existing iPhone 18 Pro, iPad Pro 13-inch (M5) and iPhone Duo. Each passed 192 tests, skipped the device-only file protection test, and reported zero failures. Installed and launched 0.1.48 (1) on all three and inspected the welcome screens.
 - On iPhone Duo, sent “你是什么模型” through the composer against a local fixture and received a Chinese Markdown reply. During the active turn, the left replies, right bubbles, copy/cite controls and composer stayed inside the visible content area with the keyboard dismissed.
 - Verified the signed archive, bundle ID `cc.9vibe.ios`, version 0.1.48 (1), and Sign in with Apple entitlement. Xcode reported `Upload succeeded` at 22:46 JST. App Store Connect confirmed build ID `5a8fa594-e853-4283-b044-82901b8c9949`, processing state `VALID`, and internal state `IN_BETA_TESTING` in the existing internal group `test`. Verification used simulators.
+
+## 2026-12-04 — Remote desktop as hardware video, and a readout of what the stream does
+
+- The app asks for HEVC or H.264 (`shared/protocol.md` 11a-2) and draws tiles whenever the computer sends those instead: an older host, Windows, Linux, or a capture program that gave up. Nothing else in the remote desktop changed.
+- `VibeTransport`: `DesktopVideoPacket` (strict parser), `DesktopVideoPlayer` (VideoToolbox on its own queue, shown through `AVSampleBufferDisplayLayer`), `StreamMeter` (rates over 2 s), and the gap, key-frame and ack rules in `RemoteDesktopSession`. The Mac app uses the same files.
+- `DesktopScrollView` has the video layer above the tile picture. Zoom, pointer, gestures and coordinates go on using `screen-dimensions`.
+- The screen counts as showing, and taps are accepted, only when the first picture was decoded and drawn. A device that cannot play three key frames in a row asks for tiles instead. "Stop Sharing" at the computer is said in words, with a button to try again.
+- The start watchdog of the remote desktop no longer starts over while the computer is already working on the first picture (`RemoteDesktopSession.isAnswered`): on a slow link that restarted the first picture again and again.
+- Clarity sheet: "Show frame rate and delay". The readout shows pictures per second, data rate, delay, picture size and codec, once a second. The delay is capture and encoding time reported by the host, plus the time from sending a picture until its ack came back. It includes the way back of the ack, so the real delay is a little smaller; it leaves out the last step to the glass.
+
+Verified:
+- `(cd ios/VibeTransport && swift test)`: 419 tests, 16 skipped, 0 failures. 19 of them are the new `DesktopVideoTests`; the one that decodes saved packets needs `VIBE_VIDEO_PACKETS` and was run once with 370 packets recorded from a real host, including a change of size in the middle: all 370 decoded, about 0.9 ms each on the M4 Max. The recording shows the real screen and was deleted; never commit one.
+- `xcodebuild … -destination 'generic/platform=iOS Simulator' build` succeeded.
+
+NOT verified: anything on a device or simulator. Frame rate, delay, sharpness, battery use, going to the background and back while streaming, and the switch between video and tiles on screen are all for the first run on a real iPhone (`docs/roadmap.md` 1.4). `VibeAppTests` was not run.

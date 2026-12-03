@@ -16,6 +16,7 @@
 		0B2BD44095E160884E924294 /* ChatCitations.swift in Sources */ = {isa = PBXBuildFile; fileRef = AC1FEB6D76F6D5986517BD7E /* ChatCitations.swift */; };
 		0C965A31B43D5334DDB1FA1D /* LoginHero.html in Resources */ = {isa = PBXBuildFile; fileRef = DEDBE76BAF8931121BFBFAFA /* LoginHero.html */; };
 		0DB301FE969CCB2B4437954B /* pierre_cpp.png in Resources */ = {isa = PBXBuildFile; fileRef = 71D13F73E1CB30057E4378BE /* pierre_cpp.png */; };
+		0E3D6ACE18F24460550E307D /* main.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2E4E89216B05BCDDFDBCB04C /* main.swift */; };
 		11E0F8B541317A12386F292B /* pierre_eslint.png in Resources */ = {isa = PBXBuildFile; fileRef = BB1FBA35DC2150354ADC0208 /* pierre_eslint.png */; };
 		13A1E027B7EFCB50A10E436B /* pierre_pnpm.png in Resources */ = {isa = PBXBuildFile; fileRef = B2EBC0390D6EE24467FBA823 /* pierre_pnpm.png */; };
 		1465984A319430CEDB2310CB /* ComposerTextView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 25E6B64B367AC42EF626C5EC /* ComposerTextView.swift */; };
@@ -38,6 +39,7 @@
 		3078E0B8C9750EAC71BC5538 /* Permissions.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8524DE0F9381B9F82D1BB994 /* Permissions.swift */; };
 		30B5ECAAB4FA7A5EFCBD740F /* pierre_tailwind.png in Resources */ = {isa = PBXBuildFile; fileRef = E3C78BCF91690AD39770286C /* pierre_tailwind.png */; };
 		351D5D95653C6BDE4BA25CB1 /* TimelineMinimap.swift in Sources */ = {isa = PBXBuildFile; fileRef = B6EBFDDA14EFAF102CD3478A /* TimelineMinimap.swift */; };
+		35D8B133477198FDB0958C8D /* Streamer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 489A05E4FA6CA3507A86F3AD /* Streamer.swift */; };
 		3861035BCE01E22B2A3FBE1A /* pierre_elixir.png in Resources */ = {isa = PBXBuildFile; fileRef = B6F4507905711BF45CAD0748 /* pierre_elixir.png */; };
 		387EC633D03E33DDCBFBCBD8 /* pierre_text.png in Resources */ = {isa = PBXBuildFile; fileRef = 9432EB481C1B3D2E158A2CD4 /* pierre_text.png */; };
 		3A0C31768CCE6E8F79961C45 /* pierre_wasm.png in Resources */ = {isa = PBXBuildFile; fileRef = 8DFC6CCF6E5E1A2C82E80E6D /* pierre_wasm.png */; };
@@ -55,7 +57,9 @@
 		530EEC7CBD167128301CDD0C /* pierre_html.png in Resources */ = {isa = PBXBuildFile; fileRef = F634DC330F442570A9E075E0 /* pierre_html.png */; };
 		533D2052BA2EBF278E160A57 /* pierre_rust.png in Resources */ = {isa = PBXBuildFile; fileRef = 6E81F061D10CA1B1B08CC10A /* pierre_rust.png */; };
 		576464C9134CAE48D31B645A /* pierre_webpack.png in Resources */ = {isa = PBXBuildFile; fileRef = 79DC6459AA7A30A3990883F0 /* pierre_webpack.png */; };
+		58A7F01A494A3B77B223E245 /* Encoder.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB6855ABD8FF9A266F527AB8 /* Encoder.swift */; };
 		58B95F252753AC380E3CC830 /* pierre_claude.png in Resources */ = {isa = PBXBuildFile; fileRef = 877B3535AA42F76B480F931A /* pierre_claude.png */; };
+		5935020C78F705483598294C /* DesktopAppearancePanel.swift in Sources */ = {isa = PBXBuildFile; fileRef = CBE42F7DC1146962DE0042E1 /* DesktopAppearancePanel.swift */; };
 		5A8EFA5FBD99632085E7A955 /* NineVibeApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 25F80CE355EC407B927863CA /* NineVibeApp.swift */; };
 		62C320B4E5C328BE1E617325 /* MenuContent.swift in Sources */ = {isa = PBXBuildFile; fileRef = DADFED6779ABF86114340C17 /* MenuContent.swift */; };
 		64A9041D859537FFBE66B1CC /* SidebarView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 95064F9CC56161C3E51942BE /* SidebarView.swift */; };
@@ -93,6 +97,7 @@
 		AA6DD4E06AB9642D5F980F9D /* pierre_astro.png in Resources */ = {isa = PBXBuildFile; fileRef = 0AF065C0E8BFE092E8DC9056 /* pierre_astro.png */; };
 		ACA48BEBFFBBF9CAEB513AB5 /* pierre_php.png in Resources */ = {isa = PBXBuildFile; fileRef = 73347328CC89EFF37A51961D /* pierre_php.png */; };
 		ACF87079F81A225C42DE4940 /* pierre_typescript.png in Resources */ = {isa = PBXBuildFile; fileRef = D8F98CAAC421F5AD7874E8A4 /* pierre_typescript.png */; };
+		AE5BC9EB846C8C9B08658C49 /* DesktopStreamCore in Frameworks */ = {isa = PBXBuildFile; productRef = 82A663ACB89B784CA010E234 /* DesktopStreamCore */; };
 		B1450FA63012979A126EA2C0 /* pierre_lua.png in Resources */ = {isa = PBXBuildFile; fileRef = 0EFB5FC77D378BA41F371F31 /* pierre_lua.png */; };
 		B5584247C8A8F6F8DF6B2580 /* pierre_zig.png in Resources */ = {isa = PBXBuildFile; fileRef = 9AD1CAE05F579325FF96F7EB /* pierre_zig.png */; };
 		B562B2E02345F3095BC1E560 /* pierre_objc.png in Resources */ = {isa = PBXBuildFile; fileRef = DAAE680F64D6A6577D3FD8BF /* pierre_objc.png */; };
@@ -101,6 +106,7 @@
 		BDF80962A906F019BF6AA25D /* pierre_postcss.png in Resources */ = {isa = PBXBuildFile; fileRef = 92D047ADDE512C0604016D3A /* pierre_postcss.png */; };
 		BF0C04FB0795857D6E76AC48 /* pierre_haskell.png in Resources */ = {isa = PBXBuildFile; fileRef = 54B182EB9E07D4A97D978A59 /* pierre_haskell.png */; };
 		BF5B5263314FB57F4FA8D69E /* pierre_zip.png in Resources */ = {isa = PBXBuildFile; fileRef = 39192A5F228CB8E0F4F2F87F /* pierre_zip.png */; };
+		C6F14DB66458FF59AB713D19 /* desktop-stream in Embed Dependencies */ = {isa = PBXBuildFile; fileRef = 617E23673D53A22CAB93E128 /* desktop-stream */; settings = {ATTRIBUTES = (CodeSignOnCopy, RemoveHeadersOnCopy, ); }; };
 		C706E05E821BAF959F3F462C /* TimelineViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = ED53C48C878B59C630AAC05F /* TimelineViews.swift */; };
 		C71ECE6083928145933BAFAE /* MacWelcomeAuthView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 760EB88180C4FB12E8FE3456 /* MacWelcomeAuthView.swift */; };
 		D165B44A6BBE810C2F437CD8 /* InfoPlist.strings in Resources */ = {isa = PBXBuildFile; fileRef = 7F75BDF7AEBB9B5D07DD5D26 /* InfoPlist.strings */; };
@@ -109,6 +115,7 @@
 		D5BA6A5D916D0C7F3760D548 /* pierre_table.png in Resources */ = {isa = PBXBuildFile; fileRef = DE0B365DB5CD7E4F0AA93D00 /* pierre_table.png */; };
 		D5D08BB66DFC544AEB90B3D1 /* pierre_biome.png in Resources */ = {isa = PBXBuildFile; fileRef = 8ED33B16B5C53CF56B1D7061 /* pierre_biome.png */; };
 		D609967E052B7FDA9344688E /* pierre_nextjs.png in Resources */ = {isa = PBXBuildFile; fileRef = 1BDE66853BEC0EFECF1D9037 /* pierre_nextjs.png */; };
+		D8F94B8AA37F9999F45E4053 /* OutputPipe.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5041170420F2C7E1E9CA2153 /* OutputPipe.swift */; };
 		DBCDD41648B5985BE3173AFE /* pierre_swift.png in Resources */ = {isa = PBXBuildFile; fileRef = 1116FFB47065538931D31FC5 /* pierre_swift.png */; };
 		E31CD1694FE7E6DEF6251158 /* pierre_python.png in Resources */ = {isa = PBXBuildFile; fileRef = 70A74504638F3613721A3906 /* pierre_python.png */; };
 		E500EF5F2465BD2A766DB933 /* pierre_javascript_test.png in Resources */ = {isa = PBXBuildFile; fileRef = 57E7B7FE643E0FD722F9BDBD /* pierre_javascript_test.png */; };
@@ -131,6 +138,30 @@
 		FF8BC73995C407B611F0865F /* ActivityFeedViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4783BF1535C07355F6F45797 /* ActivityFeedViews.swift */; };
 		FFFCAA48583AB0FCDD07D8B8 /* MacLoginHeroView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 65AF5577AB038D9C233AAE78 /* MacLoginHeroView.swift */; };
 /* End PBXBuildFile section */
+
+/* Begin PBXContainerItemProxy section */
+		5343C72F5D828DA21B0D20C5 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 6AE087D0705B841DD8B295BE /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = FB26CD9250F50F34ACFA9E55;
+			remoteInfo = "desktop-stream";
+		};
+/* End PBXContainerItemProxy section */
+
+/* Begin PBXCopyFilesBuildPhase section */
+		E905D96842637CBD66FD82DF /* Embed Dependencies */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = Contents/Helpers;
+			dstSubfolderSpec = 1;
+			files = (
+				C6F14DB66458FF59AB713D19 /* desktop-stream in Embed Dependencies */,
+			);
+			name = "Embed Dependencies";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
 		00254455F79FE762879A2A05 /* pierre_powershell.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = pierre_powershell.png; sourceTree = "<group>"; };
@@ -160,6 +191,7 @@
 		2D15AB0C7F10C23EC8F4C347 /* pierre_bash.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = pierre_bash.png; sourceTree = "<group>"; };
 		2D972C4CE4EB96C0EE830704 /* pierre_slides.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = pierre_slides.png; sourceTree = "<group>"; };
 		2DCD51CA7A87105F67686D9F /* pierre_epub.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = pierre_epub.png; sourceTree = "<group>"; };
+		2E4E89216B05BCDDFDBCB04C /* main.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = main.swift; sourceTree = "<group>"; };
 		35A13BEB7BF2BDA8409FD1B0 /* pierre_image.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = pierre_image.png; sourceTree = "<group>"; };
 		39192A5F228CB8E0F4F2F87F /* pierre_zip.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = pierre_zip.png; sourceTree = "<group>"; };
 		3A5E41261FD7B678576C5BE8 /* Localizable.xcstrings */ = {isa = PBXFileReference; lastKnownFileType = text.json.xcstrings; path = Localizable.xcstrings; sourceTree = "<group>"; };
@@ -172,12 +204,15 @@
 		42E1FCCD4090272DC803C46D /* pierre_yml.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = pierre_yml.png; sourceTree = "<group>"; };
 		4694CEAF84FAC8BD3015BBA9 /* pierre_terraform.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = pierre_terraform.png; sourceTree = "<group>"; };
 		4783BF1535C07355F6F45797 /* ActivityFeedViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ActivityFeedViews.swift; sourceTree = "<group>"; };
+		489A05E4FA6CA3507A86F3AD /* Streamer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Streamer.swift; sourceTree = "<group>"; };
+		5041170420F2C7E1E9CA2153 /* OutputPipe.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OutputPipe.swift; sourceTree = "<group>"; };
 		541211C75E101A97F3289E93 /* MacPostLoginPairingView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacPostLoginPairingView.swift; sourceTree = "<group>"; };
 		546CB01DE300EF2FB45D1E59 /* VibeProtocol */ = {isa = PBXFileReference; lastKnownFileType = folder; name = VibeProtocol; path = ../../ios/VibeProtocol; sourceTree = SOURCE_ROOT; };
 		54B182EB9E07D4A97D978A59 /* pierre_haskell.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = pierre_haskell.png; sourceTree = "<group>"; };
 		57D54FD38CD3C82A1F8F4835 /* FilesPanel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FilesPanel.swift; sourceTree = "<group>"; };
 		57E7B7FE643E0FD722F9BDBD /* pierre_javascript_test.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = pierre_javascript_test.png; sourceTree = "<group>"; };
 		5E69784AC3BAE4616CBB261D /* WorkbenchNotifications.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkbenchNotifications.swift; sourceTree = "<group>"; };
+		617E23673D53A22CAB93E128 /* desktop-stream */ = {isa = PBXFileReference; includeInIndex = 0; path = "desktop-stream"; sourceTree = BUILT_PRODUCTS_DIR; };
 		62F0E04C91FE6BEE3E3D83B1 /* en */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = en; path = en.lproj/InfoPlist.strings; sourceTree = "<group>"; };
 		65AF5577AB038D9C233AAE78 /* MacLoginHeroView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacLoginHeroView.swift; sourceTree = "<group>"; };
 		66030DBC163F3ECAA6A6F3F5 /* pierre_react.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = pierre_react.png; sourceTree = "<group>"; };
@@ -217,6 +252,7 @@
 		9AD1CAE05F579325FF96F7EB /* pierre_zig.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = pierre_zig.png; sourceTree = "<group>"; };
 		9CF7D690CF202642F1B458BF /* pierre_bootstrap.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = pierre_bootstrap.png; sourceTree = "<group>"; };
 		A8A787E777C0373A486F2453 /* HostModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HostModel.swift; sourceTree = "<group>"; };
+		AB6855ABD8FF9A266F527AB8 /* Encoder.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Encoder.swift; sourceTree = "<group>"; };
 		AB8EE78EA9B40FA86C0585F5 /* pierre_scala.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = pierre_scala.png; sourceTree = "<group>"; };
 		AC1FEB6D76F6D5986517BD7E /* ChatCitations.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChatCitations.swift; sourceTree = "<group>"; };
 		AC992180D0939D04271D1338 /* pierre_svg.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = pierre_svg.png; sourceTree = "<group>"; };
@@ -233,6 +269,7 @@
 		C4D05333E8EC14AA42C04A18 /* DesktopPanel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DesktopPanel.swift; sourceTree = "<group>"; };
 		C6ACC69D412F39A820FF93AF /* InspectorPanels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = InspectorPanels.swift; sourceTree = "<group>"; };
 		C9FDF23151F74185CECB7718 /* TerminalPaneView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TerminalPaneView.swift; sourceTree = "<group>"; };
+		CBE42F7DC1146962DE0042E1 /* DesktopAppearancePanel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DesktopAppearancePanel.swift; sourceTree = "<group>"; };
 		CBECD3C04B2E7DE94EBCFB58 /* T3Tooltip.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = T3Tooltip.swift; sourceTree = "<group>"; };
 		D0ABF09D3BD9EF76E81AD50D /* pierre_spreadsheet.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = pierre_spreadsheet.png; sourceTree = "<group>"; };
 		D8F98CAAC421F5AD7874E8A4 /* pierre_typescript.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = pierre_typescript.png; sourceTree = "<group>"; };
@@ -243,6 +280,7 @@
 		DD62F8FF94CA3629F8F8F9D6 /* pierre_json.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = pierre_json.png; sourceTree = "<group>"; };
 		DE0B365DB5CD7E4F0AA93D00 /* pierre_table.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = pierre_table.png; sourceTree = "<group>"; };
 		DEDBE76BAF8931121BFBFAFA /* LoginHero.html */ = {isa = PBXFileReference; lastKnownFileType = text.html; name = LoginHero.html; path = ../../ios/App/Sources/Resources/LoginHero.html; sourceTree = "<group>"; };
+		E2052BEA7AD302A1684E24D3 /* desktop-stream */ = {isa = PBXFileReference; lastKnownFileType = folder; name = "desktop-stream"; path = "../../host/native/desktop-stream"; sourceTree = SOURCE_ROOT; };
 		E3C78BCF91690AD39770286C /* pierre_tailwind.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = pierre_tailwind.png; sourceTree = "<group>"; };
 		E8382A89456C34F0992E4174 /* UsagePanel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UsagePanel.swift; sourceTree = "<group>"; };
 		EB035D93B837672772C5163F /* pierre_svelte.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = pierre_svelte.png; sourceTree = "<group>"; };
@@ -260,6 +298,14 @@
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
+		3FFA306D3BB97DCC211D17A7 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				AE5BC9EB846C8C9B08658C49 /* DesktopStreamCore in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 		DBEBF9E235110015A92EE171 /* Frameworks */ = {
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
@@ -278,6 +324,7 @@
 		149915BE7A5F09B9FCB13F9D = {
 			isa = PBXGroup;
 			children = (
+				50FA97B61BDC526906CCF2DE /* CaptureProgram */,
 				EB0F2EA953EF92FDBB33936B /* Packages */,
 				76B2B03C22639211B2E8D8CA /* Resources */,
 				679CFB17002278555B0AF763 /* Shared */,
@@ -294,6 +341,7 @@
 				AC1FEB6D76F6D5986517BD7E /* ChatCitations.swift */,
 				25E6B64B367AC42EF626C5EC /* ComposerTextView.swift */,
 				3AAFEA1680A86DED0945BF66 /* ConversationView.swift */,
+				CBE42F7DC1146962DE0042E1 /* DesktopAppearancePanel.swift */,
 				C4D05333E8EC14AA42C04A18 /* DesktopPanel.swift */,
 				57D54FD38CD3C82A1F8F4835 /* FilesPanel.swift */,
 				C6ACC69D412F39A820FF93AF /* InspectorPanels.swift */,
@@ -319,9 +367,22 @@
 			path = Workbench;
 			sourceTree = "<group>";
 		};
+		50FA97B61BDC526906CCF2DE /* CaptureProgram */ = {
+			isa = PBXGroup;
+			children = (
+				AB6855ABD8FF9A266F527AB8 /* Encoder.swift */,
+				2E4E89216B05BCDDFDBCB04C /* main.swift */,
+				5041170420F2C7E1E9CA2153 /* OutputPipe.swift */,
+				489A05E4FA6CA3507A86F3AD /* Streamer.swift */,
+			);
+			name = CaptureProgram;
+			path = "../../host/native/desktop-stream/Sources/desktop-stream";
+			sourceTree = "<group>";
+		};
 		521E965494449FD6E58CCF17 /* Products */ = {
 			isa = PBXGroup;
 			children = (
+				617E23673D53A22CAB93E128 /* desktop-stream */,
 				24FE6CE548CEB211F6B03E6E /* NineVibeMac.app */,
 			);
 			name = Products;
@@ -437,6 +498,7 @@
 		EB0F2EA953EF92FDBB33936B /* Packages */ = {
 			isa = PBXGroup;
 			children = (
+				E2052BEA7AD302A1684E24D3 /* desktop-stream */,
 				FF820648CA1DD2D2FD0B9A05 /* MacCore */,
 				546CB01DE300EF2FB45D1E59 /* VibeProtocol */,
 				429D801AE2F958B23E2A7EC9 /* VibeTransport */,
@@ -470,10 +532,12 @@
 				D8A561B589C730D388996695 /* Sources */,
 				71795161EDF72966A61A6850 /* Resources */,
 				DBEBF9E235110015A92EE171 /* Frameworks */,
+				E905D96842637CBD66FD82DF /* Embed Dependencies */,
 			);
 			buildRules = (
 			);
 			dependencies = (
+				BF357DB232C06CD4B0D00FAD /* PBXTargetDependency */,
 			);
 			name = NineVibeMac;
 			packageProductDependencies = (
@@ -487,6 +551,25 @@
 			productReference = 24FE6CE548CEB211F6B03E6E /* NineVibeMac.app */;
 			productType = "com.apple.product-type.application";
 		};
+		FB26CD9250F50F34ACFA9E55 /* desktop-stream */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 7FD7E9FB2EF430304C05DED2 /* Build configuration list for PBXNativeTarget "desktop-stream" */;
+			buildPhases = (
+				B7BB6833D7C728CDC4C3E5FC /* Sources */,
+				3FFA306D3BB97DCC211D17A7 /* Frameworks */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = "desktop-stream";
+			packageProductDependencies = (
+				82A663ACB89B784CA010E234 /* DesktopStreamCore */,
+			);
+			productName = "desktop-stream";
+			productReference = 617E23673D53A22CAB93E128 /* desktop-stream */;
+			productType = "com.apple.product-type.tool";
+		};
 /* End PBXNativeTarget section */
 
 /* Begin PBXProject section */
@@ -497,6 +580,10 @@
 				LastUpgradeCheck = 1430;
 				TargetAttributes = {
 					4A8AA7A3A25E527FD598DC53 = {
+						DevelopmentTeam = AQ63PRVMQC;
+						ProvisioningStyle = Automatic;
+					};
+					FB26CD9250F50F34ACFA9E55 = {
 						DevelopmentTeam = AQ63PRVMQC;
 						ProvisioningStyle = Automatic;
 					};
@@ -514,6 +601,7 @@
 			minimizedProjectReferenceProxies = 1;
 			packageReferences = (
 				D9A3B1F3D9C2BD5A179C6CF9 /* XCRemoteSwiftPackageReference "SwiftTerm" */,
+				2376F06FFBE36926C1022D43 /* XCLocalSwiftPackageReference "../../host/native/desktop-stream" */,
 				E3B2C7FCBAD8A9DBF2F3DEF1 /* XCLocalSwiftPackageReference "../MacCore" */,
 				A3485B1A4A0EC0AABAA2CADE /* XCLocalSwiftPackageReference "../../ios/VibeProtocol" */,
 				4CA72F40156DA4A88E81DA9B /* XCLocalSwiftPackageReference "../../ios/VibeTransport" */,
@@ -524,6 +612,7 @@
 			projectDirPath = "";
 			projectRoot = "";
 			targets = (
+				FB26CD9250F50F34ACFA9E55 /* desktop-stream */,
 				4A8AA7A3A25E527FD598DC53 /* NineVibeMac */,
 			);
 		};
@@ -624,6 +713,17 @@
 /* End PBXResourcesBuildPhase section */
 
 /* Begin PBXSourcesBuildPhase section */
+		B7BB6833D7C728CDC4C3E5FC /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				58A7F01A494A3B77B223E245 /* Encoder.swift in Sources */,
+				D8F94B8AA37F9999F45E4053 /* OutputPipe.swift in Sources */,
+				35D8B133477198FDB0958C8D /* Streamer.swift in Sources */,
+				0E3D6ACE18F24460550E307D /* main.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 		D8A561B589C730D388996695 /* Sources */ = {
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
@@ -634,6 +734,7 @@
 				1465984A319430CEDB2310CB /* ComposerTextView.swift in Sources */,
 				FA17F8EF3B9A2561A5F4E036 /* ConversationView.swift in Sources */,
 				52EBB3EE8B1CE4B72DD47C00 /* DashboardWindowView.swift in Sources */,
+				5935020C78F705483598294C /* DesktopAppearancePanel.swift in Sources */,
 				F7A7F56E4802F95CDF10271A /* DesktopPanel.swift in Sources */,
 				15024CF3654A1D56A2C21B94 /* DesktopRenderer.swift in Sources */,
 				024E5E6143B6A07F37B9BED6 /* FilesPanel.swift in Sources */,
@@ -667,6 +768,14 @@
 		};
 /* End PBXSourcesBuildPhase section */
 
+/* Begin PBXTargetDependency section */
+		BF357DB232C06CD4B0D00FAD /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = FB26CD9250F50F34ACFA9E55 /* desktop-stream */;
+			targetProxy = 5343C72F5D828DA21B0D20C5 /* PBXContainerItemProxy */;
+		};
+/* End PBXTargetDependency section */
+
 /* Begin PBXVariantGroup section */
 		7F75BDF7AEBB9B5D07DD5D26 /* InfoPlist.strings */ = {
 			isa = PBXVariantGroup;
@@ -680,6 +789,25 @@
 /* End PBXVariantGroup section */
 
 /* Begin XCBuildConfiguration section */
+		0A565AAD0BDDA15D32AA2A1E /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_STYLE = Automatic;
+				COMBINE_HIDPI_IMAGES = YES;
+				DEVELOPMENT_TEAM = AQ63PRVMQC;
+				ENABLE_HARDENED_RUNTIME = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = "cc.9vibe.mac.desktop-stream";
+				PRODUCT_MODULE_NAME = desktop_stream;
+				PRODUCT_NAME = "desktop-stream";
+				SDKROOT = macosx;
+				SKIP_INSTALL = YES;
+			};
+			name = Release;
+		};
 		19AFC34C9034302430E39C8A /* Release */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
@@ -852,6 +980,25 @@
 			};
 			name = Release;
 		};
+		E3462A9923CB699E9738E4A2 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_STYLE = Automatic;
+				COMBINE_HIDPI_IMAGES = YES;
+				DEVELOPMENT_TEAM = AQ63PRVMQC;
+				ENABLE_HARDENED_RUNTIME = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = "cc.9vibe.mac.desktop-stream";
+				PRODUCT_MODULE_NAME = desktop_stream;
+				PRODUCT_NAME = "desktop-stream";
+				SDKROOT = macosx;
+				SKIP_INSTALL = YES;
+			};
+			name = Debug;
+		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
@@ -860,6 +1007,15 @@
 			buildConfigurations = (
 				4229140A122CA8E5D874279D /* Debug */,
 				19AFC34C9034302430E39C8A /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		7FD7E9FB2EF430304C05DED2 /* Build configuration list for PBXNativeTarget "desktop-stream" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				E3462A9923CB699E9738E4A2 /* Debug */,
+				0A565AAD0BDDA15D32AA2A1E /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Debug;
@@ -876,6 +1032,10 @@
 /* End XCConfigurationList section */
 
 /* Begin XCLocalSwiftPackageReference section */
+		2376F06FFBE36926C1022D43 /* XCLocalSwiftPackageReference "../../host/native/desktop-stream" */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = "../../host/native/desktop-stream";
+		};
 		4CA72F40156DA4A88E81DA9B /* XCLocalSwiftPackageReference "../../ios/VibeTransport" */ = {
 			isa = XCLocalSwiftPackageReference;
 			relativePath = ../../ios/VibeTransport;
@@ -910,6 +1070,10 @@
 			isa = XCSwiftPackageProductDependency;
 			package = D9A3B1F3D9C2BD5A179C6CF9 /* XCRemoteSwiftPackageReference "SwiftTerm" */;
 			productName = SwiftTerm;
+		};
+		82A663ACB89B784CA010E234 /* DesktopStreamCore */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = DesktopStreamCore;
 		};
 		9475904D90CD23282B9A7686 /* WorkbenchCore */ = {
 			isa = XCSwiftPackageProductDependency;

@@ -30,6 +30,7 @@ import { remoteLog } from "../utils/remoteLog.js";
 import { REMOTE_CONFIG } from "../REMOTE_CONFIG.js";
 import { pushUiLog, getPermissions, refreshPermissionsAsync, triggerFastPermissionPoll } from "../../../api/ui.js";
 import { requestAccessibilityPrompt } from "../../../cli/utils/permissions.js";
+import { boundsOf, startVideo } from "../video/startVideo.js";
 
 export class ScreenHandler {
   constructor(resourceManager, robot, options = {}) {
@@ -38,10 +39,11 @@ export class ScreenHandler {
     this.onMonitorSelected = typeof options.onMonitorSelected === "function" ? options.onMonitorSelected : null;
   }
 
-  _enrichDimensions(dims) {
+  _enrichDimensions(clientData, dims) {
     const perms = getPermissions();
     const inputControlAllowed = process.platform !== "darwin" || Boolean(perms?.accessibility);
-    return { ...dims, inputControlAllowed };
+    // Video never has the pointer in it, whatever the last tile capture had.
+    return { ...dims, cursorCaptured: Boolean(dims.cursorCaptured) && !clientData.video, inputControlAllowed };
   }
 
   _applyRequestedMonitor(socket, clientData, requestedIndex) {
@@ -77,7 +79,7 @@ export class ScreenHandler {
         // swap its canvas before the first tiles of this monitor arrive. Dimensions
         // come straight from metadata (no capture) so this can't fail mid-switch.
         const tm = clientData.tileManager;
-        protocol.emit("screen-dimensions", this._enrichDimensions({
+        protocol.emit("screen-dimensions", this._enrichDimensions(clientData, {
           width: tm.scaledWidth,
           height: tm.scaledHeight,
           tileWidth: tm.tileSize,
@@ -93,6 +95,8 @@ export class ScreenHandler {
           captureW: entry.w,
           captureH: entry.h
         });
+        // The viewer threw its picture away; a still screen makes no new one by itself.
+        if (clientData.video && !clientData.video.setBounds(boundsOf(entry))) clientData.video.requestKey();
 
         clientData.idleFrameCount = 0;
         this.resourceManager.updateClientActivity(socket.id);
@@ -106,6 +110,7 @@ export class ScreenHandler {
     socket.on("request-screen", requireAuth(async () => {
       const clientData = this.resourceManager.getClient(socket.id);
       if (!clientData) return;
+      if (clientData.video) return clientData.video.requestKey();
       try {
         const changedTiles = await clientData.tileManager.detectChangedTiles();
         if (changedTiles.length > 0) {
@@ -121,6 +126,8 @@ export class ScreenHandler {
     socket.on("request-screen-with-hashes", requireAuth(async (data) => {
       const clientData = this.resourceManager.getClient(socket.id);
       if (!clientData) return;
+      // A viewer that still waits for its first picture asks this way; tiles would only be in its way.
+      if (clientData.video) return clientData.video.requestKey();
       try {
         const clientTileHashes = Array.isArray(data?.tileHashes) ? data.tileHashes : [];
         const result = await clientData.tileManager.compareClientTileHashes(clientTileHashes);
@@ -149,6 +156,8 @@ export class ScreenHandler {
         clearTimeout(clientData.streamingTimeout);
         clientData.streamingTimeout = null;
       }
+      clientData.video?.stop();
+      clientData.video = null;
 
       remoteLog.lifecycle("🚀 Remote streaming started");
       // Surface active tile codec in /logs to verify WebP is live (once per stream start)
@@ -180,19 +189,6 @@ export class ScreenHandler {
         clientData.fastStartFrameTs = null;
       }
 
-      try {
-        if (typeof data?.monitorIndex === "number" && Number.isInteger(data.monitorIndex)) {
-          this._applyRequestedMonitor(socket, clientData, data.monitorIndex);
-        }
-        // Reset tile hashes so server sends a full frame on restart
-        clientData.tileManager.lastTileChecksums.clear();
-        refreshPermissionsAsync().catch(() => {});
-        const dimensions = await clientData.tileManager.getScreenDimensions();
-        protocol.emit("screen-dimensions", this._enrichDimensions(dimensions));
-      } catch (err) {
-        remoteLog.error("Get dimensions error:", err);
-      }
-
       const streamLoop = async () => {
         if (!socket.connected || !clientData.isStreaming || clientData.streamGen !== myGen) {
           clientData.streamingTimeout = null;
@@ -217,7 +213,7 @@ export class ScreenHandler {
 
             if (result.dimensionsChanged && socket.connected) {
               const tm = clientData.tileManager;
-              protocol.emit("screen-dimensions", this._enrichDimensions({
+              protocol.emit("screen-dimensions", this._enrichDimensions(clientData, {
                 width: tm.scaledWidth,
                 height: tm.scaledHeight,
                 tileWidth: tm.tileSize,
@@ -273,13 +269,51 @@ export class ScreenHandler {
         }
       };
 
-      streamLoop();
+      // The video stream can give up at any time, also before the viewer has its dimensions; tiles come after those.
+      let hasDimensions = false;
+      const onVideoFail = (failure) => {
+        const reason = failure.split(":")[0];
+        clientData.video = null;
+        protocol.emit("video-stopped", { reason });
+        // Somebody at the computer ended the sharing: showing the screen another way is not for us to decide.
+        if (reason === "user-stopped") { clientData.isStreaming = false; return; }
+        clientData.tileManager.lastTileChecksums.clear();
+        clientData._lastQualityKey = null;
+        this._applyLinkLevel(clientData);
+        this._followMonitors(clientData);
+        if (!hasDimensions) return;
+        this._sendDimensions(clientData, protocol);
+        streamLoop();
+      };
+
+      try {
+        if (typeof data?.monitorIndex === "number" && Number.isInteger(data.monitorIndex)) {
+          this._applyRequestedMonitor(socket, clientData, data.monitorIndex);
+        }
+        clientData.video = startVideo({
+          clientData, protocol, offer: data?.video,
+          onMonitorCheck: () => { if (this._followMonitors(clientData)) this._sendDimensions(clientData, protocol); },
+          onFail: onVideoFail
+        });
+        // Reset tile hashes so server sends a full frame on restart
+        clientData.tileManager.lastTileChecksums.clear();
+        refreshPermissionsAsync().catch(() => {});
+        const dimensions = await clientData.tileManager.getScreenDimensions();
+        protocol.emit("screen-dimensions", this._enrichDimensions(clientData, dimensions));
+      } catch (err) {
+        remoteLog.error("Get dimensions error:", err);
+      }
+
+      hasDimensions = true;
+      if (!clientData.video) streamLoop();
     }));
 
     socket.on("stop-streaming", () => {
       const clientData = this.resourceManager.getClient(socket.id);
       if (!clientData) return;
       clientData.isStreaming = false;
+      clientData.video?.stop();
+      clientData.video = null;
       clientData.fastStartActive = false;
       clientData.fastStartDelivered = false;
       clientData.fastStartFrameTs = null;
@@ -318,6 +352,14 @@ export class ScreenHandler {
       }
     }));
 
+    socket.on("video-ack", requireAuth((data) => {
+      this.resourceManager.getClient(socket.id)?.video?.ack(data?.seq);
+    }));
+
+    socket.on("video-key", requireAuth(() => {
+      this.resourceManager.getClient(socket.id)?.video?.requestKey();
+    }));
+
     socket.on("get-screen-dimensions", requireAuth(async (data) => {
       const clientData = this.resourceManager.getClient(socket.id);
       if (!clientData) return;
@@ -342,9 +384,11 @@ export class ScreenHandler {
             const entry = clientData.monitorManager.getActive();
             if (entry) clientData.tileManager.setMonitor(entry.mon);
           }
+          const active = clientData.monitorManager.getActive();
+          if (active) clientData.video?.setBounds(boundsOf(active));
         }
         const dimensions = await clientData.tileManager.getScreenDimensions();
-        protocol.emit("screen-dimensions", this._enrichDimensions(dimensions));
+        protocol.emit("screen-dimensions", this._enrichDimensions(clientData, dimensions));
         // Re-send monitor list: the initial "monitors" emit on socket setup
         // races the client's listener registration (client opens the remote UI
         // after connect), so the first event is lost and the switcher never
@@ -418,6 +462,7 @@ export class ScreenHandler {
       }
       clientData._protocol = protocol;
       this._applyLinkLevel(clientData);
+      clientData.video?.setMode(clientData.qualityMode ?? "auto");
       clientData.tileManager.setFocusRect(rect);
       if (rect) {
         const active = clientData.tileManager.activeTileSet?.size || 0;
@@ -429,6 +474,25 @@ export class ScreenHandler {
       }
     }));
   }
+  // The tile loop notices a changed display when it captures; video does not go through it, so it looks here.
+  _followMonitors(clientData) {
+    if (!clientData.monitorManager.refresh()) return false;
+    const entry = clientData.monitorManager.getActive();
+    if (!entry) return false;
+    clientData.tileManager.setMonitor(entry.mon);
+    clientData.video?.setBounds(boundsOf(entry));
+    return true;
+  }
+
+  async _sendDimensions(clientData, protocol) {
+    try {
+      protocol.emit("screen-dimensions", this._enrichDimensions(clientData, await clientData.tileManager.getScreenDimensions()));
+      protocol.emit("monitors", { list: clientData.monitorManager.list(), activeIndex: clientData.monitorManager.getActiveIndex() });
+    } catch (err) {
+      remoteLog.error("Get dimensions error:", err);
+    }
+  }
+
   // The picture the viewer asked for, stepped down by the link level. Nothing changes while the level is 0 (a fast link).
   _applyLinkLevel(clientData) {
     if (clientData.fastStartActive) {
@@ -460,6 +524,7 @@ export class ScreenHandler {
   }
 
   _emitStreamQuality(clientData, tier, profile) {
+    if (clientData.video) return;
     const mode = clientData.qualityMode || "auto";
     const key = `${mode}:${tier}:${profile.outputScale.toFixed(2)}:${profile.jpegQuality}`;
     if (clientData._lastQualityKey === key) return;

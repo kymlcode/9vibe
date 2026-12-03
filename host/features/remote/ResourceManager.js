@@ -69,6 +69,8 @@ export class ResourceManager {
     try {
       // Stop adaptive streaming
       clientData.isStreaming = false;
+      clientData.video?.stop();
+      clientData.video = null;
       if (clientData?.streamingTimeout) {
         clearTimeout(clientData.streamingTimeout);
         clientData.streamingTimeout = null;

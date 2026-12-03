@@ -33,6 +33,9 @@ struct DesktopPanel: View {
                     .labelsHidden()
                     .fixedSize()
                     .t3PointerCursor()
+                    Button { controller.showsStats.toggle() } label: { Image(systemName: "gauge.with.dots.needle.67percent") }
+                        .buttonStyle(.borderless)
+                        .t3Tooltip("Show frame rate and delay")
                     if controller.monitors.count > 1 {
                         Menu {
                             ForEach(controller.monitors) { m in
@@ -89,8 +92,8 @@ extension RemoteDesktopSession.QualityMode {
     }
 }
 
-/// Owns the computer's screen while shown: starts the stream, draws tiles into one bitmap (`DesktopRenderer`, shared with
-/// iOS), acknowledges frames, and turns pointer and key events into input.
+/// Owns the computer's screen while shown: starts the stream, plays the video (`DesktopVideoPlayer`) or draws tiles into one
+/// bitmap (`DesktopRenderer`, shared with iOS), acknowledges frames, and turns pointer and key events into input.
 @MainActor
 @Observable
 final class DesktopController {
@@ -100,6 +103,12 @@ final class DesktopController {
     private(set) var screen: RemoteDesktopSession.ScreenInfo?
     private(set) var monitors: [RemoteDesktopSession.Monitor] = []
     private(set) var quality: RemoteDesktopSession.QualityMode = .auto
+    /// The video layer covers the tile picture.
+    private(set) var showsVideo = false
+    var showsStats = UserDefaults.standard.bool(forKey: "workbenchDesktopStats") {
+        didSet { UserDefaults.standard.set(showsStats, forKey: "workbenchDesktopStats") }
+    }
+    @ObservationIgnored let video = DesktopVideoPlayer()
     @ObservationIgnored private let renderer = DesktopRenderer()
     @ObservationIgnored private var started = false
     @ObservationIgnored private var lastViewport: (Double, Double) = (1280, 2)
@@ -108,7 +117,26 @@ final class DesktopController {
     init(session: ComputerSession) {
         self.session = session
         quality = UserDefaults.standard.string(forKey: "workbenchDesktopQuality").flatMap(RemoteDesktopSession.QualityMode.init(rawValue:)) ?? .auto
+        video.onShown = { [weak self] shown in DispatchQueue.main.async { MainActor.assumeIsolated { self?.videoShown(shown) } } }
+        video.onFailed = { [weak self] sequence in
+            DispatchQueue.main.async { MainActor.assumeIsolated { if let self, self.started { self.desktop.videoFailed(sequence) } } }
+        }
     }
+
+    private func videoShown(_ shown: DesktopVideoPlayer.Shown) {
+        guard started else { return }
+        desktop.videoShown(shown.sequence, decodeMs: shown.decodeMs)
+        if !showsVideo && desktop.isVideo { showsVideo = true }
+    }
+
+    var hasPicture: Bool { showsVideo || image != nil }
+    /// The size the picture is laid out with; only its proportions matter.
+    var pictureSize: CGSize? {
+        if showsVideo, let screen { return CGSize(width: screen.width, height: screen.height) }
+        return image.map { CGSize(width: $0.width, height: $0.height) }
+    }
+
+    func stats() -> StreamStats? { started ? desktop.stats() : nil }
 
     private var desktop: RemoteDesktopSession { session.desktop }
     var isThisMac: Bool { session.profile.kind == .thisMac }
@@ -122,16 +150,22 @@ final class DesktopController {
         started = true
         desktop.begin(owner: self)
         desktop.onBatch = { [renderer] batch in renderer.draw(batch) }
+        desktop.videoCodecs = DesktopVideoPlayer.codecs
+        desktop.onVideo = { [video] packet in video.play(packet) }
         desktop.onStateChange = { [weak self] s in self?.state = s }
         desktop.onScreen = { [weak self] info in
             guard let self else { return }
             let same = self.screen.map { $0.width == info.width && $0.height == info.height } ?? false
             self.screen = info
-            if !same { self.renderer.reset(width: info.width, height: info.height) }
+            if !same {
+                self.renderer.reset(width: info.width, height: info.height)
+                self.video.reset()
+            }
         }
         desktop.onReset = { [weak self] in
             guard let self, let s = self.screen else { return }
             self.renderer.reset(width: s.width, height: s.height)
+            self.video.reset()
         }
         desktop.onMonitors = { [weak self] in
             guard let self else { return }
@@ -157,7 +191,11 @@ final class DesktopController {
         renderer.snapshot { [weak self] snap in
             guard let self else { return }
             if let img = snap.image { self.image = img }
-            if snap.timestamp > 0 { self.desktop.acknowledge(timestamp: snap.timestamp) }
+            if snap.timestamp > 0 {
+                // Only now: until the first tiles are there, the last video picture is better than an empty canvas.
+                if self.showsVideo && !self.desktop.isVideo { self.showsVideo = false }
+                self.desktop.acknowledge(timestamp: snap.timestamp)
+            }
             if snap.needsResync { try? self.desktop.requestFullFrame() }
         }
     }
@@ -258,6 +296,12 @@ struct DesktopScreen: View {
                 Color.black
                 DesktopCanvas(controller: controller)
                 overlay
+                if controller.showsStats, controller.state == .streaming {
+                    DesktopStatsReadout(stats: { controller.stats() })
+                        .padding(8)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                        .allowsHitTesting(false)
+                }
             }
             .onAppear { controller.start(viewWidth: geo.size.width, scale: Double(NSScreen.main?.backingScaleFactor ?? 2)) }
             .onChange(of: geo.size.width) { _, w in controller.start(viewWidth: w, scale: Double(NSScreen.main?.backingScaleFactor ?? 2)) }
@@ -268,7 +312,7 @@ struct DesktopScreen: View {
     private var overlay: some View {
         switch controller.state {
         case .idle, .waitingForHost:
-            if controller.image == nil { TaoGeometricLoader(size: .regular, color: .white) }
+            if !controller.hasPicture { TaoGeometricLoader(size: .regular, color: .white) }
         case .stillWaiting:
             Text("Still waiting for the first picture…").foregroundStyle(.white.opacity(0.8))
         case .unavailable(let reason):
@@ -298,6 +342,28 @@ struct DesktopScreen: View {
         case .noFrames: "Nothing arrived. The host there probably lacks Screen Recording or Accessibility permission."
         case .hostUnavailable: "The computer cannot share its screen right now."
         case .captureFailed(let text): "Screen capture failed: \(text)"
+        case .stoppedAtComputer: "Screen sharing was stopped on the computer."
+        }
+    }
+}
+
+/// What the stream does right now, updated once a second.
+private struct DesktopStatsReadout: View {
+    let stats: () -> StreamStats?
+
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: 1)) { _ in
+            if let s = stats() {
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(verbatim: s.rateText)
+                    if let delay = s.delayMs { Text("Delay \(delay) ms") }
+                    Text(verbatim: s.pictureText).opacity(0.75)
+                }
+                .font(.system(size: 11, weight: .medium, design: .monospaced))
+                .foregroundStyle(.white)
+                .padding(.horizontal, 8).padding(.vertical, 5)
+                .background(.black.opacity(0.6), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+            }
         }
     }
 }
@@ -309,17 +375,24 @@ struct DesktopCanvas: NSViewRepresentable {
     func makeNSView(context: Context) -> CanvasView {
         let v = CanvasView()
         v.controller = controller
+        v.setVideo(controller.video.makeLayer())
         return v
     }
 
     func updateNSView(_ nsView: CanvasView, context: Context) {
-        nsView.controller = controller
+        if nsView.controller !== controller {
+            nsView.controller = controller
+            nsView.setVideo(controller.video.makeLayer())
+        }
         nsView.setImage(controller.image)
+        nsView.showVideo(controller.showsVideo, size: controller.pictureSize)
     }
 
     final class CanvasView: NSView {
         weak var controller: DesktopController?
         private var image: CGImage?
+        private var videoLayer: CALayer?
+        private var videoSize: CGSize?
         private var tracking: NSTrackingArea?
 
         override var acceptsFirstResponder: Bool { true }
@@ -340,6 +413,45 @@ struct DesktopCanvas: NSViewRepresentable {
             layer?.contents = img
         }
 
+        func setVideo(_ new: CALayer) {
+            videoLayer?.removeFromSuperlayer()
+            videoLayer = new
+            new.isHidden = true
+            layer?.addSublayer(new)
+            placeVideo()
+        }
+
+        func showVideo(_ shown: Bool, size: CGSize?) {
+            guard videoLayer?.isHidden == shown || size != videoSize else { return }
+            videoSize = size
+            placeVideo()
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            videoLayer?.isHidden = !shown
+            CATransaction.commit()
+        }
+
+        override func layout() {
+            super.layout()
+            placeVideo()
+        }
+
+        private func placeVideo() {
+            guard let rect = pictureRect else { return }
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            videoLayer?.frame = rect
+            CATransaction.commit()
+        }
+
+        /// Where the picture is: aspect-fit in the middle of the view.
+        private var pictureRect: CGRect? {
+            guard let size = controller?.pictureSize, size.width > 0, size.height > 0, bounds.width > 0, bounds.height > 0 else { return nil }
+            let scale = min(bounds.width / size.width, bounds.height / size.height)
+            let w = size.width * scale, h = size.height * scale
+            return CGRect(x: (bounds.width - w) / 2, y: (bounds.height - h) / 2, width: w, height: h)
+        }
+
         override func updateTrackingAreas() {
             super.updateTrackingAreas()
             if let tracking { removeTrackingArea(tracking) }
@@ -350,14 +462,9 @@ struct DesktopCanvas: NSViewRepresentable {
 
         /// Point in the view -> percent of the remote screen, using the aspect-fit rectangle of the picture.
         private func percent(_ event: NSEvent) -> CGPoint? {
-            guard let image else { return nil }
+            guard let rect = pictureRect else { return nil }
             let p = convert(event.locationInWindow, from: nil)
-            let iw = CGFloat(image.width), ih = CGFloat(image.height)
-            guard iw > 0, ih > 0, bounds.width > 0, bounds.height > 0 else { return nil }
-            let scale = min(bounds.width / iw, bounds.height / ih)
-            let w = iw * scale, h = ih * scale
-            let origin = CGPoint(x: (bounds.width - w) / 2, y: (bounds.height - h) / 2)
-            let x = (p.x - origin.x) / w * 100, y = (p.y - origin.y) / h * 100
+            let x = (p.x - rect.minX) / rect.width * 100, y = (p.y - rect.minY) / rect.height * 100
             return CGPoint(x: min(max(x, 0), 100), y: min(max(y, 0), 100))
         }
 

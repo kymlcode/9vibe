@@ -30,11 +30,15 @@ final class RemoteDesktopModel {
     private static let modeKey = "remoteDesktopMode"
     private static let controlKey = "remoteDesktopControlShortcuts"
     private static let qualityKey = "remoteDesktopQualityMode"
+    private static let statsKey = "remoteDesktopStats"
     private static func monitorKey(for profileID: UUID) -> String { "remoteDesktopMonitor.\(profileID.uuidString)" }
 
     @ObservationIgnored let host: HostSession
     @ObservationIgnored private let desktop: RemoteDesktopSession
+    /// The picture when the computer sends image tiles, and its size in both cases.
     @ObservationIgnored let renderer = DesktopRenderer()
+    /// The picture when the computer sends hardware video.
+    @ObservationIgnored let video = DesktopVideoPlayer()
 
     var mode: Mode { didSet { UserDefaults.standard.set(mode.rawValue, forKey: Self.modeKey) } }
     /// Copy and Paste send Ctrl instead of Cmd (a Windows or Linux computer).
@@ -45,6 +49,10 @@ final class RemoteDesktopModel {
     private(set) var activeQualityTier: RemoteDesktopSession.QualityTier = .ultra
     /// Last smoothed frame-ack RTT reported by the host (ms), if available.
     private(set) var streamRttMs: Int?
+    /// The video layer covers the tile picture.
+    private(set) var showsVideo = false
+    /// The readout of frame rate, delay and data rate on the picture.
+    var showsStats: Bool { didSet { UserDefaults.standard.set(showsStats, forKey: Self.statsKey) } }
     private(set) var screen: RemoteDesktopSession.ScreenInfo?
     private(set) var monitors: [RemoteDesktopSession.Monitor] = []
     private(set) var activeMonitor: Int?
@@ -126,6 +134,7 @@ final class RemoteDesktopModel {
         case .unavailable(.noFrames): return .nothingArrived
         case .unavailable(.hostUnavailable): return .computerRefused(nil)
         case .unavailable(.captureFailed(let text)): return .computerRefused(text)
+        case .unavailable(.stoppedAtComputer): return .computerRefused(String(localized: "Screen sharing was stopped on the computer."))
         }
     }
 
@@ -134,6 +143,7 @@ final class RemoteDesktopModel {
         desktop = host.remoteDesktop
         mode = UserDefaults.standard.string(forKey: Self.modeKey).flatMap(Mode.init(rawValue:)) ?? .touchpad
         controlShortcuts = UserDefaults.standard.bool(forKey: Self.controlKey)
+        showsStats = UserDefaults.standard.bool(forKey: Self.statsKey)
         let savedQuality = UserDefaults.standard.string(forKey: Self.qualityKey)
             .flatMap(RemoteDesktopSession.QualityMode.init(rawValue:)) ?? .auto
         qualityMode = savedQuality
@@ -147,6 +157,8 @@ final class RemoteDesktopModel {
         }
         monitors = desktop.monitors
         activeMonitor = desktop.activeMonitorIndex ?? desktop.preferredMonitorIndex
+        video.onShown = { [weak self] shown in DispatchQueue.main.async { MainActor.assumeIsolated { self?.videoShown(shown) } } }
+        video.onFailed = { [weak self] sequence in DispatchQueue.main.async { MainActor.assumeIsolated { self?.videoFailed(sequence) } } }
     }
 
     // MARK: lifecycle
@@ -171,6 +183,8 @@ final class RemoteDesktopModel {
     private func wireDesktopCallbacks() {
         desktop.begin(owner: self)
         desktop.onBatch = { [weak self] batch in self?.renderer.draw(batch) }
+        desktop.videoCodecs = DesktopVideoPlayer.codecs
+        desktop.onVideo = { [video] packet in video.play(packet) }
         desktop.onStateChange = { [weak self] state in
             guard let self else { return }
             self.desktopState = state
@@ -183,6 +197,7 @@ final class RemoteDesktopModel {
         desktop.onReset = { [weak self] in
             guard let self, let screen = self.screen else { return }
             self.renderer.reset(width: screen.width, height: screen.height)
+            self.video.reset()
         }
         desktop.onMonitors = { [weak self] in
             guard let self else { return }
@@ -472,7 +487,8 @@ final class RemoteDesktopModel {
                 case .idle:
                     self.startIfPossible()
                 case .waitingForHost, .stillWaiting:
-                    if delayNs >= 1_300_000_000 {
+                    // A host that answered is making the first picture; starting over on a slow link would never get one.
+                    if delayNs >= 1_300_000_000, !self.desktop.isAnswered {
                         // Re-kick start-stream if the initial fastStart request raced cold-start admission.
                         self.desktop.stop()
                         self.startIfPossible()
@@ -513,7 +529,10 @@ final class RemoteDesktopModel {
         let same = screen.map { $0.width == info.width && $0.height == info.height } ?? false
         screen = info
         // The same size means the same screen: the full frame that follows a restart paints over it, with no black flash.
-        if !same { renderer.reset(width: info.width, height: info.height) }
+        if !same {
+            renderer.reset(width: info.width, height: info.height)
+            video.reset()
+        }
     }
 
     func selectMonitor(_ index: Int) {
@@ -530,8 +549,25 @@ final class RemoteDesktopModel {
     /// A frame is on screen: let the host send the next one.
     func painted(_ timestamp: Double) {
         lastPaintedAt = Date()
+        // Only now: until the first tiles are there, the last video picture is better than an empty canvas.
+        if showsVideo && !desktop.isVideo { showsVideo = false }
         desktop.acknowledge(timestamp: timestamp)
     }
+
+    private func videoShown(_ shown: DesktopVideoPlayer.Shown) {
+        guard desktop.isOwner(self) else { return }
+        desktop.videoShown(shown.sequence, decodeMs: shown.decodeMs)
+        lastPaintedAt = Date()
+        if !showsVideo && desktop.isVideo { showsVideo = true }
+    }
+
+    private func videoFailed(_ sequence: UInt32) {
+        guard desktop.isOwner(self) else { return }
+        desktop.videoFailed(sequence)
+    }
+
+    /// For the readout, which asks once a second.
+    func stats() -> StreamStats? { desktop.isOwner(self) ? desktop.stats() : nil }
 
     /// Frames were dropped to keep up: ask for the whole screen again (at most every 2 seconds).
     func resyncNeeded() {

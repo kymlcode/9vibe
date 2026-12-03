@@ -106,6 +106,8 @@ export const FILE_TRANSFER = {
 // Kept small on purpose: everything buffered here sits in front of acks and pings on the same connection, and over a slow link
 // (a relay with a home uplink of a few hundred KB/s) a megabyte is several seconds of delay.
 export const WS_BINARY_BACKPRESSURE_BYTES = 256 * 1024;
+// Screen video is limited by the viewer's acknowledgements; more than this waiting means the link stopped.
+export const WS_VIDEO_BACKPRESSURE_BYTES = 2 * 1024 * 1024;
 // Wait before a file chunk that hit the backpressure cap is offered again.
 export const FILE_BACKPRESSURE_RETRY_MS = 10;
 

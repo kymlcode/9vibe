@@ -791,6 +791,16 @@ NOT verified: live multi-monitor switching between a primary display using `scre
 - The Workbench timeline uses a native bottom anchor and explicitly scrolls to the latest row when opening a cached thread, receiving its initial history or sending a prompt. Streaming row insertions follow without stacking scroll animations.
 - `xcodebuild build -project mac/App/9VibeMac.xcodeproj -scheme NineVibeMac -configuration Debug -destination 'platform=macOS,arch=arm64' -disableAutomaticPackageResolution -skipPackagePluginValidation` succeeded. `swift test` in `mac/WorkbenchCore` passed all 45 tests. Interactive verification in the running Mac app remains outstanding.
 
+## 2026-12-04 — Appearance settings finished, remote desktop video, the capture program in the bundle
 
+- **Appearance**: `main` did not compile since `e8d4cce`. Settings storage (`MacCore/MacAppearance.swift`), the six themes and their use in `WorkbenchTheme` were there, the panel they open (`DesktopAppearancePanel`) was not. It exists now (`mac/App/Sources/Workbench/DesktopAppearancePanel.swift`): colour mode, a theme for light and one for dark, contrast, glass opacity, chat width, panel animation, terminal font and size, restore defaults. Ranges follow T3 Code's settings.
+- The terminal pane now reads the terminal font and size, also while it is open. The stored default size was 14 and unused; it is 12.5 now, which is what the terminal already showed.
+- **Remote desktop panel**: draws the hardware video of `shared/protocol.md` 11a-2, with a button for the same readout as on the phone.
+- **Bundle**: the Xcode target `desktop-stream` builds `host/native/desktop-stream` into `TAO.app/Contents/Helpers/`, and `HostEnvironment` passes its path to the host as `VIBE9_DESKTOP_STREAM`. A host that TAO.app did not start does not get it.
 
+Verified:
+- Release build of `NineVibeMac` into a separate DerivedData folder: `BUILD SUCCEEDED`; `codesign --verify --deep --strict` passes, the helper is signed with the team and hardened runtime.
+- `(cd mac/MacCore && swift test)`: 0 failures.
+- The appearance panel rendered off screen in light and dark at 720 pt width and looked at.
 
+NOT verified: the new build was not launched, because the user's TAO.app and host were running and were left alone. So: clicking through the appearance panel, a font change in an open terminal, the video panel on screen, and the host finding and starting the bundled program with the app's Screen Recording permission.

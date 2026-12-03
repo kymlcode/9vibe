@@ -16,6 +16,12 @@ import SwiftUI
 final class HostModel {
     static let shared = HostModel()
 
+    /// Shipped inside the app; nil in a build without it, and then the host looks in its checkout.
+    private static let captureProgram: String? = {
+        let file = Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/desktop-stream").path
+        return FileManager.default.isExecutableFile(atPath: file) ? file : nil
+    }()
+
     enum Phase: Equatable {
         case checking
         case stopped
@@ -530,7 +536,7 @@ final class HostModel {
             refusal = nil
             if healthy { return }                       // a host is already there: the poll attaches to it
             guard let node, let hostRoot else { return }
-            let env = HostEnvironment.make(base: launchEnv, home: home)
+            let env = HostEnvironment.make(base: launchEnv, home: home, captureProgram: Self.captureProgram)
             do {
                 unhealthyRunningTicks = 0
                 wasHealthyOnce = false
