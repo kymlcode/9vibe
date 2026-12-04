@@ -23,9 +23,29 @@ export function buildQRString(url) {
   });
 }
 
+/** `temp` is null when no one-time code could be made. */
+export function printConnectionInfo(permanentKey, temp, { isTTY = Boolean(process.stdout.isTTY) } = {}) {
+  // Output that goes to a file is a log: the key and the code must not be in it.
+  if (!isTTY) {
+    console.log("Ready to pair. The key and the code are shown in the app, or by `9vibe key` and `9vibe otk`.");
+    return;
+  }
+  const width = Math.min(TUI.headerWidth, process.stdout.columns || 55);
+  if (temp) {
+    showQRCode(connectUrlOf(WORKER_URL, temp));
+    console.log(chalk.gray(`\nQR will expire in 10 minutes (one-time use)\n`));
+  } else {
+    console.log(chalk.red("\n❌ Failed to create one-time key — generate a new one from the menu"));
+  }
+  console.log(COLORS.orange("═".repeat(width)));
+  console.log(chalk.white("App URL".padEnd(14)) + chalk.gray(`${WORKER_URL}/login`));
+  if (temp) console.log(chalk.white("One-Time Key".padEnd(14)) + COLORS.orange.bold(temp.oneTimeKey));
+  console.log(chalk.white("Key".padEnd(14)) + chalk.gray(permanentKey));
+  console.log(COLORS.orange("═".repeat(width)));
+}
+
 export async function showConnectionInfo(selectedKey, tunnelUrl) {
   const tempKeyData = await createTempKey(selectedKey, WORKER_URL);
-  const width = Math.min(TUI.headerWidth, process.stdout.columns || 55);
 
   // A failed temp key must never hold the UI on the progress screen: the server
   // and tunnel are already up, only the QR is missing. Reach READY without one —
@@ -33,33 +53,17 @@ export async function showConnectionInfo(selectedKey, tunnelUrl) {
   if (!tempKeyData) {
     logger.warn("Temp key creation failed — showing UI without a QR");
     await setStep(STEP.READY, { tunnelUrl, permanentKey: selectedKey, workerUrl: WORKER_URL });
-    console.log(chalk.red("\n❌ Failed to create one-time key — generate a new one from the menu"));
-    console.log(COLORS.orange("═".repeat(width)));
-    console.log(chalk.white("App URL".padEnd(14)) + chalk.gray(`${WORKER_URL}/login`));
-    console.log(chalk.white("Key".padEnd(14)) + chalk.gray(selectedKey));
-    console.log(COLORS.orange("═".repeat(width)));
-    return;
+  } else {
+    await setStep(STEP.READY, {
+      tunnelUrl,
+      oneTimeKey: tempKeyData.oneTimeKey,
+      oneTimeKeyExpiresAt: tempKeyData.expiresAt,
+      permanentKey: selectedKey,
+      qrUrl: connectUrlOf(WORKER_URL, tempKeyData),
+      workerUrl: WORKER_URL,
+    });
   }
-
-  const connectUrl = connectUrlOf(WORKER_URL, tempKeyData);
-
-  await setStep(STEP.READY, {
-    tunnelUrl,
-    oneTimeKey: tempKeyData.oneTimeKey,
-    oneTimeKeyExpiresAt: tempKeyData.expiresAt,
-    permanentKey: selectedKey,
-    qrUrl: connectUrl,
-    workerUrl: WORKER_URL,
-  });
-
-  showQRCode(connectUrl);
-
-  console.log(chalk.gray(`\nQR will expire in 10 minutes (one-time use)\n`));
-  console.log(COLORS.orange("═".repeat(width)));
-  console.log(chalk.white("App URL".padEnd(14)) + chalk.gray(`${WORKER_URL}/login`));
-  console.log(chalk.white("One-Time Key".padEnd(14)) + COLORS.orange.bold(tempKeyData.oneTimeKey));
-  console.log(chalk.white("Key".padEnd(14)) + chalk.gray(selectedKey));
-  console.log(COLORS.orange("═".repeat(width)));
+  printConnectionInfo(selectedKey, tempKeyData);
 }
 
 export async function buildMenuHeader(oneTimeKey, permanentKey, connectUrl, tunnelUrl = "") {

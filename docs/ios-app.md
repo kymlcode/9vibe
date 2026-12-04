@@ -1180,3 +1180,13 @@ What the owner reported, and what was changed:
 - `(cd ios/VibeTransport && swift test)`: 429 tests, 17 skipped, 0 failures.
 
 **Not verified:** a real iPhone. The time until the picture is back should be 2 to 3.5 s through the relay; that is calculated from the round trips, not measured.
+
+## 2026-12-04 — TestFlight build 0.1.50 (1)
+
+Contains the changes of the section above.
+
+**Verified**
+- `VibeAppTests` on the iPhone 18 Pro, iPad Pro 13-inch (M5) and iPhone Duo simulators (iOS 27.2): 199 tests, 1 skipped, 0 failures on each. 0.1.50 was installed and launched on all three, and the welcome screen looked right on each.
+- Archive with real signing: `cc.9vibe.ios`, 0.1.50 (1), valid signature, `com.apple.developer.applesignin` = `Default`. Both `Package.resolved` files unchanged. `Upload succeeded` at 12:52 JST.
+
+**Not verified:** a real iPhone. On the simulators only the welcome screen was looked at.

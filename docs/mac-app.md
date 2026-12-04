@@ -824,7 +824,7 @@ With the owner's consent: `TAO.app` (Release, same signing identity) and the hos
 
 Start the app with a clean environment (`env -i HOME=… PATH=… TMPDIR="$(getconf DARWIN_USER_TEMP_DIR)" open TAO.app`): `open` hands on the caller's variables, and the host and its terminals would inherit them.
 
-**Found, not fixed:** the host that the app starts prints the pairing screen, with the full key and the one-time code, into `~/.9vibe/logs/mac-app-host.log` (readable by the owner only). It should not be in a log.
+**Found, fixed the same day:** the host that the app starts printed the pairing screen, with the full key and the one-time code, into `~/.9vibe/logs/mac-app-host.log`. `printConnectionInfo` (`host/cli/session/display.js`) now prints it only to a terminal; `host/test/connectionInfoLog.test.mjs`.
 
 **Not verified:** the first capture by the program in the bundle, under the app's Screen Recording permission.
 
