@@ -52,8 +52,9 @@ public protocol DirectLink: AnyObject {
 @MainActor
 public final class DirectRoute {
     public struct Timing: Sendable {
-        /// Pauses after the first, second, ... failure in a row; the last one repeats.
-        public var retryDelays: [TimeInterval] = [5, 15, 60]
+        /// Pauses after the first, second, ... failure in a row; the last one repeats. Long, because on a phone network every attempt
+        /// makes the picture over the relay stall, and one that failed four times fails again until the network is another.
+        public var retryDelays: [TimeInterval] = [5, 15, 60, 900]
         /// A direct connection that lasted this long was a good one: its end does not count as one more failure.
         public var goodAfter: TimeInterval = 30
         /// A change of network arrives as several messages, and the new one needs a moment.

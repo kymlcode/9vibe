@@ -144,7 +144,7 @@ final class DirectRouteTests: XCTestCase {
         try await connectRelay()
         let route = makeRoute()
         route.isWanted = true
-        for (index, pause) in [5.0, 15, 60, 60].enumerated() {
+        for (index, pause) in [5.0, 15, 60, 900, 900].enumerated() {
             try await until("attempt \(index)") { links.count == index + 1 }
             links[index].fail()
             try await until("pause \(index)") { sleeper.count == index + 1 }
