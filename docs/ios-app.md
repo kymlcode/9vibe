@@ -1283,3 +1283,14 @@ Contains the section above. The host on the owner's Mac was restarted with the n
 - The punch lab on one Mac: link after about 1.7 s (3.8 s before).
 
 **Not verified:** a real iPhone; how a phone network takes 256 new connections at once.
+
+## 2026-12-05 — TestFlight build 0.1.54 (1)
+
+Contains the section above. The host on the owner's Mac was restarted with the same code before the upload (8 of 8 sessions kept, way to the relay past the proxy program, 88 ms).
+
+**Verified**
+- The login screen was looked at on the three simulators after the last change; the tests are those of the section above.
+- Archive with real signing: `cc.9vibe.ios`, 0.1.54 (1), valid signature, `com.apple.developer.applesignin` = `Default`. `Upload succeeded` at 01:23 JST, processed by Apple (`VALID`) by 01:26; it waits for the export compliance answer, which is the owner's to give, before it can be installed.
+- The same warning as before: no dSYM for `WebRTC.framework`.
+
+**Not verified:** a real iPhone (seventh round).
