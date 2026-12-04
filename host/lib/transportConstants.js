@@ -121,12 +121,14 @@ export const DIRECT_LINK = {
     { host: "stun.cloudflare.com", port: 3478 },
     { host: "stun.l.google.com", port: 19302 }
   ],
-  // For a device whose network gives every destination another port (holePunch.js). 128 ports of the device and 2048 tries meet with
-  // 98 % when the ports are random over the whole range, and sooner when they come in blocks.
+  // For a device whose network gives every destination another port (holePunch.js). By the numbers 128 ports of the device and 2048
+  // tries meet with 98 %. On a real phone network (2026-12-04) four attempts needed 317, 1742, 1792 and more than 2048, as if only a
+  // quarter of its ports were open. 4096 are meant to be few enough for what a
+  // home router can keep track of, also when a second round follows at once; only one router was tried.
   punch: {
-    probes: 2048,
-    nearProbes: 1024,
-    probesPerTick: 5,
+    probes: 4096,
+    nearProbes: 512,
+    probesPerTick: 10,
     tickMs: 10,
     stunTimeoutMs: 1500,
     timeoutMs: 20_000,       // given up when no offer came by then
@@ -135,7 +137,8 @@ export const DIRECT_LINK = {
     maxPorts: 8
   },
   stunTimeoutMs: 1500,
-  stunCacheMs: 60_000,
+  stunCacheMs: 300_000,
+  statsEveryMs: 5_000,       // a device that reports more often is not logged
   maxPeers: 8,
   maxPeersPerDevice: 2,      // the old one lives until the device has moved to the new one
   maxStreamsPerPeer: 4,

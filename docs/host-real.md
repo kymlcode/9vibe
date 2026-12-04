@@ -339,3 +339,19 @@ On the owner's 5G (fifth round) the picture needed about 0.4 Mbit/s, but the con
 - The host test files with `video` or `remote` in their name: all pass. The whole suite was not run again.
 
 **Not verified:** a phone on 5G. Where the real network differs from the simulated one is not known. Whether a hole punch itself disturbs the relayed picture is still open: there were dips around both attempts, and others without any.
+
+## 2026-12-05 — The newest move counts, and a hole punch that finds its pair sooner
+
+After the sixth round on the owner's 5G (direct connection up, about 50 pictures/s and 55 ms, but only after 84 s, and a dragged window behind the finger).
+
+- **Moves** (`InputPipeline.js`, `MouseHandler.js`): a move less than 8 ms after the last one was dropped. On a phone network several arrive at once, so the oldest of them counted. Now the first acts at once and the newest one 8 ms later, always before a click, key or scroll that follows. On Windows the same with its 40 ms while dragging.
+- **Hole punch** (`holePunch.js`, `transportConstants.js`): 4096 ports at 1000 a second, those near the seen ones mixed with random ones. The STUN server is chosen when a device is admitted and remembered for 5 minutes.
+- **Log:** `drag: 180 moves, apart 17 ms (95%: 30, longest 80), 10% bunched` after each drag; `confirmed after 38 ms (95%: 120, least 30, queue 2)` for the video; `on the way: … packets arrived, 0.4% lost` from what the phone counts (`direct:stats`, punched links only); `punch ended: … met after 351 packets, 29 ports from the nearest one seen`. No positions and no port numbers.
+
+**Verified**
+- `remoteInputHandlers` (47 tests, 3 new), `directLink` (23), `videoRate` (26), and the files with `remote`, `video`, `nput` or `relay` in their name. The whole suite was not run again.
+- Over the internet with the Hong Kong server as the device: 5 of 5 met, 158 to 875 ms after the first probe (256 and 128 ports).
+- A simulated phone network that holds one move in ten back for about 40 ms: the pointer is 37 instead of 40 ms behind on average, 69 instead of 80 ms in the worst tenth. So this is not the whole difference to Wi-Fi.
+- Two peers over a lossy relay on this Mac (30 ms round trip, 1.3 Mbit/s of pictures): half of them arrive within 19 ms without loss, 20 at 1 % and 50 at 3 %, where a tenth needs 170 ms and more. Other congestion control modules, a larger first window and no delayed acknowledgements made no clear difference.
+
+**Not verified:** a phone on 5G, and whether it really loses packets; two full rounds (8192 ports) on small home routers; Windows.

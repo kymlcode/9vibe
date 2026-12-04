@@ -36,15 +36,27 @@ export function punchKind(message, token) {
   return crypto.timingSafeEqual(message.subarray(MAGIC.length + 1), token) ? message[MAGIC.length] : 0;
 }
 
-/** Which ports to try: first those around the ones the device was seen with (networks often hand them out in blocks), then any. */
+/** Which ports to try: any, and among the first those around the ones the device was seen with (some networks hand them out in blocks). */
 export function probeOrder(seen, { probes, nearProbes }) {
-  const order = new Set();
-  const add = (port) => { if (port >= LOWEST_PORT && port <= HIGHEST_PORT) order.add(port); };
-  for (let distance = 1; order.size < nearProbes && seen.length && distance <= HIGHEST_PORT; distance++) {
-    for (const port of seen) { add(port + distance); add(port - distance); }
+  const near = new Set();
+  for (let distance = 1; near.size < nearProbes && seen.length && distance <= HIGHEST_PORT; distance++) {
+    for (const port of seen) {
+      for (const one of [port + distance, port - distance]) if (one >= LOWEST_PORT && one <= HIGHEST_PORT) near.add(one);
+    }
   }
-  while (order.size < probes) add(crypto.randomInt(LOWEST_PORT, HIGHEST_PORT + 1));
+  const order = new Set();
+  const nearest = near.values();
+  while (order.size < probes) {
+    const { value } = nearest.next();
+    if (value) order.add(value);
+    order.add(crypto.randomInt(LOWEST_PORT, HIGHEST_PORT + 1));
+  }
   return [...order].slice(0, probes);
+}
+
+/** For the log, without the port: how far the one that met is from those the device was seen with. */
+export function portDistance(port, seen) {
+  return seen.length ? Math.min(...seen.map((one) => Math.abs(one - port))) : null;
 }
 
 export class HolePunch {
@@ -88,6 +100,7 @@ export class HolePunch {
   /** Sends until the two have met, every port was tried once, or it is closed. */
   start({ addresses, ports }) {
     this._addresses = addresses;
+    this._seenPorts = ports;
     const hello = punchPacket(HELLO, this.token);
     const order = probeOrder(ports, this._config);
     let next = 0;
@@ -97,6 +110,13 @@ export class HolePunch {
       }
       if (next >= order.length) clearInterval(this._timer);
     }, this._config.tickMs);
+  }
+
+  /** How it went, for the log. */
+  describe() {
+    if (!this.peer) return `not met after ${this.sent} packets`;
+    const away = portDistance(this.peer.port, this._seenPorts);
+    return `met after ${this.sent} packets${away === null ? "" : `, ${away} ports from the nearest one seen`}`;
   }
 
   _send(packet, port, address) {

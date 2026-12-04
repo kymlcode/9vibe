@@ -8,6 +8,7 @@
 import { MouseHandler } from "../features/remote/handlers/MouseHandler.js";
 import { KeyboardHandler } from "../features/remote/handlers/KeyboardHandler.js";
 import { ScreenHandler } from "../features/remote/handlers/ScreenHandler.js";
+import { DragMeter } from "../features/remote/utils/dragMeter.js";
 import { InputPipeline, INPUT_QUEUE_MAX_PENDING } from "../features/remote/handlers/InputPipeline.js";
 
 let pass = 0, fail = 0;
@@ -362,6 +363,49 @@ await test("a mouse move never overtakes a click sent before it, and only the ne
   eq(log.map((e) => e[0]), ["typeString", "typeString", "moveMouse", "mouseClick", "moveMouse"], "one trailing move after the click");
   eq(log[2], ["moveMouse", 100, 50], "the click went to its own place (10%, 10%)");
   eq(log[4], ["moveMouse", 900, 450], "and the last move is the newest one");
+});
+
+await test("moves that arrive at once (a phone network): the first acts at once, and then the newest, not the oldest", async () => {
+  const { log, connect } = rig();
+  const a = connect("A", "phone");
+  a.fire("mouse-press", { x: 10, y: 10, button: "left" });
+  await settle(20);
+  log.length = 0;
+  for (const x of [20, 30, 40, 50]) a.fire("mouse-move", { x, y: 10 });
+  eq(log, [["dragMouse", 200, 50, "left"]]);
+  await settle(20);
+  eq(log, [["dragMouse", 200, 50, "left"], ["dragMouse", 500, 50, "left"]]);
+});
+
+await test("a move that still waits its few ms acts before the click, key or scroll after it, and never after the end", async () => {
+  for (const [event, payload, name] of [["scroll", { direction: "up" }, "scrollMouse"], ["type-text", { text: "x" }, "typeString"]]) {
+    const { log, connect } = rig();
+    const a = connect("A", "phone");
+    a.fire("mouse-move", { x: 10, y: 10 });
+    a.fire("mouse-move", { x: 60, y: 10 });
+    a.fire(event, payload);
+    await settle(20);
+    eq(log.map((e) => e[0]), ["moveMouse", "moveMouse", name], event);
+    eq(log[1], ["moveMouse", 600, 50]);
+  }
+  const { log, mouse, connect } = rig();
+  const a = connect("A", "phone");
+  a.fire("mouse-press", { x: 10, y: 10, button: "left" });
+  a.fire("mouse-move", { x: 20, y: 10 });
+  a.fire("mouse-move", { x: 60, y: 10 });
+  mouse.endSession(a);
+  const before = log.length;
+  await settle(20);
+  eq(log.length, before, "nothing moves after the session ended");
+  eq(toggles(log), ["down left", "up left"]);
+});
+
+await test("the log line of a drag says how evenly its moves arrived", async () => {
+  const meter = new DragMeter(0);
+  for (let i = 1; i <= 100; i++) meter.moved(i % 10 ? i * 17 : i * 17 - 12);
+  meter.moved(9000);
+  eq(meter.summary(), "drag: 100 moves, apart 17 ms (95%: 29, longest 29), 10% bunched");
+  eq(new DragMeter(0).summary(), null);
 });
 
 await test("with nothing waiting a move is immediate", async () => {

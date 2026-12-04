@@ -97,7 +97,8 @@ final class WebRTCLinkLiveTests: XCTestCase {
 
         var closed = 0
         link.onClosed = { closed += 1 }
-        try await Task.sleep(nanoseconds: 5_000_000_000)
+        // Long enough for the report about lost packets (agent.log, "on the way:").
+        try await Task.sleep(nanoseconds: 10_000_000_000)
         XCTAssertTrue(link.isUsable, "a quiet link stays")
         XCTAssertEqual(closed, 0)
         let ended = expectation(description: "direct connection closed")

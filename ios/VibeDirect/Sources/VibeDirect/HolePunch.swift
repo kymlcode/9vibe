@@ -9,7 +9,7 @@ final class HolePunch: @unchecked Sendable {
     enum Kind: UInt8 { case hello = 1, heard = 2 }
     enum Failure: Error { case badAddress, noSockets, notMet }
 
-    static let socketCount = 128
+    static let socketCount = 256
     private static let magic: [UInt8] = [0xf9, 0x56, 0x48, 0x50]
     /// Open ports say hello this often: the computer's router lets a packet in only after the computer has sent to that very port.
     private static let roundInterval: TimeInterval = 0.5

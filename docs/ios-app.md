@@ -1270,3 +1270,16 @@ Contains the section above. The host on the owner's Mac was restarted with the n
 - The same warning as before: no dSYM for `WebRTC.framework`.
 
 **Not verified:** a real iPhone (sixth round).
+
+## 2026-12-05 — 0.1.54: the direct connection on 5G comes up sooner
+
+- `HolePunch` opens 256 ports instead of 128. When no pair meets, `PunchingLink` starts a second round at once with other ports; only after that the pauses of `DirectRoute` apply (1 minute, then 15).
+- On a network that gives every destination another port the ordinary attempt ends 1.2 s after the computer's answer (was 2.5 s), also when a STUN server answers late.
+- `RecordCounter` counts lost packets on a punched link from the numbers in the DTLS record headers, and the phone tells the computer every 10 s (`direct:stats`, for its log). What it reads is not verified, so a forged packet can spoil the count and nothing else.
+
+**Verified**
+- `VibeAppTests` on iPhone 18 Pro, iPad Pro 13 and iPhone Duo (iOS 27.2): 204 tests, 1 skipped, 0 failures on each. After the review only `RecordCounter` changed; then again on the iPhone.
+- `swift test`: `VibeTransport` 447 tests (17 skipped), `VibeDirect` 20 (5 skipped), 0 failures.
+- The punch lab on one Mac: link after about 1.7 s (3.8 s before).
+
+**Not verified:** a real iPhone; how a phone network takes 256 new connections at once.

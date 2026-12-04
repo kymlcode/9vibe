@@ -108,15 +108,19 @@ async function probe({ servers, timeoutMs, network }) {
   return Promise.any(asked).catch(() => ({ stun: null, bindAddress: undefined }));
 }
 
-let cached = null;
+// Asked for with and without IPv6 (a hole punch is IPv4 only).
+const cached = new Map();
+const MAX_CACHED = 4;
 
 /** `{ stun: "stun:ip:port" | null, bindAddress }`, remembered for a while on an unchanged network. */
 export function chooseNetwork({ servers = DIRECT_LINK.stunServers, timeoutMs = DIRECT_LINK.stunTimeoutMs, network = describeNetwork() } = {}) {
   const key = JSON.stringify([servers, network]);
-  if (cached?.key === key && Date.now() - cached.at < DIRECT_LINK.stunCacheMs) return cached.result;
+  const known = cached.get(key);
+  if (known && Date.now() - known.at < DIRECT_LINK.stunCacheMs) return known.result;
   const result = probe({ servers, timeoutMs, network });
-  const entry = { key, at: Date.now(), result };
-  cached = entry;
-  result.then(({ stun }) => { if (!stun && cached === entry) cached = null; });
+  const entry = { at: Date.now(), result };
+  if (cached.size >= MAX_CACHED) cached.clear();
+  cached.set(key, entry);
+  result.then(({ stun }) => { if (!stun && cached.get(key) === entry) cached.delete(key); });
   return result;
 }

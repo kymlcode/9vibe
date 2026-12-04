@@ -15,6 +15,7 @@ final class PunchedPath: @unchecked Sendable {
     private let queue = DispatchQueue(label: "cc.9vibe.direct.punched", qos: .userInteractive)
     private var sources: [DispatchSourceRead] = []
     private var library: sockaddr_in?
+    private var records = RecordCounter()
     private var buffer = [UInt8](repeating: 0, count: 65536)
 
     /// Takes over `socket` and closes it.
@@ -43,6 +44,9 @@ final class PunchedPath: @unchecked Sendable {
 
     func close() { queue.async { self.sources.forEach { $0.cancel() } } }
 
+    /// Packets from the computer since the last call.
+    func takeCounts() -> (received: Int, lost: Int)? { queue.sync { records.take() } }
+
     private func pass(from fd: Int32) {
         // What has arrived, but not for ever: the other direction runs on this queue too.
         for _ in 0..<64 {
@@ -50,6 +54,7 @@ final class PunchedPath: @unchecked Sendable {
                 let count = recv(outside, &buffer, buffer.count, 0)
                 guard count >= 0 else { return }
                 guard count > 0, let library, !buffer.withUnsafeBytes({ HolePunch.isPunch(UnsafeRawBufferPointer(rebasing: $0[..<count])) }) else { continue }
+                buffer.withUnsafeBytes { records.add(UnsafeRawBufferPointer(rebasing: $0[..<count])) }
                 _ = library.call { sendto(inside, buffer, count, 0, $0, $1) }
             } else {
                 var count = 0

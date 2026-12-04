@@ -86,6 +86,33 @@ final class HolePunchTests: XCTestCase {
         path.close()
     }
 
+    func testLostPacketsAreCountedByTheNumbersOfTheRecords() {
+        func record(_ number: UInt64, type: UInt8 = 23) -> [UInt8] {
+            [type, 0xfe, 0xfd] + (0..<8).reversed().map { UInt8(truncatingIfNeeded: (1 << 48 | number) >> ($0 * 8)) } + [0, 3, 1, 2, 3]
+        }
+        var counter = RecordCounter()
+        func add(_ bytes: [UInt8]) { bytes.withUnsafeBytes { counter.add($0) } }
+        XCTAssertNil(counter.take())
+        add(record(5))
+        add(record(9, type: 22))                // the handshake
+        add(record(7) + record(6))              // two in one packet, and late
+        add(record(10))
+        add([23, 0xfe])                         // too short
+        var counts = counter.take()
+        XCTAssertEqual([counts?.received, counts?.lost], [4, 2])
+        XCTAssertNil(counter.take())
+        add(record(9))                          // was counted as lost
+        add(record(12))
+        counts = counter.take()
+        XCTAssertEqual([counts?.received, counts?.lost], [1, 1])
+        // Forged: the largest numbers there are, also as the last one before the count is taken.
+        add([23] + [UInt8](repeating: 0xff, count: 12))
+        XCTAssertEqual(counter.take()?.received, 1)
+        add([23, 0xfe, 0xfd] + [UInt8](repeating: 0xff, count: 8) + [0, 0] + record(20) + record(22))
+        counts = counter.take()
+        XCTAssertEqual([counts?.received, counts?.lost], [2, 1], "the count goes on with the real ones")
+    }
+
     func testANetworkWithAnotherPortPerDestinationIsRecognised() {
         func seen(_ candidates: String...) -> PublicAddresses { candidates.reduce(into: PublicAddresses(own: "10.1.1.1")) { $0.add($1) } }
         func public_(_ address: String, _ port: Int, own: String) -> String {
@@ -169,6 +196,24 @@ final class PunchingLinkTests: XCTestCase {
             let result = await self.error(of: link(FakeLink(failed), meet: { throw error }))
             XCTAssertFalse(result is DirectLinkUnlikely, "\(error)")
         }
+    }
+
+    func testASecondTryAtOnceWhenNoPairMet() async {
+        let failed = Result<HostEndpoint, Error>.failure(WebRTCLink.Failure.notOpened)
+        let second = FakeLink(.success(there))
+        let works = link(FakeLink(failed), meet: {
+            if self.met == 1 { throw HolePunch.Failure.notMet }
+            return second
+        })
+        let error = await error(of: works)
+        XCTAssertNil(error)
+        XCTAssertEqual(met, 2)
+        met = 0
+        _ = await self.error(of: link(FakeLink(failed), meet: { throw HolePunch.Failure.notMet }))
+        XCTAssertEqual(met, 2, "and not for ever")
+        met = 0
+        _ = await self.error(of: link(FakeLink(failed), meet: { throw WebRTCLink.Failure.refused("hard NAT") }))
+        XCTAssertEqual(met, 1, "another try gives the same answer")
     }
 
     func testClosingWhileThePairIsLookedFor() async {

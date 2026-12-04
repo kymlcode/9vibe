@@ -88,6 +88,7 @@ class DirectPeer {
     this._pc = connection;
     this._onClosed = onClosed;
     this._timer = null;
+    this._lossAt = -Infinity;
     this._expire(DIRECT_LINK.connectTimeoutMs, "no link");
 
     connection.onStateChange((state) => this._stateChanged(state));
@@ -145,6 +146,13 @@ class DirectPeer {
     this._pc.addRemoteCandidate(candidate, mid);
   }
 
+  logLoss({ received, lost }) {
+    if (!Number.isSafeInteger(received) || !Number.isSafeInteger(lost) || received < 1 || lost < 0) return;
+    if (Date.now() - this._lossAt < DIRECT_LINK.statsEveryMs) return;
+    this._lossAt = Date.now();
+    logger.info(`on the way: ${this._label()} ${received} packets arrived, ${((lost * 100) / (received + lost)).toFixed(1)}% lost, round trip ${Math.round(this._pc.rtt())} ms`);
+  }
+
   close(reason) {
     if (this.closed) return;
     this.closed = true;
@@ -176,6 +184,8 @@ export class DirectLinks {
   /** Only for an admitted connection. */
   register(socket, deviceId) {
     const owner = deviceId || socket.id;
+    // Takes up to 1.5 s and is remembered: an offer usually follows.
+    if (webrtc() && this._isEnabled()) this._network().catch(() => {});
     socket.on("direct:offer", async (data, callback) => {
       if (typeof callback !== "function") return;
       try {
@@ -205,6 +215,8 @@ export class DirectLinks {
       }
       this._peers.get(key)?.addCandidate(candidate, String(mid ?? "0"));
     });
+    // What the device says got lost on the way to it, for the log.
+    socket.on("direct:stats", (data) => this._peers.get(`${owner}/${data?.id}`)?.logLoss(data));
     // The device gave this one up: it must not take a place, nor push out the one that works.
     socket.on("direct:close", (data) => {
       const key = `${owner}/${data?.id}`;
@@ -253,7 +265,7 @@ export class DirectLinks {
     if (!entry) return null;
     this._punches.delete(key);
     clearTimeout(entry.timer);
-    if (entry.punch) logger.info(`punch ended: ${entry.label} (${reason}, ${entry.punch.peer ? "met" : "not met"} after ${entry.punch.sent} packets)`);
+    if (entry.punch) logger.info(`punch ended: ${entry.label} (${reason}, ${entry.punch.describe()})`);
     return entry.punch?.close();
   }
 

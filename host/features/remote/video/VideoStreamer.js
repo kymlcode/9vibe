@@ -262,9 +262,10 @@ export class VideoStreamer {
     const seconds = (now - this.stats.at) / 1000;
     if (seconds * 1000 < this.config.statsEveryMs) return;
     const { bitrate, scale, fps } = this.rate.settings();
+    const [half, most] = this.rate.takeLatencies();
     remoteLog.video(`video: ${((seq - this.stats.seq) / seconds).toFixed(1)} pictures/s (at most ${fps}), ` +
       `${Math.round(((this.rate.sentBytes - this.stats.bytes) * 8) / seconds / 1000)} of ${Math.round(bitrate / 1000)} kbps, scale ${scale}, ` +
-      `confirmed after ${Math.round(this.rate.latencyMs)} ms (least ${Math.round(this.rate.roundTripMs)}, queue ${Math.round(this.rate.standingQueueMs)})`);
+      `confirmed after ${half} ms (95%: ${most}, least ${Math.round(this.rate.roundTripMs)}, queue ${Math.round(this.rate.standingQueueMs)})`);
     this.stats = { at: now, seq, bytes: this.rate.sentBytes };
   }
 

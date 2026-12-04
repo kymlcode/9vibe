@@ -2,6 +2,8 @@
 import { REMOTE_CONFIG } from "../REMOTE_CONFIG.js";
 import { getResizeShape } from "../utils/winCursorShape.js";
 import { createLogger } from "../../../lib/logger.js";
+import { DragMeter } from "../utils/dragMeter.js";
+import { remoteLog } from "../utils/remoteLog.js";
 import { inputPipeline, isPlainObject, finiteNumber } from "./InputPipeline.js";
 
 const log = createLogger("cursorShape");
@@ -20,7 +22,7 @@ export class MouseHandler {
     this.pipeline = pipeline;
     this.scrollSender = typeof options.scrollSender === "function" ? options.scrollSender : null;
     this.lastMouseMove = 0;
-    // The one button that is down, if any: { button, owner, socket }. The pointer is shared by every connected device, so
+    // The one button that is down, if any: { button, owner, socket, meter }. The pointer is shared by every connected device, so
     // a held button belongs to ONE device (`owner`) and to the connection that PRESSED it (`socket`, an instance: ids
     // repeat when a peer reconnects). The rules:
     //  - only that connection's moves drag; a newer connection of the same device moves plainly, it never adopts a hold
@@ -74,8 +76,10 @@ export class MouseHandler {
   }
 
   _letGo() {
-    const button = this.held.button;
+    const { button, meter } = this.held;
     this.held = null;
+    const summary = meter.summary();
+    if (summary) remoteLog.video(summary);
     try {
       this.robot.mouseToggle("up", button);
     } catch (error) {
@@ -130,12 +134,12 @@ export class MouseHandler {
       const throttle = process.platform === "win32" && this._isDragging(socket)
         ? REMOTE_CONFIG.throttling.dragMouseThrottleWin
         : REMOTE_CONFIG.throttling.mouseThrottle;
-      if (now - this.lastMouseMove < throttle) return;
-      this.lastMouseMove = now;
+      if (this._isDragging(socket)) this.held.meter.moved(now);
 
       // Never ahead of a click that was sent before it: behind queued actions it waits its turn.
       this.pipeline.submitMove(socket, () => {
         try {
+          this.lastMouseMove = Date.now();
           const { x: finalX, y: finalY } = this._resolvePoint(socket, x, y);
 
           // macOS needs kCGEventLeftMouseDragged (not kCGEventMouseMoved) to drag a
@@ -148,7 +152,7 @@ export class MouseHandler {
         } catch (error) {
           console.error("Mouse move error:", error.message);
         }
-      });
+      }, this.lastMouseMove + throttle - now);
     }));
 
     socket.on("mouse-click", requireAuth((data) => {
@@ -192,7 +196,7 @@ export class MouseHandler {
           const { x: finalX, y: finalY } = this._resolvePoint(socket, x, y);
           robot.moveMouse(finalX, finalY);
           robot.mouseToggle("down", button);
-          this.held = { button, owner: this._owner(socket), socket };
+          this.held = { button, owner: this._owner(socket), socket, meter: new DragMeter(Date.now()) };
 
           this.resourceManager.updateClientActivity(socket.id);
         } catch (error) {

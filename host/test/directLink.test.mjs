@@ -5,15 +5,18 @@ import { test, before, after, afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { EventEmitter, once } from "node:events";
 import dgram from "node:dgram";
+import fs from "node:fs";
 import http from "node:http";
 import { createRequire } from "node:module";
+import path from "node:path";
 import { WebSocket, WebSocketServer } from "ws";
 import { createRouter } from "../lib/router.js";
+import { LOG_CONFIG, PATHS } from "../lib/constants.js";
 import { directAnswerPayload, getHostPublicKeyB64, verifySig } from "../lib/hostKey.js";
 import { DIRECT_LINK } from "../lib/transportConstants.js";
 import { DirectLinks, createStreamServer, describeCandidates } from "../transport/directLink.js";
 import { DataChannelSocket, peerAddress } from "../transport/DataChannelSocket.js";
-import { HELLO, HEARD, HolePunch, isPublicAddress, probeOrder, punchKind, punchPacket } from "../transport/holePunch.js";
+import { HELLO, HEARD, HolePunch, isPublicAddress, portDistance, probeOrder, punchKind, punchPacket } from "../transport/holePunch.js";
 import { chooseNetwork, describeNetwork, isStunAnswer } from "../transport/stunProbe.js";
 
 const ndc = createRequire(import.meta.url)("node-datachannel");
@@ -367,6 +370,12 @@ test("a pair of ports is found by probing, and the link runs over exactly that p
   const pair = pc.getSelectedCandidatePair();
   assert.equal(pair.local.port, device.port);
   assert.equal(pair.remote.port, reply.port);
+  // What the device reports is only for the log, and nonsense is nothing.
+  fs.mkdirSync(PATHS.LOGS, { recursive: true });
+  for (const data of [null, { id }, { id, received: "1", lost: 0 }, { id, received: 5, lost: -1 }, { id, received: 98, lost: 2 }, { id, received: 98, lost: 2 }]) relay.say("direct:stats", data);
+  const log = fs.readFileSync(path.join(PATHS.LOGS, LOG_CONFIG.fileName), "utf8").split("\n").filter((line) => line.includes("on the way: ") && line.includes(`link=${id.slice(0, 8)}`));
+  assert.equal(log.length, 1, log.join("\n"));
+  assert.match(log[0], /98 packets arrived, 2\.0% lost/);
 });
 
 test("without a pair the offer is refused, and giving up frees the port", async (t) => {
@@ -423,12 +432,16 @@ test("only public addresses are ever probed, and nonsense is refused", async () 
   for (const address of ["1.1.1.1", "8.8.8.8", "172.32.0.1", "100.128.0.1"]) assert.equal(isPublicAddress(address), true, address);
 });
 
-test("ports near the ones that were seen come first, each once, and only real ones", () => {
+test("ports near the ones that were seen are among the first, each once, and only real ones", () => {
   const order = probeOrder([1030, 40000], { probes: 300, nearProbes: 100 });
-  assert.deepEqual(order.slice(0, 4), [1031, 1029, 40001, 39999]);
+  const early = order.slice(0, 220);
+  for (const near of [1031, 1029, 40001, 39999, 40025]) assert.ok(early.includes(near), String(near));
+  assert.ok(early.filter((port) => Math.abs(port - 40000) > 100 && port > 1200).length > 80, "and others as often");
   assert.equal(new Set(order).size, 300);
   assert.ok(order.every((port) => port >= 1024 && port <= 65535));
   assert.equal(probeOrder([], { probes: 300, nearProbes: 100 }).length, 300);
+  assert.equal(portDistance(40010, [1030, 40000]), 10);
+  assert.equal(portDistance(40010, []), null);
 });
 
 test("a packet without the token is nobody's", () => {

@@ -29,6 +29,7 @@ export class InputPipeline {
     this.epochCounter = 0;
     this.queues = new Map();     // client -> { ops, pending, running, releaseWaiting }
     this.refusals = new Map();   // client -> { epoch, at }
+    this.lateMoves = new Map();  // client -> { run, timer }: a move that came too soon after the one before it
     this.hooks = new Map();      // client -> Set<() => void>, run when the client's session ends
   }
 
@@ -65,6 +66,7 @@ export class InputPipeline {
       if (onRefuse) onRefuse(refusal.epoch);
       return false;
     }
+    this._runLateMove(client);
     q.ops.push({ cost, run, kind: release ? "release" : "op" });
     q.pending += cost;
     if (release) q.releaseWaiting = true;
@@ -80,14 +82,33 @@ export class InputPipeline {
     return true;
   }
 
-  /** A pointer move: immediate when nothing waits, otherwise it waits in order (replacing a move that already waits). */
-  submitMove(client, run) {
+  /**
+   * A pointer move: immediate when nothing waits, otherwise it waits in order (replacing a move that already waits). With `waitMs`
+   * it runs that much later and the newest one counts: on a phone network several arrive at once, and the last is where the finger is.
+   */
+  submitMove(client, run, waitMs = 0) {
     const q = this.queues.get(client);
-    if (!q || q.ops.length === 0) { run(); return; }
+    if (!q || q.ops.length === 0) {
+      const late = this.lateMoves.get(client);
+      if (late) late.run = run;
+      else if (waitMs > 0) this.lateMoves.set(client, { run, timer: setTimeout(() => this._runLateMove(client), waitMs) });
+      else run();
+      return;
+    }
     const last = q.ops[q.ops.length - 1];
     if (last.kind === "move") { last.run = run; return; }
     q.ops.push({ cost: 0, run, kind: "move" });
   }
+
+  _takeLateMove(client) {
+    const late = this.lateMoves.get(client);
+    if (!late) return null;
+    clearTimeout(late.timer);
+    this.lateMoves.delete(client);
+    return late;
+  }
+
+  _runLateMove(client) { this._takeLateMove(client)?.run(); }
 
   async _drain(client, q) {
     q.running = true;
@@ -120,6 +141,7 @@ export class InputPipeline {
 
   /** The client's session is over: what it still had waiting is NOT performed afterwards, then the hooks run. */
   end(client) {
+    this._takeLateMove(client);
     this.queues.delete(client);
     this.refusals.delete(client);
     const set = this.hooks.get(client);

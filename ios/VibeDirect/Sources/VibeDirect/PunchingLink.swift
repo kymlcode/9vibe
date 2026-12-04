@@ -41,7 +41,10 @@ protocol OrdinaryLink: DirectLink {
 /// A direct link by whatever works: the ordinary one first, and from a network where that cannot work a hole punch.
 @MainActor
 public final class PunchingLink: DirectLink {
-    nonisolated static let punchTimeout: TimeInterval = 9
+    /// The computer has tried all its ports after about 4 s.
+    nonisolated static let punchTimeout: TimeInterval = 6
+    /// Chance decides whether two ports meet, so a second time at once, with other ports.
+    nonisolated static let punchRounds = 2
     /// What the computer accepts (host/lib/transportConstants.js).
     nonisolated static let maxAddresses = 2, maxPorts = 8
 
@@ -85,7 +88,12 @@ public final class PunchingLink: DirectLink {
     }
 
     private func openPunched() async throws -> HostEndpoint {
-        let meeting = Task { [meet, seen = ordinary.publicSeen] in try await meet(seen) }
+        let meeting = Task { [meet, seen = ordinary.publicSeen] in
+            for _ in 1..<Self.punchRounds {
+                do { return try await meet(seen) } catch HolePunch.Failure.notMet { try Task.checkCancellation() }
+            }
+            return try await meet(seen)
+        }
         self.meeting = meeting
         let over = try await meeting.value
         guard !isClosed else { over.close(); throw WebRTCLink.Failure.closed }

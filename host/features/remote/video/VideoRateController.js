@@ -32,6 +32,7 @@ export class VideoRateController {
     this.minimums = [];                 // { at, value }, ascending in both: the window minimum is the first
     this.queues = [];                   // { at, queue, ahead } of the last moments
     this.latencyMs = null;
+    this.latencies = [];                // since the last `takeLatencies`, for the log
     this.sentLog = [];                  // { at, bytes } of the last second
     this.pictureBytes = null;           // of a usual picture, smoothed; key frames do not count
     this.changedAt = -Infinity;
@@ -106,6 +107,7 @@ export class VideoRateController {
     }
     if (!newest) return false;
     const latency = Math.max(0, now - newest.sentAt);
+    this.latencies.push(latency);
     this.firstAck ??= { bytes: newest.ahead, latency };
     this._observeMinimum(now, latency);
     this.latencyMs = this.latencyMs === null ? latency : this.latencyMs + this.config.smoothing * (latency - this.latencyMs);
@@ -117,6 +119,13 @@ export class VideoRateController {
       while (this.queues.length > enough && this.queues[0].at < now - this.config.standingMs) this.queues.shift();
     }
     return true;
+  }
+
+  /** Half of the pictures were confirmed within the first, 95 % within the second number (ms). */
+  takeLatencies() {
+    const sorted = this.latencies.sort((a, b) => a - b);
+    this.latencies = [];
+    return [0.5, 0.95].map((share) => Math.round(sorted[Math.floor(sorted.length * share)] ?? 0));
   }
 
   /** The picture that waited least of the last moments. */

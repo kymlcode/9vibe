@@ -22,11 +22,13 @@ public final class WebRTCLink: OrdinaryLink {
     public nonisolated static let answerTimeout: TimeInterval = 10
     public nonisolated static let linkTimeout: TimeInterval = 12
     /// A network that gives every destination another port: what works there works soon, and the rest of the time is for a hole punch.
-    nonisolated static let hardNetworkTimeout: TimeInterval = 2.5
+    nonisolated static let hardNetworkTimeout: TimeInterval = 1.2
     /// After this long without a packet the library asks often instead of every 2.5 s...
     nonisolated static let quietMs: Int32 = 1500
     /// ...and when its questions stay unanswered for this long, the link is dead.
     nonisolated static let unansweredMs = 2000
+    /// How often the computer is told what got lost on the way, for its log.
+    nonisolated static let reportInterval: TimeInterval = 10
     nonisolated static let signaturePrefix = "9vibe-direct-v1"
 
     private static let factory: RTCPeerConnectionFactory = {
@@ -64,6 +66,7 @@ public final class WebRTCLink: OrdinaryLink {
     private var peer: RTCPeerConnection?
     private var bridge: LocalBridge?
     private var iceSubscription: HostConnection.Subscription?
+    private var reports: Task<Void, Never>?
     public var isUsable: Bool { !isClosed && bridge != nil }
     private var isOpen = false
     private var isClosed = false
@@ -140,7 +143,18 @@ public final class WebRTCLink: OrdinaryLink {
         self.bridge = bridge
         let port = try await bridge.start()
         try check()
+        if let punched { report(on: punched) }
         return HostEndpoint(url: URL(string: "http://127.0.0.1:\(port)")!, extraHeaders: [LocalBridge.header: bridge.token])
+    }
+
+    private func report(on punched: PunchedPath) {
+        reports = Task { [weak self] in
+            while true {
+                do { try await Task.sleep(nanoseconds: UInt64(Self.reportInterval * 1_000_000_000)) } catch { return }
+                guard let self, let counts = punched.takeCounts() else { continue }
+                try? self.relay.send("direct:stats", ["id": self.id, "received": counts.received, "lost": counts.lost])
+            }
+        }
     }
 
     private func check() throws { if isClosed { throw Failure.closed } }
@@ -201,9 +215,13 @@ public final class WebRTCLink: OrdinaryLink {
     private func untilOpen() async throws {
         if isOpen { return }
         let timer = Task { [weak self] in
-            try? await Task.sleep(nanoseconds: UInt64(Self.hardNetworkTimeout * 1_000_000_000))
-            if self?.publicSeen.isHard != true || self?.relay.lastServerInfo?.supportsPunch != true {
-                try? await Task.sleep(nanoseconds: UInt64((Self.linkTimeout - Self.hardNetworkTimeout) * 1_000_000_000))
+            let start = ContinuousClock.now
+            // What the network is like may be known only later, when a STUN server is slow.
+            while !Task.isCancelled, let self {
+                let waited = ContinuousClock.now - start
+                let isHopeless = self.publicSeen.isHard && self.relay.lastServerInfo?.supportsPunch == true
+                if waited >= .seconds(isHopeless ? Self.hardNetworkTimeout : Self.linkTimeout) { break }
+                try? await Task.sleep(nanoseconds: 100_000_000)
             }
             if !Task.isCancelled { self?.finishOpening(.failure(Failure.notOpened)) }
         }
@@ -241,6 +259,7 @@ public final class WebRTCLink: OrdinaryLink {
         isClosed = true
         onClosed = nil
         iceSubscription?.cancel()
+        reports?.cancel()
         finishOpening(.failure(Failure.closed))
         bridge?.stop()
         bridge = nil
