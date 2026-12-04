@@ -215,11 +215,26 @@ No retry and no failure in any of them. Four viewers at once with four sizes and
 
 The numbers come from the program's real reading loop, viewer, encoder and shrinker with pictures painted in memory (1600x1000, HEVC) behind a stand-in for the capture.
 
+Then once with a real capture (one process, agreed with the person at the Mac; main display, ordinary desktop content, 46 s):
+
+| What | Result |
+|---|---|
+| Three viewers that want 60, 30 and 20 pictures/s, 10 s | 23.7, 20.5 and 18.1/s (the screen did not change more often), no picture twice, no retry |
+| A second and a third device join | 34 and 37 ms |
+| Quality from `smooth` to `ultra` | 1256x812 to 2992x1934 after 81 ms |
+| `ping` | answered |
+| Memory before and after 3000 more commands | 42.6 and 42.7 MB |
+| Back after 1.5 s | 32 ms |
+| The process ends when stdin closes | 2.6 s, exit code 0 |
+| **The very first picture** | **5.0 s** (830 to 850 ms in the runs before) |
+
+The slow start has a reason in the system log: a phone was watching the same Mac through the old host at that moment, whose tiles come from `/usr/sbin/screencapture`. `SCShareableContent` took 4.0 s to answer. It went the other way too: that host's `screencapture` timed out or failed, on and off, until the phone left, 94 s after our process had ended. So **tiles and video at the same time on one Mac disturb each other**: a browser (always tiles) next to a phone with video is such a case. 5.0 s is inside the 7 s limit for the first picture, but not by much. Not solved yet.
+
 Known and left as it is: when one viewer's picture size changes, the new encoder takes about 50 ms, and the other viewers wait for it.
 
 **Verified:** `videoStream.test.mjs` (29 checks) and `videoRate.test.mjs` (11), `swift test` (9), and the Mac app builds, all after the review. Before the review: the measurements above, and the app in the iPhone simulator against a sandboxed host: five starts, every one on video (HEVC 2992x1934, 36 to 40 pictures/s, delay 33 to 38 ms). The two end-to-end measurements of the section before were not repeated.
 
-**NOT verified:** the changes after the review with a real capture, two displays at once, "Stop Sharing" with the new program, a display that changes its resolution or goes away while streaming, and everything the section before lists.
+**NOT verified:** a browser and a phone watching at the same time, two displays at once, "Stop Sharing" with the new program, a display that changes its resolution or goes away while streaming, and everything the section before lists.
 
 **For whoever tests this next:** every process that captures counts as the app it was started from. Starting many of them from a terminal puts many of those macOS questions on the screen of the person who sits there. Ask first.
 

@@ -1152,4 +1152,15 @@ Roadmap item 2.1, the same as on the Mac (`docs/mac-app.md`, `docs/host-real.md`
 - `VibeAppTests` on the iPhone 18 Pro simulator (iOS 27.2): 193 tests, 1 skipped, 0 failures.
 - Clicked through on that simulator, in Chinese, against a sandboxed host: the branch shows only on sessions with a folder of their own; a session started in a new folder from another branch; closing with deletion said "2 changes", was refused after a file was added behind the open dialog (session and files stayed), and then worked; the list of working folders, starting an agent there, deleting from the list, and the empty list.
 
-**Not verified:** a real iPhone, the relay, iPad and iPhone Duo. There is no TestFlight build yet.
+**Not verified:** a real iPhone, the relay, iPad and iPhone Duo.
+
+## 2026-12-04 — TestFlight build 0.1.49 (1)
+
+Contains the hardware video with its readout and the working folders per task (the two sections above).
+
+**Verified**
+- `VibeAppTests` on the iPhone 18 Pro, iPad Pro 13-inch (M5) and iPhone Duo simulators (iOS 27.2): 193 tests, 1 skipped, 0 failures on each. Version 0.1.49 was installed and launched on all three, and the welcome screen looked right on each.
+- Archive with real signing: `cc.9vibe.ios`, 0.1.49 (1), valid signature, `com.apple.developer.applesignin` = `Default`. Both `Package.resolved` files unchanged.
+- `Upload succeeded` at 10:36 JST. App Store Connect reports `VALID`, and `MISSING_EXPORT_COMPLIANCE` for internal testing: the account holder answers that question, then the build can be installed.
+
+**Not verified:** everything on a real iPhone. On iPad and iPhone Duo only the welcome screen was looked at.

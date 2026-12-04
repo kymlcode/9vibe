@@ -817,3 +817,13 @@ Roadmap item 2.1; what the host does is in `docs/host-real.md` of the same day.
 Files: `Workbench/WorkingFolders.swift` (new), `Sheets.swift`, `SidebarView.swift`, `WorkbenchModel.swift`, `WorkbenchCore/SessionGrouping.swift`. The calls, the types and the text of the question are shared with iOS: `ios/VibeTransport/.../RemoteWorktrees.swift`.
 
 **Verified:** Release build; `WorkbenchCore` 46 tests and `MacCore` 57 pass; `VibeTransport` tests (see `docs/ios-app.md`). **Not verified:** nobody has clicked through the new sheet, the dialogs and the list. It needs a host with this version.
+
+## 2026-12-04 — The running Mac moved to this version
+
+With the owner's consent: `TAO.app` (Release, same signing identity) and the host were stopped, the bundle replaced and started again. The terminal daemon (v75) went on. All 8 sessions are there, and `sessions.json` and the workspace files did not change. The host now has `VIBE9_DESKTOP_STREAM` pointing into the bundle, and the relay is connected.
+
+Start the app with a clean environment (`env -i HOME=… PATH=… TMPDIR="$(getconf DARWIN_USER_TEMP_DIR)" open TAO.app`): `open` hands on the caller's variables, and the host and its terminals would inherit them.
+
+**Found, not fixed:** the host that the app starts prints the pairing screen, with the full key and the one-time code, into `~/.9vibe/logs/mac-app-host.log` (readable by the owner only). It should not be in a log.
+
+**Not verified:** the first capture by the program in the bundle, under the app's Screen Recording permission.
