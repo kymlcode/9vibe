@@ -1244,3 +1244,18 @@ Contains the hole punch and the longer pauses between attempts of the section ab
 - The same warning as for 0.1.51: no dSYM for `WebRTC.framework`.
 
 **Not verified:** a real iPhone.
+
+## 2026-12-04 — 0.1.53: the punched link on a phone network, and a login animation that needs nothing to load
+
+**The punched link.** On the owner's 5G the hole punch of 0.1.52 met the computer in 2 of 2 attempts, and the WebRTC link over it never connected. `PunchedPath` gave the library the device's own address on the network; on a point-to-point interface a packet to it leaves the device and is lost. Its port is on 127.0.0.1 now, and a link over a punched pair uses a factory that knows only loopback (`WebRTCLink.loopbackFactory`). The ordinary link is unchanged.
+
+**The login animation** (`ios/App/Sources/LoginHero/`) is drawn with Metal and CoreText instead of by a web view with `LoginHero.html`. The web view needed about 2 s to start, and when iOS took its process or graphics away the screen fell back to a still drawing for good. That drawing (`WelcomeHeroArtwork`) is gone. The launch screen has the colour of the welcome screen (`LaunchBackground`). The Mac app still shows `LoginHero.html`: a change to the art has to land in both (`ios/App/Hero/README.md`).
+
+**Verified**
+- `VibeAppTests` on iPhone 18 Pro, iPad Pro 13 and iPhone Duo (iOS 27.2): 204 tests, 1 skipped, 0 failures on each, 4 of them new (`LoginHeroTests`). In the run before the last small changes `testWorkspaceSyncPushesAndLiveUpdatesAcrossTwoConnectedDevices` failed once on the iPhone and passed on the other two; it depends on timing and has nothing to do with this.
+- `swift test` in `VibeDirect`: 18 tests, 5 skipped, 0 failures. The punch lab on one Mac with the final code: link after 3.8 s, 590 Mbit/s.
+- The native pictures against those of the old page, off screen: no different pixel outside the text in nearly all of 17 pictures; two sit exactly on a step of the animation, and one iPad picture has 325 different pixels that were not looked into. Chinese text sits about 2 px lower.
+- On the Duo simulator the animation was drawn in the same layout pass as the first screen, 1.9 s after the process started (a debug build; the web view: 4.2 s).
+- Looked at on the three simulators after a launch, and on the iPhone and the Duo after going to the background and back: the animation runs. The iPad showed the light theme, the others the dark one.
+
+**Not verified:** a real iPhone, above all the punched link on 5G; the gestures on the animation in the app; Reduce Motion and Low Power Mode in the app; a switch of the theme while the login screen is shown.

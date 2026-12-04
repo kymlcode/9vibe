@@ -5,8 +5,8 @@ import VibeTransport
 // MARK: - Editorial Welcome & Sign-In Screen (Default Initial Screen + Auth Gate Modal)
 
 /// Full-screen welcome and authentication screen designed around calm editorial minimalism:
-/// centered TAO brand lockup, subtle top-right Skip (in initial landing mode), single-line hero artwork
-/// with a warm terracotta spark, tagline, full-width pill provider buttons (Google, Apple, GitHub),
+/// centered TAO brand lockup, subtle top-right Skip (in initial landing mode), the pixel-art animation
+/// (`LoginHeroView`), tagline, full-width pill provider buttons (Google, Apple, GitHub),
 /// outlined email capsule leading into inline Email + 6-digit OTP verification, and footer terms links.
 struct IOSWelcomeAuthView: View {
     enum Mode: Equatable {
@@ -40,8 +40,6 @@ struct IOSWelcomeAuthView: View {
     @State private var infoMessage: String?
     @State private var legalDocument: LegalDocumentKind?
     @State private var heroController = LoginHeroController()
-    @State private var heroReady = false
-    @State private var heroFailed = false
     @State private var isDraggingHero = false
     @State private var safeTopInset: CGFloat = 0
     @State private var heroStageTop: CGFloat = 0
@@ -57,24 +55,19 @@ struct IOSWelcomeAuthView: View {
         ZStack {
             palette.background.ignoresSafeArea()
 
-            if !heroFailed {
-                LoginHeroView(
-                    controller: heroController,
-                    isLight: palette.isLight,
-                    isActive: step == .landing && scenePhase == .active,
-                    reduceMotion: reduceMotion,
-                    stageTop: heroStageTop + safeTopInset,
-                    stageBottom: heroStageBottom + safeTopInset,
-                    onReady: { heroReady = true },
-                    onFailed: { heroFailed = true }
-                )
-                .ignoresSafeArea(edges: .vertical)
-                .opacity(step == .landing && heroReady ? 1 : 0)
-                .animation(.easeOut(duration: 0.14), value: heroReady)
-                .animation(.easeInOut(duration: 0.22), value: step)
-                .allowsHitTesting(false)
-                .accessibilityHidden(true)
-            }
+            LoginHeroView(
+                controller: heroController,
+                isLight: palette.isLight,
+                isActive: step == .landing && scenePhase != .background,
+                reduceMotion: reduceMotion,
+                stageTop: heroStageTop + safeTopInset,
+                stageBottom: heroStageBottom + safeTopInset
+            )
+            .ignoresSafeArea(edges: .vertical)
+            .opacity(step == .landing ? 1 : 0)
+            .animation(.easeInOut(duration: 0.22), value: step)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
 
             VStack(spacing: 0) {
                 topBar(palette: palette)
@@ -215,26 +208,16 @@ struct IOSWelcomeAuthView: View {
                             let y = value.location.y + safeTopInset
                             if !isDraggingHero {
                                 isDraggingHero = true
-                                heroController.sendPointer(phase: "down", x: x, y: y)
+                                heroController.sendPointer(.down, x: x, y: y)
                             } else {
-                                heroController.sendPointer(phase: "move", x: x, y: y)
+                                heroController.sendPointer(.move, x: x, y: y)
                             }
                         }
                         .onEnded { value in
                             isDraggingHero = false
-                            heroController.sendPointer(phase: "up", x: value.location.x, y: value.location.y + safeTopInset)
+                            heroController.sendPointer(.up, x: value.location.x, y: value.location.y + safeTopInset)
                         }
                 )
-                .overlay {
-                    if heroFailed {
-                        WelcomeHeroArtwork(
-                            inkColor: palette.foreground,
-                            accentColor: palette.sparkAccent
-                        )
-                        .frame(width: 176, height: 150)
-                        .transition(.opacity)
-                    }
-                }
                 .background(
                     GeometryReader { geo in
                         let rect = geo.frame(in: .named("welcome-hero-space"))
@@ -253,9 +236,9 @@ struct IOSWelcomeAuthView: View {
 
             VStack(spacing: 10) {
                 Text("AI workspace built for remote coding")
-                    .font(.system(size: heroFailed ? 24 : 14.5, weight: heroFailed ? .regular : .medium))
-                    .tracking(heroFailed ? -0.2 : 0.1)
-                    .foregroundStyle(heroFailed ? palette.foreground : palette.muted)
+                    .font(.system(size: 14.5, weight: .medium))
+                    .tracking(0.1)
+                    .foregroundStyle(palette.muted)
                     .multilineTextAlignment(.center)
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(.horizontal, 24)
@@ -277,7 +260,7 @@ struct IOSWelcomeAuthView: View {
                     .padding(.horizontal, 24)
                 }
             }
-            .padding(.bottom, heroFailed ? 22 : 16)
+            .padding(.bottom, 16)
 
             VStack(spacing: 11) {
                 if let errorMessage {
@@ -784,80 +767,6 @@ private struct WelcomeAuthPalette {
             danger: Color(red: 1.0, green: 100 / 255, blue: 103 / 255),
             success: Color(red: 52 / 255, green: 211 / 255, blue: 153 / 255)
         )
-    }
-}
-
-// MARK: - Fallback Continuous-Line Hero Illustration
-
-/// Original minimalist continuous-line editorial artwork for fallback when WebView hero is unavailable.
-/// a fluid ink stroke tracing a mobile-to-terminal prompt wave curving smoothly into a floating warm terracotta node.
-private struct WelcomeHeroArtwork: View {
-    let inkColor: Color
-    let accentColor: Color
-
-    var body: some View {
-        Canvas { ctx, size in
-            let w = size.width
-            let h = size.height
-            let stroke = StrokeStyle(lineWidth: 4.4, lineCap: .round, lineJoin: .round)
-
-            // Continuous fluid ribbon: terminal chevron -> signal wave -> gentle sweeping cradle -> upward stem
-            var line = Path()
-            line.move(to: CGPoint(x: w * 0.14, y: h * 0.42))
-            line.addCurve(
-                to: CGPoint(x: w * 0.36, y: h * 0.50),
-                control1: CGPoint(x: w * 0.24, y: h * 0.34),
-                control2: CGPoint(x: w * 0.34, y: h * 0.43)
-            )
-            line.addCurve(
-                to: CGPoint(x: w * 0.17, y: h * 0.65),
-                control1: CGPoint(x: w * 0.38, y: h * 0.56),
-                control2: CGPoint(x: w * 0.25, y: h * 0.60)
-            )
-            line.addCurve(
-                to: CGPoint(x: w * 0.55, y: h * 0.84),
-                control1: CGPoint(x: w * 0.10, y: h * 0.72),
-                control2: CGPoint(x: w * 0.32, y: h * 0.90)
-            )
-            line.addCurve(
-                to: CGPoint(x: w * 0.84, y: h * 0.46),
-                control1: CGPoint(x: w * 0.78, y: h * 0.78),
-                control2: CGPoint(x: w * 0.89, y: h * 0.60)
-            )
-            line.addCurve(
-                to: CGPoint(x: w * 0.54, y: h * 0.38),
-                control1: CGPoint(x: w * 0.80, y: h * 0.34),
-                control2: CGPoint(x: w * 0.62, y: h * 0.48)
-            )
-            line.addCurve(
-                to: CGPoint(x: w * 0.54, y: h * 0.24),
-                control1: CGPoint(x: w * 0.49, y: h * 0.33),
-                control2: CGPoint(x: w * 0.51, y: h * 0.28)
-            )
-
-            ctx.stroke(line, with: .color(inkColor), style: stroke)
-
-            // Secondary quiet signal arc echoing remote link
-            var arc = Path()
-            arc.move(to: CGPoint(x: w * 0.69, y: h * 0.14))
-            arc.addCurve(
-                to: CGPoint(x: w * 0.85, y: h * 0.28),
-                control1: CGPoint(x: w * 0.76, y: h * 0.15),
-                control2: CGPoint(x: w * 0.82, y: h * 0.20)
-            )
-            ctx.stroke(arc, with: .color(inkColor.opacity(0.9)), style: stroke)
-
-            // Signature warm terracotta focal orb
-            let orbDiameter = min(w, h) * 0.145
-            let orbCenter = CGPoint(x: w * 0.54, y: h * 0.20)
-            let orbRect = CGRect(
-                x: orbCenter.x - orbDiameter / 2,
-                y: orbCenter.y - orbDiameter / 2,
-                width: orbDiameter,
-                height: orbDiameter
-            )
-            ctx.fill(Path(ellipseIn: orbRect), with: .color(accentColor))
-        }
     }
 }
 

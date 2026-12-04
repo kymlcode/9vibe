@@ -6,6 +6,10 @@
 // enough pictures that chance cannot make all of them late (a person who types causes two or three a second). When that grows
 // the bitrate is above what the link carries, and the bytes in front of that picture divided by its wait say what it does carry.
 //
+// A picture that changes little needs far less than the bitrate allows. Then a wait is not the bitrate's doing, and the few bytes in
+// front of a picture say nothing about the link: the bitrate does not go below `lightBitrate` for it, and returns there soon.
+// The size of the pictures tells, not what was sent: on a link that is too slow little is sent too, but of pictures of full size.
+//
 // What is on the way when a link collapses is what the viewer then waits for, and on a long round trip much is on the way. So
 // the bytes on the way have a limit, and with it the bitrate.
 //
@@ -29,6 +33,7 @@ export class VideoRateController {
     this.queues = [];                   // { at, queue, ahead } of the last moments
     this.latencyMs = null;
     this.sentLog = [];                  // { at, bytes } of the last second
+    this.pictureBytes = null;           // of a usual picture, smoothed; key frames do not count
     this.changedAt = -Infinity;
     this.scaleChangedAt = -Infinity;
     this.calmSince = null;
@@ -79,6 +84,7 @@ export class VideoRateController {
     this.inFlightBytes += bytes;
     this.sentBytes += bytes;
     this.inFlight.set(seq, { sentAt: now, bytes, isKey, behindKey, ahead: this.inFlightBytes });
+    if (!isKey) this.pictureBytes = this.pictureBytes === null ? bytes : this.pictureBytes + this.config.smoothing * (bytes - this.pictureBytes);
     this.sentLog.push({ at: now, bytes });
     while (this.sentLog.length && this.sentLog[0].at < now - 1000) this.sentLog.shift();
   }
@@ -140,19 +146,23 @@ export class VideoRateController {
     }
     const standing = this._standing();
     if (!standing) return null;
+    const sentBits = this.sentLog.reduce((sum, e) => sum + (e.at >= now - 1000 ? e.bytes * 8 : 0), 0);
+    const limited = sentBits >= this.bitrate * c.usedShare;
+    const light = this.pictureBytes !== null && this.pictureBytes * 8 * this.fps < Math.min(this.bitrate, c.lightBitrate) * c.usedShare;
     if (standing.queue > c.highQueueMs) {
       this.calmSince = null;
       // The effect of the last change shows only after a round trip.
       if (now - this.changedAt < Math.max(c.decreaseEveryMs, this.latencyMs)) return null;
       const carries = (standing.ahead * 8000) / standing.queue;
       const next = Math.min(Math.max(carries * c.headroom, this.bitrate * c.maxDecrease), this.bitrate * c.minDecrease);
-      return this._apply(next);
+      return this._apply(light ? Math.max(next, Math.min(this.bitrate, c.lightBitrate)) : next);
     }
-    if (standing.queue > c.lowQueueMs) { this.calmSince = null; return null; }
+    const mayRise = now - this.changedAt >= c.increaseEveryMs && this.bitrate < this._ceiling();
+    if (light && mayRise && this.bitrate < c.lightBitrate) return this._apply(Math.min(this.bitrate * c.lightIncrease, c.lightBitrate));
+    // A long way varies more than a short one.
+    if (standing.queue > Math.max(c.lowQueueMs, this.roundTripMs * c.lowQueueShare)) { this.calmSince = null; return null; }
     this.calmSince ??= now;
-    if (now - this.changedAt < c.increaseEveryMs || this.bitrate >= this._ceiling()) return null;
-    const sentBits = this.sentLog.reduce((sum, e) => sum + (e.at >= now - 1000 ? e.bytes * 8 : 0), 0);
-    const limited = sentBits >= this.bitrate * c.usedShare;
+    if (!mayRise) return null;
     // A still screen proves nothing about the link, so without traffic the bitrate only returns to where it started.
     const recovering = this.bitrate < c.startBitrate && now - this.calmSince >= c.recoverAfterMs;
     if (!limited && !recovering) return null;
@@ -191,7 +201,9 @@ export class VideoRateController {
     const now = this.now();
     this.bitrate = Math.round(Math.min(Math.max(bitrate, c.minBitrate), this._ceiling()));
     if (this.bitrate !== before.bitrate) this.changedAt = now;
-    const fullFrom = this.fps === this.maxFps || modeChanged ? c.fullFpsBitrate : c.fullFpsBitrate * c.scaleUpMargin;
+    // Smaller pictures need less for the same number of them.
+    const fullFps = c.fullFpsBitrate * (this.fixedScale ?? 1);
+    const fullFrom = this.fps === this.maxFps || modeChanged ? fullFps : fullFps * c.scaleUpMargin;
     this.fps = this.bitrate < fullFrom ? Math.min(c.lowFps, this.maxFps) : this.maxFps;
     if (this.fixedScale !== null) this.scale = this.fixedScale;
     else if (this.probing) this.scale = c.probeScale;

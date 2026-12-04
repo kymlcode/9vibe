@@ -324,3 +324,18 @@ It always uses the real network card when a proxy program owns the routes, also 
 - The whole host suite, on the code as committed: 127 of 150 files passed. 21 of the other 23 are the known ones of the list above. `browserHostFeature` is the flaky one (2 of 3 when run again). `aiSocket` passed its 9 checks but its process had not ended after 90 s while the machine was busy; run again it passed 3 of 3.
 
 **Not verified:** a real phone network, and what the carrier thinks of 128 new connections at once; other home routers; Windows and Linux hosts.
+
+## 2026-12-04 — Video: a stall is not a slow link when the picture needs little
+
+On the owner's 5G (fifth round) the picture needed about 0.4 Mbit/s, but the controller took the stalls of the network for a link that is too slow, went down to 0.4 to 1 Mbit/s, which also means 30 pictures a second, and needed 5 s of very even delay to rise. `VideoRateController.js`, `REMOTE_CONFIG.js` (`lowQueueShare`, `lightBitrate`, `lightIncrease`):
+
+- When the usual picture is small for the bitrate, waits do not bring it below 2 Mbit/s, and it returns there within seconds. The size of the pictures decides, not what was sent: on a link that is really too slow little is sent too, but of pictures of full size.
+- What counts as calm grows with the round trip.
+- The smaller picture sizes of a preset need less for 60 pictures a second ("smooth" was held at 30 up to 1.95 of its 2 Mbit/s).
+
+**Verified**
+- `videoRate.test.mjs`: 26 tests, 7 of them new. The three "phone network that varies and stalls" tests fail with the old controller. The three "collapses to 500 / 600 / 800 kbps" tests are from the review, which found that a first version took such a link for a quiet picture (queue up to 2 s); the old and the final controller give the same there.
+- In a simulation of round five the case with heavy jitter went from 25 to 28 pictures a second (cap 30) to about 45 to 51 (cap 60).
+- The host test files with `video` or `remote` in their name: all pass. The whole suite was not run again.
+
+**Not verified:** a phone on 5G. Where the real network differs from the simulated one is not known. Whether a hole punch itself disturbs the relayed picture is still open: there were dips around both attempts, and others without any.

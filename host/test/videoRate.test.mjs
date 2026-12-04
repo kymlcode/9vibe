@@ -13,8 +13,10 @@ const cfg = REMOTE_CONFIG.video.rate;
 
 // The encoder makes a picture of bitrate/fps bytes whenever it has a credit; `busy` is the share of the bitrate the screen needs.
 // `jitterMs`: every picture takes up to this much longer, and none overtakes another (one TCP connection).
+// `lightBits`: the screen changes all the time but needs at most this many bits per picture. `stallMs`: about every 20 s nothing
+// arrives for this long, and then everything does (a phone network).
 // `typingFrom`: from this second on the screen changes only `typingRate` times a second, by 6 KB.
-function simulate({ seconds, kbps, rttMs, jitterMs = 0, mode = "auto", busy = 1, controller = null, startAt = 0, typingFrom = Infinity, typingRate = 5 }) {
+function simulate({ seconds, kbps, rttMs, jitterMs = 0, mode = "auto", busy = 1, controller = null, startAt = 0, typingFrom = Infinity, typingRate = 5, lightBits = Infinity, stallMs = 0 }) {
   let now = startAt;
   const rate = controller ?? new VideoRateController(cfg, { mode, now: () => now });
   if (controller) controller.now = () => now;
@@ -22,9 +24,10 @@ function simulate({ seconds, kbps, rttMs, jitterMs = 0, mode = "auto", busy = 1,
   rate.restarted(credits);
   let seq = rate.simSeq ?? 0, linkFreeAt = now, nextFrameAt = now, first = !controller;
   const acks = [], log = [];
-  let random = 7, lastAckAt = 0;
+  let random = 7, lastAckAt = 0, stallAt = stallMs ? startAt + 20_000 : Infinity;
   const jitter = () => ((random = (random * 16807) % 2147483647) / 2147483647) * jitterMs;
   for (const end = now + seconds * 1000; now < end; now += 1) {
+    if (now >= stallAt) { lastAckAt = Math.max(lastAckAt, now + stallMs + rttMs / 2); stallAt += 20_000; }
     const link = typeof kbps === "function" ? kbps((now - startAt) / 1000) : kbps;
     while (acks.length && acks[0].at <= now) {
       rate.acked(acks.shift().seq);
@@ -34,7 +37,7 @@ function simulate({ seconds, kbps, rttMs, jitterMs = 0, mode = "auto", busy = 1,
     if (now >= nextFrameAt && credits > 0) {
       const { bitrate, fps } = rate.settings();
       const typing = (now - startAt) / 1000 >= typingFrom;
-      const bytes = first ? 150_000 : typing ? 6_000 : Math.round((bitrate * busy) / 8 / fps);
+      const bytes = first ? 150_000 : typing ? 6_000 : Math.round(Math.min((bitrate * busy) / fps, lightBits) / 8);
       credits -= 1;
       seq += 1;
       rate.sent(seq, bytes, first);
@@ -90,6 +93,33 @@ for (const typingRate of [1, 2, 5, 10]) {
       assert(mean(late.map((e) => e.scale)) > 0.85, `${rttMs} ms: scale ${mean(late.map((e) => e.scale))}`);
       assert(mean(late.map((e) => e.bitrate)) > 5_000_000, `${rttMs} ms: bitrate ${mean(late.map((e) => e.bitrate))}`);
     }
+  });
+}
+
+for (const mode of ["auto", "ultra", "smooth"]) {
+  test(`a phone network that varies and stalls, and a picture that changes little (${mode}): never down to 30 pictures/s`, () => {
+    const { log } = simulate({ seconds: 200, kbps: 30_000, rttMs: 185, jitterMs: 160, stallMs: 900, lightBits: 14_000, mode });
+    const late = tail(log, 10);
+    assert(late.every((e) => e.fps === 60), `at 30: ${late.filter((e) => e.fps < 60).length} of ${late.length}`);
+    assert(late.length / 190 > 40, `pictures/s ${late.length / 190}`);
+  });
+}
+
+test("a link that collapses while the picture changes little: the next full picture is followed as fast as on any slow link", () => {
+  const calm = simulate({ seconds: 30, kbps: (t) => (t < 10 ? 30_000 : 1_000), rttMs: 185, jitterMs: 60, lightBits: 14_000 });
+  const { log } = simulate({ seconds: 20, kbps: 1_000, rttMs: 185, jitterMs: 60, controller: calm.rate, startAt: calm.now });
+  const worst = Math.max(...log.map((e) => e.latency - 185));
+  assert(worst < 2500, `worst ${Math.round(worst)}`);
+  assert(p95(tail(log, 6).map((e) => e.latency - 185)) < 450, `after 6 s: ${p95(tail(log, 6).map((e) => e.latency - 185))}`);
+});
+
+for (const [kbps, rttMs] of [[800, 185], [600, 185], [500, 50]]) {
+  test(`a link that collapses to ${kbps} kbps with ${rttMs} ms: pictures held back by it are not a picture that changes little`, () => {
+    const { log } = simulate({ seconds: 120, kbps: (t) => (t < 20 ? 30_000 : kbps), rttMs });
+    const late = tail(log, 60);
+    assert(mean(late.map((e) => e.bitrate)) < kbps * 1150, `bitrate ${mean(late.map((e) => e.bitrate))}`);
+    assert(p95(late.map((e) => e.latency - rttMs)) < 260, `queue p95 ${p95(late.map((e) => e.latency - rttMs))}`);
+    assert(late.length / 60 > 25, `pictures/s ${late.length / 60}`);
   });
 }
 

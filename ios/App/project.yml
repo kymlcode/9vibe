@@ -18,7 +18,7 @@ settings:
   base:
     SWIFT_VERSION: "5.0"
     CURRENT_PROJECT_VERSION: "1"
-    MARKETING_VERSION: "0.1.52"
+    MARKETING_VERSION: "0.1.53"
     ENABLE_USER_SCRIPT_SANDBOXING: YES
     CLANG_ENABLE_MODULES: YES
     SWIFT_STRICT_CONCURRENCY: complete
@@ -44,6 +44,8 @@ targets:
     platform: iOS
     sources:
       - path: Sources
+        # The Mac app's; here Sources/LoginHero draws the same.
+        excludes: [Resources/LoginHero.html]
     dependencies:
       - package: VibeProtocol
       - package: VibeTransport
@@ -71,7 +73,9 @@ targets:
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         CFBundleLocalizations: [en, zh-Hans]
-        UILaunchScreen: {}
+        # The colour of the first screen, so that nothing flashes before it.
+        UILaunchScreen:
+          UIColorName: LaunchBackground
         UIApplicationSceneManifest:
           UIApplicationSupportsMultipleScenes: false
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]

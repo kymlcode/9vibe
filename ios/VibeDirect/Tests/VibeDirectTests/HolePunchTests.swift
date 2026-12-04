@@ -73,9 +73,8 @@ final class HolePunchTests: XCTestCase {
         let outside = socket(AF_INET, SOCK_DGRAM, 0)
         XCTAssertEqual(sockaddr_in("127.0.0.1", port: computer.port)!.call { connect(outside, $0, $1) }, 0)
         let path = try XCTUnwrap(PunchedPath(socket: outside))
-        XCTAssertEqual(path.address, "127.0.0.1")
         let (library, stranger) = (Computer(), Computer())
-        let door = sockaddr_in(path.address, port: path.port)!
+        let door = sockaddr_in(PunchedPath.address, port: path.port)!
         library.send(Data("question".utf8), to: door)
         let (question, from) = try XCTUnwrap(computer.next())
         XCTAssertEqual(String(decoding: question, as: UTF8.self), "question")

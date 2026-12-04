@@ -33,6 +33,20 @@ public final class WebRTCLink: OrdinaryLink {
         RTCInitializeSSL()
         return RTCPeerConnectionFactory()
     }()
+    /// For a link over a `PunchedPath`: it uses the loopback interface and no other.
+    private static let loopbackFactory: RTCPeerConnectionFactory = {
+        _ = WebRTCLink.factory      // starts the library's encryption
+        let options = RTCPeerConnectionFactoryOptions()
+        options.ignoreLoopbackNetworkAdapter = false
+        options.ignoreWiFiNetworkAdapter = true
+        options.ignoreCellularNetworkAdapter = true
+        options.ignoreEthernetNetworkAdapter = true
+        options.ignoreVPNNetworkAdapter = true
+        options.disableNetworkMonitor = true
+        let made = RTCPeerConnectionFactory()
+        made.setOptions(options)
+        return made
+    }()
 
     public private(set) var path: DirectPath?
     public var onClosed: (() -> Void)?
@@ -93,7 +107,7 @@ public final class WebRTCLink: OrdinaryLink {
         events.onState = { [weak self] state in self?.stateChanged(state) }
         events.onCandidate = { [weak self] candidate in self?.found(candidate) }
         let channelConfig = RTCDataChannelConfiguration()
-        guard let peer = Self.factory.peerConnection(with: config, constraints: constraints, delegate: events),
+        guard let peer = (punched == nil ? Self.factory : Self.loopbackFactory).peerConnection(with: config, constraints: constraints, delegate: events),
               let channel = peer.dataChannel(forLabel: "stream", configuration: channelConfig) else { throw Failure.library }
         self.peer = peer
         // The offer needs a channel; the first connection of the socket library takes it.
@@ -112,7 +126,7 @@ public final class WebRTCLink: OrdinaryLink {
         for candidate in theirCandidates ?? [] { add(candidate) }
         theirCandidates = nil
         if let punched {
-            add(RTCIceCandidate(sdp: "candidate:1 1 udp 2122260223 \(punched.address) \(punched.port) typ host", sdpMLineIndex: 0, sdpMid: "0"))
+            add(RTCIceCandidate(sdp: "candidate:1 1 udp 2122260223 \(PunchedPath.address) \(punched.port) typ host", sdpMLineIndex: 0, sdpMid: "0"))
         }
         try await untilOpen()
         path = punched == nil ? await selectedPath(of: peer) : .internet

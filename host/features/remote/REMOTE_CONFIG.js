@@ -239,6 +239,7 @@ export const REMOTE_CONFIG = {
       surelyQueueMs: 500,
       highQueueMs: 90,
       lowQueueMs: 30,
+      lowQueueShare: 0.2,       // of the round trip, when that is more
       keyQueueMs: 400,
       decreaseEveryMs: 300,
       increaseEveryMs: 1000,
@@ -248,6 +249,9 @@ export const REMOTE_CONFIG = {
       minDecrease: 0.9,
       increase: 1.15,
       usedShare: 0.5,
+      // What a picture that changes little may always have: full pictures per second in every mode.
+      lightBitrate: 2_000_000,
+      lightIncrease: 1.5,
       // Pictures on the way at once: enough to fill one round trip, never so many that they pile up.
       windowMarginMs: 50,
       minWindow: 3,

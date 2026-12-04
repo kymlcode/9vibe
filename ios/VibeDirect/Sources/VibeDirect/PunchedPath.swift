@@ -1,10 +1,13 @@
 import Foundation
 
-/// Lets the WebRTC library, which opens its own sockets, use the one that met the computer: it is told that the computer is at an
-/// address of this device, and what it sends there goes on through that socket, and back.
+/// Lets the WebRTC library, which opens its own sockets, use the one that met the computer: it is told that the computer is at a
+/// port of this device, and what it sends there goes on through that socket, and back.
+///
+/// That port is on the loopback address, never on the device's address on the network: on a phone network (a point-to-point
+/// interface) a packet to one's own address goes out to the network and is lost.
 final class PunchedPath: @unchecked Sendable {
-    /// Where the library finds "the computer": this device's own address on the network of the socket.
-    let address: String
+    /// Where the library finds "the computer".
+    static let address = "127.0.0.1"
     let port: UInt16
 
     private let outside: Int32
@@ -17,20 +20,13 @@ final class PunchedPath: @unchecked Sendable {
     /// Takes over `socket` and closes it.
     init?(socket outside: Int32) {
         let inside = Darwin.socket(AF_INET, SOCK_DGRAM, 0)
-        guard inside >= 0, var own = sockaddr_in.filled(by: { getsockname(outside, $0, $1) }) else {
+        guard inside >= 0, fcntl(inside, F_SETFL, O_NONBLOCK) == 0, sockaddr_in(Self.address, port: 0)!.call({ bind(inside, $0, $1) }) == 0,
+              let bound = sockaddr_in.filled(by: { getsockname(inside, $0, $1) }) else {
             Darwin.close(outside)
             if inside >= 0 { Darwin.close(inside) }
             return nil
         }
-        let address = own.addressText
-        own.sin_port = 0
-        guard fcntl(inside, F_SETFL, O_NONBLOCK) == 0, own.call({ bind(inside, $0, $1) }) == 0,
-              let bound = sockaddr_in.filled(by: { getsockname(inside, $0, $1) }) else {
-            Darwin.close(outside)
-            Darwin.close(inside)
-            return nil
-        }
-        (self.outside, self.inside, self.address) = (outside, inside, address)
+        (self.outside, self.inside) = (outside, inside)
         port = UInt16(bigEndian: bound.sin_port)
         for fd in [outside, inside] {
             var size: Int32 = 1 << 20
@@ -61,8 +57,8 @@ final class PunchedPath: @unchecked Sendable {
                     count = recvfrom(inside, &buffer, buffer.count, 0, address, length)
                     return count >= 0 ? 0 : -1
                 }) else { return }
-                // The library has one port on this network. Nobody else on the device gets in between.
-                guard from.addressText == address, library == nil || library?.sin_port == from.sin_port else { continue }
+                // The library has one port, on the loopback address. Nobody else on the device gets in between.
+                guard from.sin_addr.s_addr == inet_addr(Self.address), library == nil || library?.sin_port == from.sin_port else { continue }
                 library = from
                 _ = Darwin.send(outside, buffer, count, 0)
             }
