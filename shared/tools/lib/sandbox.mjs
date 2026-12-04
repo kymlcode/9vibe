@@ -128,11 +128,12 @@ export function createSandbox({ port, lan = false, backend = false }) {
         PORT: String(port), VIBE9_WORKER_URL: stub ? sb.BACKEND_URL : "http://127.0.0.1:9", VIBE9_AUTO_INTEGRATIONS: "0", NO_COLOR: "1",
         // Debug switch for the Mac capture backend (shared/tools/remote-view-probe.mjs compares both).
         ...(process.env.VIBE9_MAC_CAPTURE ? { VIBE9_MAC_CAPTURE: process.env.VIBE9_MAC_CAPTURE } : {}),
+        ...(process.env.VIBE_PUNCH_LAB ? { VIBE_PUNCH_LAB: process.env.VIBE_PUNCH_LAB } : {}),
         ...(process.env.VIBE9_DESKTOP_STREAM ? { VIBE9_DESKTOP_STREAM: process.env.VIBE9_DESKTOP_STREAM } : {}),
         // Loopback only unless asked: the host listens on every interface by default (verified), and a sandbox host with
         // a fixture key must not be reachable from the network by accident.
         ...(lan ? {} : { VIBE9_BIND_HOST: "127.0.0.1" }) };
-      host = spawn(process.execPath, ["index.js"], { cwd: path.join(REPO, "host"), env, detached: true, stdio: ["ignore", "pipe", "pipe"] });
+      host = spawn(process.execPath, [...(process.env.VIBE_PUNCH_LAB ? ["--import", path.join(REPO, "shared/tools/punch-lab.mjs")] : []), "index.js"], { cwd: path.join(REPO, "host"), env, detached: true, stdio: ["ignore", "pipe", "pipe"] });
       const keep = (d) => { hostLog += d; if (hostLog.length > 100_000) hostLog = hostLog.slice(-50_000); };
       host.stdout.on("data", keep); host.stderr.on("data", keep);
     },

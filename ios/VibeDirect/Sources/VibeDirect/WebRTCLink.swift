@@ -9,7 +9,7 @@ import VibeTransport
 /// this device pinned when it was paired, so a relay in the middle cannot put itself between the two. Over the link the ordinary
 /// `HostConnection` runs, with its own proof of the key.
 @MainActor
-public final class WebRTCLink: DirectLink {
+public final class WebRTCLink: OrdinaryLink {
     public enum Failure: Error, Equatable {
         case library, refused(String), badSignature, notOpened, closed
     }
@@ -21,6 +21,8 @@ public final class WebRTCLink: DirectLink {
     ]
     public nonisolated static let answerTimeout: TimeInterval = 10
     public nonisolated static let linkTimeout: TimeInterval = 12
+    /// A network that gives every destination another port: what works there works soon, and the rest of the time is for a hole punch.
+    nonisolated static let hardNetworkTimeout: TimeInterval = 2.5
     /// After this long without a packet the library asks often instead of every 2.5 s...
     nonisolated static let quietMs: Int32 = 1500
     /// ...and when its questions stay unanswered for this long, the link is dead.
@@ -38,7 +40,11 @@ public final class WebRTCLink: DirectLink {
     private let relay: HostConnection
     private let hostEd25519: String
     private let stunServers: [String]
-    private let id = UUID().uuidString.lowercased()
+    /// Not nil: run over this pair of ports, found with the id of this link, and over nothing else.
+    private let punched: PunchedPath?
+    private let id: String
+    /// This device's public addresses and ports, as the STUN servers saw them.
+    private(set) var publicSeen: PublicAddresses
     private let queue = DispatchQueue(label: "cc.9vibe.direct", qos: .userInteractive)
     private let events = PeerEvents()
     private var peer: RTCPeerConnection?
@@ -51,7 +57,15 @@ public final class WebRTCLink: DirectLink {
     private var ownCandidates: [RTCIceCandidate]? = []          // nil once they may be sent
     private var theirCandidates: [RTCIceCandidate]? = []        // nil once the answer is set
 
-    public init(relay: HostConnection, hostEd25519: String, stunServers: [String] = WebRTCLink.stunServers) {
+    public convenience init(relay: HostConnection, hostEd25519: String, stunServers: [String] = WebRTCLink.stunServers) {
+        self.init(relay: relay, hostEd25519: hostEd25519, stunServers: stunServers, own: PublicAddresses.defaultOwn())
+    }
+
+    /// `own`: this device's address on the network whose kind matters.
+    init(relay: HostConnection, hostEd25519: String, stunServers: [String], own: String, punched: PunchedPath? = nil, id: String = UUID().uuidString.lowercased()) {
+        publicSeen = PublicAddresses(own: own)
+        self.punched = punched
+        self.id = id
         self.relay = relay
         self.hostEd25519 = hostEd25519
         self.stunServers = stunServers
@@ -85,7 +99,7 @@ public final class WebRTCLink: DirectLink {
         // The offer needs a channel; the first connection of the socket library takes it.
         let first = ChannelStream(channel: channel, queue: queue)
         queue.async { [weak self] in first.onOpen = { Task { @MainActor in self?.channelOpened() } } }
-        iceSubscription = relay.on("direct:ice") { [weak self] items in self?.heard(items) }
+        if punched == nil { iceSubscription = relay.on("direct:ice") { [weak self] items in self?.heard(items) } }
 
         let offer = try await peer.offer(for: constraints)
         try check()
@@ -97,8 +111,11 @@ public final class WebRTCLink: DirectLink {
         try check()
         for candidate in theirCandidates ?? [] { add(candidate) }
         theirCandidates = nil
+        if let punched {
+            add(RTCIceCandidate(sdp: "candidate:1 1 udp 2122260223 \(punched.address) \(punched.port) typ host", sdpMLineIndex: 0, sdpMid: "0"))
+        }
         try await untilOpen()
-        path = await selectedPath(of: peer)
+        path = punched == nil ? await selectedPath(of: peer) : .internet
         try check()
 
         let unused = Once(first)
@@ -143,6 +160,8 @@ public final class WebRTCLink: DirectLink {
     // MARK: addresses
 
     private func found(_ candidate: RTCIceCandidate) {
+        publicSeen.add(candidate.sdp)
+        guard punched == nil else { return }        // the computer knows where the pair is
         if ownCandidates != nil { ownCandidates?.append(candidate) } else { send(candidate) }
     }
 
@@ -168,7 +187,10 @@ public final class WebRTCLink: DirectLink {
     private func untilOpen() async throws {
         if isOpen { return }
         let timer = Task { [weak self] in
-            try? await Task.sleep(nanoseconds: UInt64(Self.linkTimeout * 1_000_000_000))
+            try? await Task.sleep(nanoseconds: UInt64(Self.hardNetworkTimeout * 1_000_000_000))
+            if self?.publicSeen.isHard != true || self?.relay.lastServerInfo?.supportsPunch != true {
+                try? await Task.sleep(nanoseconds: UInt64((Self.linkTimeout - Self.hardNetworkTimeout) * 1_000_000_000))
+            }
             if !Task.isCancelled { self?.finishOpening(.failure(Failure.notOpened)) }
         }
         defer { timer.cancel() }
@@ -209,14 +231,17 @@ public final class WebRTCLink: DirectLink {
         bridge?.stop()
         bridge = nil
         (events.onState, events.onCandidate) = (nil, nil)
-        guard let peer else { return }
+        guard peer != nil || punched != nil else { return }
+        let peer = self.peer
         self.peer = nil
         // The computer would otherwise keep an attempt that was given up for a while.
         try? relay.send("direct:close", ["id": id])
         // After the bridge has let its streams go; closing waits for the library's threads, so not here.
-        queue.async { [events] in
-            peer.close()
+        queue.async { [events, punched, queue] in
+            peer?.close()
             _ = events
+            // The goodbye still goes through it.
+            queue.asyncAfter(deadline: .now() + 0.2) { punched?.close() }
         }
     }
 

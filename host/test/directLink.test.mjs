@@ -13,11 +13,12 @@ import { directAnswerPayload, getHostPublicKeyB64, verifySig } from "../lib/host
 import { DIRECT_LINK } from "../lib/transportConstants.js";
 import { DirectLinks, createStreamServer, describeCandidates } from "../transport/directLink.js";
 import { DataChannelSocket, peerAddress } from "../transport/DataChannelSocket.js";
+import { HELLO, HEARD, HolePunch, isPublicAddress, probeOrder, punchKind, punchPacket } from "../transport/holePunch.js";
 import { chooseNetwork, describeNetwork, isStunAnswer } from "../transport/stunProbe.js";
 
 const ndc = createRequire(import.meta.url)("node-datachannel");
 const DEVICE = "device-aaaa";
-let server, wss, links, enabled = true;
+let server, wss, links, enabled = true, openPunch;
 const addresses = [];
 const clients = [];
 
@@ -32,7 +33,9 @@ before(() => {
   links = new DirectLinks({
     onStream: (stream) => server.emit("connection", stream),
     isEnabled: () => enabled,
-    network: async () => ({ stun: null, bindAddress: undefined })
+    network: async () => ({ stun: null, bindAddress: undefined }),
+    openPunch: () => openPunch(),
+    mayProbe: (address) => address === "127.0.0.1"
   });
 });
 
@@ -65,13 +68,13 @@ function admittedSocket(device = DEVICE) {
   };
 }
 
-async function dial({ relay = admittedSocket(), id = `link-${Math.random().toString(16).slice(2, 10)}` } = {}) {
-  const pc = new ndc.PeerConnection("phone", { iceServers: [] });
+async function dial({ relay = admittedSocket(), id = `link-${Math.random().toString(16).slice(2, 10)}`, config = {}, onlyFrom = null } = {}) {
+  const pc = new ndc.PeerConnection("phone", { iceServers: [], ...config });
   clients.push(pc);
   const early = [];
   let answered = false;
   relay.sent.on("direct:ice", (c) => {
-    if (c.id !== id) return;
+    if (c.id !== id || onlyFrom) return;
     if (answered) pc.addRemoteCandidate(c.candidate, c.mid);
     else early.push(c);
   });
@@ -91,9 +94,10 @@ async function dial({ relay = admittedSocket(), id = `link-${Math.random().toStr
   if (!reply.success) return { reply, relay, id };
   pc.setRemoteDescription(reply.sdp, "answer");
   answered = true;
+  if (onlyFrom) pc.addRemoteCandidate(`candidate:1 1 UDP 1694498815 ${onlyFrom.address} ${onlyFrom.port} typ srflx raddr 0.0.0.0 rport 0`, "0");
   for (const c of early) pc.addRemoteCandidate(c.candidate, c.mid);
   await new Promise((r) => setTimeout(r, 50));
-  for (const c of own) relay.say("direct:ice", c);
+  if (!onlyFrom) for (const c of own) relay.say("direct:ice", c);
   return { pc, sdp, reply, relay, id, open, stream: await first };
 }
 
@@ -300,4 +304,138 @@ test("the log says which kinds of addresses were tried, and no address", () => {
     line("198.51.100.7", 6001, "srflx"), line("198.51.100.7", 6002, "srflx"), line("198.51.100.7", 6002, "srflx")]);
   assert.equal(text, "host4, host6, srflx4 x2 (2 ports)");
   assert.equal(describeCandidates([line("192.0.2.1", 5000, "forged\nline")]), "other4");
+});
+
+// --- hole punch ---
+
+/** A STUN server on this computer. `lie(port)` is the port it claims to see. */
+async function stunServer(t, lie = (port) => port) {
+  const socket = dgram.createSocket("udp4");
+  socket.on("message", (request, from) => {
+    const answer = Buffer.alloc(32);
+    answer.writeUInt16BE(0x0101, 0);
+    answer.writeUInt16BE(12, 2);
+    request.copy(answer, 4, 4, 20);
+    answer.writeUInt16BE(0x0020, 20);
+    answer.writeUInt16BE(8, 22);
+    answer[25] = 1;
+    answer.writeUInt16BE(lie(from.port) ^ 0x2112, 26);
+    answer.writeUInt32BE((0x7f000001 ^ 0x2112a442) >>> 0, 28);
+    socket.send(answer, from.port, from.address);
+  });
+  socket.bind(0, "127.0.0.1");
+  await once(socket, "listening");
+  t.after(() => socket.close());
+  return { host: "127.0.0.1", port: socket.address().port };
+}
+
+const opener = (servers) => () => HolePunch.open({ servers });
+
+/** A device's port. It answers what comes in and says nothing before: what it said would not get through to this computer. */
+async function devicePort(t) {
+  const socket = dgram.createSocket("udp4");
+  socket.bind(0, "127.0.0.1");
+  await once(socket, "listening");
+  const device = { port: socket.address().port, socket, close: () => new Promise((r) => { device.closed ??= socket.close(r); }) };
+  t.after(() => device.closed || socket.close());
+  return device;
+}
+
+const metBy = (device, { port, token }) => new Promise((resolve) => {
+  const secret = Buffer.from(token, "hex");
+  device.socket.on("message", (message) => {
+    const kind = punchKind(message, secret);
+    if (kind === HELLO) device.socket.send(punchPacket(HELLO, secret), port, "127.0.0.1");
+    if (kind === HEARD) resolve();
+  });
+});
+
+test("a pair of ports is found by probing, and the link runs over exactly that pair", async (t) => {
+  openPunch = opener([await stunServer(t), await stunServer(t)]);
+  const relay = admittedSocket();
+  const device = await devicePort(t);
+  const id = "punched-link-1";
+  const reply = await relay.ask("direct:punch", { v: 1, id, addresses: ["127.0.0.1"], ports: [device.port - 7] });
+  assert.equal(reply.success, true, reply.error);
+  await metBy(device, reply);
+  await device.close();
+  const { stream, pc } = await dial({
+    relay, id, onlyFrom: { address: "127.0.0.1", port: reply.port },
+    config: { bindAddress: "127.0.0.1", portRangeBegin: device.port, portRangeEnd: device.port }
+  });
+  assert.equal(await get(stream, "/api/health"), 200);
+  const pair = pc.getSelectedCandidatePair();
+  assert.equal(pair.local.port, device.port);
+  assert.equal(pair.remote.port, reply.port);
+});
+
+test("without a pair the offer is refused, and giving up frees the port", async (t) => {
+  openPunch = opener([await stunServer(t), await stunServer(t)]);
+  const relay = admittedSocket();
+  const ask = (id) => relay.ask("direct:punch", { v: 1, id, addresses: ["127.0.0.1"], ports: [] });
+  assert.equal((await ask("not-met-1")).success, true);
+  const { reply } = await dial({ relay, id: "not-met-1" });
+  assert.deepEqual(reply, { success: false, error: "not met" });
+
+  const second = await ask("not-met-2");
+  relay.say("direct:close", { id: "not-met-2" });
+  await new Promise((r) => setTimeout(r, 50));
+  const again = dgram.createSocket("udp4");
+  again.bind(second.port, "127.0.0.1");
+  await once(again, "listening");
+  again.close();
+});
+
+test("one punch per device, and none for a network that gives every destination another port", async (t) => {
+  const honest = await stunServer(t);
+  openPunch = opener([honest, await stunServer(t)]);
+  const relay = admittedSocket();
+  const ask = (id, more) => relay.ask("direct:punch", { v: 1, id, addresses: ["127.0.0.1"], ports: [5000], ...more });
+  assert.equal((await ask("punch-aaa")).success, true);
+  assert.equal((await ask("punch-bbb")).success, true);
+  assert.equal(links._punches.size, 1);
+  links.closeAll("off");
+  assert.equal(links._punches.size, 0);
+
+  openPunch = opener([honest, await stunServer(t, (port) => port ^ 1)]);
+  assert.equal((await ask("punch-ccc")).error, "hard NAT");
+  assert.equal(links._punches.size, 0);
+  enabled = false;
+  assert.equal((await ask("punch-ddd")).error, "remote access is off");
+});
+
+test("a punch needs a public address, and does not wait when no STUN server can be found", async () => {
+  openPunch = opener([{ host: "nowhere.invalid", port: 3478 }]);
+  const reply = await admittedSocket().ask("direct:punch", { v: 1, id: "punch-fff", addresses: ["127.0.0.1"], ports: [] });
+  assert.deepEqual(reply, { success: false, error: "no public address" });
+});
+
+test("only public addresses are ever probed, and nonsense is refused", async () => {
+  openPunch = () => assert.fail("must not be opened");
+  const relay = admittedSocket();
+  const ask = (data) => relay.ask("direct:punch", { v: 1, id: "punch-eee", addresses: ["127.0.0.1"], ports: [], ...data });
+  for (const addresses of [undefined, [], "127.0.0.1", ["192.168.1.1"], ["127.0.0.1", "127.0.0.1", "127.0.0.1"], [7]]) assert.equal((await ask({ addresses })).error, "bad address");
+  for (const ports of [undefined, 5, [0], [70000], ["5"], Array(9).fill(5)]) assert.equal((await ask({ ports })).error, "bad ports");
+  assert.equal((await ask({ id: "x" })).error, "bad id");
+  for (const address of ["10.1.2.3", "100.64.0.1", "127.0.0.1", "169.254.1.1", "172.31.0.1", "192.168.0.1", "198.18.0.5", "224.0.0.1", "255.255.255.255", "0.0.0.0", "::1", "2001:db8::1", "a.example", "", undefined, 5]) {
+    assert.equal(isPublicAddress(address), false, String(address));
+  }
+  for (const address of ["1.1.1.1", "8.8.8.8", "172.32.0.1", "100.128.0.1"]) assert.equal(isPublicAddress(address), true, address);
+});
+
+test("ports near the ones that were seen come first, each once, and only real ones", () => {
+  const order = probeOrder([1030, 40000], { probes: 300, nearProbes: 100 });
+  assert.deepEqual(order.slice(0, 4), [1031, 1029, 40001, 39999]);
+  assert.equal(new Set(order).size, 300);
+  assert.ok(order.every((port) => port >= 1024 && port <= 65535));
+  assert.equal(probeOrder([], { probes: 300, nearProbes: 100 }).length, 300);
+});
+
+test("a packet without the token is nobody's", () => {
+  const token = Buffer.alloc(16, 7);
+  assert.equal(punchKind(punchPacket(HELLO, token), token), HELLO);
+  assert.equal(punchKind(punchPacket(HEARD, token), Buffer.alloc(16, 8)), 0);
+  assert.equal(punchKind(Buffer.from("hello"), token), 0);
+  // The same bytes are in ios/VibeDirect (HolePunchTests).
+  assert.equal(punchPacket(HELLO, Buffer.from("000102030405060708090a0b0c0d0e0f", "hex")).toString("hex"), "f956485001000102030405060708090a0b0c0d0e0f");
 });

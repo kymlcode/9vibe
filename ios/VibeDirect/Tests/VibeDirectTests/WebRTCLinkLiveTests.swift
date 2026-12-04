@@ -65,6 +65,48 @@ final class WebRTCLinkLiveTests: XCTestCase {
         relay.close()
     }
 
+    /// From a network where no ordinary link works. Needs the host of shared/tools/punch-lab.mjs.
+    func testAHolePunchAndTheLinkOverIt() async throws {
+        let host = try host()
+        guard let lan = ProcessInfo.processInfo.environment["VIBE_PUNCH_LAB"] else { throw XCTSkip("needs shared/tools/punch-lab.mjs") }
+        try await allowDevices(host)
+        let relay = try await connect(host)
+        XCTAssertEqual(relay.lastServerInfo?.supportsPunch, true)
+        let link = PunchingLink(relay: relay, hostEd25519: host.ed25519, stunServers: [23971, 23972, 23973].map { "stun:\(lan):\($0)" }, own: lan)
+        let began = Date()
+        let endpoint = try await link.open()
+        print("punched link after \(Int(Date().timeIntervalSince(began) * 1000)) ms")
+        XCTAssertEqual(link.path, .internet)
+        let direct = try await connect(host, at: endpoint)
+        let sessions = try await direct.request("getSessions")
+        XCTAssertNotNil(sessions as? [Any], "\(sessions)")
+
+        // Everything goes through this package's own forwarding: whole, and faster than any video needs.
+        let file = try XCTUnwrap(ProcessInfo.processInfo.environment["VIBE_WORKDIR"]) + "/large.txt"
+        let text = String((0..<5_000).map { "line \($0)\n" }.joined())
+        try text.write(toFile: file, atomically: true, encoding: .utf8)
+        let files = RemoteFiles { direct }
+        let start = Date()
+        try await withThrowingTaskGroup(of: Bool.self) { group in
+            for _ in 0..<200 { group.addTask { try await files.readText(file).content == text } }
+            for try await same in group { XCTAssertTrue(same) }
+        }
+        let speed = Double(text.utf8.count * 200 * 8) / Date().timeIntervalSince(start) / 1e6
+        print("over the punched link: \(Int(speed)) Mbit/s")
+        XCTAssertGreaterThan(speed, 20)
+
+        var closed = 0
+        link.onClosed = { closed += 1 }
+        try await Task.sleep(nanoseconds: 5_000_000_000)
+        XCTAssertTrue(link.isUsable, "a quiet link stays")
+        XCTAssertEqual(closed, 0)
+        let ended = expectation(description: "direct connection closed")
+        direct.onClosed { _ in ended.fulfill() }
+        link.close()
+        await fulfillment(of: [ended], timeout: 3)
+        relay.close()
+    }
+
     func testAnAnswerThatIsNotFromThePinnedHostIsRefused() async throws {
         let host = try host()
         try await allowDevices(host)

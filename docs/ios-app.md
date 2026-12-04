@@ -1220,3 +1220,16 @@ Contains the direct connection of the section above.
 - Apple warned that the archive has no dSYM for `WebRTC.framework`: crash reports from inside that library stay without function names.
 
 **Not verified:** a real iPhone. On the simulators only the welcome screen was looked at.
+
+## 2026-12-04 — A direct connection from 5G too (hole punch), and fewer attempts
+
+- `PunchingLink` is what `HostSession` now opens: the ordinary `WebRTCLink` first; from a network that gives every destination another port, `HolePunch` and a `WebRTCLink` over the pair it found (`PunchedPath`). Design: `docs/transport-decision.md`; wire: `shared/protocol.md` 1b. Needs a host with `caps.punch`; with an older one everything is as before.
+- `DirectRoute` tries again after 5, 15 and 60 s and then every 15 minutes. Before, it went on every minute, and on 5G the picture over the relay stalled at every attempt (seen in the host's log, 6 of 6; why is not known).
+- From the review (one pass; no security hole, leak or race found), fixed: the phone network behind a phone on Wi-Fi counted as its network; an older host was given less time without anything to follow; the punch went through a proxy program on a host with IPv6; the goodbye was lost on closing; every error counted as "unlikely to work"; looking up names used up the time for the answers. The decisions of `PunchingLink` have tests now.
+
+**Verified**
+- `(cd ios/VibeDirect && swift test)`: 18 tests, 5 need a host. With a sandboxed host 17 pass and the one for the lab is skipped; that one passes with `punch-lab.mjs` (see `docs/host-real.md`).
+- `(cd ios/VibeTransport && swift test)`: 447 tests, 17 skipped, 0 failures.
+- `VibeAppTests` on the iPhone 18 Pro, iPad Pro 13-inch (M5) and iPhone Duo simulators (iOS 27.2): 200 tests, 1 skipped, 0 failures on each. 0.1.52 was installed and launched on all three; the welcome screen looks right on each.
+
+**Not verified:** a real iPhone on 5G, which is the whole point: whether the carrier lets it through, and whether the attempt itself disturbs the picture.

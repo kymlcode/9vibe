@@ -310,3 +310,17 @@ The streams go to an HTTP server of their own that knows nothing but WebSocket u
 The host times its way to the relay through and past a proxy program and takes the quicker one. How, and what was verified: `docs/relay-design.md`, "Which way the host dials". `stunProbe.js` uses the same lookup of real addresses (`lib/publicDns.js`), so the direct connection finds STUN servers when the proxy program fakes DNS.
 
 **Verified:** `relayRoute` (11), `relayClient` (15), `directLink` (16) and `cloudConnect` pass. The owner's Mac runs it and chose the way past the proxy. The whole suite was not run again. **Not verified:** a phone on 5G.
+
+## 2026-12-04 — Hole punch for devices on phone networks
+
+`transport/holePunch.js` (the port, the packets, which ports to try), `direct:punch` in `directLink.js`, `askMappings` in `stunProbe.js`. Wire format and limits: `shared/protocol.md` 1b. `agent.log` gets one line per attempt: `punch ended: … (used, met after 146 packets)` or `(given up by the device, not met after 2048 packets)`.
+
+It always uses the real network card when a proxy program owns the routes, also on a computer with IPv6.
+
+**Verified**
+- `host/test/directLink.test.mjs`: 23 tests, 7 of them for this. One finds a pair by probing and runs a link over exactly these two ports.
+- Over the internet, with the Hong Kong server playing a device with 128 random ports (64 in one run) behind a firewall that lets in only who was asked first: 6 of 6 attempts met (after 122 to 756 packets where that was counted). Two went on to a WebRTC link through the real `DirectLinks` code: round trip 88 to 90 ms, 52 Mbit/s from home in the one that was measured.
+- The whole way with the app's own code and a real sandboxed host, on one Mac: `VIBE_PUNCH_LAB=<address of a network card> node shared/tools/run-with-host.mjs --backend -- sh -c 'cd ios/VibeDirect && swift test --filter testAHolePunch'`. `shared/tools/punch-lab.mjs` makes the ordinary link impossible and keeps out what the host has not sent to. 3 of 3 after the last change, link up about 3 s after the start (2.5 s of it is the wait for the ordinary link), about 500 Mbit/s.
+- The whole host suite, on the code as committed: 127 of 150 files passed. 21 of the other 23 are the known ones of the list above. `browserHostFeature` is the flaky one (2 of 3 when run again). `aiSocket` passed its 9 checks but its process had not ended after 90 s while the machine was busy; run again it passed 3 of 3.
+
+**Not verified:** a real phone network, and what the carrier thinks of 128 new connections at once; other home routers; Windows and Linux hosts.

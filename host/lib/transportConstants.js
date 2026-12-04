@@ -121,6 +121,19 @@ export const DIRECT_LINK = {
     { host: "stun.cloudflare.com", port: 3478 },
     { host: "stun.l.google.com", port: 19302 }
   ],
+  // For a device whose network gives every destination another port (holePunch.js). 128 ports of the device and 2048 tries meet with
+  // 98 % when the ports are random over the whole range, and sooner when they come in blocks.
+  punch: {
+    probes: 2048,
+    nearProbes: 1024,
+    probesPerTick: 5,
+    tickMs: 10,
+    stunTimeoutMs: 1500,
+    timeoutMs: 20_000,       // given up when no offer came by then
+    maxPunches: 2,
+    maxAddresses: 2,
+    maxPorts: 8
+  },
   stunTimeoutMs: 1500,
   stunCacheMs: 60_000,
   maxPeers: 8,

@@ -9,6 +9,7 @@ import { DIRECT_LINK } from "../lib/transportConstants.js";
 import { signDirectAnswer } from "../lib/hostKey.js";
 import { createLogger } from "../lib/logger.js";
 import { DataChannelSocket } from "./DataChannelSocket.js";
+import { HolePunch, isPublicAddress } from "./holePunch.js";
 import { chooseNetwork } from "./stunProbe.js";
 
 const logger = createLogger("direct");
@@ -27,7 +28,7 @@ const usableCandidate = (candidate) => {
 
 /**
  * What kinds of addresses a side offered, without the addresses: "host4, srflx4 x3 (3 ports)". Several public ports for one device
- * mean that its network gives every destination another one, and then only IPv6 or an open port gets through.
+ * mean that its network gives every destination another one, and then it takes a hole punch (holePunch.js).
  */
 export function describeCandidates(candidates) {
   const kinds = new Map();
@@ -42,6 +43,8 @@ export function describeCandidates(candidates) {
     return kind.startsWith("srflx") ? `${kind} x${ports.length} (${new Set(ports).size} ports)` : `${kind} x${ports.length}`;
   }).join(", ") || "none";
 }
+
+const punchedCandidate = ({ address, port }) => `candidate:1 1 UDP 1694498815 ${address} ${port} typ srflx raddr 0.0.0.0 rport 0`;
 
 let native;
 
@@ -157,11 +160,14 @@ class DirectPeer {
 
 export class DirectLinks {
   /** `onStream(duplex)` gets every stream a device opens; `isEnabled()` is the remote access switch. */
-  constructor({ onStream, isEnabled, network = chooseNetwork }) {
+  constructor({ onStream, isEnabled, network = chooseNetwork, openPunch = HolePunch.openOnRealCard, mayProbe = isPublicAddress }) {
     this._onStream = onStream;
     this._isEnabled = isEnabled;
     this._network = network;
     this._peers = new Map();
+    this._openPunch = openPunch;
+    this._mayProbe = mayProbe;
+    this._punches = new Map();    // owner/id -> { punch, timer }
     this._early = new Map();      // what arrives for an offer that is not answered yet
   }
 
@@ -176,6 +182,15 @@ export class DirectLinks {
         callback({ success: true, ...await this._open(socket, owner, data) });
       } catch (err) {
         logger.warn(`offer refused: device=${owner.slice(0, 8)} ${err.message}`);
+        callback({ success: false, error: err.message });
+      }
+    });
+    socket.on("direct:punch", async (data, callback) => {
+      if (typeof callback !== "function") return;
+      try {
+        callback({ success: true, ...await this._punch(socket, owner, data) });
+      } catch (err) {
+        logger.info(`punch refused: device=${owner.slice(0, 8)} ${err.message}`);
         callback({ success: false, error: err.message });
       }
     });
@@ -195,8 +210,61 @@ export class DirectLinks {
       const key = `${owner}/${data?.id}`;
       const early = this._early.get(key);
       if (early) early.givenUp = true;
+      this._endPunch(key, "given up by the device");
       this._peers.get(key)?.close("closed by the device");
     });
+  }
+
+  /**
+   * Looks for a pair of ports with a device whose own ports cannot be known (holePunch.js). Answers with this computer's port, and
+   * sends to the device's public address from then on. An offer with the same id then uses the pair.
+   */
+  async _punch(socket, deviceId, data) {
+    const { id, addresses, ports } = data || {};
+    const { maxAddresses, maxPorts, maxPunches, timeoutMs } = DIRECT_LINK.punch;
+    if (!this._isEnabled()) throw new Error("remote access is off");
+    if (typeof id !== "string" || !ID_RE.test(id)) throw new Error("bad id");
+    if (!Array.isArray(addresses) || !addresses.length || addresses.length > maxAddresses || !addresses.every((a) => this._mayProbe(a))) throw new Error("bad address");
+    if (!Array.isArray(ports) || ports.length > maxPorts || !ports.every((p) => Number.isInteger(p) && p > 0 && p < 65536)) throw new Error("bad ports");
+    if (!webrtc()) throw new Error("not available");
+    const key = `${deviceId}/${id}`;
+    if (this._peers.has(key) || this._early.has(key)) throw new Error("id in use");
+    for (const [old, { owner }] of [...this._punches]) if (owner === deviceId) this._endPunch(old, "replaced");
+    if (this._punches.size >= maxPunches) throw new Error("too many punches");
+    const entry = { owner: deviceId, punch: null, timer: null, label: `device=${deviceId.slice(0, 8)} link=${id.slice(0, 8)}` };
+    this._punches.set(key, entry);
+    try {
+      const punch = await this._openPunch();
+      if (this._punches.get(key) !== entry || !socket.connected || !this._isEnabled()) {
+        punch.close();
+        throw new Error("connection gone");
+      }
+      Object.assign(entry, { punch, timer: setTimeout(() => this._endPunch(key, "no pair in time"), timeoutMs) });
+      punch.start({ addresses: [...new Set(addresses)], ports });
+      return { address: punch.address, port: punch.port, token: punch.token.toString("hex") };
+    } catch (err) {
+      if (this._punches.get(key) === entry) this._punches.delete(key);
+      throw err;
+    }
+  }
+
+  _endPunch(key, reason) {
+    const entry = this._punches.get(key);
+    if (!entry) return null;
+    this._punches.delete(key);
+    clearTimeout(entry.timer);
+    if (entry.punch) logger.info(`punch ended: ${entry.label} (${reason}, ${entry.punch.peer ? "met" : "not met"} after ${entry.punch.sent} packets)`);
+    return entry.punch?.close();
+  }
+
+  /** The pair found for this id, with the port free for the link to take; null for an ordinary link. */
+  async _takePunch(key) {
+    const entry = this._punches.get(key);
+    if (!entry) return null;
+    const peer = entry.punch?.peer;
+    const localPort = await this._endPunch(key, "used");
+    if (!peer) throw new Error("not met");
+    return { peer, localPort, bindAddress: entry.punch.bindAddress };
   }
 
   async _open(socket, deviceId, data) {
@@ -210,13 +278,15 @@ export class DirectLinks {
     const early = { candidates: [], givenUp: false };
     this._early.set(key, early);
     try {
-      const { stun, bindAddress } = await this._network();
+      const punched = await this._takePunch(key);
+      const { stun, bindAddress } = punched ?? await this._network();
       if (early.givenUp || !socket.connected || !this._isEnabled()) throw new Error("connection gone");
       this._makeRoom(deviceId);
       const { PeerConnection } = webrtc();
       const connection = new PeerConnection(`direct-${id}`, {
         iceServers: stun ? [stun] : [],
-        ...(bindAddress ? { bindAddress } : {})
+        ...(bindAddress ? { bindAddress } : {}),
+        ...(punched ? { portRangeBegin: punched.localPort, portRangeEnd: punched.localPort } : {})
       });
       const peer = new DirectPeer({
         id, deviceId, connection,
@@ -226,6 +296,7 @@ export class DirectLinks {
       this._peers.set(key, peer);
       try {
         const answer = await peer.answer(sdp, (candidate, mid) => socket.emit("direct:ice", { id, candidate, mid }));
+        if (punched) peer.addCandidate(punchedCandidate(punched.peer), "0");
         for (const [candidate, mid] of early.candidates) peer.addCandidate(candidate, mid);
         return answer;
       } catch (err) {
@@ -247,6 +318,9 @@ export class DirectLinks {
 
   /** One device, or everybody without an argument. */
   closeAll(reason, deviceId = null) {
+    for (const [key, { owner }] of [...this._punches]) {
+      if (!deviceId || owner === deviceId) this._endPunch(key, reason);
+    }
     for (const peer of [...this._peers.values()]) {
       if (!deviceId || peer.deviceId === deviceId) peer.close(reason);
     }

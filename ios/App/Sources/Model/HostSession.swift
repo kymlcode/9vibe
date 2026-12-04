@@ -257,7 +257,7 @@ final class HostSession {
     init(profile: HostProfile, deviceId: String, secrets: SecretStore,
          makeWire: @escaping (HostEndpoint) -> WireSocket? = { _ in nil },
          makeBackend: @escaping (URL) -> BackendClient = { BackendClient(baseURL: $0) },
-         makeDirectLink: @escaping (HostConnection, String) -> DirectLink = { WebRTCLink(relay: $0, hostEd25519: $1) },
+         makeDirectLink: @escaping (HostConnection, String) -> DirectLink = { PunchingLink(relay: $0, hostEd25519: $1) },
          timing: Timing = Timing()) {
         self.profile = profile
         self.deviceId = deviceId

@@ -32,6 +32,9 @@ public enum DirectPath: Equatable, Sendable {
     }
 }
 
+/// `DirectLink.open`: every way was tried, and the same network will not give another answer soon.
+public struct DirectLinkUnlikely: Error { public init() {} }
+
 /// One attempt at a direct connection, made by the package that has the WebRTC library (`VibeDirect`).
 @MainActor
 public protocol DirectLink: AnyObject {
@@ -194,6 +197,8 @@ public final class DirectRoute {
         } catch {
             guard attemptLink === link else { return }      // cancelled: a newer attempt, or nobody wants it any more
             cancelAttempt()
+            // Chance decides whether a hole punch works, so once more, and then rarely.
+            if error is DirectLinkUnlikely { failures = max(failures, timing.retryDelays.count - 2) }
             retryLater()
         }
     }

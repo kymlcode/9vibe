@@ -15,7 +15,7 @@ final class DirectRouteTests: XCTestCase {
             try await withCheckedThrowingContinuation { waiting = $0 }
         }
         func succeed() { waiting?.resume(returning: HostEndpoint(url: URL(string: "http://127.0.0.1:1")!)); waiting = nil }
-        func fail() { waiting?.resume(throwing: HostError.timeout); waiting = nil }
+        func fail(_ error: Error = HostError.timeout) { waiting?.resume(throwing: error); waiting = nil }
         func close() {
             closed = true
             fail()
@@ -156,6 +156,19 @@ final class DirectRouteTests: XCTestCase {
         }
         XCTAssertNil(route.connection)
         XCTAssertEqual(changes, 0)
+    }
+
+    func testWhenEveryWayWasTriedItIsTriedOnceMoreAndThenRarely() async throws {
+        try await connectRelay()
+        let route = makeRoute()
+        route.isWanted = true
+        for (index, pause) in [60.0, 900, 900].enumerated() {
+            try await until("attempt \(index)") { links.count == index + 1 }
+            links[index].fail(DirectLinkUnlikely())
+            try await until("pause \(index)") { sleeper.count == index + 1 }
+            XCTAssertEqual(sleeper.last, pause)
+            sleeper.wakeAll()
+        }
     }
 
     func testANewRelayConnectionEndsThePause() async throws {

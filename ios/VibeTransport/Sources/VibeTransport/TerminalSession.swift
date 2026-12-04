@@ -102,6 +102,7 @@ public final class TerminalSession {
         public var mcpClients: [String]
         /// The host answers offers for a direct connection (`DirectRoute`).
         public var supportsDirect: Bool
+        public var supportsPunch: Bool
 
         public init(
             version: String? = nil,
@@ -112,7 +113,8 @@ public final class TerminalSession {
             canSelfUpdate: Bool = false,
             updateAvailable: String? = nil,
             mcpClients: [String] = [],
-            supportsDirect: Bool = false
+            supportsDirect: Bool = false,
+            supportsPunch: Bool = false
         ) {
             self.version = version
             self.platform = platform
@@ -123,6 +125,7 @@ public final class TerminalSession {
             self.updateAvailable = updateAvailable
             self.mcpClients = mcpClients
             self.supportsDirect = supportsDirect
+            self.supportsPunch = supportsPunch
         }
 
         public var platformLabel: String {
@@ -508,7 +511,8 @@ public final class TerminalSession {
             canSelfUpdate: dict["canSelfUpdate"] as? Bool == true,
             updateAvailable: update,
             mcpClients: clients,
-            supportsDirect: ((dict["caps"] as? [String: Any])?["direct"] as? Int) == 1
+            supportsDirect: ((dict["caps"] as? [String: Any])?["direct"] as? Int) == 1,
+            supportsPunch: ((dict["caps"] as? [String: Any])?["punch"] as? Int) == 1
         )
     }
 

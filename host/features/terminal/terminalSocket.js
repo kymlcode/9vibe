@@ -515,7 +515,7 @@ export function setupTerminalSocket(io, apiKey) {
     canSelfUpdate: true, // this build ships the web-triggered self-update flow
     // Capability flags — web feature-detects against these so old agents don't break
     // when web starts sending a new payload shape (e.g. joinSession with cols/rows).
-    caps: { joinSessionSize: true, artifact: true, ...(isDirectAvailable() ? { direct: 1 } : {}) },
+    caps: { joinSessionSize: true, artifact: true, ...(isDirectAvailable() ? { direct: 1, punch: 1 } : {}) },
     artifactEnabled: isMcpEnabled(),
     voiceConfig: readSettings().voiceConfig || null,
     // Which CLIs the switch writes to — the settings screen names them rather than
