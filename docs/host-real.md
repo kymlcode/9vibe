@@ -309,4 +309,4 @@ The streams go to an HTTP server of their own that knows nothing but WebSocket u
 
 The host times its way to the relay through and past a proxy program and takes the quicker one. How, and what was verified: `docs/relay-design.md`, "Which way the host dials". `stunProbe.js` uses the same lookup of real addresses (`lib/publicDns.js`), so the direct connection finds STUN servers when the proxy program fakes DNS.
 
-**Verified:** `relayRoute` (11), `relayClient` (15), `directLink` (16) and `cloudConnect` pass. The whole suite was not run again. **Not verified:** the host that runs on the owner's Mac, which does not have this yet.
+**Verified:** `relayRoute` (11), `relayClient` (15), `directLink` (16) and `cloudConnect` pass. The owner's Mac runs it and chose the way past the proxy. The whole suite was not run again. **Not verified:** a phone on 5G.

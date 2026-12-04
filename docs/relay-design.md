@@ -50,7 +50,7 @@ A proxy program in TUN mode (Clash and others) also carries the host's connectio
 - A connection that does not open on the way past the proxy puts the host back on the system's way until the next comparison. An HTTP answer such as 502 does not: it comes from the relay's own server, so the way works.
 - It moves only the host's own relay connections. It does not change the proxy program, and a user who wants the relay through the proxy because nothing else works gets that, since the other way then has no answer.
 
-Verified: `host/test/relayRoute.test.mjs` (11 tests), and the real decision on the owner's Mac (past the proxy, decided in 1.3 and 2.6 s). NOT verified: the running host with it, a phone on 5G, other proxy programs, Windows and Linux.
+Verified: `host/test/relayRoute.test.mjs` (11 tests), and the real decision on the owner's Mac (past the proxy, decided in 1.3 and 2.6 s). The owner's running host has it: 91 ms past the proxy, 224 ms through it, and its connection to the relay leaves from a real card. NOT verified: a phone on 5G, other proxy programs, Windows and Linux.
 
 ## Verified (2026-11-16)
 - `node backend/test/relay.test.mjs`: 23 tests (the hub over real sockets with a fake host: frame type and order, a 5 MB frame byte for byte, close codes both ways, routing and refusals, the proof (wrong signature, unknown HEAD, row with no key, replay, wrong label), replacement, data-leg ids (one-time, no cross-HEAD), pair timeout, the caps, frame size limit, back-pressure, `/api/connect` presence, shutdown). Also run on the server by the deploy gate.
