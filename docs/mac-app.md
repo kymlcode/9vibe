@@ -833,3 +833,13 @@ Start the app with a clean environment (`env -i HOME=… PATH=… TMPDIR="$(getc
 `ConversationModel.refresh()` showed the loading screen with every poll of a conversation without messages. Only the first read and the new `retry()` (the Retry button) do that now. `AgentCatalog` has the four current Claude models for a host that sends no list. The same change as on iOS (`docs/ios-app.md`).
 
 **Verified:** `WorkbenchCore` 47 tests pass, Release build into a separate DerivedData folder. **Not verified:** the new build was not started; the running TAO.app is the one before.
+
+## 2026-12-04 — The running Mac moved to the 0.1.50 state, and a new connection key
+
+With the owner's consent: `TAO.app` and the host were replaced and restarted as described above; the terminal daemon went on and all 9 sessions are there. The key was then regenerated (`POST /api/key/regenerate`), because the old one had been in a log, and the app and host were started once more.
+
+**Verified:** the backend answers 404 for the old key and 200 for the new one; the new key is in neither `agent.log` nor `mac-app-host.log`; the relay leg is up; the host reports 13 Claude, 17 Codex and 8 Antigravity models.
+
+**Known:** a new key is a new computer for a phone. The old entry stays in the phone's list until the person deletes it.
+
+**Not verified:** pairing a real phone with the new key, and the remote desktop from this build.
