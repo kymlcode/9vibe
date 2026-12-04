@@ -1259,3 +1259,14 @@ Contains the hole punch and the longer pauses between attempts of the section ab
 - Looked at on the three simulators after a launch, and on the iPhone and the Duo after going to the background and back: the animation runs. The iPad showed the light theme, the others the dark one.
 
 **Not verified:** a real iPhone, above all the punched link on 5G; the gestures on the animation in the app; Reduce Motion and Low Power Mode in the app; a switch of the theme while the login screen is shown.
+
+## 2026-12-04 — TestFlight build 0.1.53 (1)
+
+Contains the section above. The host on the owner's Mac was restarted with the new video rate control before the upload (8 of 8 sessions kept, way to the relay past the proxy program, 93 ms).
+
+**Verified**
+- The tests and the look at the three simulators are those of the section above; the code did not change after them.
+- Archive with real signing: `cc.9vibe.ios`, 0.1.53 (1), valid signature, `com.apple.developer.applesignin` = `Default`, `default.metallib` and `HeroLogos.png` inside, no `LoginHero.html`. `Upload succeeded` at 21:58 JST, processed by Apple (`VALID`) by 22:01; it waits for the export compliance answer, which is the owner's to give, before it can be installed.
+- The same warning as before: no dSYM for `WebRTC.framework`.
+
+**Not verified:** a real iPhone (sixth round).
