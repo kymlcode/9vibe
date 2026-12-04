@@ -4,11 +4,12 @@
 // the key and the admission run over it unchanged.
 import { createServer } from "http";
 import { createRequire } from "module";
+import { isFakeAddress } from "../lib/publicDns.js";
 import { DIRECT_LINK } from "../lib/transportConstants.js";
 import { signDirectAnswer } from "../lib/hostKey.js";
 import { createLogger } from "../lib/logger.js";
 import { DataChannelSocket } from "./DataChannelSocket.js";
-import { chooseNetwork, isFakeAddress } from "./stunProbe.js";
+import { chooseNetwork } from "./stunProbe.js";
 
 const logger = createLogger("direct");
 const require = createRequire(import.meta.url);

@@ -303,4 +303,10 @@ The streams go to an HTTP server of their own that knows nothing but WebSocket u
 
 **On a real iPhone** (0.1.51, owner's Mac): on the same Wi-Fi the link comes up (`here=host there=host`), 47 to 53 pictures/s, confirmed after about 15 ms. On 5G none of the attempts connected; reasons in `docs/roadmap.md`, third round. Since then a link that never connected logs which kinds of addresses both sides had, without the addresses (16 tests; the owner's Mac does not have this yet).
 
-**Not verified:** a link over the internet, also over IPv6, and Windows and Linux hosts.
+**Not verified:** a link over the internet, and Windows and Linux hosts. IPv6 is not going to be the answer for 5G (the owner's decision, `docs/roadmap.md`).
+
+## 2026-12-04 — The way to the relay past a proxy program
+
+The host times its way to the relay through and past a proxy program and takes the quicker one. How, and what was verified: `docs/relay-design.md`, "Which way the host dials". `stunProbe.js` uses the same lookup of real addresses (`lib/publicDns.js`), so the direct connection finds STUN servers when the proxy program fakes DNS.
+
+**Verified:** `relayRoute` (11), `relayClient` (15), `directLink` (16) and `cloudConnect` pass. The whole suite was not run again. **Not verified:** the host that runs on the owner's Mac, which does not have this yet.

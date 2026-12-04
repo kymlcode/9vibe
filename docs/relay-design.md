@@ -41,6 +41,17 @@ host control leg --wss--> /relay/host   ("a client wants in: open data leg <id>"
 - The reconnect and wait timers are NOT unref'd: a process that only waits for the relay must not exit silently (a review found the end-to-end script's child doing exactly that).
 - A second host process with the same key replaces the first (close 4409); the loser waits 60 s instead of fighting.
 
+### Which way the host dials (2026-12-04)
+A proxy program in TUN mode (Clash and others) also carries the host's connections to the relay. On the owner's Mac that cost a factor of 50 (0.87 against 46 Mbit/s up, 185 against 98 ms). `host/cli/tunnel/relayRoute.js` therefore times both ways and takes the quicker one:
+- Only when a proxy program owns the routes (`describeNetwork` in `transport/stunProbe.js`) and the relay has a name. Everywhere else nothing is measured and nothing changes.
+- The measure is the shortest of 3 round trips to `/api/health` on one open connection, through the proxy and out of each real card. "Past the proxy" is `localAddress` plus the real address; TLS still checks the name. Only a 200 counts, and a measurement ends after 6 s.
+- The proxy program's DNS answers with made-up addresses (198.18.0.0/15). Then, and only then, the real one is asked over HTTPS (`host/lib/publicDns.js`: AliDNS, Cloudflare). They see the relay's name and the computer's public address.
+- The first control leg waits for the comparison, at most 2.5 s. It is repeated after 10 minutes or when the network changed, at the next connection.
+- A connection that does not open on the way past the proxy puts the host back on the system's way until the next comparison. An HTTP answer such as 502 does not: it comes from the relay's own server, so the way works.
+- It moves only the host's own relay connections. It does not change the proxy program, and a user who wants the relay through the proxy because nothing else works gets that, since the other way then has no answer.
+
+Verified: `host/test/relayRoute.test.mjs` (11 tests), and the real decision on the owner's Mac (past the proxy, decided in 1.3 and 2.6 s). NOT verified: the running host with it, a phone on 5G, other proxy programs, Windows and Linux.
+
 ## Verified (2026-11-16)
 - `node backend/test/relay.test.mjs`: 23 tests (the hub over real sockets with a fake host: frame type and order, a 5 MB frame byte for byte, close codes both ways, routing and refusals, the proof (wrong signature, unknown HEAD, row with no key, replay, wrong label), replacement, data-leg ids (one-time, no cross-HEAD), pair timeout, the caps, frame size limit, back-pressure, `/api/connect` presence, shutdown). Also run on the server by the deploy gate.
 - `(cd host && node test/relayClient.test.mjs)`: 14 tests (the host's own key code signs a proof the real backend accepts; the local URL is FIXED; `cf-connecting-ip` is always present and is the relay's address, never the client's; malformed ids and addresses; reconnect after a drop and after a backend restart; takeover back-off; no key yet; stop() tears bridges down).

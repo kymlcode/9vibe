@@ -30,3 +30,5 @@ export const RELAY_BACKPRESSURE_POLL_MS = 5;
 export const RELAY_UPSTREAM_DEFLATE = { threshold: 1024, zlibDeflateOptions: { level: 1 }, serverNoContextTakeover: true, clientNoContextTakeover: true };
 // Sent when the relay gave no usable address: cf-connecting-ip must stay present or the connection looks local.
 export const RELAY_FALLBACK_ADDRESS = "0.0.0.0";
+// Through a proxy program or past it (relayRoute.js).
+export const RELAY_ROUTE = { probePath: "/api/health", probes: 3, measureTimeoutMs: 6000, refreshMs: 10 * 60_000, firstWaitMs: 2500 };

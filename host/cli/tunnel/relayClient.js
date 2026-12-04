@@ -8,12 +8,15 @@ import {
   RELAY_BACKPRESSURE_POLL_MS, RELAY_BRIDGE_MAX_PAYLOAD, RELAY_BRIDGE_MAX_QUEUED_FRAMES, RELAY_BRIDGE_OPEN_TIMEOUT_MS, RELAY_CLOSE,
   RELAY_CONTROL_MAX_PAYLOAD, RELAY_FALLBACK_ADDRESS, RELAY_HANDSHAKE_TIMEOUT_MS, RELAY_HIGH_WATER_BYTES, RELAY_ID_PATTERN,
   RELAY_KEY_WATCH_MS, RELAY_LOCAL_PATH, RELAY_LOW_WATER_BYTES, RELAY_MAX_BRIDGES, RELAY_PATHS, RELAY_PING_INTERVAL_MS,
-  RELAY_RECONNECT, RELAY_UPSTREAM_DEFLATE,
+  RELAY_RECONNECT, RELAY_ROUTE, RELAY_UPSTREAM_DEFLATE,
 } from "./constants.js";
 
 const logger = createLogger("relay");
 const RESERVED_CLOSE_CODES = new Set([1004, 1005, 1006, 1015]);
 const closeCodeFor = (code) => (Number.isInteger(code) && ((code >= 1000 && code <= 1014 && !RESERVED_CLOSE_CODES.has(code)) || (code >= 3000 && code <= 4999)) ? code : 1000);
+
+// A connection that never opened speaks against the way it took, unless the relay itself answered (it may just be busy).
+const isRouteFailure = (opened, error) => !opened && !/server response/i.test(error?.message || "");
 
 function closeWith(ws, code, reason) {
   try {
@@ -77,15 +80,18 @@ function forward(from, to, label, abort) {
  * @param {number} o.localPort the host's own server
  * @param {() => string|null} o.getHead the key HEAD (asked on every attempt: the key can change)
  * @param {(head: string, nonce: string) => string} o.sign Ed25519 proof over the relay challenge
+ * @param {{ready: Promise<void>, dial: () => {options: object, failed: () => void}}} [o.route] which way to dial (relayRoute.js); the system's without one
  * @param {object} [o.timing] tests only: overrides of RELAY_RECONNECT
  * @param {object} [o.controlHeaders] tests only: extra headers on the control leg (a reverse proxy sets x-real-ip in production)
  */
-export function createRelayClient({ relayUrl, localPort, getHead, sign, timing = {}, controlHeaders = {} }) {
+export function createRelayClient({ relayUrl, localPort, getHead, sign, route = null, timing = {}, controlHeaders = {} }) {
   const reconnect = { ...RELAY_RECONNECT, ...timing };
   const bridges = new Set();
   let control = null;
   let retryTimer = null;
   let pingTimer = null;
+  let firstConnect = null;
+  let keyChanged = false;      // we cut the control leg ourselves
   let stopped = false;
   let up = false;
   let connectedHead = null;
@@ -123,7 +129,10 @@ export function createRelayClient({ relayUrl, localPort, getHead, sign, timing =
       return scheduleReconnect();
     }
     connectedHead = head;
-    const ws = new WebSocket(`${relayUrl}${RELAY_PATHS.control}`, { perMessageDeflate: false, handshakeTimeout: handshakeTimeoutMs, maxPayload: RELAY_CONTROL_MAX_PAYLOAD, headers: controlHeaders });
+    const way = route?.dial();
+    const ws = new WebSocket(`${relayUrl}${RELAY_PATHS.control}`, { perMessageDeflate: false, handshakeTimeout: handshakeTimeoutMs, maxPayload: RELAY_CONTROL_MAX_PAYLOAD, headers: controlHeaders, ...way?.options });
+    let opened = false;
+    keyChanged = false;
     control = ws;
     let alive = true;
     let myPingTimer = null;
@@ -146,6 +155,7 @@ export function createRelayClient({ relayUrl, localPort, getHead, sign, timing =
     };
 
     ws.on("open", () => {
+      opened = true;
       clearTimeout(handshakeGuard);
       if (control !== ws || stopped) return;
       alive = true;
@@ -190,6 +200,7 @@ export function createRelayClient({ relayUrl, localPort, getHead, sign, timing =
     });
     ws.on("error", (e) => {
       lastError = e.message;
+      if (isRouteFailure(opened, e) && !stopped && !keyChanged) way?.failed();
       clearSocketTimers();
     });
     ws.on("close", (code, reason) => {
@@ -207,7 +218,9 @@ export function createRelayClient({ relayUrl, localPort, getHead, sign, timing =
     if (bridges.size >= RELAY_MAX_BRIDGES) return logger.warn("too many relayed connections; ignoring an open request");
     // cf-connecting-ip is how this host tells a remote socket from its own UI (isTunnel in transport/server.js): it must always be there.
     const address = typeof ip === "string" && net.isIP(ip) ? ip : RELAY_FALLBACK_ADDRESS;
-    const upstream = new WebSocket(`${relayUrl}${RELAY_PATHS.data}?id=${id}`, { perMessageDeflate: RELAY_UPSTREAM_DEFLATE, maxPayload: RELAY_BRIDGE_MAX_PAYLOAD });
+    const way = route?.dial();
+    const upstream = new WebSocket(`${relayUrl}${RELAY_PATHS.data}?id=${id}`, { perMessageDeflate: RELAY_UPSTREAM_DEFLATE, maxPayload: RELAY_BRIDGE_MAX_PAYLOAD, ...way?.options });
+    let upstreamOpened = false;
     const local = new WebSocket(`ws://127.0.0.1:${localPort}${RELAY_LOCAL_PATH}`, {
       headers: { "cf-connecting-ip": address, "x-forwarded-for": address },
       perMessageDeflate: false,
@@ -230,15 +243,21 @@ export function createRelayClient({ relayUrl, localPort, getHead, sign, timing =
       local.terminate();
       finish(1011, why);
     };
-    const openTimer = setTimeout(() => abort("a leg did not open in time"), RELAY_BRIDGE_OPEN_TIMEOUT_MS);
+    const openTimer = setTimeout(() => {
+      if (!upstreamOpened) way?.failed();      // silence: no error will say so
+      abort("a leg did not open in time");
+    }, reconnect.bridgeOpenTimeoutMs ?? RELAY_BRIDGE_OPEN_TIMEOUT_MS);
     openTimer.unref?.();
     forward(upstream, local, "client to host", abort);
     forward(local, upstream, "host to client", abort);
-    upstream.on("open", () => { if (local.readyState === WebSocket.OPEN) clearTimeout(openTimer); });
+    upstream.on("open", () => { upstreamOpened = true; if (local.readyState === WebSocket.OPEN) clearTimeout(openTimer); });
     local.on("open", () => { if (upstream.readyState === WebSocket.OPEN) clearTimeout(openTimer); });
     upstream.on("close", (code, reason) => { if (!done && !stopped) logger.debug(`bridge: relay leg closed first (${code} ${reason.toString().replace(/\s+/g, " ")})`); finish(code, reason.toString()); });
     local.on("close", (code, reason) => { if (!done && !stopped) logger.debug(`bridge: local leg closed first (${code} ${reason.toString().replace(/\s+/g, " ")})`); finish(code, reason.toString()); });
-    upstream.on("error", () => upstream.terminate());
+    upstream.on("error", (e) => {
+      if (isRouteFailure(upstreamOpened, e) && !done && !stopped) way?.failed();
+      upstream.terminate();
+    });
     local.on("error", () => local.terminate());
   }
 
@@ -332,11 +351,22 @@ export function createRelayClient({ relayUrl, localPort, getHead, sign, timing =
     const now = getHead();
     if (!now || !control || now === connectedHead) return;
     logger.info("the key changed; re-registering the relay under the new key");
+    keyChanged = true;
     control.terminate();
   }, keyWatchMs);
   keyWatch.unref?.();
 
-  connect();
+  if (route) {
+    // The first connection should already take the better way; a comparison that takes long is not waited for.
+    firstConnect = setTimeout(begin, RELAY_ROUTE.firstWaitMs);
+    route.ready.then(begin);
+    function begin() {
+      clearTimeout(firstConnect);
+      if (!control && !retryTimer) connect();
+    }
+  } else {
+    connect();
+  }
 
   return {
     isUp: () => up,
@@ -356,6 +386,7 @@ export function createRelayClient({ relayUrl, localPort, getHead, sign, timing =
       stopped = true;
       up = false;
       clearTimeout(retryTimer);
+      clearTimeout(firstConnect);
       clearTimeout(wakeProbeTimer);
       clearInterval(pingTimer);
       clearInterval(keyWatch);

@@ -7,6 +7,7 @@ import { headOf } from "../utils/apiKey.js";
 import { loadKey } from "../utils/state.js";
 import { TUNNEL_MODE_CLOUDFLARED, TUNNEL_MODE_ENV } from "./constants.js";
 import { createRelayClient } from "./relayClient.js";
+import { createRelayRoute } from "./relayRoute.js";
 
 let client = null;
 let child = null;
@@ -47,7 +48,8 @@ const currentHead = () => headOf(loadKey().key) || null;
  */
 export function spawnRelayTunnel(localPort, { relayWs = WORKER_URL.replace(/^http/, "ws"), tunnelUrl = new URL(WORKER_URL).origin, timing } = {}) {
   if (!client) {
-    client = createRelayClient({ relayUrl: new URL(relayWs).origin, localPort, getHead: currentHead, sign: signRelayChallenge, timing });
+    const relayUrl = new URL(relayWs).origin;
+    client = createRelayClient({ relayUrl, localPort, getHead: currentHead, sign: signRelayChallenge, route: createRelayRoute({ relayUrl }), timing });
     child = new RelayChild();
   }
   return Promise.resolve({ child, tunnelUrl });

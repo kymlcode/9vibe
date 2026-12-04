@@ -4,15 +4,12 @@
 // to the real network card goes around it.
 import crypto from "crypto";
 import dgram from "dgram";
-import dns from "dns/promises";
 import { networkInterfaces } from "os";
+import { isFakeAddress, resolveReal } from "../lib/publicDns.js";
 import { DIRECT_LINK } from "../lib/transportConstants.js";
 
 const MAGIC = 0x2112a442;
 const HEADER_BYTES = 20;
-
-/** Addresses proxy programs make up (198.18.0.0/15): nobody outside can reach them. */
-export const isFakeAddress = (address) => /^198\.1[89]\./.test(address);
 
 /** IPv4 addresses of real network cards, and whether a proxy program owns the routes. */
 export function describeNetwork(interfaces = networkInterfaces()) {
@@ -57,7 +54,7 @@ async function probe({ servers, timeoutMs, network }) {
   // With an IPv6 address the cards are not narrowed down: binding to an IPv4 address would lose the better way.
   const from = network.proxied && !network.hasGlobalV6 && network.addresses.length ? network.addresses : [undefined];
   const asked = servers.map(async (server) => {
-    const { address } = await dns.lookup(server.host, 4);
+    const address = await resolveReal(server.host);
     return Promise.any(from.map((bindAddress) => ask({ host: address, port: server.port }, bindAddress, timeoutMs)));
   });
   // None answered: the local network still works without one.
