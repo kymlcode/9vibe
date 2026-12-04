@@ -861,4 +861,6 @@ Changed:
 
 **Verified:** `WorkbenchCore` 61 tests (2 need a host), `MacCore` 59, `host/test/localKeyRoute.test.mjs`. `LocalHostLiveTests` against a sandboxed real host over the real socket library: stale key to connected including the approval about 0.1 s, known key about 0.01 s, a port nobody listens on given up at once. Whole host suite before the fixes from the review: 129 of 148 files, the failing ones are all on the known-red list. Release build.
 
-**Not verified:** the start of the app and of the CLI in this version (`auto.js` cannot run in a sandbox because of the fixed port 2308); both are checked when the running Mac is updated.
+**On the running Mac** (updated with the owner's consent, all 9 sessions kept, terminal daemon went on): app opened 14:00:35.1, CLI 14:00:36.3, host listening 14:00:37.5, stale key refused 37.742, renewed key accepted 37.766. So 2.7 s from opening to connected, of which 0.25 s after the host listened; the relay leg came up 3 s later. The old `Cache.db` is gone.
+
+**Not verified:** the window by eye (the owner looks at it), starting without internet, and a stop during the wait for the backend.
