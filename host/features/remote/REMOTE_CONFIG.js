@@ -196,13 +196,14 @@ export const REMOTE_CONFIG = {
     codecs: ["hevc", "h264"],
     maxFps: 60,
     firstCredits: 3,
-    // No picture this long after the program started, or after a key frame it could make was asked for: something is wrong.
-    firstPictureMs: 4000,
-    // A program that ended is started again after these pauses before the viewer gets tiles. They leave time for a display that
-    // is being unplugged or woken. A program that never showed anything gets at most the first one.
+    // No picture this long after a stream started, or after a key frame it could make was asked for: something is wrong.
+    // macOS takes up to 5 s when it is just ending another capture.
+    firstPictureMs: 7000,
+    // A stream that ended is started again after these pauses before the viewer gets tiles. They leave time for a display that
+    // is being unplugged or woken. One that never showed anything gets at most the first one, unless macOS refused the capture.
     restartPausesMs: [300, 1500, 3000],
     restartWindowMs: 60000,
-    // Choosing displays quickly starts one program per this time, not one per choice.
+    // Choosing displays quickly starts one stream per this time, not one per choice.
     minStartIntervalMs: 400,
     // At most one key frame per this time, however often the viewer asks.
     keyEveryMs: 250,
@@ -211,7 +212,12 @@ export const REMOTE_CONFIG = {
     // Display plugged in, unplugged or resized while streaming.
     monitorCheckMs: 3000,
     qualityEveryMs: 1000,
-    killAfterMs: 1500,
+    // A capture program that does not answer this long hangs.
+    pingMs: 2000,
+    // The capture program ends this long after the last viewer left.
+    programIdleMs: 60000,
+    // It takes macOS seconds to end a capture.
+    killAfterMs: 10000,
     rate: {
       startBitrate: 8_000_000,
       // Size and bitrate of the pictures until the first ack, and how fast that ack must be for the full start bitrate.

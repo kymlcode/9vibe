@@ -73,15 +73,16 @@ public struct VideoPacket: Equatable, Sendable {
     }
 }
 
-/// What this process writes to stdout: `[u32 LE size of the rest][u8 kind][body]`.
+/// What this process writes to stdout: `[u32 LE size of the rest][u8 kind][u32 LE viewer][body]`.
 public enum HelperMessage {
     public static let eventKind: UInt8 = 1
     public static let videoKind: UInt8 = 2
 
-    public static func frame(kind: UInt8, body: Data) -> Data {
-        var out = Data(capacity: 5 + body.count)
-        out.appendLE(UInt32(body.count + 1))
+    public static func frame(kind: UInt8, viewer: UInt32, body: Data) -> Data {
+        var out = Data(capacity: 9 + body.count)
+        out.appendLE(UInt32(body.count + 5))
         out.append(kind)
+        out.appendLE(viewer)
         out.append(body)
         return out
     }

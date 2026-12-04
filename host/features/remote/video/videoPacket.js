@@ -4,6 +4,7 @@ export const VIDEO_HEADER_SIZE = 24;
 export const VIDEO_CODECS = { 1: "h264", 2: "hevc" };
 export const HELPER_EVENT = 1;
 export const HELPER_VIDEO = 2;
+const HELPER_HEADER_SIZE = 9;
 // A key frame of a 5K display is a few MB; anything above this is not a message.
 const MAX_MESSAGE_BYTES = 64 * 1024 * 1024;
 const SEQUENCE_OFFSET = 4;
@@ -29,21 +30,21 @@ export function writeVideoSequence(packet, seq) {
   packet.writeUInt32LE(seq, SEQUENCE_OFFSET);
 }
 
-/** Splits the program's stdout into messages: `[u32 LE size of the rest][u8 kind][body]`. */
+/** Splits the program's stdout into messages: `[u32 LE size of the rest][u8 kind][u32 LE viewer][body]`. */
 export class HelperReader {
   constructor() {
     this.rest = Buffer.alloc(0);
   }
 
-  /** @returns {{kind: number, body: Buffer}[]} every message completed by this chunk; throws when the stream is not ours */
+  /** @returns {{kind: number, viewer: number, body: Buffer}[]} every message completed by this chunk; throws when the stream is not ours */
   push(chunk) {
     this.rest = this.rest.length ? Buffer.concat([this.rest, chunk]) : chunk;
     const messages = [];
-    while (this.rest.length >= 5) {
+    while (this.rest.length >= HELPER_HEADER_SIZE) {
       const size = this.rest.readUInt32LE(0);
-      if (size < 1 || size > MAX_MESSAGE_BYTES) throw new Error(`bad message size ${size}`);
+      if (size < HELPER_HEADER_SIZE - 4 || size > MAX_MESSAGE_BYTES) throw new Error(`bad message size ${size}`);
       if (this.rest.length < 4 + size) break;
-      messages.push({ kind: this.rest[4], body: this.rest.subarray(5, 4 + size) });
+      messages.push({ kind: this.rest[4], viewer: this.rest.readUInt32LE(5), body: this.rest.subarray(HELPER_HEADER_SIZE, 4 + size) });
       this.rest = this.rest.subarray(4 + size);
     }
     return messages;

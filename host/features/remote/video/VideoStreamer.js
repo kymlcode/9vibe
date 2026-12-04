@@ -1,7 +1,6 @@
-// One viewer's hardware-encoded picture: starts the macOS capture program, passes its packets on, and steers it by what the
-// viewer confirms. When the program cannot do the job, `onFail` says so once and the caller goes back to image tiles.
-import { spawn } from "node:child_process";
-import { HELPER_EVENT, HELPER_VIDEO, HelperReader, parseVideoHeader, writeVideoSequence } from "./videoPacket.js";
+// One viewer's hardware-encoded picture: asks the macOS capture program for it, passes the packets on, and steers them by what
+// the viewer confirms. When the program cannot do the job, `onFail` says so once and the caller goes back to image tiles.
+import { parseVideoHeader, writeVideoSequence } from "./videoPacket.js";
 import { VideoRateController } from "./VideoRateController.js";
 import { remoteLog } from "../utils/remoteLog.js";
 
@@ -11,7 +10,7 @@ const TIERS = [[0.95, "ultra"], [0.7, "high"], [0.5, "standard"], [0, "smooth"]]
 export class VideoStreamer {
   /**
    * @param {object} options
-   * @param {string} options.binary path of the capture program
+   * @param {import("./CaptureProgram.js").CaptureProgram} options.program
    * @param {string} options.bounds the display as `x,y,w,h` in points
    * @param {string} options.codec hevc or h264
    * @param {number} options.maxFps
@@ -23,11 +22,11 @@ export class VideoStreamer {
    * @param {(quality: object) => void} options.onQuality
    * @param {(reason: string) => void} options.onFail
    * @param {() => void} [options.onMonitorCheck] look whether the display changed (then call setBounds): every
-   *   config.monitorCheckMs, and at once when the program lost its display
+   *   config.monitorCheckMs, and at once when the display was lost
    * @param {object} options.config REMOTE_CONFIG.video
    */
-  constructor({ binary, bounds, codec, maxFps, mode, send, isOpen, learned, onLearned, onQuality, onFail, onMonitorCheck, config, spawnProcess = spawn, now = () => performance.now() }) {
-    this.binary = binary;
+  constructor({ program, bounds, codec, maxFps, mode, send, isOpen, learned, onLearned, onQuality, onFail, onMonitorCheck, config, now = () => performance.now() }) {
+    this.program = program;
     this.bounds = bounds;
     this.codec = codec;
     this.send = send;
@@ -37,11 +36,10 @@ export class VideoStreamer {
     this.onQuality = onQuality;
     this.onFail = onFail;
     this.config = config;
-    this.spawnProcess = spawnProcess;
     this.now = now;
     this.rate = new VideoRateController(config.rate, { mode, maxFps, learned, now });
     this.seq = 0;
-    this.child = null;
+    this.source = null;
     this.ended = false;
     this.needKey = true;
     this.endings = [];
@@ -52,46 +50,22 @@ export class VideoStreamer {
     this.lastQualityAt = -Infinity;
   }
 
-  /** Also called again by itself, for a program that ended or another display. */
+  /** Also called again by itself, after a failure or for another display. */
   start() {
-    const { bitrate, scale, fps } = this.rate.settings();
     const credits = this.config.firstCredits;
-    let child;
-    try {
-      child = this.spawnProcess(this.binary, [
-        "--bounds", this.bounds, "--codec", this.codec, "--bitrate", String(bitrate), "--scale", String(scale),
-        "--fps", String(fps), "--credits", String(credits)
-      ], { stdio: ["pipe", "pipe", "pipe"], env: { HOME: process.env.HOME, TMPDIR: process.env.TMPDIR } });
-    } catch (err) {
-      // A file that is no program for this computer throws; a missing one, or too many processes, is an "error" event.
-      return this._fail(`spawn: ${err.code ?? err.message}`);
-    }
-    child.on("error", (err) => { if (this.child === child) this._fail(`spawn: ${err.code ?? err.message}`); });
-    // Out of file descriptors: there is no process and there are no pipes, only the event.
-    if (!child.stdout) return this._fail("spawn: no pipes");
-    this.child = child;
     this.startedAt = this.now();
     if (this.onMonitorCheck) this.monitorTimer ??= setInterval(this.onMonitorCheck, this.config.monitorCheckMs);
     this.rate.restarted(credits);
     this.needKey = true;
-    const reader = new HelperReader();
-    const mine = () => this.child === child && !this.ended;
-    let problem = null;
-    child.stdout.on("data", (chunk) => {
-      if (!mine()) return;
-      let messages;
-      try { messages = reader.push(chunk); } catch (err) { return this._fail(`protocol: ${err.message}`); }
-      for (const { kind, body } of messages) {
-        if (!mine()) return;
-        if (kind === HELPER_VIDEO) this._picture(body);
-        else if (kind === HELPER_EVENT) problem = this._event(body) ?? problem;
+    const source = this.program.open({ bounds: this.bounds, codec: this.codec, ...this.rate.settings(), credits }, {
+      onPicture: (packet) => { if (this.source === source) this._picture(packet); },
+      onEnd: (reason) => {
+        if (this.source !== source) return;
+        this.source = null;
+        this._ended(reason);
       }
     });
-    child.stderr.on("data", (text) => remoteLog.warn(`desktop-stream: ${String(text).trim().slice(0, 300)}`));
-    // The program can end between a check and a write; "close" handles that.
-    child.stdin.on("error", () => {});
-    // "close" and not "exit": what it wrote last says why it ended.
-    child.on("close", (code) => { if (mine()) this._exited(problem, code); });
+    this.source = source;
     this._expectPicture();
     this._reportQuality(true);
   }
@@ -103,8 +77,26 @@ export class VideoStreamer {
     for (const timer of this.timers) clearTimeout(timer);
     this.timers.clear();
     clearInterval(this.monitorTimer);
-    this._end(this.child);
-    this.child = null;
+    this.source?.close();
+    this.source = null;
+  }
+
+  /**
+   * The viewer asked again (it does when it is not sure that it was heard). What runs goes on, with a key frame.
+   * @returns false when this stream is not what it asks for now
+   */
+  resume({ codec, maxFps, bounds, mode, ...callbacks }) {
+    if (this.ended || codec !== this.codec || maxFps !== this.rate.maxFps) return false;
+    Object.assign(this, callbacks);
+    this.lastQuality = "";
+    this.setMode(mode);
+    if (this.setBounds(bounds) || !this.source) return true;
+    this.needKey = true;
+    // It may never confirm what was on the way when it started over.
+    this.rate.restarted(this.rate.unused);
+    this._grant();
+    this.requestKey();
+    return true;
   }
 
   /** The viewer drew every picture up to `seq`. */
@@ -118,8 +110,8 @@ export class VideoStreamer {
 
   /** The viewer cannot build on what it has. */
   requestKey() {
-    // Without a program the next one is on its way, and starts with a key frame.
-    if (this.ended || this.keyTimer || !this.child) return;
+    // Without a source the next one is on its way, and starts with a key frame.
+    if (this.ended || this.keyTimer || !this.source) return;
     const wait = this.lastKeyAt + this.config.keyEveryMs - this.now();
     if (wait > 0) {
       this.keyTimer = this._after(wait, () => { this.keyTimer = null; this.requestKey(); });
@@ -140,7 +132,9 @@ export class VideoStreamer {
   setBounds(bounds) {
     if (this.ended || bounds === this.bounds) return false;
     this.bounds = bounds;
-    this._restartIn(this.startedAt + this.config.minStartIntervalMs - this.now());
+    this.source?.close();
+    this.source = null;
+    this._startIn(this.startedAt + this.config.minStartIntervalMs - this.now());
     return true;
   }
 
@@ -170,20 +164,9 @@ export class VideoStreamer {
     this._grant();
   }
 
-  /** @returns what went wrong when the event says so */
-  _event(body) {
-    let event;
-    try { event = JSON.parse(body.toString("utf8")); } catch { return null; }
-    if (event.event === "error") return `${event.code}: ${event.message}`;
-    if (event.event === "warning") remoteLog.warn(`desktop-stream: ${event.message}`);
-    if (event.event === "stats") remoteLog.stats(`desktop-stream ${JSON.stringify(event)}`);
-    return null;
-  }
-
-  _exited(problem, code) {
-    const reason = problem ?? `exit ${code}`;
+  _ended(reason) {
     // These are the same again a moment later, and a person who stopped the sharing meant it.
-    if (reason.startsWith("permission") || reason.startsWith("user-stopped") || code === 2) return this._fail(reason);
+    if (/^(permission|user-stopped|spawn|protocol|exit 2$)/.test(reason)) return this._fail(reason);
     this._tryAgain(reason);
   }
 
@@ -191,28 +174,29 @@ export class VideoStreamer {
     const now = this.now();
     this.endings = this.endings.filter((at) => at > now - this.config.restartWindowMs);
     const { restartPausesMs } = this.config;
-    // One that never showed anything gets one more try, and none after it was waited for in vain.
-    const pauses = this.seq > 0 ? restartPausesMs : restartPausesMs.slice(0, reason === NO_PICTURE ? 0 : 1);
+    // One that never showed anything gets one more try, and none after it was waited for in vain. But macOS refuses a capture while
+    // it is still ending that of a host that was restarted, and that takes seconds.
+    const isPatient = this.seq > 0 || reason.startsWith("capture");
+    const pauses = isPatient ? restartPausesMs : restartPausesMs.slice(0, reason === NO_PICTURE ? 0 : 1);
     if (this.endings.length >= pauses.length) return this._fail(reason);
     remoteLog.warn(`desktop-stream: ${reason}, starting it again`);
-    this._restartIn(pauses[this.endings.length]);
+    if (reason === NO_PICTURE) this.source?.giveUp();
+    this.source = null;
+    this._startIn(pauses[this.endings.length]);
     this.endings.push(now);
     // The display may be gone or have another size now.
     this.onMonitorCheck?.();
   }
 
   /** Once, with the display that is current by then. Nothing more of the old one goes out. */
-  _restartIn(ms) {
+  _startIn(ms) {
     this._pictureCame();
-    const old = this.child;
-    this.child = null;
-    this._end(old);
     if (this.restartTimer) return;
     if (ms <= 0) return this.start();
     this.restartTimer = this._after(ms, () => { this.restartTimer = null; this.start(); });
   }
 
-  /** A picture must come now: the program just started, or was asked for one it has the credit to make. */
+  /** A picture must come now: it just started, or was asked for one it has the credit to make. */
   _expectPicture() {
     this.pictureTimer ??= this._after(this.config.firstPictureMs, () => {
       this.pictureTimer = null;
@@ -231,16 +215,9 @@ export class VideoStreamer {
   _fail(reason) {
     if (this.ended) return;
     remoteLog.warn(`video stream given up: ${reason}`);
+    if (reason === NO_PICTURE) this.source?.giveUp();
     this.stop();
     this.onFail(reason);
-  }
-
-  _end(child) {
-    if (!child || child.pid === undefined || child.exitCode !== null || child.signalCode !== null) return;
-    // It ends when stdin closes; a capture service that hangs must not keep it alive.
-    if (child.stdin.writable) child.stdin.end(`${JSON.stringify({ op: "stop" })}\n`);
-    const timer = setTimeout(() => child.kill("SIGKILL"), this.config.killAfterMs);
-    child.once("exit", () => clearTimeout(timer));
   }
 
   _grant() {
@@ -255,7 +232,7 @@ export class VideoStreamer {
   }
 
   _command(command) {
-    if (this.child?.stdin.writable) this.child.stdin.write(`${JSON.stringify(command)}\n`);
+    this.source?.send(command);
   }
 
   _reportQuality(changed) {

@@ -140,8 +140,8 @@ The screen content differed between runs (a moving area of the desktop), so the 
 
 Wire format and rules: `shared/protocol.md` 11a-2. The tile path (previous section) is unchanged and stays the fallback.
 
-- `host/native/desktop-stream` is a small Swift program: ScreenCaptureKit captures the display, VideoToolbox encodes it (HEVC or H.264, low-latency rate control), and it writes packets to stdout. It takes one-line JSON commands on stdin (`credit`, `key`, `tune`, `stop`) and ends when stdin closes. A picture is encoded only when the host gave it a credit, so a slow link drops pictures before they cost bandwidth.
-- `host/features/remote/video/`: `startVideo.js` decides whether a viewer gets video, `VideoStreamer.js` runs the program, `VideoRateController.js` (pure) turns ack times into bitrate, size and frame rate, `videoPacket.js` reads the headers. Tunables: `REMOTE_CONFIG.video`.
+- `host/native/desktop-stream` is a small Swift program: ScreenCaptureKit captures the display, VideoToolbox encodes it (HEVC or H.264, low-latency rate control), and it writes packets to stdout. One process serves all viewers (see the next section). It takes one-line JSON commands on stdin (`open`, `credit`, `key`, `tune`, `close`, each with the viewer's number) and ends when stdin closes. A picture is encoded only when the host gave it a credit, so a slow link drops pictures before they cost bandwidth.
+- `host/features/remote/video/`: `startVideo.js` decides whether a viewer gets video, `CaptureProgram.js` runs the program, `VideoStreamer.js` is one viewer's stream, `VideoRateController.js` (pure) turns ack times into bitrate, size and frame rate, `videoPacket.js` reads the headers. Tunables: `REMOTE_CONFIG.video`.
 - Build the program once per checkout: `(cd host/native/desktop-stream && swift build -c release)`. TAO.app carries its own copy in `Contents/Helpers/desktop-stream` and passes the path in `VIBE9_DESKTOP_STREAM`. Without the program, on Windows and Linux, and for the web client the host sends tiles as before.
 
 Measured 2026-12-04 through a real sandboxed host on an M4 Max (macOS 26.6.2, main display 2992x1934, a window of scrolling text) with `shared/tools/remote-view-probe.mjs --video …`. The slow links are a local TCP proxy that limits the rate and adds delay. The probe acknowledges but does not draw. The rows for 0.6 and 0.3 Mbit/s and the second local one were measured after the changes from the review (small first picture); the others before them.
@@ -162,13 +162,66 @@ Measured 2026-12-04 through a real sandboxed host on an M4 Max (macOS 26.6.2, ma
 Verified:
 - `node shared/tools/run-tests.mjs . host --files videoRate.test.mjs,videoStream.test.mjs`: the rate logic in a simulated link (11 checks); the streamer and the real socket handlers against fake programs (24 checks: numbering across restarts, a refused send, key-frame throttling, a lost display, quick display changes, a program that cannot be started, one that goes silent, "Stop Sharing", giving up, stop, the fallback conditions).
 - `(cd host/native/desktop-stream && swift test)`: 7 tests.
-- On a still screen ScreenCaptureKit keeps calling at the frame rate with "nothing changed" (measured on both displays). The program uses that: no call for 5 s while the display is awake means that capture has died, and it ends so that the host starts a new one. That path itself was not provoked.
+- On a still screen ScreenCaptureKit keeps calling at the frame rate with "nothing changed" (measured on both displays). The program uses that: no call for 5 s while the display is awake means that capture has died. Its viewers are told, and the host opens a new one; the program itself goes on (since the next section). That path itself was not provoked.
 - The whole host suite, run before the changes from the review: 122 of 144 files passed. `browserHostFeature` is flaky and passed when run again. The other 21 (`aiDaemonSession`, `aiHookSessionEnv`, `aiModels`, `aiTurnSpan`, `browserOneShot`, `browserOneShotLong`, `browserUse`, `browserUseCases`, `browserUseEval`, `claudeSessionState`, `codexRewind`, `mdnsResolver`, `opencodeAdapterCommands`, `opencodeGates`, `opencodeModels`, `opencodeModes`, `opencodeServerCommands`, `originGuard`, `pathGuard`, `portScan`, `proxySession`) fail on the commit before this change too. Web: 80 of 83, the three known ones. After the changes from the review the remote-desktop files were run again (6 files plus the two video ones, all pass), not the whole suite.
 
 NOT verified:
 - A phone, the relay, a real mobile network, and how the picture looks.
 - The program started by a host that TAO.app started. Screen Recording permission belongs to the app that started the host, which is how `screencapture` already works; the measurements ran under a terminal that has the permission.
 - Permission denied, a locked screen, display sleep, plugging a display in or out while streaming, Intel Macs, macOS 14 and 15.
+
+## 2026-12-04 — One capture process for all viewers, and true colours
+
+Seen in the iPhone simulator: the app sometimes got tiles instead of video, and black looked grey.
+
+**Why tiles.** The first version started one capture program per viewer. The app asks twice when it connects (`remote` handlers ready), so the host started a program, ended it 90 ms later and started the next. Measured on macOS 26.6.2 with several copies of that program:
+
+| What | Result |
+|---|---|
+| Two start within about 0.15 s of each other | both are refused ("connection interrupted", `SCStreamError -3801`) or never show anything |
+| One ends (`stopCapture`) | takes 2 to 4 s. The program left after 1 s, the host killed it after 1.5 s |
+| One starts while another ends | refused, or 2 to 4 s late |
+| One goes away, ended properly or not | the others lose their capture too, some seconds later |
+| The same things inside ONE process | no error, nobody else notices; a start waits while another capture ends |
+
+During part of these runs macOS had its question "… is requesting to bypass the system private window picker" open on the screen, so how much of it comes from that is not known. The design below does not depend on it.
+
+**Now.** One process for the computer. Each display is captured once, in the largest size and rate somebody wants. Every viewer has its own encoder, size, bitrate and credit; one that wants less gets the picture made smaller on the GPU. The capture goes on for 15 s after its last viewer left, without encoding or sending anything, so a phone that lost its connection or a person who switches displays has a picture at once. macOS shows its screen-recording sign for that time. The process ends 60 s after the last viewer. A repeated `start-streaming` goes on with the stream that runs.
+
+Measured with the host's real `VideoStreamer` and `CaptureProgram` and the real program (first picture after the start, main display 2992x1934):
+
+| What | ms |
+|---|---|
+| The very first viewer | 830 to 850 |
+| The same phone back after 0 to 2.5 s, 6 times | 25 to 70 |
+| A second device joins | 27 to 46 |
+| Both leave and come back together, 3 times | 25 to 50 |
+| Back exactly while macOS ends the capture | 1050 and 1860 |
+
+No retry and no failure in any of them. Four viewers at once with four sizes and two codecs: each got its own size, and three of them leaving did not interrupt the fourth.
+
+**Colours.** The capture and the encoder said "BT.709 curve". The two ends disagree about what that means for dark tones, and black (10 of 255) arrived as 21. They say sRGB now. One decoded picture against a screenshot of the same moment, flat areas only: white -0.4, light grey up to +5, dark grey and black -1 to -5. The old tiles show the display's own values as if they were sRGB, so they are more pale or more vivid than the screen, depending on the display.
+
+**After the review** (one independent pass; all of it without capturing a screen):
+
+| Found | Now |
+|---|---|
+| The program kept about 16 KB for every command it read: 947 MB after 60 000 commands | 3 MB. The reading loop frees what it read |
+| On a still screen, a viewer whose quality went up kept the small picture for good | The larger one comes at once and is sharpened |
+| A viewer that wants 30 pictures/s of a display captured at 60 got 57, half of them repeats (20: got 38) | 30.3 and 20.3, none twice, and the last state always arrives (`FramePacer`) |
+| A viewer that waited in vain ended the program for another one that looked at a still screen | The host asks the program whether it is there (`ping`) and ends it only without an answer in 2 s |
+| macOS refuses a capture for seconds after a host was restarted, and the host tried only once more | Three times over 4.8 s |
+| A program that was refused the Screen Recording permission stayed for the next viewer, and may not notice that it was allowed since | The next viewer gets a new one |
+
+The numbers come from the program's real reading loop, viewer, encoder and shrinker with pictures painted in memory (1600x1000, HEVC) behind a stand-in for the capture.
+
+Known and left as it is: when one viewer's picture size changes, the new encoder takes about 50 ms, and the other viewers wait for it.
+
+**Verified:** `videoStream.test.mjs` (29 checks) and `videoRate.test.mjs` (11), `swift test` (9), and the Mac app builds, all after the review. Before the review: the measurements above, and the app in the iPhone simulator against a sandboxed host: five starts, every one on video (HEVC 2992x1934, 36 to 40 pictures/s, delay 33 to 38 ms). The two end-to-end measurements of the section before were not repeated.
+
+**NOT verified:** the changes after the review with a real capture, two displays at once, "Stop Sharing" with the new program, a display that changes its resolution or goes away while streaming, and everything the section before lists.
+
+**For whoever tests this next:** every process that captures counts as the app it was started from. Starting many of them from a terminal puts many of those macOS questions on the screen of the person who sits there. Ask first.
 
 ## 2026-12-04 — A working folder and branch per task
 

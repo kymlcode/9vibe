@@ -16,10 +16,15 @@ public final class DesktopVideoPlayer: @unchecked Sendable {
 
     /// What this device decodes in hardware, best first. Empty when it decodes neither: then the host sends image tiles.
     public static let codecs: [DesktopVideoPacket.Codec] = {
+        #if targetEnvironment(simulator)
+        // The simulator reports none and decodes both, slowly: good enough to look at the picture.
+        return [.hevc, .h264]
+        #else
         var found: [DesktopVideoPacket.Codec] = []
         if VTIsHardwareDecodeSupported(kCMVideoCodecType_HEVC) { found.append(.hevc) }
         if VTIsHardwareDecodeSupported(kCMVideoCodecType_H264) { found.append(.h264) }
         return found
+        #endif
     }()
 
     /// A picture was decoded and given to the layers. Called on the decoding queue, in order.

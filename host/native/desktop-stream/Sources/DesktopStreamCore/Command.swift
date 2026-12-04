@@ -1,32 +1,66 @@
+import CoreGraphics
 import Foundation
 
-/// What the host says on stdin, one JSON object per line.
+/// What a viewer wants to see.
+public struct Request: Equatable, Sendable {
+    /// The display's rectangle in the global desktop space, in points: how the host and this process name a display.
+    public var bounds: CGRect
+    public var codec: VideoCodec
+    public var bitrate: Int
+    /// Of the display's own pixels.
+    public var scale: Double
+    public var fps: Int
+    public var credits: Int
+
+    public init(bounds: CGRect, codec: VideoCodec, bitrate: Int, scale: Double, fps: Int, credits: Int) {
+        (self.bounds, self.codec, self.bitrate, self.scale, self.fps, self.credits) = (bounds, codec, bitrate, scale, fps, credits)
+    }
+}
+
+/// What the host says on stdin, one JSON object per line, each with the number of the `viewer` it is about.
 public enum Command: Equatable, Sendable {
+    /// A new viewer. Everything about it comes back with its number.
+    case open(Request)
     /// The viewer may receive this many more pictures.
     case credit(Int)
     /// The viewer lost the picture (or is new): the next one must stand on its own.
     case key
     /// New limits; a missing field keeps its value.
     case tune(bitrate: Int?, scale: Double?, fps: Int?)
-    case stop
+    case close
+    /// Is the program still there? Answered with the event `pong`.
+    case ping
 
     public static let bitrateRange = 200_000...120_000_000
     public static let scaleRange = 0.2...1.0
     public static let fpsRange = 1...120
 
-    public static func parse(_ line: String) -> Command? {
+    public static func parse(_ line: String) -> (viewer: UInt32, command: Command)? {
         guard let object = try? JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any],
-              let op = object["op"] as? String else { return nil }
-        switch op {
+              let viewer = (object["viewer"] as? Int).flatMap(UInt32.init(exactly:)), viewer > 0,
+              let command = command(object) else { return nil }
+        return (viewer, command)
+    }
+
+    private static func command(_ object: [String: Any]) -> Command? {
+        let bitrate = (object["bitrate"] as? Int).map { min(max($0, bitrateRange.lowerBound), bitrateRange.upperBound) }
+        let scale = (object["scale"] as? Double).flatMap { $0.isFinite ? min(max($0, scaleRange.lowerBound), scaleRange.upperBound) : nil }
+        let fps = (object["fps"] as? Int).map { min(max($0, fpsRange.lowerBound), fpsRange.upperBound) }
+        switch object["op"] as? String {
+        case "open":
+            let numbers = (object["bounds"] as? String ?? "").split(separator: ",").compactMap { Double($0) }
+            guard numbers.count == 4, numbers.allSatisfy(\.isFinite), numbers[2] > 0, numbers[3] > 0, let bitrate, let scale, let fps,
+                  let codec = VideoCodec(name: object["codec"] as? String ?? ""),
+                  let credits = object["credits"] as? Int, (1...64).contains(credits) else { return nil }
+            return .open(Request(bounds: CGRect(x: numbers[0], y: numbers[1], width: numbers[2], height: numbers[3]), codec: codec,
+                                 bitrate: bitrate, scale: scale, fps: fps, credits: credits))
         case "credit":
             guard let n = object["n"] as? Int, (1...1000).contains(n) else { return nil }
             return .credit(n)
         case "key": return .key
-        case "stop": return .stop
-        case "tune":
-            return .tune(bitrate: (object["bitrate"] as? Int).map { min(max($0, bitrateRange.lowerBound), bitrateRange.upperBound) },
-                         scale: (object["scale"] as? Double).flatMap { $0.isFinite ? min(max($0, scaleRange.lowerBound), scaleRange.upperBound) : nil },
-                         fps: (object["fps"] as? Int).map { min(max($0, fpsRange.lowerBound), fpsRange.upperBound) })
+        case "close": return .close
+        case "ping": return .ping
+        case "tune": return .tune(bitrate: bitrate, scale: scale, fps: fps)
         default: return nil
         }
     }

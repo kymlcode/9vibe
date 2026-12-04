@@ -3,16 +3,16 @@ import Foundation
 
 /// Writes messages to stdout in order, off the capture and encoder threads. When the host is gone, so is this process.
 final class OutputPipe {
-    private let queue = DispatchQueue(label: "desktop-stream.out", qos: .userInteractive)
+    private let queue = DispatchQueue(label: "desktop-stream.out", qos: .userInteractive, autoreleaseFrequency: .workItem)
 
-    func event(_ object: [String: Any]) {
+    func event(_ object: [String: Any], to viewer: UInt32) {
         guard let body = try? JSONSerialization.data(withJSONObject: object) else { return }
-        write(HelperMessage.frame(kind: HelperMessage.eventKind, body: body))
+        write(HelperMessage.frame(kind: HelperMessage.eventKind, viewer: viewer, body: body))
     }
 
-    func video(_ packet: VideoPacket) { write(HelperMessage.frame(kind: HelperMessage.videoKind, body: packet.encoded())) }
-
-    func finish(_ then: @escaping () -> Void) { queue.async(execute: then) }
+    func video(_ packet: VideoPacket, to viewer: UInt32) {
+        write(HelperMessage.frame(kind: HelperMessage.videoKind, viewer: viewer, body: packet.encoded()))
+    }
 
     private func write(_ data: Data) {
         queue.async {

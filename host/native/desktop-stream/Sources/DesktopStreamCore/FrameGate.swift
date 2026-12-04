@@ -49,6 +49,9 @@ public struct FrameGate: Sendable {
         return true
     }
 
+    /// The encoder may spend more now than it could on the picture that is shown.
+    public mutating func sharpen() { refinementsLeft = refinements }
+
     /// The viewer needs a key frame although nothing moved. True when it can be encoded now; otherwise it goes with the
     /// next credit.
     public mutating func keyRequested() -> Bool {

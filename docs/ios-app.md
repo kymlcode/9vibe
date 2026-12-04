@@ -1136,7 +1136,9 @@ Verified:
 - `(cd ios/VibeTransport && swift test)`: 419 tests, 16 skipped, 0 failures. 19 of them are the new `DesktopVideoTests`; the one that decodes saved packets needs `VIBE_VIDEO_PACKETS` and was run once with 370 packets recorded from a real host, including a change of size in the middle: all 370 decoded, about 0.9 ms each on the M4 Max. The recording shows the real screen and was deleted; never commit one.
 - `xcodebuild … -destination 'generic/platform=iOS Simulator' build` succeeded.
 
-NOT verified: anything on a device or simulator. Frame rate, delay, sharpness, battery use, going to the background and back while streaming, and the switch between video and tiles on screen are all for the first run on a real iPhone (`docs/roadmap.md` 1.4). `VibeAppTests` was not run.
+Later the same day, in the iPhone 18 Pro simulator (iOS 27.2) against a sandboxed host: the desktop shows as HEVC 2992x1934 with 36 to 40 pictures/s and 33 to 38 ms delay on a mostly still screen; the readout is right; the fallback to tiles works; after the host change of `docs/host-real.md` ("One capture process") five starts out of five were on video. The simulator reports no hardware decoder although it decodes, so `DesktopVideoPlayer.codecs` names both codecs there; a real device is asked as before. `VibeAppTests`: 193 tests, 1 skipped, 0 failures.
+
+NOT verified: a real device, the relay and a mobile network. Frame rate, delay, sharpness, battery use, and going to the background and back while streaming are for the first run on a real iPhone (`docs/roadmap.md` 1.4).
 
 ## 2026-12-04 — A working folder and branch per task
 

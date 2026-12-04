@@ -15,6 +15,7 @@ register(new URL("./remoteSocketStubs.mjs", import.meta.url));
 
 const { HelperReader, parseVideoHeader } = await import("../features/remote/video/videoPacket.js");
 const { VideoStreamer } = await import("../features/remote/video/VideoStreamer.js");
+const { CaptureProgram, captureProgram } = await import("../features/remote/video/CaptureProgram.js");
 const { readVideoOffer, findCaptureProgram } = await import("../features/remote/video/startVideo.js");
 const { REMOTE_CONFIG } = await import("../features/remote/REMOTE_CONFIG.js");
 const { WsProtocol } = await import("../transport/WsProtocol.js");
@@ -38,16 +39,16 @@ function picture({ key = false, seq = 1, bytes = 100, codec = 2 } = {}) {
   b.writeUInt32LE(seq, 4); b.writeDoubleLE(1234.5, 8); b.writeUInt16LE(2992, 16); b.writeUInt16LE(1934, 18); b.writeUInt16LE(151, 20);
   return b;
 }
-const message = (kind, body) => { const h = Buffer.alloc(5); h.writeUInt32LE(body.length + 1, 0); h[4] = kind; return Buffer.concat([h, body]); };
-const event = (o) => message(1, Buffer.from(JSON.stringify(o)));
+const message = (kind, body, viewer = 1) => { const h = Buffer.alloc(9); h.writeUInt32LE(body.length + 5, 0); h[4] = kind; h.writeUInt32LE(viewer, 5); return Buffer.concat([h, body]); };
+const event = (o, viewer) => message(1, Buffer.from(JSON.stringify(o)), viewer);
 
 await test("messages survive any cut, and a stream that is not ours is refused", () => {
-  const all = Buffer.concat([event({ event: "started" }), message(2, picture({ key: true, bytes: 5000 })), message(2, picture({ seq: 2 }))]);
+  const all = Buffer.concat([event({ event: "started" }), message(2, picture({ key: true, bytes: 5000 })), message(2, picture({ seq: 2 }), 70000)]);
   for (const size of [1, 3, 7, 1000, all.length]) {
     const reader = new HelperReader();
     const got = [];
     for (let i = 0; i < all.length; i += size) got.push(...reader.push(all.subarray(i, i + size)));
-    eq(got.map((m) => [m.kind, m.body.length]), [[1, 19], [2, 5024], [2, 124]], `cut ${size}`);
+    eq(got.map((m) => [m.kind, m.viewer, m.body.length]), [[1, 1, 19], [2, 1, 5024], [2, 70000, 124]], `cut ${size}`);
   }
   let threw = false;
   try { new HelperReader().push(Buffer.from("not a message at all")); } catch { threw = true; }
@@ -70,73 +71,86 @@ await test("a viewer's offer is checked at the edge", () => {
 });
 
 class FakeProgram extends EventEmitter {
-  constructor(args) {
+  constructor() {
     super();
-    this.args = args;
     this.pid = 1;
     this.stdin = new PassThrough(); this.stdout = new PassThrough(); this.stderr = new PassThrough();
     this.exitCode = null; this.signalCode = null; this.commands = [];
-    this.stdin.on("data", (d) => this.commands.push(...String(d).trim().split("\n").map((l) => JSON.parse(l))));
+    this.stdin.on("data", (d) => {
+      const commands = String(d).trim().split("\n").map((l) => JSON.parse(l));
+      this.commands.push(...commands);
+      if (!this.hangs) commands.filter((c) => c.op === "ping").forEach((c) => this.tell(c.viewer, { event: "pong" }));
+    });
     this.stdin.on("end", () => this.exit(0));
   }
   exit(code) { if (this.exitCode !== null) return; this.exitCode = code; this.emit("exit", code); this.emit("close", code); }
-  kill() { this.exit(null); }
-  ops(op) { return this.commands.filter((c) => c.op === op); }
+  kill() { this.killed = true; this.exit(null); }
+  ops(op, viewer) { return this.commands.filter((c) => c.op === op && (viewer === undefined || c.viewer === viewer)); }
+  show(viewer, options) { this.stdout.write(message(2, picture(options), viewer)); }
+  tell(viewer, o) { this.stdout.write(event(o, viewer)); }
 }
 
-function rig(overrides = {}, options = {}) {
-  const programs = [], sent = [], qualities = [], failures = [];
+const fast = { ...REMOTE_CONFIG.video, firstPictureMs: 300, resendMs: 20, keyEveryMs: 40, killAfterMs: 50, programIdleMs: 30, pingMs: 60, restartPausesMs: [10, 20], minStartIntervalMs: 0 };
+
+/** A capture program that is no process; `programs` are the processes it started. */
+function fakeProgram(overrides = {}, spawnProcess) {
+  const programs = [];
+  const program = new CaptureProgram({ binary: "/program", config: { ...fast, ...overrides }, spawnProcess: spawnProcess ?? (() => { const p = new FakeProgram(); programs.push(p); return p; }) });
+  return { program, programs, opens: () => programs.flatMap((p) => p.ops("open")) };
+}
+
+function rig(overrides = {}, options = {}, shared = fakeProgram(overrides, options.spawnProcess)) {
+  const sent = [], qualities = [], failures = [];
   const state = { accept: true, open: true, monitorChecks: 0, learned: undefined };
   const streamer = new VideoStreamer({
-    binary: "/program", bounds: "0,0,1000,500", codec: "hevc", maxFps: 60, mode: "auto",
-    config: { ...REMOTE_CONFIG.video, firstPictureMs: 300, resendMs: 20, keyEveryMs: 40, killAfterMs: 50, restartPausesMs: [10, 20], minStartIntervalMs: 0, ...overrides },
+    program: shared.program, bounds: "0,0,1000,500", codec: "hevc", maxFps: 60, mode: "auto", config: { ...fast, ...overrides },
     send: (p) => { if (state.accept) sent.push(parseVideoHeader(p)); return state.accept; },
     isOpen: () => state.open, onMonitorCheck: () => state.monitorChecks++, onLearned: (l) => { state.learned = l; },
     onQuality: (q) => qualities.push(q), onFail: (r) => failures.push(r),
-    spawnProcess: (binary, args) => { const p = new FakeProgram(args); programs.push(p); return p; },
     ...options
   });
   streamer.start();
-  return { streamer, programs, sent, qualities, failures, state };
+  return { streamer, sent, qualities, failures, state, programs: shared.programs, opens: shared.opens };
 }
 
 await test("pictures are numbered by the host and credits follow the acknowledgements", async () => {
-  const { streamer, programs, sent, qualities } = rig({}, { learned: { bitrate: 8_000_000 } });
-  const p = programs[0];
-  assert(p.args.join(" ").includes("--bounds 0,0,1000,500 --codec hevc") && p.args.join(" ").endsWith("--credits 3"), p.args.join(" "));
-  p.stdout.write(message(2, picture({ key: true, seq: 91 })));
-  p.stdout.write(message(2, picture({ seq: 92 })));
+  const { streamer, programs: [p], sent, qualities } = rig({}, { learned: { bitrate: 8_000_000 } });
+  p.show(1, { key: true, seq: 91 });
+  p.show(1, { seq: 92 });
   await until(() => sent.length === 2, "two pictures");
+  eq(p.commands[0], { op: "open", viewer: 1, bounds: "0,0,1000,500", codec: "hevc", bitrate: 8000000, scale: 1, fps: 60, credits: 3 });
   eq(sent.map((s) => s.seq), [1, 2]);
-  await until(() => p.ops("credit").length > 0, "credit");
-  const before = p.ops("credit").reduce((n, c) => n + c.n, 0);
-  for (let i = 0; i < 4; i++) p.stdout.write(message(2, picture()));
+  const credit = () => p.ops("credit").reduce((n, c) => n + c.n, 0);
+  await until(() => credit() > 0, "credit");
+  const before = credit();
+  for (let i = 0; i < 4; i++) p.show(1);
   await until(() => sent.length === 6, "six pictures");
   streamer.ack(6);
-  await until(() => p.ops("credit").reduce((n, c) => n + c.n, 0) > before, "credit after the ack");
+  await until(() => credit() > before, "credit after the ack");
   for (const bad of [undefined, null, "2", 2.5, -1, 0, 99, NaN]) streamer.ack(bad);
   eq(qualities[0], { mode: "auto", tier: "ultra", outputScale: 1, jpegQuality: 0, rttMs: null, codec: "hevc", bitrate: 8000000, fps: 60 });
   streamer.setMode("smooth");
   await until(() => p.ops("tune").length === 1, "tune");
-  eq(p.ops("tune")[0], { op: "tune", bitrate: 2000000, scale: 0.42, fps: 60 });
+  eq(p.ops("tune")[0], { op: "tune", bitrate: 2000000, scale: 0.42, fps: 60, viewer: 1 });
   eq(qualities.at(-1).tier, "smooth");
   streamer.stop();
-  await until(() => p.exitCode !== null, "the program ends");
-  eq(p.ops("stop").length, 1);
+  p.show(1);
+  await until(() => p.ops("close", 1).length === 1, "closed");
+  await until(() => p.exitCode !== null, "a program without viewers ends after a while");
+  eq([sent.length, p.killed], [6, undefined]);
 });
 
 await test("after a picture the connection did not take, nothing goes out until a key frame", async () => {
-  const { streamer, programs, sent, state } = rig();
-  const p = programs[0];
-  p.stdout.write(message(2, picture({ key: true })));
+  const { streamer, programs: [p], sent, state } = rig();
+  p.show(1, { key: true });
   await until(() => sent.length === 1, "first");
   state.accept = false;
-  p.stdout.write(message(2, picture()));
+  p.show(1);
   await until(() => p.ops("key").length === 1, "a key frame is asked for");
   state.accept = true;
-  p.stdout.write(message(2, picture()));
-  p.stdout.write(message(2, picture({ key: true })));
-  p.stdout.write(message(2, picture()));
+  p.show(1);
+  p.show(1, { key: true });
+  p.show(1);
   await until(() => sent.length === 3, "key and the next");
   eq(sent.map((s) => [s.seq, s.isKey]), [[1, true], [2, true], [3, false]], "no gap, and no picture before the key");
   streamer.stop();
@@ -150,62 +164,95 @@ await test("a viewer that asks for key frames all the time gets few", async () =
   streamer.stop();
 });
 
-await test("a program that ends is started again; after that the caller is told once", async () => {
-  const { programs, failures, sent, streamer, state } = rig();
-  programs[0].stdout.write(message(2, picture({ key: true })));
-  await until(() => sent.length === 1, "first");
+await test("all viewers share one process, and each gets only its own", async () => {
+  const shared = fakeProgram();
+  const a = rig({}, {}, shared), b = rig({}, { bounds: "1000,0,500,500" }, shared);
+  const p = shared.programs[0];
+  await until(() => shared.opens().length === 2, "two viewers");
+  eq([shared.programs.length, shared.opens().map((o) => [o.viewer, o.bounds])], [1, [[1, "0,0,1000,500"], [2, "1000,0,500,500"]]]);
+  p.show(1, { key: true });
+  p.show(2, { key: true }); p.show(2);
+  await until(() => b.sent.length === 2, "pictures");
+  eq(a.sent.length, 1);
+  p.tell(2, { event: "error", code: "permission", message: "no" });
+  await until(() => b.failures.length === 1, "told");
+  p.show(2);
+  p.show(1);
+  await until(() => a.sent.length === 2, "the other one goes on");
+  eq([a.failures, b.sent.length], [[], 2]);
+  a.streamer.stop();
+  const c = rig({}, {}, shared);
+  await sleep(60);
+  eq([shared.programs.length, p.exitCode], [1, null], "somebody new within the pause: the process stays");
+  c.streamer.stop();
+  await until(() => p.exitCode !== null, "nobody left");
+  const d = rig({}, {}, shared);
+  eq(shared.programs.length, 2, "then a new one");
+  d.streamer.stop();
+});
+
+await test("a process that ends is started again for everybody; after that the caller is told once", async () => {
+  const shared = fakeProgram();
+  const a = rig({}, {}, shared), b = rig({}, {}, shared);
+  const { programs } = shared;
+  programs[0].show(1, { key: true }); programs[0].show(2, { key: true });
+  await until(() => a.sent.length + b.sent.length === 2, "first");
   programs[0].exit(4);
-  eq([programs.length, state.monitorChecks], [1, 1], "first it is looked whether the display changed");
-  await until(() => programs.length === 2, "second program");
-  programs[1].stdout.write(message(2, picture()));
-  programs[1].stdout.write(message(2, picture({ key: true })));
-  await until(() => sent.length === 2, "goes on");
-  eq(sent.map((s) => [s.seq, s.isKey]), [[1, true], [2, true]], "the numbering goes on, from a key frame");
+  eq([programs.length, a.state.monitorChecks], [1, 1], "first it is looked whether the display changed");
+  await until(() => programs.length === 2 && programs[1].ops("open").length === 2, "one second process for both");
+  programs[1].show(3);
+  programs[1].show(3, { key: true });
+  await until(() => a.sent.length === 2, "goes on");
+  eq(a.sent.map((s) => [s.seq, s.isKey]), [[1, true], [2, true]], "the numbering goes on, from a key frame");
+  b.streamer.stop();
   programs[1].exit(4);
-  await until(() => programs.length === 3, "third program");
+  await until(() => programs.length === 3, "third process");
   programs[2].exit(4);
-  eq(failures, ["exit 4"]);
+  eq([a.failures, b.failures], [["exit 4"], []]);
   await sleep(60);
   eq(programs.length, 3);
-  streamer.stop();
 });
 
-await test("the display that was lost is replaced by the one that is current when the program starts again", async () => {
-  const { programs, sent, streamer, failures } = rig({}, { onMonitorCheck: () => streamer.setBounds("0,0,1728,1117") });
-  programs[0].stdout.write(message(2, picture({ key: true })));
+await test("the display that was lost is replaced by the one that is current when the stream starts again", async () => {
+  const { programs: [p], opens, sent, streamer, failures } = rig({}, { onMonitorCheck: () => streamer.setBounds("0,0,1728,1117") });
+  p.show(1, { key: true });
   await until(() => sent.length === 1, "first");
-  programs[0].exit(4);
-  await until(() => programs.length === 2, "second program");
-  assert(programs[1].args.includes("0,0,1728,1117"), programs[1].args.join(" "));
+  p.tell(1, { event: "error", code: "display", message: "gone" });
+  await until(() => opens().length === 2, "again");
+  eq(opens()[1].bounds, "0,0,1728,1117");
   await sleep(40);
-  eq([programs.length, failures], [2, []], "one start for both reasons");
+  eq([opens().length, failures, p.exitCode], [2, [], null], "one start for both reasons");
   streamer.stop();
 });
 
-await test("a program that never showed anything gets one more try; one the person stopped gets none", async () => {
-  const a = rig();
-  a.programs[0].exit(4);
-  await until(() => a.programs.length === 2, "second program");
-  a.programs[1].exit(4);
-  eq(a.failures, ["exit 4"]);
+await test("a stream that never showed anything gets one more try, a refused capture all of them; one the person stopped gets none", async () => {
+  for (const [code, opens] of [["encoder", 2], ["capture", 3]]) {
+    const a = rig();
+    for (let viewer = 1; viewer <= opens; viewer++) {
+      await until(() => a.opens().length === viewer, "opened");
+      eq(a.failures, []);
+      a.programs[0].tell(viewer, { event: "error", code, message: "x" });
+    }
+    await until(() => a.failures.length === 1, "told");
+    eq([a.failures, a.opens().length, a.programs.length, a.programs[0].killed], [[`${code}: x`], opens, 1, undefined], "always the same process");
+  }
   const b = rig();
-  b.programs[0].stdout.write(message(2, picture({ key: true })));
-  b.programs[0].stdout.write(event({ event: "error", code: "user-stopped", message: "The user stopped the stream" }));
-  await sleep(10);
-  b.programs[0].exit(4);
-  await sleep(40);
-  eq([b.failures, b.programs.length], [["user-stopped: The user stopped the stream"], 1]);
+  b.programs[0].show(1, { key: true });
+  b.programs[0].tell(1, { event: "error", code: "user-stopped", message: "The user stopped the stream" });
+  await sleep(50);
+  eq([b.failures, b.opens().length], [["user-stopped: The user stopped the stream"], 1]);
 });
 
-await test("a program that does not answer a request for a key frame is replaced, unless it waits for the viewer", async () => {
+await test("a process that does not answer a request for a key frame is replaced, unless it waits for the viewer", async () => {
   const { programs, sent, streamer } = rig({ firstPictureMs: 60, firstCredits: 2 });
-  programs[0].stdout.write(message(2, picture({ key: true })));
+  programs[0].show(1, { key: true });
   await until(() => sent.length === 1, "first");
   await sleep(100);
   eq(programs.length, 1, "a still screen is no reason");
   streamer.requestKey();
-  await until(() => programs.length === 2, "second program");
-  programs[1].stdout.write(message(2, picture({ key: true, bytes: 5_000_000 })));
+  await until(() => programs.length === 2, "second process");
+  assert(programs[0].exitCode === null || programs[0].exitCode === 0 || programs[0].killed, "the first one ends");
+  programs[1].show(2, { key: true, bytes: 5_000_000 });
   await until(() => sent.length === 2, "a huge one");
   streamer.rate.unused = 0;                                    // the byte window is full, so nothing more was granted
   streamer.requestKey();
@@ -214,74 +261,102 @@ await test("a program that does not answer a request for a key frame is replaced
   streamer.stop();
 });
 
-await test("a program that cannot be started at all: told, no timers left", async () => {
+await test("a viewer that gets nothing while others do does not cost them the process", async () => {
+  const shared = fakeProgram({ firstPictureMs: 60 });
+  const a = rig({ firstPictureMs: 60 }, {}, shared), b = rig({ firstPictureMs: 60 }, {}, shared);
+  const timer = setInterval(() => { shared.programs[0].show(1, { key: true }); a.streamer.ack(a.streamer.seq); }, 10);
+  await until(() => b.failures.length === 1, "told");
+  clearInterval(timer);
+  eq([b.failures, a.failures, shared.programs.length, shared.programs[0].exitCode], [["no picture"], [], 1, null]);
+  a.streamer.stop();
+});
+
+await test("nobody loses a still screen because another viewer waits in vain, unless the process hangs", async () => {
+  for (const hangs of [false, true]) {
+    const shared = fakeProgram({ firstPictureMs: 60 });
+    const a = rig({ firstPictureMs: 60 }, {}, shared);
+    const p = shared.programs[0];
+    p.hangs = hangs;
+    p.show(1, { key: true });
+    await until(() => a.sent.length === 1, "first");
+    const b = rig({ firstPictureMs: 60 }, {}, shared);
+    await until(() => b.failures.length === 1, "told");
+    await sleep(150);
+    eq([p.ops("ping").length, shared.programs.length, p.exitCode], hangs ? [1, 2, 0] : [1, 1, null], hangs ? "hangs" : "answers");
+    eq(a.failures, []);
+    a.streamer.stop();
+  }
+});
+
+await test("a process that was not allowed to capture is not asked again", async () => {
+  const shared = fakeProgram({ programIdleMs: 60000 });
+  const a = rig({}, {}, shared);
+  shared.programs[0].tell(1, { event: "error", code: "permission", message: "no" });
+  await until(() => a.failures.length === 1, "told");
+  const b = rig({}, {}, shared);
+  eq(shared.programs.length, 2, "the next viewer gets a new one");
+  b.streamer.stop();
+  shared.programs[1].exit(0);
+});
+
+await test("a process that cannot be started at all: told, no timers left", async () => {
   const thrown = rig({}, { spawnProcess: () => { throw Object.assign(new Error("x"), { code: "EBADARCH" }); } });
-  eq(thrown.failures, ["spawn: EBADARCH"]);
+  eq(thrown.failures, [], "not during the start");
+  await until(() => thrown.failures.length === 1, "told");
   const noPipes = rig({}, { spawnProcess: () => { const c = new EventEmitter(); setTimeout(() => c.emit("error", Object.assign(new Error("x"), { code: "EMFILE" })), 5); return c; } });
-  eq(noPipes.failures, ["spawn: no pipes"]);
-  await sleep(20);
+  await until(() => noPipes.failures.length === 1, "told");
+  eq([thrown.failures, noPipes.failures], [["spawn: EBADARCH"], ["spawn: EMFILE"]]);
   for (const r of [thrown, noPipes]) {
-    eq([r.streamer.ended, r.streamer.monitorTimer, r.streamer.timers.size, r.failures.length], [true, undefined, 0, 1]);
+    eq([r.streamer.ended, r.streamer.timers.size, r.failures.length], [true, 0, 1]);
     r.streamer.requestKey(); r.streamer.ack(1); r.streamer.setMode("smooth"); r.streamer.setBounds("1,1,1,1"); r.streamer.stop();
   }
 });
 
 await test("the carrier is gone, not just busy: the caller is told instead of trying forever", async () => {
-  const { programs, failures, sent, state } = rig();
-  programs[0].stdout.write(message(2, picture({ key: true })));
+  const { programs: [p], failures, sent, state } = rig();
+  p.show(1, { key: true });
   await until(() => sent.length === 1, "first");
   state.accept = state.open = false;
-  programs[0].stdout.write(message(2, picture()));
+  p.show(1);
   await until(() => failures.length === 1, "told");
   eq(failures, ["connection"]);
 });
 
 await test("the first picture is small; what its ack teaches is used at once and by the next stream", async () => {
   let t = 0;
+  const asked = async (r) => { await until(() => r.opens().length === 1, "open"); const { bitrate, scale, fps } = r.opens()[0]; return [bitrate, scale, fps]; };
+  const firstAck = async (r, ms) => {
+    r.programs[0].show(1, { key: true, bytes: 60_000 });
+    await until(() => r.sent.length === 1, "first");
+    t += ms;
+    r.streamer.ack(1);
+    await until(() => r.programs[0].ops("tune").length === 1, "tune");
+    const { bitrate, scale, fps } = r.programs[0].ops("tune")[0];
+    r.streamer.stop();
+    return [bitrate, scale, fps];
+  };
   const a = rig({}, { now: () => t });
-  const p = a.programs[0];
-  assert(p.args.join(" ").includes("--bitrate 2000000 --scale 0.5 "), p.args.join(" "));
-  p.stdout.write(message(2, picture({ key: true, bytes: 60_000 })));
-  await until(() => a.sent.length === 1, "first");
-  t = 1600;                                                     // 60 KB in 1.6 s: 300 kbit/s
-  a.streamer.ack(1);
-  await until(() => p.ops("tune").length === 1, "tune");
-  eq(p.ops("tune")[0], { op: "tune", bitrate: 400_000, scale: 0.4, fps: 30 });
-  a.streamer.stop();
+  eq(await asked(a), [2_000_000, 0.5, 60]);
+  eq(await firstAck(a, 1600), [400_000, 0.4, 30], "60 KB in 1.6 s: 300 kbit/s");
   eq(a.state.learned, { bitrate: 400_000 });
   const b = rig({}, { learned: a.state.learned });
-  assert(b.programs[0].args.join(" ").includes("--bitrate 400000 --scale 0.4 --fps 30"), b.programs[0].args.join(" "));
+  eq(await asked(b), [400_000, 0.4, 30]);
   b.streamer.stop();
-  const c = rig({}, { now: () => t });
-  c.programs[0].stdout.write(message(2, picture({ key: true, bytes: 60_000 })));
-  await until(() => c.sent.length === 1, "first");
-  t += 40;
-  c.streamer.ack(1);
-  await until(() => c.programs[0].ops("tune").length === 1, "tune");
-  eq(c.programs[0].ops("tune")[0], { op: "tune", bitrate: 8_000_000, scale: 1, fps: 60 });
-  c.streamer.stop();
+  eq(await firstAck(rig({}, { now: () => t }), 40), [8_000_000, 1, 60]);
   const d = rig({}, { mode: "high", now: () => t });
-  assert(d.programs[0].args.join(" ").includes("--bitrate 2000000 --scale 0.8 "), d.programs[0].args.join(" "));
-  d.programs[0].stdout.write(message(2, picture({ key: true, bytes: 60_000 })));
-  await until(() => d.sent.length === 1, "first");
-  t += 40;
-  d.streamer.ack(1);
-  await until(() => d.programs[0].ops("tune").length === 1, "a fixed size still gets its bitrate");
-  eq(d.programs[0].ops("tune")[0], { op: "tune", bitrate: 8_000_000, scale: 0.8, fps: 60 });
-  d.streamer.stop();
+  eq(await asked(d), [2_000_000, 0.8, 60]);
+  eq(await firstAck(d, 40), [8_000_000, 0.8, 60], "a fixed size still gets its bitrate");
 });
 
 await test("no permission, no picture, no program: the caller is told, with the reason", async () => {
   const a = rig();
-  a.programs[0].stdout.write(event({ event: "error", code: "permission", message: "Screen Recording is not allowed" }));
-  await sleep(10);
-  a.programs[0].exit(3);
-  eq(a.failures, ["permission: Screen Recording is not allowed"]);
-  eq(a.programs.length, 1, "not started again");
+  a.programs[0].tell(1, { event: "error", code: "permission", message: "Screen Recording is not allowed" });
+  await sleep(30);
+  eq([a.failures, a.opens().length], [["permission: Screen Recording is not allowed"], 1], "not tried again");
   const b = rig({ firstPictureMs: 40 });
   await until(() => b.failures.length === 1, "timeout");
   eq(b.failures, ["no picture"]);
-  await until(() => b.programs[0].exitCode !== null, "and the program ends");
+  await until(() => b.programs[0].exitCode !== null || b.programs[0].killed, "and the process ends");
   const c = rig();
   c.programs[0].emit("error", Object.assign(new Error("x"), { code: "ENOENT" }));
   c.programs[0].exit(-2);
@@ -290,32 +365,61 @@ await test("no permission, no picture, no program: the caller is told, with the 
   d.programs[0].stdout.write("this is not our program, it just prints text");
   await until(() => d.failures.length === 1, "garbage");
   assert(d.failures[0].startsWith("protocol"), d.failures[0]);
+  const e = rig();
+  e.programs[0].exit(2);
+  eq(e.failures, ["exit 2"], "a program that does not know what it is asked");
 });
 
-await test("another display restarts the program with its rectangle; the same one does not", async () => {
-  const { streamer, programs, failures } = rig();
+await test("another display is another stream of the same process; the same display is not", async () => {
+  const { streamer, programs, opens, failures, sent } = rig();
   eq(streamer.setBounds("0,0,1000,500"), false);
-  eq(programs.length, 1);
   eq(streamer.setBounds("-1920,0,1920,1080"), true);
-  eq(programs.length, 2);
-  assert(programs[1].args.includes("-1920,0,1920,1080"));
-  await until(() => programs[0].exitCode !== null, "the old one ends");
+  await until(() => opens().length === 2, "second stream");
+  eq([opens()[1].bounds, programs.length, programs[0].ops("close", 1).length], ["-1920,0,1920,1080", 1, 1]);
+  programs[0].show(1, { key: true });
+  programs[0].show(2, { key: true });
+  await until(() => sent.length === 1, "a picture");
   await sleep(10);
-  eq(failures, []);
+  eq([failures, sent.length], [[], 1], "nothing of the old one goes out");
   streamer.stop();
 });
 
-await test("choosing displays quickly starts one program for the last choice, and nothing of the old one goes out", async () => {
-  const { streamer, programs, sent } = rig({ minStartIntervalMs: 60 });
-  programs[0].stdout.write(message(2, picture({ key: true })));
+await test("choosing displays quickly starts one stream for the last choice", async () => {
+  const { streamer, programs: [p], opens, sent } = rig({ minStartIntervalMs: 60 });
+  p.show(1, { key: true });
   await until(() => sent.length === 1, "first");
   for (let i = 1; i <= 8; i++) streamer.setBounds(`${i},0,1000,500`);
-  programs[0].stdout.write(message(2, picture()));
-  await until(() => programs.length === 2, "second program");
+  p.show(1);
+  await until(() => opens().length === 2, "second stream");
   await sleep(90);
-  eq([programs.length, sent.length], [2, 1]);
-  assert(programs[1].args.includes("8,0,1000,500"), programs[1].args.join(" "));
+  eq([opens().length, opens()[1].bounds, sent.length], [2, "8,0,1000,500", 1]);
   streamer.stop();
+});
+
+await test("asking again goes on with what runs, with a key frame and fresh credit", async () => {
+  const { streamer, programs: [p], opens, sent, qualities, failures } = rig({}, { learned: { bitrate: 8_000_000 } });
+  const request = { codec: "hevc", maxFps: 60, bounds: "0,0,1000,500", mode: "auto" };
+  eq(streamer.resume({ ...request }), true, "while it is still starting");
+  for (let i = 0; i < 3; i++) p.show(1, { key: i === 0 });
+  await until(() => sent.length === 3, "three pictures, none confirmed");
+  const credit = () => p.ops("credit").reduce((n, c) => n + c.n, 0);
+  const before = [credit(), p.ops("key").length, qualities.length];
+  const told = [];
+  await sleep(50);
+  eq(streamer.resume({ ...request, onFail: (r) => told.push(r) }), true);
+  await until(() => p.ops("key").length > before[1], "a key frame is asked for");
+  eq([credit() > before[0], qualities.length > before[2], opens().length], [true, true, 1]);
+  p.show(1);
+  p.show(1, { key: true });
+  await until(() => sent.length === 4, "the key frame");
+  eq([sent[3].isKey, sent[3].seq], [true, 4], "the numbers go on, and what builds on lost pictures is left out");
+  eq(streamer.resume({ ...request, codec: "h264" }), false, "another codec is another stream");
+  eq(streamer.resume({ ...request, bounds: "9,0,1000,500", onFail: (r) => told.push(r) }), true);
+  await until(() => opens().length === 2, "another display is another stream");
+  p.tell(2, { event: "error", code: "permission", message: "no" });
+  await until(() => told.length === 1, "told");
+  eq([told, failures], [["permission: no"], []], "the newest request is told");
+  eq(streamer.resume({ ...request }), false, "one that gave up is not taken again");
 });
 
 await test("the WebSocket carrier: uncompressed, refused when the link stands still", () => {
@@ -340,17 +444,26 @@ if (process.platform === "darwin") {
     fs.writeFileSync(file, `#!${process.execPath}\n${body}`, { mode: 0o755 });
     return file;
   };
-  const pictures = script("pictures.cjs", `
-    const pic = (key) => { const b = Buffer.alloc(24 + 50); b[0] = 1; b[1] = 2; b[2] = key ? 1 : 0; const h = Buffer.alloc(5); h.writeUInt32LE(b.length + 1, 0); h[4] = 2; return Buffer.concat([h, b]); };
-    process.stdout.write(pic(true));
-    setInterval(() => process.stdout.write(pic(false)), 10);
-    process.stdin.resume().on("end", () => process.exit(0));`);
-  const refused = (code) => script(`${code}.cjs`, `
-    const body = Buffer.from(JSON.stringify({ event: "error", code: "${code}", message: "no" })); const h = Buffer.alloc(5); h.writeUInt32LE(body.length + 1, 0); h[4] = 1;
-    process.stdout.write(Buffer.concat([h, body]), () => process.exit(3));`);
+  const common = `
+    const write = (kind, viewer, body) => { const h = Buffer.alloc(9); h.writeUInt32LE(body.length + 5, 0); h[4] = kind; h.writeUInt32LE(viewer, 5); process.stdout.write(Buffer.concat([h, body])); };
+    const tell = (viewer, o) => write(1, viewer, Buffer.from(JSON.stringify(o)));
+    let rest = "";
+    process.stdin.on("data", (d) => { const lines = (rest + d).split("\\n"); rest = lines.pop(); for (const l of lines) command(JSON.parse(l)); }).on("end", () => process.exit(0));`;
+  const pictures = script("pictures.cjs", `${common}
+    const pic = (viewer, key) => { const b = Buffer.alloc(24 + 50); b[0] = 1; b[1] = 2; b[2] = key ? 1 : 0; write(2, viewer, b); };
+    const timers = {};
+    const command = ({ op, viewer }) => {
+      if (op === "open") { tell(viewer, { event: "started" }); pic(viewer, true); timers[viewer] = setInterval(() => pic(viewer, false), 10); }
+      if (op === "key") pic(viewer, true);
+      if (op === "close") clearInterval(timers[viewer]);
+    };`);
+  const refused = (code) => script(`${code}.cjs`, `${common}
+    const command = ({ op, viewer }) => { if (op === "open") tell(viewer, { event: "error", code: "${code}", message: "no" }); };`);
 
   const denied = refused("permission"), stoppedByUser = refused("user-stopped");
 
+  REMOTE_CONFIG.video.programIdleMs = 50;
+  const shared = captureProgram(pictures);
   const { checkRemoteAvailable, setupRemoteHandlers, getResourceManager } = await import("../features/remote/remoteSocket.js");
   assert(await checkRemoteAvailable() === true);
 
@@ -370,7 +483,6 @@ if (process.platform === "darwin") {
     client.tileManager.detectChangedTilesWithHashes = async () => { client.tileFrames++; return { tiles: [], currentHashes: [] }; };
     return { s, out, video, client, names: () => out.map((e) => e[0]) };
   };
-  const pid = (client) => client.video?.child?.pid;
   const alive = (p) => { try { process.kill(p, 0); return true; } catch { return false; } };
 
   await test("start-streaming with an offer: video and no tiles; stop and disconnect end the program", async () => {
@@ -386,18 +498,27 @@ if (process.platform === "darwin") {
     eq(out.filter((e) => e[0] === "stream-quality").at(-1)[1].codec, "hevc");
     s.fire("video-ack", { seq: video.at(-1).seq });
     s.fire("video-ack"); s.fire("video-key"); s.fire("video-ack", { seq: "x" });
-    const first = pid(client);
-    await s.fire("start-streaming", { video: { codecs: ["hevc"] } });
-    const second = pid(client);
-    assert(first !== second, "a second start replaces the program");
-    await until(() => !alive(first), "the first program ends");
+    const source = client.video.source;
+    const { pid } = shared.child;
+    const shown = video.length;
+    await s.fire("start-streaming", { video: { codecs: ["hevc"], maxFps: 60 } });
+    eq([client.video.source === source, shared.viewers.size], [true, 1], "asking again goes on with the stream");
+    await until(() => video.length > shown, "and with the pictures");
+    await s.fire("start-streaming", { video: { codecs: ["h264"], maxFps: 60 } });
+    eq([client.video.source === source, shared.viewers.size, shared.child.pid === pid], [false, 1, true], "another codec is another stream of the same process");
     s.fire("stop-streaming");
-    await until(() => !alive(second), "stop-streaming ends the program");
-    assert(client.video === null);
-    await s.fire("start-streaming", { video: { codecs: ["hevc"] } });
-    const third = pid(client);
+    eq([client.video, shared.viewers.size], [null, 0], "stop-streaming ends it");
+    await s.fire("start-streaming", { video: { codecs: ["hevc"], maxFps: 60 } });
+    eq(shared.viewers.size, 1);
+    client.tileFrames = 0;
+    await s.fire("start-streaming");
+    eq([client.video, shared.viewers.size], [null, 0], "asking without video ends it");
+    await until(() => client.tileFrames > 0, "and brings tiles");
+    await s.fire("start-streaming", { video: { codecs: ["hevc"], maxFps: 60 } });
+    eq([shared.viewers.size, shared.child.pid === pid], [1, true]);
     s.fire("disconnect", "x");
-    await until(() => !alive(third), "disconnect ends the program");
+    eq(shared.viewers.size, 0, "disconnect ends it");
+    await until(() => !alive(pid), "and the process, when nobody watches");
   });
 
   await test("no offer, or no carrier for it: tiles as before", async () => {
@@ -459,11 +580,11 @@ if (process.platform === "darwin") {
     eq(out.filter((e) => e[0] === "screen-dimensions").map((e) => e[1].cursorCaptured).includes(true), false);
     let keys = 0;
     client.video.requestKey = () => keys++;
-    const program = pid(client);
+    const { source } = client.video;
     await s.fire("select_monitor", { index: 0 });
     await s.fire("request-screen-with-hashes", { tileHashes: [] });
     await s.fire("request-screen");
-    eq([keys, pid(client) === program], [3, true]);
+    eq([keys, client.video.source === source], [3, true]);
     s.fire("disconnect", "x");
   });
 

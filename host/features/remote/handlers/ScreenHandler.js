@@ -156,7 +156,7 @@ export class ScreenHandler {
         clearTimeout(clientData.streamingTimeout);
         clientData.streamingTimeout = null;
       }
-      clientData.video?.stop();
+      const previousVideo = clientData.video;
       clientData.video = null;
 
       remoteLog.lifecycle("🚀 Remote streaming started");
@@ -291,7 +291,7 @@ export class ScreenHandler {
           this._applyRequestedMonitor(socket, clientData, data.monitorIndex);
         }
         clientData.video = startVideo({
-          clientData, protocol, offer: data?.video,
+          clientData, protocol, offer: data?.video, previous: previousVideo,
           onMonitorCheck: () => { if (this._followMonitors(clientData)) this._sendDimensions(clientData, protocol); },
           onFail: onVideoFail
         });
@@ -302,6 +302,7 @@ export class ScreenHandler {
         protocol.emit("screen-dimensions", this._enrichDimensions(clientData, dimensions));
       } catch (err) {
         remoteLog.error("Get dimensions error:", err);
+        if (clientData.video !== previousVideo) previousVideo?.stop();
       }
 
       hasDimensions = true;

@@ -2,6 +2,7 @@
 import fs from "node:fs";
 import { fileURLToPath } from "node:url";
 import { REMOTE_CONFIG } from "../REMOTE_CONFIG.js";
+import { captureProgram } from "./CaptureProgram.js";
 import { VideoStreamer } from "./VideoStreamer.js";
 
 /** The capture program, or null when this computer has none. */
@@ -30,26 +31,32 @@ export function readVideoOffer(offer) {
 export const boundsOf = (entry) => `${entry.x},${entry.y},${entry.w},${entry.h}`;
 
 /**
- * Starts the stream for this viewer. `onFail(reason)` is called at most once, when the viewer has to get tiles after all: during
- * this call when the program cannot even be started, else later. `onMonitorCheck()` is called every few seconds while the stream runs.
+ * Starts the stream for this viewer, or goes on with `previous`, the one it has. `onFail(reason)` is called at most once, when the viewer has to get
+ * tiles after all, and never during this call. `onMonitorCheck()` is called every few seconds while the stream runs.
  * @returns {VideoStreamer|null} null when this viewer, connection or computer cannot do it
  */
-export function startVideo({ clientData, protocol, offer, onFail, onMonitorCheck, binary = findCaptureProgram(), spawnProcess }) {
+export function startVideo({ clientData, protocol, offer, previous, onFail, onMonitorCheck, binary = findCaptureProgram() }) {
   const wanted = readVideoOffer(offer);
   const monitors = clientData.monitorManager;
   const entry = monitors?.getActive();
-  if (!wanted || !binary || !entry || !protocol.canSendVideo?.()) return null;
-  const config = REMOTE_CONFIG.video;
-  const streamer = new VideoStreamer({
-    binary, config, bounds: boundsOf(entry), codec: wanted.codec, maxFps: wanted.maxFps, mode: clientData.qualityMode ?? "auto",
+  if (!wanted || !binary || !entry || !protocol.canSendVideo?.()) {
+    previous?.stop();
+    return null;
+  }
+  const request = {
+    bounds: boundsOf(entry), codec: wanted.codec, maxFps: wanted.maxFps, mode: clientData.qualityMode ?? "auto",
     send: (packet) => protocol.sendVideo(packet),
     isOpen: () => protocol.canSendVideo(),
-    learned: clientData.videoLearned,
-    onLearned: (learned) => { clientData.videoLearned = learned ?? clientData.videoLearned; },
     onQuality: (quality) => protocol.emit("stream-quality", quality),
-    onFail, onMonitorCheck,
-    ...(spawnProcess ? { spawnProcess } : {})
+    onFail, onMonitorCheck
+  };
+  if (previous?.resume(request)) return previous;
+  previous?.stop();
+  const streamer = new VideoStreamer({
+    ...request, program: captureProgram(binary), config: REMOTE_CONFIG.video,
+    learned: clientData.videoLearned,
+    onLearned: (learned) => { clientData.videoLearned = learned ?? clientData.videoLearned; }
   });
   streamer.start();
-  return streamer.ended ? null : streamer;
+  return streamer;
 }
