@@ -28,6 +28,8 @@ packages:
     path: ../VibeProtocol
   VibeTransport:
     path: ../VibeTransport
+  VibeDirect:
+    path: ../VibeDirect
   VibeTransportTesting:
     path: ../VibeTransport
   VibeWorkspace:
@@ -45,6 +47,7 @@ targets:
     dependencies:
       - package: VibeProtocol
       - package: VibeTransport
+      - package: VibeDirect
       - package: VibeWorkspace
       - package: SwiftTerm
     settings:
@@ -77,6 +80,9 @@ targets:
         NSLocalNetworkUsageDescription: TAO connects to your computer on your local network.
         # Only to read the QR code your computer shows. The camera is never recorded or stored.
         NSCameraUsageDescription: TAO uses the camera only to scan the QR code shown on your computer.
+        # TAO never records sound. The WebRTC library (direct connection) contains the code for calls, and the App Store asks for a text
+        # for every such library; the system would show it only if something did ask for the microphone.
+        NSMicrophoneUsageDescription: TAO does not use the microphone.
         # Plain http is allowed only for local-network addresses (LAN, .local, localhost); everything else must be https.
         NSAppTransportSecurity:
           NSAllowsLocalNetworking: true

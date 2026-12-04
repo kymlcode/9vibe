@@ -351,7 +351,8 @@ public final class RemoteDesktopSession {
     /// how sharp to encode from them (`set-focus`). Safe to call again (after a reconnect, or coming back to the
     /// foreground): the host restarts with a full frame. A mouse button still owed a release goes first.
     public func start(viewerWidth: Double, dpr: Double, quality requestedQuality: QualityMode? = nil, fastStart: Bool = false) throws {
-        let conn = try current()
+        guard let conn = connection(), conn.state == .admitted else { throw HostError.notAdmitted }
+        if started, let old = bound, old !== conn, old.state == .admitted { stop() }
         bind(to: conn)
         started = true
         sawFrame = false
@@ -662,7 +663,7 @@ public final class RemoteDesktopSession {
         pendingMove = nil
         // In order behind whatever is queued (a press that waits must go first). `held` stays set until the release is
         // actually sent, so a link that breaks in between still owes it.
-        if started, state == .streaming, let conn = connection(), conn.state == .admitted {
+        if started, state == .streaming, let conn = activeConnection, conn.state == .admitted {
             try enqueue(.pointer("mouse-release", Self.point(at.0, at.1, ["button": h.button.rawValue])))
         } else {
             releaseHeld()
@@ -683,7 +684,7 @@ public final class RemoteDesktopSession {
 
     /// Sends the release for a button that is down, if the link allows; otherwise it stays owed.
     private func releaseHeld() {
-        guard let h = held, let conn = connection() else { return }
+        guard let h = held, let conn = activeConnection else { return }
         // A press that never left the phone (still queued, or dropped) left nothing on the computer to release.
         guard pressSent else { held = nil; return }
         let payload = Self.point(h.x, h.y, ["button": h.button.rawValue])
@@ -841,7 +842,7 @@ public final class RemoteDesktopSession {
                 do {
                     try send(event, payload)
                     if event == "mouse-press" { pressSent = true }
-                    if event == "mouse-release", let h = held, let conn = connection() {
+                    if event == "mouse-release", let h = held, let conn = activeConnection {
                         noteReleaseSent(h, on: conn)
                         held = nil
                         pressSent = false
@@ -858,10 +859,23 @@ public final class RemoteDesktopSession {
 
     // MARK: wire
 
+    /// What runs stays on the connection it was started on, also when a better one has appeared: events on two ways overtake
+    /// each other, and a release before its press leaves the button down. The owner moves it with `stop` and `start`.
+    private var activeConnection: HostConnection? { started ? bound ?? connection() : connection() }
+
     private func current() throws -> HostConnection {
-        guard let conn = connection(), conn.state == .admitted else { throw HostError.notAdmitted }
+        guard let conn = activeConnection, conn.state == .admitted else { throw HostError.notAdmitted }
         return conn
     }
+
+    /// The connection the stream runs on is up, whether or not it is still the preferred one.
+    public var isOnLiveConnection: Bool { started && bound?.state == .admitted }
+
+    /// The stream runs on this connection.
+    public func isRunning(on connection: HostConnection) -> Bool { started && bound === connection }
+
+    /// A button is held or typed text still waits to be sent: not the moment to change the connection.
+    public var isBusy: Bool { held != nil || !keyQueue.isEmpty || keyTask != nil }
 
     private func send(_ event: String, _ payload: [String: Any]? = nil) throws {
         try current().send(event, payload)

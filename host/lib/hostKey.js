@@ -120,6 +120,18 @@ export function signRelayChallenge(head, nonce) {
   return crypto.sign(null, Buffer.from(payload, "utf8"), load().privateKey).toString("base64");
 }
 
+// The answer to a direct-connection offer, bound to that offer: a relay in the middle can neither swap the answer nor make the
+// host sign for an offer of its own that the device would accept.
+const DIRECT_PREFIX = "9vibe-direct-v1";
+
+export function directAnswerPayload(offer, answer) {
+  return `${DIRECT_PREFIX}\n${crypto.createHash("sha256").update(offer, "utf8").digest("hex")}\n${answer}`;
+}
+
+export function signDirectAnswer(offer, answer) {
+  return crypto.sign(null, Buffer.from(directAnswerPayload(offer, answer), "utf8"), load().privateKey).toString("base64");
+}
+
 export function verifySig(publicKeyB64, message, sigB64) {
   try {
     const spki = Buffer.concat([ED25519_SPKI_PREFIX, Buffer.from(publicKeyB64, "base64")]);

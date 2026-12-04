@@ -25,6 +25,19 @@ Brand-bearing wire strings (our values): `9vibe-tail-seal-v1`, `9vibe-session-v1
 - Web client connects `transports:["websocket"]`, `path:"/socket.io"`, and passes `auth` as a **function**, re-evaluated on every (re)connect attempt (the tail may be learned mid-session).
 - Swift: a Socket.IO v4 client (e.g. socket.io-client-swift 16.x) is needed; verify its EIO4 + binary-attachment support against our host before committing to it.
 
+### 1b. Direct connection of a native client (ours, 2026-12-04; `host/transport/directLink.js`, `ios/VibeDirect`)
+A second way to the same Socket.IO server, past the relay. It replaces nothing: the connection through the relay stays, and so far only the iOS remote desktop uses the direct one. It is not the RTC carrier above: that one speaks the codec of section 2 over named channels, this one carries plain bytes.
+- **The host says it can:** `serverInfo.caps.direct = 1`.
+- **Setting it up**, over a connection that is already **admitted** (the events are registered only then):
+  - client → host `direct:offer {v:1, id, sdp}`, ack `{success:true, sdp, sig}` or `{success:false, error}`. `id` is 8 to 64 of `[A-Za-z0-9-]`, chosen by the client, one per attempt.
+  - both ways `direct:ice {id, candidate, mid}`. The client sends its first one after the offer; the host keeps what arrives before its answer is ready.
+  - client → host `direct:close {id}`: this link or attempt is given up.
+  - `sig` = base64 Ed25519, with the host's identity key, over `"9vibe-direct-v1\n" + hex(sha256(offer)) + "\n" + answer`. The client **must** check it against the pinned key and stop when it is wrong: the answer holds the DTLS fingerprint, so this is what keeps a relay out of the middle. A fixed example is in `host/test/directLink.test.mjs` and in the Swift tests.
+- **What runs over it:** the client opens reliable, ordered DataChannels (label `stream`). Each one is one byte stream, as a TCP connection would be, and accepts what the relay lets through: a WebSocket upgrade on `/socket.io/`. Anything else gets 403 or is closed. Over it the client makes an ordinary Socket.IO connection: handshake, sealed tail and admission (sections 4 and 6) are unchanged, with a `peerId` of its own.
+- **Not local:** the host gives such a stream the peer's address and never a loopback one, so every check that trusts this computer (section 6) treats it like a connection through the relay. A client must not be bridged to the host by a TCP connection to 127.0.0.1.
+- **Limits** (`DIRECT_LINK` in `host/lib/transportConstants.js`): 2 links per device (one that never connected goes first, then the oldest), 8 in all, 4 streams per link; closed after 25 s without a connection, 6 s of "disconnected", 30 s without a stream, when the device is disconnected or removed at the computer, and when remote access is switched off (then offers are refused too).
+- **STUN:** both sides ask public STUN servers for their address, which thereby learn that address and nothing else. There is no TURN: when no direct way exists, the relay is used. libjuice (host) asks only one server, so the host first looks which one answers; when a proxy program owns the routes (a 198.18.0.0/15 interface), the link is bound to the network card whose question was answered.
+
 ## 2. Wire codec (`host/transport/codec.js`) — vectors: `vectors/*/codec.json`
 Envelope `{event, args, ackId?}` for the non-Socket.IO carrier (RTC). Socket.IO carries events natively.
 - **v1 (text)**: JSON; Buffers become `{"__b":"<base64>"}`.

@@ -154,6 +154,15 @@ final class HostAPITests: XCTestCase {
         XCTAssertEqual(rej, [RejectedDevice(deviceId: "ios-bad", ip: "10.0.0.9", socketId: "sock-bad")])
     }
 
+    func testADirectConnectionIsNotASecondPhone() async throws {
+        StubProtocol.routes["/api/connections"] = (200, #"""
+        {"connections":[{"socketId":"a","ip":"1","deviceId":"phone","type":"ws"},{"socketId":"b","ip":"2","deviceId":"phone","type":"direct"},
+                        {"socketId":"c","ip":"3","deviceId":"alone","type":"direct"}]}
+        """#)
+        let shown = try await api.connections().map(\.socketId)
+        XCTAssertEqual(shown, ["a", "c"])
+    }
+
     func testDeviceActionsAndHostTogglesSendRightPayloads() async throws {
         for path in [
             "/api/device/approve-rejected",

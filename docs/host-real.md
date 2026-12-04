@@ -289,3 +289,16 @@ The host writes one line every 10 s into `agent.log` (`[remote] video: …`): pi
 **Verified:** `videoRate.test.mjs` (19 checks, the relay, typing and collapse cases are new), `videoStream.test.mjs`, `claudeModelCatalog.test.mjs` (8 checks with a fake CLI, new), `aiSocket`, `providerSwitch`, and every file whose name has `ai`, `claude`, `codex`, `provider`, `remote` or `video`: the 6 red ones (`aiDaemonSession`, `aiHookSessionEnv`, `aiModels`, `aiTurnSpan`, `claudeSessionState`, `codexRewind`) are on the known list, and `aiModels` fails in the same one of 12 checks without this change. The real `claude` on this Mac answered the handshake with 13 models. The whole host suite was not run again.
 
 **Not verified:** the real relay and 5G (the numbers above are a simulation), and the host that runs on the owner's Mac, which does not have this version yet.
+
+## 2026-12-04 — Direct connection from a phone
+
+`transport/directLink.js` (the links), `DataChannelSocket.js` (a DataChannel as a Node stream), `stunProbe.js` (which STUN server answers, and on which network card when a proxy program owns the routes). Wire format and limits: `shared/protocol.md` 1b. `serverInfo.caps.direct` is there only when `node-datachannel` loads.
+
+The streams go to an HTTP server of their own that knows nothing but WebSocket upgrades on `/socket.io/`. The address they carry is never a loopback one, so no check that trusts this computer lets them through.
+
+**Verified**
+- `host/test/directLink.test.mjs`: 15 tests with real DataChannels on this Mac.
+- The whole host suite: 128 of 149 files passed. The other 21 are the known ones of the list above. It ran before the last changes from the review; the 15 files that use the changed code were run again afterwards and passed.
+- On this Mac, where a proxy program owns the routes, asking STUN through the real network card gave the true public address.
+
+**Not verified:** a link through a real router or a mobile network, Windows and Linux hosts, and the host that runs on the owner's Mac, which does not have this version yet.

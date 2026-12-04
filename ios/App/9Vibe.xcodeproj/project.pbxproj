@@ -28,9 +28,10 @@
 		4888FB2C6DB487D6331AEDDA /* WorkspaceModelTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = DDEB9797AF9AD189B5D7D303 /* WorkspaceModelTests.swift */; };
 		4C1C7602E9F130285A357CE8 /* HostProfile.swift in Sources */ = {isa = PBXBuildFile; fileRef = DD57C2F5FC5C8D21890320DA /* HostProfile.swift */; };
 		4C2948ADE5B29C09B80CFA3F /* AccountViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = C68F0A7F4F52E892B780859F /* AccountViews.swift */; };
-		52A70670EF8C682F5530B73D /* VibeWorkspace in Frameworks */ = {isa = PBXBuildFile; productRef = FE9B03B76C1889BA67B12E10 /* VibeWorkspace */; };
+		52A70670EF8C682F5530B73D /* VibeDirect in Frameworks */ = {isa = PBXBuildFile; productRef = 7ABAAAE882C552C29CB336EC /* VibeDirect */; };
+		539C1DDD6873E68D2F0119AD /* SwiftTerm in Frameworks */ = {isa = PBXBuildFile; productRef = 4C2EA080C2965FDC9C0B8FDC /* SwiftTerm */; };
 		5B70CE55552193079CC4ECA8 /* IOSConversationView.swift in Sources */ = {isa = PBXBuildFile; fileRef = EB5E8A2794E7C9226C4BC4D0 /* IOSConversationView.swift */; };
-		5E9AFDE9F70D4403A6B3DA7A /* SwiftTerm in Frameworks */ = {isa = PBXBuildFile; productRef = 4C2EA080C2965FDC9C0B8FDC /* SwiftTerm */; };
+		5E9AFDE9F70D4403A6B3DA7A /* VibeWorkspace in Frameworks */ = {isa = PBXBuildFile; productRef = FE9B03B76C1889BA67B12E10 /* VibeWorkspace */; };
 		6061E6362E488ED4EFF565BE /* VibeMenuSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 631D8A91C9FE52823D59DDA5 /* VibeMenuSheet.swift */; };
 		6786BD951DEF1F02F1926D47 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 2DBD576804CB96358F8FC9F5 /* Assets.xcassets */; };
 		6D1ADFAF18E453A420EC9630 /* VibeTransportTesting in Frameworks */ = {isa = PBXBuildFile; productRef = 8251D1956BBFDE3EBF8E1095 /* VibeTransportTesting */; };
@@ -155,6 +156,7 @@
 		B121AF4EAF4DAA054CE2C80D /* StoreTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StoreTests.swift; sourceTree = "<group>"; };
 		B21DD39305D31C47551D7090 /* DuoLayoutPolicyTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DuoLayoutPolicyTests.swift; sourceTree = "<group>"; };
 		B3C35CF2CAD3385916C14CF1 /* VibeApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VibeApp.swift; sourceTree = "<group>"; };
+		B3EE128CB3AEDF9C291E2226 /* VibeDirect */ = {isa = PBXFileReference; lastKnownFileType = folder; name = VibeDirect; path = ../VibeDirect; sourceTree = SOURCE_ROOT; };
 		B64DA6142259D8ADD5467193 /* DesktopScrollView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DesktopScrollView.swift; sourceTree = "<group>"; };
 		B6BCC9956CB7DD7F69BBA3BA /* DesktopRenderer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DesktopRenderer.swift; sourceTree = "<group>"; };
 		B7B1DDBE417D0E8B29596C32 /* NoteBlockView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NoteBlockView.swift; sourceTree = "<group>"; };
@@ -180,7 +182,7 @@
 		F231A68FF513B632B8D29B96 /* VibeWorkspace */ = {isa = PBXFileReference; lastKnownFileType = folder; name = VibeWorkspace; path = ../VibeWorkspace; sourceTree = SOURCE_ROOT; };
 		F53274D9E267E5EF20522A3A /* PatientLoadingView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PatientLoadingView.swift; sourceTree = "<group>"; };
 		FE0D887FBC5F7E5C5D382881 /* WorkspaceView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkspaceView.swift; sourceTree = "<group>"; };
-		"TEMP_AE2D2EBB-A98F-42A5-A7D8-9E9EEE27F25C" /* VibeTransport */ = {isa = PBXFileReference; lastKnownFileType = folder; name = VibeTransport; path = ../VibeTransport; sourceTree = SOURCE_ROOT; };
+		"TEMP_51C0D0B5-B9F0-408B-8179-31833D516A66" /* VibeTransport */ = {isa = PBXFileReference; lastKnownFileType = folder; name = VibeTransport; path = ../VibeTransport; sourceTree = SOURCE_ROOT; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -200,8 +202,9 @@
 			files = (
 				8C39D7AE7CCC04B17A3D1AEB /* VibeProtocol in Frameworks */,
 				7DB6A0BC99FCF9EFC47E5507 /* VibeTransport in Frameworks */,
-				52A70670EF8C682F5530B73D /* VibeWorkspace in Frameworks */,
-				5E9AFDE9F70D4403A6B3DA7A /* SwiftTerm in Frameworks */,
+				52A70670EF8C682F5530B73D /* VibeDirect in Frameworks */,
+				5E9AFDE9F70D4403A6B3DA7A /* VibeWorkspace in Frameworks */,
+				539C1DDD6873E68D2F0119AD /* SwiftTerm in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -336,6 +339,7 @@
 		D4F8E1A80A0C018E6254CC90 /* Packages */ = {
 			isa = PBXGroup;
 			children = (
+				B3EE128CB3AEDF9C291E2226 /* VibeDirect */,
 				24CCC759C9961FA7D5BFC306 /* VibeProtocol */,
 				C1DA4D6534D94EA4603A188D /* VibeTransport */,
 				F231A68FF513B632B8D29B96 /* VibeWorkspace */,
@@ -421,6 +425,7 @@
 			packageProductDependencies = (
 				6F437761060703D31640C36D /* VibeProtocol */,
 				30836A0570547D55E6F75890 /* VibeTransport */,
+				7ABAAAE882C552C29CB336EC /* VibeDirect */,
 				FE9B03B76C1889BA67B12E10 /* VibeWorkspace */,
 				4C2EA080C2965FDC9C0B8FDC /* SwiftTerm */,
 			);
@@ -462,6 +467,7 @@
 			minimizedProjectReferenceProxies = 1;
 			packageReferences = (
 				D3A72916EFD24203CF0B9ABA /* XCRemoteSwiftPackageReference "SwiftTerm" */,
+				A3B1C8F2B404ED1C73E957BC /* XCLocalSwiftPackageReference "../VibeDirect" */,
 				33D995E28D2EDD55C752302E /* XCLocalSwiftPackageReference "../VibeProtocol" */,
 				1FDBF3F54C69D8BC2904E790 /* XCLocalSwiftPackageReference "../VibeTransport" */,
 				B5DF884C3E4AAF23133A8E90 /* XCLocalSwiftPackageReference "../VibeTransport" */,
@@ -898,6 +904,10 @@
 			isa = XCLocalSwiftPackageReference;
 			relativePath = ../VibeWorkspace;
 		};
+		A3B1C8F2B404ED1C73E957BC /* XCLocalSwiftPackageReference "../VibeDirect" */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = ../VibeDirect;
+		};
 		B5DF884C3E4AAF23133A8E90 /* XCLocalSwiftPackageReference "../VibeTransport" */ = {
 			isa = XCLocalSwiftPackageReference;
 			relativePath = ../VibeTransport;
@@ -932,6 +942,10 @@
 		6F437761060703D31640C36D /* VibeProtocol */ = {
 			isa = XCSwiftPackageProductDependency;
 			productName = VibeProtocol;
+		};
+		7ABAAAE882C552C29CB336EC /* VibeDirect */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = VibeDirect;
 		};
 		8251D1956BBFDE3EBF8E1095 /* VibeTransportTesting */ = {
 			isa = XCSwiftPackageProductDependency;

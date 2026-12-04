@@ -1,4 +1,5 @@
 {
+  "originHash" : "b808a868aa052b4eda3323fae20d47f58ec6981bd8d590405026407360598bc8",
   "pins" : [
     {
       "identity" : "socket.io-client-swift",
@@ -35,7 +36,16 @@
         "revision" : "5d14406844143538cd8f8851d2d8a67c1fe443e5",
         "version" : "1.20.0"
       }
+    },
+    {
+      "identity" : "webrtc",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/stasel/WebRTC",
+      "state" : {
+        "revision" : "3b7fca3bf68209386d7c9818235bd178281f90af",
+        "version" : "158.0.0"
+      }
     }
   ],
-  "version" : 2
+  "version" : 3
 }

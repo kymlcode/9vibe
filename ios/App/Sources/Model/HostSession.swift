@@ -2,6 +2,7 @@ import Foundation
 import Observation
 import UIKit
 import VibeProtocol
+import VibeDirect
 import VibeTransport
 
 /// Where terminal bytes go. The terminal view implements this; the session only knows this much about it.
@@ -141,6 +142,7 @@ final class HostSession {
     @ObservationIgnored private let secrets: SecretStore
     @ObservationIgnored private let makeWire: (HostEndpoint) -> WireSocket?
     @ObservationIgnored private let makeBackend: (URL) -> BackendClient
+    @ObservationIgnored private let makeDirectLink: (HostConnection, String) -> DirectLink
     @ObservationIgnored private let timing: Timing
     /// Bumped whenever a connect attempt starts or is abandoned, so an attempt that was waiting on the backend notices
     /// the user left (or retried) in the meantime and does nothing.
@@ -153,8 +155,30 @@ final class HostSession {
     @ObservationIgnored private(set) lazy var files = RemoteFiles(connection: { [weak self] in self?.connection })
     /// Native Git source control on this computer (Stage 6).
     @ObservationIgnored private(set) lazy var git = RemoteGit(connection: { [weak self] in self?.connection })
+    /// The connection past the relay, made while a desktop is on screen. Everything else stays on `connection`.
+    @ObservationIgnored private(set) lazy var direct: DirectRoute = {
+        let route = DirectRoute(
+            relay: { [weak self] in self?.connection },
+            makeLink: { [makeDirectLink, hostEd25519 = profile.hostEd25519] relay in makeDirectLink(relay, hostEd25519 ?? "") },
+            makeConnection: { [unowned self] endpoint in
+                let credentials = Credentials(apiKeyHead: profile.apiKeyHead, tail: (try? secrets.get(profile.secretAccount)) ?? nil,
+                                              pinnedHostX25519: profile.hostX25519)
+                return HostConnection(endpoint: endpoint, identity: DeviceIdentity.fresh(deviceId: deviceId, prefix: "direct"),
+                                      credentials: credentials, wire: makeWire(endpoint))
+            })
+        route.isInUse = { [weak self] in self?.remoteDesktop.isRunning(on: $0) == true }
+        route.onChange = { [weak self] in (self?.remoteDesktop.owner as? RemoteDesktopModel)?.connectionPhaseChanged() }
+        return route
+    }()
+    @ObservationIgnored private var directUsers: Set<ObjectIdentifier> = []
+    /// What the remote desktop runs on: direct if there is such a connection, else the relay.
+    private var desktopConnection: HostConnection? {
+        if let conn = direct.connection, conn.state == .admitted { return conn }
+        return connection
+    }
+    var isDesktopAdmitted: Bool { desktopConnection?.state == .admitted }
     /// Remote desktop on this computer. Like `files` it finds the CURRENT connection on every call.
-    @ObservationIgnored private(set) lazy var remoteDesktop = RemoteDesktopSession(connection: { [weak self] in self?.connection })
+    @ObservationIgnored private(set) lazy var remoteDesktop = RemoteDesktopSession(connection: { [weak self] in self?.desktopConnection })
     /// Persistent Remote Desktop UI model & frame cache for the standalone Remote Desktop tab so switching
     /// between Workspaces, Canvas, and Remote Desktop is 0ms instant with zero blank/reconnecting flash.
     @ObservationIgnored private(set) lazy var tabDesktopModel = RemoteDesktopModel(host: self)
@@ -232,12 +256,15 @@ final class HostSession {
 
     init(profile: HostProfile, deviceId: String, secrets: SecretStore,
          makeWire: @escaping (HostEndpoint) -> WireSocket? = { _ in nil },
-         makeBackend: @escaping (URL) -> BackendClient = { BackendClient(baseURL: $0) }, timing: Timing = Timing()) {
+         makeBackend: @escaping (URL) -> BackendClient = { BackendClient(baseURL: $0) },
+         makeDirectLink: @escaping (HostConnection, String) -> DirectLink = { WebRTCLink(relay: $0, hostEd25519: $1) },
+         timing: Timing = Timing()) {
         self.profile = profile
         self.deviceId = deviceId
         self.secrets = secrets
         self.makeWire = makeWire
         self.makeBackend = makeBackend
+        self.makeDirectLink = makeDirectLink
         self.timing = timing
         if let snapshot = HostSessionSnapshotCache.load(for: profile.id) {
             self.cachedTerminals = snapshot.terminals
@@ -245,6 +272,21 @@ final class HostSession {
             self.claimedHistoryByTerminal = snapshot.claimedHistory
             self.lastResolvedURL = snapshot.lastResolvedURL
         }
+    }
+
+    // MARK: direct connection
+
+    /// A desktop on screen wants the direct connection; nobody else does, and the radio may rest without it.
+    func setDirectWanted(_ wanted: Bool, by user: AnyObject) {
+        if wanted { directUsers.insert(ObjectIdentifier(user)) } else { directUsers.remove(ObjectIdentifier(user)) }
+        updateDirect()
+    }
+
+    private func updateDirect() {
+        // Only with a pinned key can the answer be checked, and a computer reached by its own address needs no other way.
+        // While a one-time code is being redeemed there is no key to prove yet.
+        direct.isWanted = !directUsers.isEmpty && profile.hostEd25519 != nil && profile.backendURL != nil && profile.pendingTempKey == nil
+        if direct.isWanted { direct.relayReady() }
     }
 
     // MARK: connecting
@@ -481,7 +523,9 @@ final class HostSession {
         beginWarmUp(for: conn)
         subscribeToHostChanges(on: conn)
         try? TerminalSession.requestStatusState(on: conn)
-        remoteDesktop.releaseOwed()                                // a mouse button the old connection left down on the computer
+        updateDirect()
+        // A mouse button the old connection left down on the computer. One held right now over the direct connection stays down.
+        if !remoteDesktop.isOnLiveConnection { remoteDesktop.releaseOwed() }
         // A desktop on screen does not wait for the lists: that is a round trip, up to half a second through the relay.
         (remoteDesktop.owner as? RemoteDesktopModel)?.connectionPhaseChanged()
         await refreshTerminals(on: conn, markConnectedBeforeSync: true, deferWorkspaceHistory: true)
@@ -545,6 +589,7 @@ final class HostSession {
         pendingCloudBootstrap = nil
         guard profile.pendingTempKey != nil else { return }
         profile.pendingTempKey = nil
+        updateDirect()
         onProfileChanged?(profile)
         onQRPairingCompleted?(profile)
     }
@@ -559,6 +604,7 @@ final class HostSession {
         isRetrying = false
         reconnectAttempt = 0
         lastResolvedURL = nil
+        direct.isWanted = false
         tabDesktopModel.resetCachedState()
         canvasDesktopModel.resetCachedState()
         isWarmingUp = false
@@ -669,6 +715,7 @@ final class HostSession {
             if let info = TerminalSession.parseServerInfo(items), self.hostServerInfo != info {
                 self.hostServerInfo = info
             }
+            self.direct.relayReady()
         })
         for clearEvent in ["statusCleared", "notificationCleared"] {
             subs.append(conn.on(clearEvent) { [weak self, weak conn] items in

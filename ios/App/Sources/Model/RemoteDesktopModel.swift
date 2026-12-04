@@ -86,6 +86,7 @@ final class RemoteDesktopModel {
     @ObservationIgnored private var lastResync = Date.distantPast
     @ObservationIgnored private var pathMonitor: NWPathMonitor?
     @ObservationIgnored private var isNetworkConstrained = false
+    @ObservationIgnored private var networkRoute: String?
     @ObservationIgnored private var hostReportedQuality = false
     @ObservationIgnored private var graceStopTask: Task<Void, Never>?
     @ObservationIgnored private var startWatchdogTask: Task<Void, Never>?
@@ -118,7 +119,7 @@ final class RemoteDesktopModel {
     func sceneChanged(active: Bool) { sceneActive = active }
 
     var notice: Notice {
-        if host.phase != .connected {
+        if host.phase != .connected, !host.isDesktopAdmitted {
             if hasCachedFrame && (host.isReconnecting || host.isRetrying) {
                 return .none
             }
@@ -173,6 +174,7 @@ final class RemoteDesktopModel {
         visible = true
         UIApplication.shared.isIdleTimerDisabled = !obscured
         if !obscured {
+            host.setDirectWanted(true, by: self)
             ensureLiveStream()
             startLiveHealthLoop()
         } else if desktop.isOwner(self) || desktop.state == .idle {
@@ -232,12 +234,14 @@ final class RemoteDesktopModel {
         if tookOwnership {
             wireDesktopCallbacks()
         }
-        guard host.isAdmitted else { return }
+        guard host.isDesktopAdmitted else { return }
         // Asked for on this connection already: starting over only makes the first picture later. The watchdog repeats a lost request.
         if !tookOwnership, desktop.isBoundToCurrentConnection, desktop.state == .waitingForHost || desktop.state == .stillWaiting {
             if startWatchdogTask == nil { scheduleStartWatchdog() }     // it ended when the view was hidden
             return
         }
+        // A better connection is there. Not in the middle of a drag or of typing; the health loop asks again.
+        if !tookOwnership, desktop.isBusy, desktop.state == .streaming, desktop.isOnLiveConnection { return }
         if !desktop.isBoundToCurrentConnection || desktop.state != .streaming {
             if desktop.state != .idle || !desktop.isBoundToCurrentConnection {
                 desktop.stop()
@@ -266,7 +270,7 @@ final class RemoteDesktopModel {
             while !Task.isCancelled {
                 try? await Task.sleep(nanoseconds: 2_500_000_000)
                 guard !Task.isCancelled, let self, self.visible, !self.obscured, self.foreground else { return }
-                guard self.host.isAdmitted else { continue }
+                guard self.host.isDesktopAdmitted else { continue }
                 if !self.desktop.isOwner(self) || !self.desktop.isBoundToCurrentConnection || self.desktop.state == .idle {
                     self.ensureLiveStream()
                 }
@@ -294,13 +298,15 @@ final class RemoteDesktopModel {
             let delay = hiddenGraceSeconds
             graceStopTask = Task { [weak self] in
                 if delay > 0 { try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000)) }
-                guard !Task.isCancelled, let self, self.obscured, self.desktop.isOwner(self) else { return }
-                self.desktop.stop()
+                guard !Task.isCancelled, let self, self.obscured else { return }
+                if self.desktop.isOwner(self) { self.desktop.stop() }
+                self.host.setDirectWanted(false, by: self)
             }
         } else {
             graceStopTask?.cancel()
             graceStopTask = nil
             UIApplication.shared.isIdleTimerDisabled = true
+            host.setDirectWanted(true, by: self)
             ensureLiveStream()
             startLiveHealthLoop()
         }
@@ -330,10 +336,12 @@ final class RemoteDesktopModel {
         guard desktop.isOwner(self) else {
             desktopState = .idle
             controls.streamingChanged(.idle)
+            host.setDirectWanted(false, by: self)
             return
         }
         UIApplication.shared.isIdleTimerDisabled = false
         desktop.end(owner: self)
+        host.setDirectWanted(false, by: self)                       // after the goodbye that went over it
         desktopState = .idle
         controls.streamingChanged(.idle)
     }
@@ -380,8 +388,12 @@ final class RemoteDesktopModel {
         let monitor = NWPathMonitor()
         monitor.pathUpdateHandler = { [weak self] path in
             let constrained = path.isConstrained
+            // The way out of the phone: Wi-Fi to 5G, or one Wi-Fi to another.
+            let route = "\(path.status) \(path.availableInterfaces.first?.name ?? "") \(path.gateways)"
             Task { @MainActor [weak self] in
                 guard let self else { return }
+                if let before = self.networkRoute, before != route { self.host.direct.networkChanged() }
+                self.networkRoute = route
                 let changed = self.isNetworkConstrained != constrained
                 self.isNetworkConstrained = constrained
                 if self.qualityMode == .auto && !self.hostReportedQuality {
@@ -436,7 +448,9 @@ final class RemoteDesktopModel {
             }
             desktopState = .idle
             controls.streamingChanged(.idle)
+            host.setDirectWanted(false, by: self)                   // iOS takes its sockets away; a new one is made on return
         } else if visible && !obscured {
+            host.setDirectWanted(true, by: self)
             ensureLiveStream()
             startLiveHealthLoop()
         }
@@ -445,7 +459,7 @@ final class RemoteDesktopModel {
     /// The connection came back (or went away): restart the stream on the new one, or let go of the old one.
     func connectionPhaseChanged() {
         disarm(.connectionChanged)
-        if host.isAdmitted {
+        if host.isDesktopAdmitted {
             if visible && !obscured {
                 ensureLiveStream()
                 startLiveHealthLoop()
@@ -484,7 +498,7 @@ final class RemoteDesktopModel {
             for delayNs: UInt64 in [220_000_000, 650_000_000, 1_300_000_000, 2_200_000_000] {
                 try? await Task.sleep(nanoseconds: delayNs)
                 guard !Task.isCancelled, let self, self.visible, !self.obscured, self.foreground else { return }
-                guard self.host.isAdmitted else { continue }
+                guard self.host.isDesktopAdmitted else { continue }
                 if !self.desktop.isOwner(self) {
                     self.wireDesktopCallbacks()
                 }
@@ -518,7 +532,7 @@ final class RemoteDesktopModel {
         // Start immediately with `fastStart: true` (lightweight Frame 1 preview) whenever the Remote Desktop view is
         // visible and connected — never block an on-screen desktop window behind terminal warm-up replay or an unmeasured
         // initial SwiftUI layout pass on cold start.
-        guard visible, !obscured, foreground, host.isAdmitted, desktop.isOwner(self) else { return }
+        guard visible, !obscured, foreground, host.isDesktopAdmitted, desktop.isOwner(self) else { return }
         guard desktopState == .idle else { return }
         let effectiveViewer = viewer ?? (
             width: Double(max(UIScreen.main.bounds.width, 320)),
@@ -572,7 +586,11 @@ final class RemoteDesktopModel {
     }
 
     /// For the readout, which asks once a second.
-    func stats() -> StreamStats? { desktop.isOwner(self) ? desktop.stats() : nil }
+    func stats() -> StreamStats? {
+        guard desktop.isOwner(self), var stats = desktop.stats() else { return nil }
+        stats.direct = desktop.isBoundToCurrentConnection ? host.direct.path : nil
+        return stats
+    }
 
     /// Frames were dropped to keep up: ask for the whole screen again (at most every 2 seconds).
     func resyncNeeded() {
@@ -584,7 +602,7 @@ final class RemoteDesktopModel {
     // MARK: pointer (percent of the screen)
 
     private func recoverOwnershipIfNeededForInput() {
-        guard visible, !obscured, foreground, host.isAdmitted else { return }
+        guard visible, !obscured, foreground, host.isDesktopAdmitted else { return }
         if !desktop.isOwner(self) || !desktop.isBoundToCurrentConnection {
             ensureLiveStream()
         }

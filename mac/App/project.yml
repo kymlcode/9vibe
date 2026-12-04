@@ -118,8 +118,9 @@ targets:
         LSMinimumSystemVersion: "14.0"
         # Shown if macOS asks the app to control System Events (the host checks the two permissions through osascript).
         NSAppleEventsUsageDescription: TAO checks whether Screen Recording and Accessibility are on, so your phone can see and control this Mac.
-        # The workbench reaches other computers on the local network directly when their address is a LAN one.
-        NSLocalNetworkUsageDescription: TAO connects to your other computers on this network to show their agents and screens.
+        # The workbench reaches other computers on the local network directly when their address is a LAN one, and the host
+        # the phone that shows this Mac's screen.
+        NSLocalNetworkUsageDescription: TAO connects to your phone and your other computers on this network, without going through a server.
         CFBundleURLTypes:
           - CFBundleTypeRole: Editor
             CFBundleURLName: cc.9vibe.mac.auth

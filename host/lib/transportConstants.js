@@ -111,6 +111,33 @@ export const WS_VIDEO_BACKPRESSURE_BYTES = 2 * 1024 * 1024;
 // Wait before a file chunk that hit the backpressure cap is offered again.
 export const FILE_BACKPRESSURE_RETRY_MS = 10;
 
+// Direct connection between a device and this computer (transport/directLink.js, shared/protocol.md section 1b).
+export const DIRECT_LINK = {
+  // Asked all at once; the first answer decides. The first three answer quickly from mainland China.
+  stunServers: [
+    { host: "stun.miwifi.com", port: 3478 },
+    { host: "stun.chat.bilibili.com", port: 3478 },
+    { host: "stun.hitv.com", port: 3478 },
+    { host: "stun.cloudflare.com", port: 3478 },
+    { host: "stun.l.google.com", port: 19302 }
+  ],
+  stunTimeoutMs: 1500,
+  stunCacheMs: 60_000,
+  maxPeers: 8,
+  maxPeersPerDevice: 2,      // the old one lives until the device has moved to the new one
+  maxStreamsPerPeer: 4,
+  maxSdpBytes: 64 * 1024,
+  maxCandidates: 100,
+  connectTimeoutMs: 25_000,  // no link by then: given up
+  lostGraceMs: 6_000,        // "disconnected" that does not heal
+  idleMs: 30_000,            // a link nothing runs over
+  messageBytes: 16 * 1024,
+  // What waits in the channel stands in front of everything newer, so it is kept short; the rest waits in the stream.
+  bufferHighBytes: 256 * 1024,
+  bufferLowBytes: 64 * 1024,
+  maxUnreadBytes: 32 * 1024 * 1024
+};
+
 export const TRANSPORT_PROFILES = {
   clientApp: {
     enabled: ["ws", "rtc"],

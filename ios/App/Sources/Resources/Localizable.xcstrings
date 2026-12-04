@@ -10073,6 +10073,39 @@
           }
         }
       }
+    },
+    "Direct, over the internet": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "直连（经互联网）"
+          }
+        }
+      }
+    },
+    "Direct, same network": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "直连（同一网络）"
+          }
+        }
+      }
+    },
+    "Through the relay": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "经中转服务器"
+          }
+        }
+      }
     }
   },
   "version": "1.0"

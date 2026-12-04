@@ -100,6 +100,8 @@ public final class TerminalSession {
         public var canSelfUpdate: Bool
         public var updateAvailable: String?
         public var mcpClients: [String]
+        /// The host answers offers for a direct connection (`DirectRoute`).
+        public var supportsDirect: Bool
 
         public init(
             version: String? = nil,
@@ -109,7 +111,8 @@ public final class TerminalSession {
             artifactEnabled: Bool = false,
             canSelfUpdate: Bool = false,
             updateAvailable: String? = nil,
-            mcpClients: [String] = []
+            mcpClients: [String] = [],
+            supportsDirect: Bool = false
         ) {
             self.version = version
             self.platform = platform
@@ -119,6 +122,7 @@ public final class TerminalSession {
             self.canSelfUpdate = canSelfUpdate
             self.updateAvailable = updateAvailable
             self.mcpClients = mcpClients
+            self.supportsDirect = supportsDirect
         }
 
         public var platformLabel: String {
@@ -503,7 +507,8 @@ public final class TerminalSession {
             artifactEnabled: dict["artifactEnabled"] as? Bool == true,
             canSelfUpdate: dict["canSelfUpdate"] as? Bool == true,
             updateAvailable: update,
-            mcpClients: clients
+            mcpClients: clients,
+            supportsDirect: ((dict["caps"] as? [String: Any])?["direct"] as? Int) == 1
         )
     }
 

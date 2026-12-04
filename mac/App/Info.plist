@@ -49,6 +49,6 @@
 	<key>NSAppleEventsUsageDescription</key>
 	<string>TAO checks whether Screen Recording and Accessibility are on, so your phone can see and control this Mac.</string>
 	<key>NSLocalNetworkUsageDescription</key>
-	<string>TAO connects to your other computers on this network to show their agents and screens.</string>
+	<string>TAO connects to your phone and your other computers on this network, without going through a server.</string>
 </dict>
 </plist>

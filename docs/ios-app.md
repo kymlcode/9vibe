@@ -1190,3 +1190,22 @@ Contains the changes of the section above.
 - Archive with real signing: `cc.9vibe.ios`, 0.1.50 (1), valid signature, `com.apple.developer.applesignin` = `Default`. Both `Package.resolved` files unchanged. `Upload succeeded` at 12:52 JST.
 
 **Not verified:** a real iPhone. On the simulators only the welcome screen was looked at.
+
+## 2026-12-04 — The remote desktop goes directly to the computer
+
+Roadmap 1.5, first step. While a desktop is on screen the app also connects directly (WebRTC data channels, `shared/protocol.md` 1b, reasons in `docs/transport-decision.md`). The picture starts over the relay at once and moves when the direct connection is admitted. When that breaks it moves back by itself. Terminals, conversations and files stay on the relay.
+
+- `ios/VibeDirect` (new package, the only one that imports WebRTC): `WebRTCLink`, `LocalBridge`, `ChannelStream`. `VibeTransport/DirectRoute` decides when to connect, retry and let go. `HostSession.desktopConnection` is the connection the desktop uses.
+- Only for a computer whose key is pinned from pairing: the app checks the computer's signature over the answer with it.
+- The readout in the desktop panel says "Direct, same network", "Direct, over the internet" or "Through the relay".
+- The move waits while a finger drags or a button is held.
+- `Info.plist` has a microphone text because the library contains code for calls. The app never asks for the microphone.
+
+From the review (one pass; no security hole found), all fixed and each with a test: a relay reconnect released a button held over the direct connection; a connection that ended in the moment it was admitted was taken and never replaced; attempts the phone gave up pushed out the working link on the host; a change of network cut a drag; the link reached more of the host than the relay does (now only `/socket.io/` upgrades); a dead link was noticed late.
+
+**Verified**
+- `VibeAppTests` on the iPhone 18 Pro, iPad Pro 13-inch (M5) and iPhone Duo simulators (iOS 27.2): 200 tests, 1 skipped, 0 failures on each.
+- `(cd ios/VibeTransport && swift test)`: 446 tests, 17 skipped, 0 failures.
+- `node shared/tools/run-with-host.mjs --backend -- sh -c 'cd ios/VibeDirect && swift test'`: 9 tests against a real sandboxed host on the same Mac. Link up after 112 ms, admitted after 147 ms. A host that was stopped (SIGSTOP) was noticed after 2.3 to 5.2 s.
+
+**Not verified:** anything between two machines. A real iPhone on the same Wi-Fi, 5G (whether the carrier's network allows a direct way at all), moving between Wi-Fi and 5G, the question iOS may ask about the local network, the effect on battery, and the picture itself over the direct connection (the tests carry messages, no captured screen).

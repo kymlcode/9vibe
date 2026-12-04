@@ -130,6 +130,76 @@ final class PairingTests: XCTestCase {
         return (HostSession(profile: p, deviceId: "ios-test", secrets: store, makeWire: { host.make($0) }, makeBackend: { _ in backend }, timing: fast), store)
     }
 
+    // MARK: the direct connection of the remote desktop
+
+    final class DoorLink: DirectLink {
+        static let url = URL(string: "http://127.0.0.1:50123")!
+        var path: DirectPath? = .sameNetwork
+        var isUsable: Bool { !closed }
+        var onClosed: (() -> Void)?
+        var closed = false
+        func open() async throws -> HostEndpoint { HostEndpoint(url: Self.url, extraHeaders: ["x-9vibe-direct": "t"]) }
+        func close() { closed = true }
+    }
+
+    func testTheDesktopMovesToTheDirectConnectionAndBack() async throws {
+        let id = Identity(), host = Host()
+        host.reply = { w in
+            w.deliver("serverInfo", [["version": "1", "caps": ["direct": 1]]])
+            w.deliver("terminal:ready"); w.deliver("device:approved")
+        }
+        let p = pairedProfile(id, pending: false)
+        let store = InMemorySecretStore()
+        try store.set("longtail", for: p.secretAccount)
+        var links: [DoorLink] = []
+        var keys: [String] = []
+        let s = HostSession(profile: p, deviceId: "ios-test", secrets: store, makeWire: { host.make($0) },
+                            makeBackend: { _ in FakeBackend.client { _ in (200, self.answer(id.keys)) } },
+                            makeDirectLink: { _, key in keys.append(key); links.append(DoorLink()); return links.last! }, timing: fast)
+        await s.connect()
+        XCTAssertEqual(host.wires.count, 1, "nobody looks at the desktop, so there is no second connection")
+
+        let desktop = s.tabDesktopModel
+        desktop.appeared(hidden: false)
+        XCTAssertEqual(host.wires[0].emitted("start-streaming").count, 1, "starts at once, through the relay")
+        for _ in 0..<200 where host.wires.count < 2 || host.wires[1].emitted("start-streaming").isEmpty { try await Task.sleep(nanoseconds: 5_000_000) }
+        XCTAssertEqual(keys, [id.keys.ed25519])
+        XCTAssertEqual(host.endpoints.last, DoorLink.url)
+        XCTAssertEqual(host.wires[1].receivedAuth?["deviceId"] as? String, "ios-test")
+        XCTAssertNotNil(host.wires[1].receivedAuth?["keyTailSealed"], "proves the key like any other connection")
+        XCTAssertEqual(host.wires[1].emitted("start-streaming").count, 1)
+        XCTAssertEqual(host.wires[0].emitted("stop-streaming").count, 1, "the relay does not go on carrying pictures nobody sees")
+
+        // The relay connection drops: the picture does not care, and a drag goes on.
+        host.wires[1].deliver("screen-dimensions", [["width": 1280, "height": 800, "logicalWidth": 1280, "logicalHeight": 800]])
+        let tile: [UInt8] = [1, 0, 0, 0] + [0x3F, 0xF0, 0, 0, 0, 0, 0, 0] + [0, 0, 0, 0] + [UInt8](repeating: 0, count: 8)
+            + [16, 0, 0, 0, 16, 0, 0, 0, 4, 0, 0, 0, 0, 0, 0, 0, 0xFF, 0xD8, 0xFF, 0xD9]
+        host.wires[1].deliver("tiles-bin-v2", [Data(tile)])
+        XCTAssertTrue(desktop.isStreaming)
+        desktop.beginDrag(at: CGPoint(x: 10, y: 10))
+        XCTAssertEqual(host.wires[1].emitted("mouse-press").count, 1)
+        host.wires[0].drop("relay restarted")
+        XCTAssertTrue(s.isDesktopAdmitted)
+        XCTAssertNotEqual(desktop.notice, .reconnecting)
+        for _ in 0..<200 where s.phase != .connected { try await Task.sleep(nanoseconds: 5_000_000) }
+        XCTAssertEqual(host.wires.count, 3)
+        XCTAssertTrue(host.wires[2].emitted("start-streaming").isEmpty)
+        XCTAssertEqual(host.wires[1].emitted("start-streaming").count, 1)
+        XCTAssertTrue(host.wires[1].emitted("mouse-release").isEmpty, "the person still holds it")
+        desktop.endDrag()
+        XCTAssertEqual(host.wires[1].emitted("mouse-release").count, 1)
+
+        // The direct link breaks: back to the relay, at once.
+        links[0].onClosed?()
+        XCTAssertEqual(host.wires[2].emitted("start-streaming").count, 1)
+        XCTAssertNil(s.direct.connection)
+
+        // The screen is closed: nothing is tried any more.
+        desktop.disappeared()
+        XCTAssertFalse(s.direct.isWanted)
+        s.disconnect()
+    }
+
     func testFirstConnectionRedeemsTheCodeThenLaterOnesDoNot() async throws {
         let id = Identity(), host = Host()
         let p = pairedProfile(id)

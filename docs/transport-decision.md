@@ -17,6 +17,15 @@ Possible (Socket.IO v4 over `URLSessionWebSocketTask` is ~400 lines for the subs
 - **Not tested yet:** background/foreground suspension on a device, Wi-Fi to cellular handover, half-open sockets, TLS (`wss`) through a real tunnel or relay, a real iPhone. Loopback proves protocol compatibility, not mobile-network behaviour.
 - **App Store:** Starscream ships a privacy manifest and an unhandled `Info.plist` (a harmless SwiftPM warning). Check the manifests when preparing the first submission.
 
+## The direct connection (2026-12-04)
+Through the relay every picture goes to the server and back, also when phone and computer are on the same Wi-Fi: about 200 ms at the least, and 0.7 to 1 Mbit/s in bad moments. So the phone also connects directly, with WebRTC data channels (`shared/protocol.md` 1b).
+- **Library on the phone:** Google's WebRTC as built by `stasel/WebRTC`, pinned to 158.0.0 (BSD; the binary is pinned by the checksum in that tag). LiveKit's build was not taken: 655 MB to download. Only `ios/VibeDirect` imports it; the Mac app does not contain it. The host uses `node-datachannel`, which it already had.
+- **Not the existing RTC carrier** of the web client: it needs a signaling server our backend does not have, and a second implementation of the codec on the phone. A byte stream below Socket.IO needs neither, and the proof of the key and the admission stay the only ones there are.
+- **Loopback door on the phone:** Starscream connects to an address and nothing else, so `LocalBridge` listens on 127.0.0.1 and passes the bytes on. Other apps on the phone could connect to it: only a request with a random header of that link gets through, and what is behind it still asks for the key.
+- **Fallback:** the relay connection is always there. The desktop starts over it at once and moves when the direct connection is ready; when that breaks (silence is noticed after 2 to 5 s, measured with a stopped host; a change of network at once), it moves back and tries again after 5, 15 and 60 s, on a new relay connection, and after a change of network.
+- **App Store:** the library contains code for calls, so `Info.plist` has a microphone text. The app never asks for the microphone.
+- **Later:** let the rest of the app use it too (phase 2), our own STUN server, TURN.
+
 ## Library behaviours found while testing
 1. Emitting before the connection is up is **dropped and reported as an `error` event**. `HostConnection` therefore sends `caps` and `device:clientReady` from the connect callback only.
 2. Starscream sends `Origin: ws://host:port`. The host's "same-machine fast path" only accepts `http://` UI origins, so a native client **always** goes through host approval, which is also what a real phone does (it is never loopback). Node's client sends no Origin, which is why the earlier Node runs were admitted without a prompt. Tests approve through the host API, like its own UI does.

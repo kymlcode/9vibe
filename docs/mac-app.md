@@ -864,3 +864,11 @@ Changed:
 **On the running Mac** (updated with the owner's consent, all 9 sessions kept, terminal daemon went on): app opened 14:00:35.1, CLI 14:00:36.3, host listening 14:00:37.5, stale key refused 37.742, renewed key accepted 37.766. So 2.7 s from opening to connected, of which 0.25 s after the host listened; the relay leg came up 3 s later. The old `Cache.db` is gone.
 
 **Not verified:** the window by eye (the owner looks at it), starting without internet, and a stop during the wait for the backend.
+
+## 2026-12-04 — A phone with a direct connection is shown once
+
+A phone that shows the desktop directly has two connections to the host. The menu bar app lists it once (`ActiveConnection.withoutSecondConnections`). The text for the local network question names the phone too, because the host now also answers a phone on the same Wi-Fi.
+
+**Verified:** `MacCore` 60 tests, `WorkbenchCore` 61 tests (2 need a host).
+
+**Not verified:** the running app (not updated yet), and whether macOS asks about the local network.

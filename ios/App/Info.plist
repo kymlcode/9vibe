@@ -47,6 +47,8 @@
 	<string>TAO uses the camera only to scan the QR code shown on your computer.</string>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>TAO connects to your computer on your local network.</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>TAO does not use the microphone.</string>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>

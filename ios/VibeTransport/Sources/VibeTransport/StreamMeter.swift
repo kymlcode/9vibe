@@ -17,6 +17,8 @@ public struct StreamStats: Equatable, Sendable {
     public var height: Int
     /// What the computer currently allows itself, in kbps.
     public var limitKbps: Int?
+    /// How the pictures come when not through the relay. The owner of the connection fills it in.
+    public var direct: DirectPath?
 
     /// `HEVC 2992×1934` (nothing about the codec for image tiles).
     public var pictureText: String { [codec, "\(width)×\(height)"].compactMap { $0 }.joined(separator: " ") }

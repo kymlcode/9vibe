@@ -6,6 +6,7 @@ import { HostBus } from "./HostBus.js";
 import { PATHS, LOCAL_UI_ORIGINS, LOCAL_UI_DEVICE_ID } from "../lib/constants.js";
 import { verifyLocalToken } from "../lib/localToken.js";
 import { ProtocolManager } from "./ProtocolManager.js";
+import { DirectLinks, createStreamServer } from "./directLink.js";
 import { SIGNALING_ERRORS } from "../lib/transportConstants.js";
 import { registerProtocol, unregisterProtocol, activeProtocols, disableAllRtc, notifyRtcEnabled, setRtcSessionKiller, disposeProtocol } from "./broadcast.js";
 import { REMOTE_CONFIG } from "../features/remote/REMOTE_CONFIG.js";
@@ -69,6 +70,7 @@ function loadApiKey() {
 const KEY_WATCH_INTERVAL_MS = 5000;
 
 let ioInstance = null;
+let directLinks = null;
 
 export function getIO() {
   return ioInstance;
@@ -237,6 +239,7 @@ async function setupSessionFeatures(socket) {
   setupBrowserHandlers(socket);
   setupPortForwardHandlers(socket);
   setupWorkspaceSyncHandlers(socket);
+  directLinks?.register(socket, authOf(socket)?.deviceId);
   await setupTerminalHandlers(socket, ioInstance, loadApiKey());
   syncClientSession(socket);
   socket.emit("terminal:ready");
@@ -649,6 +652,7 @@ export function disconnectDeviceSockets(deviceId) {
   logger.debug(`[diag] disconnectDeviceSockets device=${deviceId?.slice(0, 8)} — stack hint: ${new Error().stack.split("\n")[2]?.trim()?.slice(0, 90)}`);
   const io = ioInstance;
   if (!io || !deviceId) return 0;
+  directLinks?.closeAll("device disconnected", deviceId);
   let count = 0;
   for (const socket of io.sockets.sockets.values()) {
     if (authOf(socket)?.deviceId === deviceId) {
@@ -735,6 +739,7 @@ export function setRemoteEnabled(enabled) {
     notifyRtcEnabled();
     return;
   }
+  directLinks?.closeAll("remote access is off");
   stopSignalingGlobal();
   // stopSignalingGlobal drops the handler map, but a PM still holds the cleanup
   // and its setupSignaling guard would refuse to re-register — release it here.
@@ -806,6 +811,11 @@ export async function startTransportServer(server) {
 
   const hasRemote = await checkRemoteAvailable();
   setRemoteAvailable(hasRemote);
+  const streamServer = createStreamServer(io.engine);
+  directLinks = new DirectLinks({
+    onStream: (stream) => streamServer.emit("connection", stream),
+    isEnabled: isRemoteEnabled
+  });
 
   io.on("connection", (socket) => {
     // Before any handler is registered: no handler of this connection can take the process down with a throw or a rejection.
@@ -875,7 +885,7 @@ export async function startTransportServer(server) {
     if (isLocalSocket(socket)) {
       pushUiLogDebug(`Local connection not tracked: ${ip} (device: ${deviceId?.slice(0, 8) || "none"})`);
     } else {
-      trackConnection(socket.id, ip, deviceId);
+      trackConnection(socket.id, ip, deviceId, socket.request?.socket?.isDirect ? "direct" : "ws");
       pushUiLogDebug(`Client connected: ${ip} (device: ${deviceId?.slice(0, 8) || "none"})`);
     }
 

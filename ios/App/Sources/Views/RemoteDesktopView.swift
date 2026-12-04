@@ -1086,6 +1086,11 @@ private struct DesktopStatsReadout: View {
                 VStack(alignment: .leading, spacing: 1) {
                     Text(verbatim: s.rateText)
                     if let delay = s.delayMs { Text("Delay \(delay) ms") }
+                    switch s.direct {
+                    case .sameNetwork?: Text("Direct, same network")
+                    case .internet?: Text("Direct, over the internet")
+                    case nil: Text("Through the relay")
+                    }
                     Text(verbatim: s.pictureText).opacity(0.75)
                 }
                 .font(.system(size: 10.5, weight: .medium, design: .monospaced))

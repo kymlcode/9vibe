@@ -87,6 +87,12 @@ public struct ActiveConnection: Decodable, Equatable, Sendable, Identifiable {
     public let type: String?
     public let connectedAt: Double?
     public var id: String { socketId }
+
+    /// A phone that looks at the desktop has a direct connection next to its ordinary one: it is still one phone.
+    public static func withoutSecondConnections(_ all: [ActiveConnection]) -> [ActiveConnection] {
+        let ordinary = Set(all.filter { $0.type != "direct" }.compactMap(\.deviceId))
+        return all.filter { $0.type != "direct" || !ordinary.contains($0.deviceId ?? "") }
+    }
 }
 
 public struct HostSessionItem: Decodable, Equatable, Sendable, Identifiable {
@@ -336,7 +342,7 @@ public struct HostAPI: Sendable {
 
     public func connections() async throws -> [ActiveConnection] {
         struct R: Decodable { let connections: [ActiveConnection] }
-        return try decode(R.self, try await request("api/connections")).connections
+        return ActiveConnection.withoutSecondConnections(try decode(R.self, try await request("api/connections")).connections)
     }
 
     public func pending() async throws -> [PendingDevice] {

@@ -1,4 +1,5 @@
 // Terminal Socket.IO namespace
+import { isDirectAvailable } from "../../transport/directLink.js";
 import chalk from "chalk";
 import { readFileSync } from "fs";
 import { join, dirname, resolve } from "path";
@@ -514,7 +515,7 @@ export function setupTerminalSocket(io, apiKey) {
     canSelfUpdate: true, // this build ships the web-triggered self-update flow
     // Capability flags — web feature-detects against these so old agents don't break
     // when web starts sending a new payload shape (e.g. joinSession with cols/rows).
-    caps: { joinSessionSize: true, artifact: true },
+    caps: { joinSessionSize: true, artifact: true, ...(isDirectAvailable() ? { direct: 1 } : {}) },
     artifactEnabled: isMcpEnabled(),
     voiceConfig: readSettings().voiceConfig || null,
     // Which CLIs the switch writes to — the settings screen names them rather than

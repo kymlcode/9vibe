@@ -239,6 +239,32 @@ final class RemoteDesktopTests: XCTestCase {
         XCTAssertThrowsError(try none.start(viewerWidth: 390, dpr: 3))
     }
 
+    /// The direct connection appears while the pictures come through the relay.
+    func testABetterConnectionIsTakenOnlyByStartingOnItAndTheOldStreamIsStopped() async throws {
+        let (relayWire, directWire) = (FakeWire.admitting(), FakeWire.admitting())
+        let relay = try await newConnection(relayWire)
+        let direct = try await newConnection(directWire)
+        var current = relay
+        let session = RemoteDesktopSession(connection: { current }, sleep: { _ in })
+        try session.start(viewerWidth: 390, dpr: 3)
+        relayWire.deliver("screen-dimensions", dims())
+        relayWire.deliver("tiles-bin-v2", [frame(1, tiles: [tile()])])
+        try session.press(x: 20, y: 30)
+        current = direct
+        XCTAssertFalse(session.isBoundToCurrentConnection)
+        XCTAssertTrue(session.isBusy)
+        try session.release(x: 21, y: 31)
+        XCTAssertFalse(session.isBusy)
+        XCTAssertEqual(relayWire.emitted("mouse-release").count, 1, "on the way the press took, or it could arrive before it")
+        XCTAssertEqual(sent(directWire), [])
+        try session.start(viewerWidth: 390, dpr: 3)
+        XCTAssertEqual(sent(relayWire).last, "stop-streaming")
+        XCTAssertTrue(sent(directWire).contains("start-streaming"))
+        XCTAssertTrue(session.isBoundToCurrentConnection)
+        relayWire.deliver("tiles-bin-v2", [frame(2, tiles: [tile()])])
+        XCTAssertEqual(session.state, .waitingForHost, "what still comes the old way is not shown")
+    }
+
     func testStopSendsStopStreamingAndIgnoresLaterFrames() async throws {
         let r = try await streaming()
         var batches = 0

@@ -10,7 +10,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 - `web/`: Next.js (React 19) app deployed to Cloudflare Workers through OpenNext. It is both the browser client and the backend (session/pairing API on D1, signaling Durable Object). The backend only brokers: terminal, file and screen data flow host to client directly.
 - `desktop/`: Tauri shell that launches the host and shows its UI.
 - `mac/`: native SwiftUI menu bar app for the computer side (starts or attaches to the host, pairing code and QR, device approval, permission status); `docs/mac-app.md`. Logic in `mac/MacCore` (`swift test`), the app in `mac/App`.
-- `ios/`: native SwiftUI client (ours, not from upstream). Three layers: `VibeProtocol` -> `VibeTransport` -> `App`.
+- `ios/`: native SwiftUI client (ours, not from upstream). Layers: `VibeProtocol` -> `VibeTransport` -> `App`, with `VibeDirect` (WebRTC, the direct connection) between the last two.
 - `shared/`: `protocol.md` (the wire spec, read from source and corrected by live runs), golden vectors, and the tools that run tests and hosts in a sandbox.
 - `docs/`: decision records and the verified / not-verified state of each part. Read the relevant one before changing an area. `docs/roadmap.md` is the plan: what is being built, in which order, and what is done.
 - `gitbook/` and `host/README.md`: still upstream text, to be rewritten; do not treat them as accurate.
@@ -76,6 +76,7 @@ npx eslint .                            # eslint-config-next; there is no other 
 # VIBE_TAIL, VIBE_HOST_X25519, VIBE_HOST_ED25519, VIBE_WORKDIR, runs the command, tears down.
 # --backend adds the self-hosted backend (VIBE_BACKEND_URL; VIBE9_SANDBOX_STUB=1 picks the in-memory stand-in) so pairing tests run.
 node shared/tools/run-with-host.mjs --backend -- sh -c 'cd ios/VibeTransport && swift test'
+node shared/tools/run-with-host.mjs --backend -- sh -c 'cd ios/VibeDirect && swift test'     # the direct connection
 node shared/tools/sandbox-host.mjs      # keep a sandboxed host running instead
 node shared/tools/sandbox-cleanup.test.mjs   # the sandbox can remove a host that does not answer signals (port 2396)
 
@@ -122,6 +123,8 @@ node shared/tools/gen-vectors.mjs <repoRoot> <scratchDir>
 
 A connection is a device's presence on the host, not a socket. Two carriers sit under it: **WS** (Socket.IO v4, reaching the host through the tunnel) and **RTC** (WebRTC DataChannels; `node-datachannel` on the host). `ProtocolManager` routes each channel (`control`, `binary`, `file`, `mobile`, `browser`) to the preferred carrier: control prefers WS, bulk data prefers RTC. `codec.js` has a JSON envelope (v1) and a binary envelope with fragmentation (v2) for the RTC carrier. Remote desktop is HEVC/H.264 packets over the WebSocket where host and client can (macOS host, native client), else image tiles (WebP/JPEG); both with ack-window flow control, neither a WebRTC video track.
 
+Beside these, a native client can open a **direct connection** past the relay (`host/transport/directLink.js`, `ios/VibeDirect`, `shared/protocol.md` 1b): DataChannels as byte streams below an ordinary second Socket.IO connection, with the same proof and admission. Only the iOS remote desktop uses it so far. Its streams reach `/socket.io/` upgrades only and never count as local; keep both.
+
 ### Keys, pairing, admission
 
 - Session key `sk-{machineId8}-{rand8}-{rand8}`: the first two segments are the **HEAD** (routing id, known to the backend), the third is the **TAIL** (device secret, never sent to the backend).
@@ -146,6 +149,7 @@ A connection is a device's presence on the host, not a socket. Two carriers sit 
 
 - `VibeProtocol`: pure Swift + CryptoKit. Tail seal, fp2, codec v1/v2 and reassembly, pairing-code parsing. No network, no UI. Also builds `vibe-protocol-cli` for interop runs.
 - `VibeTransport`: `HostConnection` (connect, seal, wait for approval, admitted), `TerminalSession`, `RemoteFiles` (read-only file browsing; it asks for the CURRENT connection on every call because the app replaces its `HostConnection` on each reconnect), `OutputSequencer`, `PairingFlow`, `BackendClient`. Only `SocketIOWire.swift` imports socket.io-client-swift; everything else talks to the `WireSocket` protocol. `HostEndpoint` (url, path, headers, compress) is where a relay gets swapped in. Reasons and risks: `docs/transport-decision.md`, `docs/relay-notes.md`.
+- `VibeDirect`: the only package that imports WebRTC. `WebRTCLink` (offer over the relay, signature check against the pinned host key), `LocalBridge` (loopback door for the socket library). `DirectRoute` in `VibeTransport` decides when to connect, retry and let go.
 - `App`: SwiftUI, profiles on disk, TAIL in the Keychain, `HostSession` (reconnect back-off, foreground probe and catch-up), SwiftTerm terminal. `DevLaunch.swift` reads `VIBE_DEV_*` in Debug builds only.
 
 ## Conventions
