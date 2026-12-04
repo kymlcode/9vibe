@@ -1233,3 +1233,14 @@ Contains the direct connection of the section above.
 - `VibeAppTests` on the iPhone 18 Pro, iPad Pro 13-inch (M5) and iPhone Duo simulators (iOS 27.2): 200 tests, 1 skipped, 0 failures on each. 0.1.52 was installed and launched on all three; the welcome screen looks right on each.
 
 **Not verified:** a real iPhone on 5G, which is the whole point: whether the carrier lets it through, and whether the attempt itself disturbs the picture.
+
+## 2026-12-04 — TestFlight build 0.1.52 (1)
+
+Contains the hole punch and the longer pauses between attempts of the section above. The host on the owner's Mac was restarted with the same code before the upload (10 of 10 sessions kept, way to the relay past the proxy program, 93 ms).
+
+**Verified**
+- The tests and the look at the three simulators are those of the section above; the code did not change after them.
+- Archive with real signing: `cc.9vibe.ios`, 0.1.52 (1), valid signature, `com.apple.developer.applesignin` = `Default`. Both `Package.resolved` files unchanged. `Upload succeeded` at 20:44 JST. Processed by Apple (`VALID`) at 20:46; it waits for the export compliance answer, which is the owner's to give, before it can be installed.
+- The same warning as for 0.1.51: no dSYM for `WebRTC.framework`.
+
+**Not verified:** a real iPhone.
