@@ -1209,3 +1209,14 @@ From the review (one pass; no security hole found), all fixed and each with a te
 - `node shared/tools/run-with-host.mjs --backend -- sh -c 'cd ios/VibeDirect && swift test'`: 9 tests against a real sandboxed host on the same Mac. Link up after 112 ms, admitted after 147 ms. A host that was stopped (SIGSTOP) was noticed after 2.3 to 5.2 s.
 
 **Not verified:** anything between two machines. A real iPhone on the same Wi-Fi, 5G (whether the carrier's network allows a direct way at all), moving between Wi-Fi and 5G, the question iOS may ask about the local network, the effect on battery, and the picture itself over the direct connection (the tests carry messages, no captured screen).
+
+## 2026-12-04 — TestFlight build 0.1.51 (1)
+
+Contains the direct connection of the section above.
+
+**Verified**
+- `VibeAppTests` on the iPhone 18 Pro, iPad Pro 13-inch (M5) and iPhone Duo simulators (iOS 27.2): 200 tests, 1 skipped, 0 failures on each. 0.1.51 was installed and launched on all three, and the welcome screen looked right on each.
+- Archive with real signing: `cc.9vibe.ios`, 0.1.51 (1), valid signature, `com.apple.developer.applesignin` = `Default`, `WebRTC.framework` inside (12 MB). Both `Package.resolved` files unchanged. `Upload succeeded` at 15:38 JST.
+- Apple warned that the archive has no dSYM for `WebRTC.framework`: crash reports from inside that library stay without function names.
+
+**Not verified:** a real iPhone. On the simulators only the welcome screen was looked at.

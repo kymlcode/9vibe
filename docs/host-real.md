@@ -301,4 +301,4 @@ The streams go to an HTTP server of their own that knows nothing but WebSocket u
 - The whole host suite: 128 of 149 files passed. The other 21 are the known ones of the list above. It ran before the last changes from the review; the 15 files that use the changed code were run again afterwards and passed.
 - On this Mac, where a proxy program owns the routes, asking STUN through the real network card gave the true public address.
 
-**Not verified:** a link through a real router or a mobile network, Windows and Linux hosts, and the host that runs on the owner's Mac, which does not have this version yet.
+**Not verified:** a link through a real router or a mobile network, and Windows and Linux hosts. The host on the owner's Mac has this version since 2026-12-04 15:26 JST; no phone has connected directly yet.

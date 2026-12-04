@@ -182,7 +182,7 @@
 		F231A68FF513B632B8D29B96 /* VibeWorkspace */ = {isa = PBXFileReference; lastKnownFileType = folder; name = VibeWorkspace; path = ../VibeWorkspace; sourceTree = SOURCE_ROOT; };
 		F53274D9E267E5EF20522A3A /* PatientLoadingView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PatientLoadingView.swift; sourceTree = "<group>"; };
 		FE0D887FBC5F7E5C5D382881 /* WorkspaceView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkspaceView.swift; sourceTree = "<group>"; };
-		"TEMP_51C0D0B5-B9F0-408B-8179-31833D516A66" /* VibeTransport */ = {isa = PBXFileReference; lastKnownFileType = folder; name = VibeTransport; path = ../VibeTransport; sourceTree = SOURCE_ROOT; };
+		"TEMP_D96F5B54-7DEF-4B14-9F2D-F779B504C0C9" /* VibeTransport */ = {isa = PBXFileReference; lastKnownFileType = folder; name = VibeTransport; path = ../VibeTransport; sourceTree = SOURCE_ROOT; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -711,7 +711,7 @@
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
-				MARKETING_VERSION = 0.1.50;
+				MARKETING_VERSION = 0.1.51;
 				MTL_ENABLE_DEBUG_INFO = NO;
 				MTL_FAST_MATH = YES;
 				PRODUCT_NAME = "$(TARGET_NAME)";
@@ -837,7 +837,7 @@
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
-				MARKETING_VERSION = 0.1.50;
+				MARKETING_VERSION = 0.1.51;
 				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
 				MTL_FAST_MATH = YES;
 				ONLY_ACTIVE_ARCH = YES;

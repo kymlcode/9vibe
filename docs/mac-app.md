@@ -871,4 +871,6 @@ A phone that shows the desktop directly has two connections to the host. The men
 
 **Verified:** `MacCore` 60 tests, `WorkbenchCore` 61 tests (2 need a host).
 
-**Not verified:** the running app (not updated yet), and whether macOS asks about the local network.
+**On the running Mac** (updated with the owner's consent): host healthy about 2.5 s after the app was opened, the 10 sessions are the same, the terminal daemon went on, the relay is connected.
+
+**Not verified:** a phone with a direct connection in the list, and whether macOS asks about the local network.
