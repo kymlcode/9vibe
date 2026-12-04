@@ -11,7 +11,7 @@ import { WebSocket, WebSocketServer } from "ws";
 import { createRouter } from "../lib/router.js";
 import { directAnswerPayload, getHostPublicKeyB64, verifySig } from "../lib/hostKey.js";
 import { DIRECT_LINK } from "../lib/transportConstants.js";
-import { DirectLinks, createStreamServer } from "../transport/directLink.js";
+import { DirectLinks, createStreamServer, describeCandidates } from "../transport/directLink.js";
 import { DataChannelSocket, peerAddress } from "../transport/DataChannelSocket.js";
 import { chooseNetwork, describeNetwork, isStunAnswer } from "../transport/stunProbe.js";
 
@@ -291,4 +291,13 @@ test("the STUN server that answers is used; none is not a failure", async () => 
   assert.ok(!isStunAnswer(Buffer.from("short"), Buffer.alloc(12)));
   stun.close();
   silent.close();
+});
+
+test("the log says which kinds of addresses were tried, and no address", () => {
+  const line = (ip, port, type) => `a=candidate:1 1 UDP 1 ${ip} ${port} typ ${type}`;
+  assert.equal(describeCandidates([]), "none");
+  const text = describeCandidates([line("192.0.2.1", 5000, "host"), line("2001:db8::7", 5001, "host"),
+    line("198.51.100.7", 6001, "srflx"), line("198.51.100.7", 6002, "srflx"), line("198.51.100.7", 6002, "srflx")]);
+  assert.equal(text, "host4, host6, srflx4 x2 (2 ports)");
+  assert.equal(describeCandidates([line("192.0.2.1", 5000, "forged\nline")]), "other4");
 });

@@ -15,6 +15,7 @@ const require = createRequire(import.meta.url);
 const SOCKET_PATH = "/socket.io/";
 const ID_RE = /^[A-Za-z0-9-]{8,64}$/;
 const CANDIDATE_MAX_CHARS = 512;
+const CANDIDATE_TYPES = ["host", "srflx", "prflx", "relay"];
 
 /** The address inside an ICE candidate line. */
 const candidateAddress = (candidate) => candidate.replace(/^a=/, "").split(" ")[4] || "";
@@ -22,6 +23,24 @@ const usableCandidate = (candidate) => {
   const address = candidateAddress(candidate);
   return !!address && !address.endsWith(".local") && !isFakeAddress(address);
 };
+
+/**
+ * What kinds of addresses a side offered, without the addresses: "host4, srflx4 x3 (3 ports)". Several public ports for one device
+ * mean that its network gives every destination another one, and then only IPv6 or an open port gets through.
+ */
+export function describeCandidates(candidates) {
+  const kinds = new Map();
+  for (const line of new Set(candidates)) {
+    const parts = line.split(" ");
+    const type = CANDIDATE_TYPES.includes(parts[7]) ? parts[7] : "other";
+    const kind = `${type}${parts[4]?.includes(":") ? 6 : 4}`;
+    kinds.set(kind, [...kinds.get(kind) || [], parts[5]]);
+  }
+  return [...kinds].map(([kind, ports]) => {
+    if (ports.length < 2) return kind;
+    return kind.startsWith("srflx") ? `${kind} x${ports.length} (${new Set(ports).size} ports)` : `${kind} x${ports.length}`;
+  }).join(", ") || "none";
+}
 
 let native;
 
@@ -58,7 +77,8 @@ class DirectPeer {
     this.id = id;
     this.deviceId = deviceId;
     this.streams = new Set();
-    this.candidates = 0;
+    this._own = [];
+    this._theirs = [];
     this.closed = false;
     this.wasConnected = false;
     this._pc = connection;
@@ -107,14 +127,17 @@ class DirectPeer {
         if (type === "answer") resolve({ sdp, sig: signDirectAnswer(offer, sdp) });
       });
       this._pc.onLocalCandidate((candidate, mid) => {
-        if (candidate && usableCandidate(candidate)) sendCandidate(candidate, mid);
+        if (!candidate || !usableCandidate(candidate)) return;
+        this._own.push(candidate);
+        sendCandidate(candidate, mid);
       });
       this._pc.setRemoteDescription(offer, "offer");      // answers by itself
     });
   }
 
   addCandidate(candidate, mid) {
-    if (this.closed || ++this.candidates > DIRECT_LINK.maxCandidates || !usableCandidate(candidate)) return;
+    if (this.closed || this._theirs.length >= DIRECT_LINK.maxCandidates || !usableCandidate(candidate)) return;
+    this._theirs.push(candidate);
     this._pc.addRemoteCandidate(candidate, mid);
   }
 
@@ -122,7 +145,8 @@ class DirectPeer {
     if (this.closed) return;
     this.closed = true;
     this._expire(0);
-    logger.info(`closed: ${this._label()} (${reason})`);
+    const tried = this.wasConnected ? "" : `, never connected; here: ${describeCandidates(this._own)}; there: ${describeCandidates(this._theirs)}`;
+    logger.info(`closed: ${this._label()} (${reason}${tried})`);
     this._rejectAnswer?.(new Error(reason));
     for (const stream of [...this.streams]) stream.destroy();
     this._pc.close();

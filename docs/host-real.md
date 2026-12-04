@@ -301,4 +301,6 @@ The streams go to an HTTP server of their own that knows nothing but WebSocket u
 - The whole host suite: 128 of 149 files passed. The other 21 are the known ones of the list above. It ran before the last changes from the review; the 15 files that use the changed code were run again afterwards and passed.
 - On this Mac, where a proxy program owns the routes, asking STUN through the real network card gave the true public address.
 
-**Not verified:** a link through a real router or a mobile network, and Windows and Linux hosts. The host on the owner's Mac has this version since 2026-12-04 15:26 JST; no phone has connected directly yet.
+**On a real iPhone** (0.1.51, owner's Mac): on the same Wi-Fi the link comes up (`here=host there=host`), 47 to 53 pictures/s, confirmed after about 15 ms. On 5G none of the attempts connected; reasons in `docs/roadmap.md`, third round. Since then a link that never connected logs which kinds of addresses both sides had, without the addresses (16 tests; the owner's Mac does not have this yet).
+
+**Not verified:** a link over the internet, also over IPv6, and Windows and Linux hosts.
