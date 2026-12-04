@@ -48,6 +48,7 @@ export class VideoStreamer {
     this.timers = new Set();
     this.lastQuality = "";
     this.lastQualityAt = -Infinity;
+    this.stats = null;                  // { at, seq, bytes } at the last line in the log
   }
 
   /** Also called again by itself, after a failure or for another display. */
@@ -103,6 +104,7 @@ export class VideoStreamer {
   ack(seq) {
     if (this.ended || !Number.isInteger(seq) || seq < 1 || seq > this.seq) return;
     if (!this.rate.acked(seq)) return;
+    this._logStats(seq);
     this._tune(this.rate.decide());
     this._grant();
     this._reportQuality(false);
@@ -248,6 +250,22 @@ export class VideoStreamer {
     this.lastQuality = key;
     this.lastQualityAt = this.now();
     this.onQuality(quality);
+  }
+
+  _logStats(seq) {
+    const now = this.now();
+    if (!this.stats) {
+      remoteLog.video(`video: first picture confirmed ${Math.round(now - this.startedAt)} ms after the start`);
+      this.stats = { at: now, seq, bytes: this.rate.sentBytes };
+      return;
+    }
+    const seconds = (now - this.stats.at) / 1000;
+    if (seconds * 1000 < this.config.statsEveryMs) return;
+    const { bitrate, scale, fps } = this.rate.settings();
+    remoteLog.video(`video: ${((seq - this.stats.seq) / seconds).toFixed(1)} pictures/s (at most ${fps}), ` +
+      `${Math.round(((this.rate.sentBytes - this.stats.bytes) * 8) / seconds / 1000)} of ${Math.round(bitrate / 1000)} kbps, scale ${scale}, ` +
+      `confirmed after ${Math.round(this.rate.latencyMs)} ms (least ${Math.round(this.rate.roundTripMs)}, queue ${Math.round(this.rate.standingQueueMs)})`);
+    this.stats = { at: now, seq, bytes: this.rate.sentBytes };
   }
 
   _after(ms, run) {

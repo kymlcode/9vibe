@@ -1,8 +1,13 @@
 // How much the viewer's link carries, learned from the time between sending a picture and the viewer's `video-ack`.
 //
 // That time is the round trip plus whatever waited in front of the picture. The smallest value of the last half minute is
-// taken as the round trip; the rest is the queue. A queue that grows means the bitrate is above what the link carries, and
-// the bytes in front of the picture divided by the time they took say what it does carry.
+// taken as the round trip; the rest is the queue. On a link that is too slow every picture waits; on one that only varies
+// (a relay, a phone network) some still come through at once. So what counts is the shortest wait of the last moments, over
+// enough pictures that chance cannot make all of them late (a person who types causes two or three a second). When that grows
+// the bitrate is above what the link carries, and the bytes in front of that picture divided by its wait say what it does carry.
+//
+// What is on the way when a link collapses is what the viewer then waits for, and on a long round trip much is on the way. So
+// the bytes on the way have a limit, and with it the bitrate.
 //
 // Pure logic: no timers, no I/O, the clock is passed in.
 
@@ -18,9 +23,10 @@ export class VideoRateController {
     this.maxFps = maxFps;
     this.inFlight = new Map();          // seq -> { sentAt, bytes, ahead, behindKey }
     this.inFlightBytes = 0;
+    this.sentBytes = 0;
     this.unused = 0;                    // pictures the encoder may still produce
     this.minimums = [];                 // { at, value }, ascending in both: the window minimum is the first
-    this.queueMs = 0;
+    this.queues = [];                   // { at, queue, ahead } of the last moments
     this.latencyMs = null;
     this.sentLog = [];                  // { at, bytes } of the last second
     this.changedAt = -Infinity;
@@ -38,6 +44,8 @@ export class VideoRateController {
   learned() { return this.probing || this.latencyMs === null ? null : { bitrate: this.bitrate }; }
 
   get roundTripMs() { return this.minimums[0]?.value ?? null; }
+
+  get standingQueueMs() { return this._standing()?.queue ?? 0; }
 
   settings() {
     const bitrate = this.probing ? Math.min(this.bitrate, this.config.probeBitrate) : this.bitrate;
@@ -69,6 +77,7 @@ export class VideoRateController {
     this.unused = Math.max(0, this.unused - 1);
     const behindKey = isKey || [...this.inFlight.values()].some((p) => p.isKey);
     this.inFlightBytes += bytes;
+    this.sentBytes += bytes;
     this.inFlight.set(seq, { sentAt: now, bytes, isKey, behindKey, ahead: this.inFlightBytes });
     this.sentLog.push({ at: now, bytes });
     while (this.sentLog.length && this.sentLog[0].at < now - 1000) this.sentLog.shift();
@@ -97,10 +106,16 @@ export class VideoRateController {
     const queue = latency - this.roundTripMs;
     // A key frame is ten times a normal picture: it takes long on a link that is fine for everything else.
     if (!newest.behindKey || queue > this.config.keyQueueMs) {
-      this.queueMs += this.config.smoothing * (queue - this.queueMs);
-      this.lastSample = { queue, ahead: newest.ahead };
+      this.queues.push({ at: now, queue, ahead: newest.ahead });
+      const enough = queue > this.config.surelyQueueMs ? 1 : this.config.standingPictures;
+      while (this.queues.length > enough && this.queues[0].at < now - this.config.standingMs) this.queues.shift();
     }
     return true;
+  }
+
+  /** The picture that waited least of the last moments. */
+  _standing() {
+    return this.queues.reduce((least, q) => (least && least.queue <= q.queue ? least : q), null);
   }
 
   /** How many more pictures may be made now. Counts them as handed out. */
@@ -123,18 +138,19 @@ export class VideoRateController {
       const carries = (bytes * 8000) / Math.max(latency, 1);
       return this._apply(latency <= c.probeFastMs ? this.bitrate : Math.min(this.bitrate, carries * c.headroom), true, before);
     }
-    if (!this.lastSample) return null;
-    if (this.queueMs > c.highQueueMs) {
+    const standing = this._standing();
+    if (!standing) return null;
+    if (standing.queue > c.highQueueMs) {
       this.calmSince = null;
       // The effect of the last change shows only after a round trip.
       if (now - this.changedAt < Math.max(c.decreaseEveryMs, this.latencyMs)) return null;
-      const carries = (this.lastSample.ahead * 8000) / Math.max(this.lastSample.queue, 1);
+      const carries = (standing.ahead * 8000) / standing.queue;
       const next = Math.min(Math.max(carries * c.headroom, this.bitrate * c.maxDecrease), this.bitrate * c.minDecrease);
       return this._apply(next);
     }
-    if (this.queueMs > c.lowQueueMs) { this.calmSince = null; return null; }
+    if (standing.queue > c.lowQueueMs) { this.calmSince = null; return null; }
     this.calmSince ??= now;
-    if (now - this.changedAt < c.increaseEveryMs || this.bitrate >= this.maxBitrate) return null;
+    if (now - this.changedAt < c.increaseEveryMs || this.bitrate >= this._ceiling()) return null;
     const sentBits = this.sentLog.reduce((sum, e) => sum + (e.at >= now - 1000 ? e.bytes * 8 : 0), 0);
     const limited = sentBits >= this.bitrate * c.usedShare;
     // A still screen proves nothing about the link, so without traffic the bitrate only returns to where it started.
@@ -148,13 +164,20 @@ export class VideoRateController {
     const roundTrip = this.roundTripMs ?? c.assumedRoundTripMs;
     const frames = Math.ceil(((roundTrip + c.windowMarginMs) * this.fps) / 1000) + 1;
     const n = Math.min(Math.max(frames, c.minWindow), c.maxWindow);
-    return this.queueMs > c.shrinkQueueMs ? Math.max(2, Math.floor(n / 2)) : n;
+    return this.standingQueueMs > c.shrinkQueueMs ? Math.max(2, Math.floor(n / 2)) : n;
   }
 
   _byteWindow() {
     const c = this.config;
     const roundTrip = this.roundTripMs ?? c.assumedRoundTripMs;
-    return Math.max(c.minWindowBytes, (this.bitrate / 8000) * (roundTrip + c.byteWindowMarginMs));
+    return Math.min(Math.max(c.minWindowBytes, (this.bitrate / 8000) * (roundTrip + c.byteWindowMarginMs)), c.maxWindowBytes);
+  }
+
+  /** The highest bitrate whose pictures fit into the bytes that may be on the way. */
+  _ceiling() {
+    const c = this.config;
+    const roundTrip = this.roundTripMs ?? c.assumedRoundTripMs;
+    return Math.min(this.maxBitrate, (c.maxWindowBytes * 8000) / (roundTrip + c.byteWindowMarginMs));
   }
 
   _observeMinimum(now, value) {
@@ -166,7 +189,7 @@ export class VideoRateController {
   _apply(bitrate, modeChanged = false, before = this.settings()) {
     const c = this.config;
     const now = this.now();
-    this.bitrate = Math.round(Math.min(Math.max(bitrate, c.minBitrate), this.maxBitrate));
+    this.bitrate = Math.round(Math.min(Math.max(bitrate, c.minBitrate), this._ceiling()));
     if (this.bitrate !== before.bitrate) this.changedAt = now;
     const fullFrom = this.fps === this.maxFps || modeChanged ? c.fullFpsBitrate : c.fullFpsBitrate * c.scaleUpMargin;
     this.fps = this.bitrate < fullFrom ? Math.min(c.lowFps, this.maxFps) : this.maxFps;

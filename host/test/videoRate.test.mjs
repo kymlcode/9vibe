@@ -12,7 +12,9 @@ const assert = (c, m) => { if (!c) throw new Error(m || "assert"); };
 const cfg = REMOTE_CONFIG.video.rate;
 
 // The encoder makes a picture of bitrate/fps bytes whenever it has a credit; `busy` is the share of the bitrate the screen needs.
-function simulate({ seconds, kbps, rttMs, mode = "auto", busy = 1, controller = null, startAt = 0 }) {
+// `jitterMs`: every picture takes up to this much longer, and none overtakes another (one TCP connection).
+// `typingFrom`: from this second on the screen changes only `typingRate` times a second, by 6 KB.
+function simulate({ seconds, kbps, rttMs, jitterMs = 0, mode = "auto", busy = 1, controller = null, startAt = 0, typingFrom = Infinity, typingRate = 5 }) {
   let now = startAt;
   const rate = controller ?? new VideoRateController(cfg, { mode, now: () => now });
   if (controller) controller.now = () => now;
@@ -20,6 +22,8 @@ function simulate({ seconds, kbps, rttMs, mode = "auto", busy = 1, controller = 
   rate.restarted(credits);
   let seq = rate.simSeq ?? 0, linkFreeAt = now, nextFrameAt = now, first = !controller;
   const acks = [], log = [];
+  let random = 7, lastAckAt = 0;
+  const jitter = () => ((random = (random * 16807) % 2147483647) / 2147483647) * jitterMs;
   for (const end = now + seconds * 1000; now < end; now += 1) {
     const link = typeof kbps === "function" ? kbps((now - startAt) / 1000) : kbps;
     while (acks.length && acks[0].at <= now) {
@@ -29,15 +33,17 @@ function simulate({ seconds, kbps, rttMs, mode = "auto", busy = 1, controller = 
     }
     if (now >= nextFrameAt && credits > 0) {
       const { bitrate, fps } = rate.settings();
-      const bytes = first ? 150_000 : Math.round((bitrate * busy) / 8 / fps);
+      const typing = (now - startAt) / 1000 >= typingFrom;
+      const bytes = first ? 150_000 : typing ? 6_000 : Math.round((bitrate * busy) / 8 / fps);
       credits -= 1;
       seq += 1;
       rate.sent(seq, bytes, first);
       first = false;
       linkFreeAt = Math.max(linkFreeAt, now) + (bytes * 8) / link;
-      acks.push({ seq, at: linkFreeAt + rttMs });
-      log.push({ at: (now - startAt) / 1000, latency: linkFreeAt + rttMs - now, bitrate, fps, scale: rate.settings().scale });
-      nextFrameAt = now + 1000 / fps;
+      lastAckAt = Math.max(lastAckAt, linkFreeAt + rttMs + jitter());
+      acks.push({ seq, at: lastAckAt });
+      log.push({ at: (now - startAt) / 1000, latency: lastAckAt - now, bitrate, fps, scale: rate.settings().scale });
+      nextFrameAt = now + 1000 / (typing ? typingRate : fps);
     }
   }
   rate.simSeq = seq;
@@ -67,6 +73,35 @@ for (const [kbps, rttMs] of [[10_000, 40], [5_000, 80], [2_500, 60], [1_200, 120
     assert(late.length / 25 > 20, `pictures/s ${late.length / 25}`);
   });
 }
+
+for (const [kbps, rttMs, jitterMs] of [[30_000, 180, 150], [20_000, 350, 150], [20_000, 420, 0]]) {
+  test(`through a relay (${rttMs} to ${rttMs + jitterMs} ms, ${kbps} kbps): a delay that varies is not a slow link`, () => {
+    const late = tail(simulate({ seconds: 60, kbps, rttMs, jitterMs }).log, 20);
+    assert(late.length / 40 > 45, `pictures/s ${late.length / 40}`);
+    assert(mean(late.map((e) => e.scale)) > 0.75, `scale ${mean(late.map((e) => e.scale))}`);
+    assert(p95(late.map((e) => e.latency)) < rttMs + jitterMs + 60, `latency ${p95(late.map((e) => e.latency))}`);
+  });
+}
+
+for (const typingRate of [1, 2, 5, 10]) {
+  test(`through a relay, ${typingRate} small pictures/s (a person types): the text stays full size`, () => {
+    for (const rttMs of [180, 350]) {
+      const late = tail(simulate({ seconds: 80, kbps: 30_000, rttMs, jitterMs: 150, typingFrom: 20, typingRate }).log, 30);
+      assert(mean(late.map((e) => e.scale)) > 0.85, `${rttMs} ms: scale ${mean(late.map((e) => e.scale))}`);
+      assert(mean(late.map((e) => e.bitrate)) > 5_000_000, `${rttMs} ms: bitrate ${mean(late.map((e) => e.bitrate))}`);
+    }
+  });
+}
+
+test("a link that collapses on a long round trip: what was on the way is at most three seconds", () => {
+  for (const rttMs of [250, 450]) {
+    const { log } = simulate({ seconds: 50, kbps: (t) => (t < 20 ? 40_000 : 2_000), rttMs, jitterMs: 60 });
+    const worst = Math.max(...log.map((e) => e.latency - rttMs));
+    assert(worst < 3000, `${rttMs} ms: worst ${Math.round(worst)}`);
+    const after = p95(tail(log, 28).map((e) => e.latency - rttMs));
+    assert(after < 450, `${rttMs} ms: after 8 s ${Math.round(after)}`);
+  }
+});
 
 test("a link that collapses is followed within seconds, and the queue never reaches many seconds", () => {
   const { log } = simulate({ seconds: 30, kbps: (t) => (t < 10 ? 30_000 : 2_000), rttMs: 50 });

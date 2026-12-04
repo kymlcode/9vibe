@@ -232,6 +232,60 @@ final class Stage8Tests: XCTestCase {
         XCTAssertTrue(composed.hasSuffix("Please refactor"))
     }
 
+    /// A conversation without messages is read again and again; only the first read may show the loading screen.
+    func testAnEmptyConversationDoesNotReloadWithEveryPoll() async throws {
+        let wire = FakeWire.admitting()
+        var answers = true
+        wire.ackReply = { event, _ in
+            switch event {
+            case "getSessions": return [[["id": "empty", "name": "Claude", "agent": "claude", "cwd": "/repo"]]]
+            case "getWorkspaces": return [[]]
+            case "getSessionTranscript":
+                return answers ? [["success": true, "source": "transcript", "agent": "claude", "totalCount": 0, "truncated": false, "items": [[String: Any]]()] as [String: Any]] : nil
+            default: return [["success": true]]
+            }
+        }
+        let profile = HostProfile(id: UUID(), name: "Mac", serverURL: URL(string: "http://10.0.0.2:2308")!,
+                                  apiKeyHead: "sk-abcd1234-qrstuvwx", hostX25519: nil, addedAt: Date())
+        let secrets = InMemorySecretStore()
+        try secrets.set("mnpqrstu", for: profile.secretAccount)
+        let session = HostSession(profile: profile, deviceId: "ios-test", secrets: secrets, makeWire: { _ in wire })
+        await session.connect()
+        var convo = session.conversation(for: "empty")
+
+        func statesDuring(_ work: @escaping @MainActor () async -> Void) async -> [IOSConversationModel.Load] {
+            wire.holdAcks = true
+            let task = Task { await work() }
+            for _ in 0..<50 where wire.heldAckCount == 0 { try? await Task.sleep(nanoseconds: 2_000_000) }
+            let during = convo.load
+            wire.holdAcks = false
+            wire.releaseHeldAcks(Array(0..<wire.heldAckCount))
+            await task.value
+            return [during, convo.load]
+        }
+        var seen = await statesDuring { await convo.refresh() }
+        XCTAssertEqual(seen, [.loading, .loaded])
+        seen = await statesDuring { await convo.refresh() }
+        XCTAssertEqual(seen, [.loaded, .loaded], "a poll changes nothing on screen")
+        answers = false
+        await convo.refresh()
+        XCTAssertEqual(convo.load, .loaded, "one poll without an answer is not an error page")
+
+        convo = session.conversation(for: "other")
+        await convo.refresh()
+        guard case .failed = convo.load else { return XCTFail("a first read without an answer is one") }
+        answers = true
+        seen = await statesDuring { await convo.retry() }
+        XCTAssertEqual(seen, [.loading, .loaded], "the Retry button does show the loading screen")
+
+        answers = false
+        convo = session.conversation(for: "third")
+        await convo.refresh()
+        wire.drop("the network changed")
+        await convo.retry()
+        guard case .failed = convo.load else { return XCTFail("without a connection Retry leaves the error page, not an empty conversation") }
+    }
+
     func testIOSConversationModelSilentSwitchAndTimelineFolding() async throws {
         let wire = FakeWire.admitting()
         wire.ackReply = { event, _ in

@@ -650,6 +650,15 @@ final class IOSConversationModel {
         await refresh()
     }
 
+    /// The Retry button of the error screen: shows the loading screen again, which a poll does not.
+    func retry() async {
+        guard case .failed(let message) = load else { return await refresh() }
+        load = .loading
+        await refresh()
+        // Nothing could be read (no connection), and no read is running that will tell.
+        if case .loading = load, !fetching { load = .failed(message) }
+    }
+
     func refresh() async {
         guard !fetching, !switchingProvider, let session, session.phase == .connected else { return }
         let hostInUIMode = summary?.agent?.lowercased().hasSuffix("-ui") == true
@@ -662,7 +671,8 @@ final class IOSConversationModel {
         }
         fetching = true
         defer { fetching = false }
-        if items.isEmpty && localSystemItems.isEmpty { load = .loading }
+        // Only the first read shows the loading screen: this also runs as a poll, and a conversation without messages stays empty.
+        if case .idle = load { load = .loading }
         do {
             let t = try await session.fetchTranscript(for: terminalID, maxItems: itemLimit)
             // Discard stale transcript response if a provider switch or structured AI attach landed mid-flight.
@@ -707,7 +717,7 @@ final class IOSConversationModel {
             load = .loaded
             lastUpdated = Date()
         } catch {
-            if items.isEmpty { load = .failed(String(describing: error)) }
+            if case .loading = load { load = .failed(String(describing: error)) }
         }
     }
 

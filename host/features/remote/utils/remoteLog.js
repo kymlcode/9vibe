@@ -10,6 +10,7 @@ export const remoteLog = {
   focus: (msg) => { if (cfg().focus) logger.info(msg); },
   dpi: (msg) => { if (cfg().dpiDetection) logger.info(msg); },
   stats: (msg) => { if (cfg().resizeStats) logger.info(msg); },
+  video: (msg) => { if (cfg().video) logger.info(msg); },
   error: (msg, err) => { if (cfg().errors) logger.error(`${msg} ${err?.message || err || ""}`); },
   warn: (msg) => { if (cfg().errors) logger.warn(msg); },
 };

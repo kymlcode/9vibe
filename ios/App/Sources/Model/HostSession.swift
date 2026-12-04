@@ -67,12 +67,17 @@ final class HostSession {
         var reconnectDelays: [TimeInterval] = [0.05, 0.35, 1.0, 2.5, 5.0, 10.0]
         /// Minimum duration to hold the calm progress bar on a manual Retry that still fails (prevents instant jitter).
         var minManualRetryDisplaySeconds: TimeInterval = 0.25
-        /// Fast-path dial timeout when trying a cached tunnel URL before falling over to the concurrently resolved backend URL.
+        /// How long a dial to the remembered address may take once the backend has named another one (or knows none). When it
+        /// confirms the address the dial goes on: a good one through the relay takes 1.3 s and more.
         var fastDirectTimeout: TimeInterval = 1.2
+        /// How long any dial may go without a word from the computer. Waiting for the person there is `openTimeout`.
+        var silentDialTimeout: TimeInterval = 8
     }
 
     private(set) var profile: HostProfile
     private(set) var phase: Phase = .idle
+    /// The computer let this phone in. A little earlier than `phase` becomes `.connected`, which waits for the lists.
+    var isAdmitted: Bool { connection?.state == .admitted }
     private(set) var terminals: [TerminalSession.Summary] = []
     private(set) var workspaces: [TerminalSession.HostWorkspace] = []
     /// Auto-discovered external live sessions (tmux) & AI CLI session history per workspace id (`ws.id` or `"__other__"`).
@@ -180,6 +185,8 @@ final class HostSession {
     /// True while the automatic reconnect loop is running, so a failed attempt inside it does not start a second loop
     /// (which would restart the delays and never run out).
     @ObservationIgnored private var inReconnectLoop = false
+    /// Counts the loops: one that a newer loop replaced must not report that one as over.
+    @ObservationIgnored private var reconnectLoop = 0
     /// Last tunnel URL verified against our pinned host keys during this session — lets in-session reconnects
     /// skip the backend `/api/connect` round-trip and re-dial directly in ~50ms, falling back cleanly if stale.
     @ObservationIgnored private var lastResolvedURL: URL?
@@ -345,13 +352,15 @@ final class HostSession {
             lastResolvedURL = preResolvedCloudURL
         }
 
-        let dialTimeout = usedFastCachedURL ? min(timing.openTimeout, timing.fastDirectTimeout) : timing.openTimeout
+        let dialWatch = parallelResolveTask.map { abandonDial(to: address, attempt: mine, whenOutdatedBy: $0) }
+        defer { dialWatch?.cancel() }
         do {
-            let conn = try await dialHost(at: address, tail: tail, cloudBootstrap: cloudBootstrap, timeout: dialTimeout)
+            let conn = try await dialHost(at: address, tail: tail, cloudBootstrap: cloudBootstrap, timeout: timing.openTimeout)
             parallelResolveTask?.cancel()
             guard connection === conn else { return }                  // the user left or a newer attempt took over
             await finishConnected(on: conn)
         } catch {
+            dialWatch?.cancel()
             let wasWaitingForPerson = phase == .awaitingApproval
             let mapped = Self.failure(for: error, wasWaitingForPerson: wasWaitingForPerson, pendingCode: profile.pendingTempKey != nil)
             // If fast-cached direct dial failed because the computer restarted on a new tunnel URL,
@@ -403,6 +412,19 @@ final class HostSession {
         }
     }
 
+    /// Closes the dial to a remembered address that gets no answer, so that the caller goes on with what the backend says.
+    private func abandonDial(to address: URL, attempt mine: Int, whenOutdatedBy resolve: Task<Result<URL, Failure>, Never>) -> Task<Void, Never> {
+        let startedAt = Date()
+        return Task { [weak self, timing] in
+            if case .success(address) = await resolve.value { return }
+            let rest = timing.fastDirectTimeout - Date().timeIntervalSince(startedAt)
+            if rest > 0 { try? await Task.sleep(nanoseconds: UInt64(rest * 1_000_000_000)) }
+            // A computer that answered and waits for the person there is not given up.
+            guard !Task.isCancelled, let self, mine == self.attempt, let conn = self.connection, conn.state == .connecting else { return }
+            conn.close()
+        }
+    }
+
     private func dialHost(
         at address: URL,
         tail: String?,
@@ -429,6 +451,12 @@ final class HostSession {
             self?.pairingCompleted()
         }
         connection = conn
+        let silence = Task { [weak conn, timing] in
+            try? await Task.sleep(nanoseconds: UInt64(timing.silentDialTimeout * 1_000_000_000))
+            guard !Task.isCancelled, let conn, conn.state == .connecting else { return }
+            conn.close()
+        }
+        defer { silence.cancel() }
         do {
             try await conn.open(timeout: timeout)
             return conn
@@ -454,8 +482,14 @@ final class HostSession {
         subscribeToHostChanges(on: conn)
         try? TerminalSession.requestStatusState(on: conn)
         remoteDesktop.releaseOwed()                                // a mouse button the old connection left down on the computer
+        // A desktop on screen does not wait for the lists: that is a round trip, up to half a second through the relay.
+        (remoteDesktop.owner as? RemoteDesktopModel)?.connectionPhaseChanged()
         await refreshTerminals(on: conn, markConnectedBeforeSync: true, deferWorkspaceHistory: true)
         guard connection === conn else { return }
+        guard conn.state == .admitted else {               // lost while the lists were loading
+            connectionLost()
+            return
+        }
         if phase != .connected {
             phase = .connected
             isRetrying = false
@@ -825,6 +859,7 @@ final class HostSession {
         clipboardGate.reset()
         connection = nil
         phase = .failed(.lost)
+        (remoteDesktop.owner as? RemoteDesktopModel)?.connectionPhaseChanged()
         scheduleReconnect()
     }
 
@@ -856,11 +891,15 @@ final class HostSession {
         // flag right after the drop. Set late, it would flash "not reconnecting" and the Retry button for a moment.
         inReconnectLoop = true
         isReconnecting = true
+        reconnectLoop += 1
+        let mine = reconnectLoop
         reconnectTask = Task { [weak self] in
             defer {
-                self?.inReconnectLoop = false
-                self?.isReconnecting = false      // succeeded, gave up, or was cancelled: either way it is over
-                self?.reconnectAttempt = 0
+                if let self, self.reconnectLoop == mine {
+                    self.inReconnectLoop = false
+                    self.isReconnecting = false      // succeeded, gave up, or was cancelled: either way it is over
+                    self.reconnectAttempt = 0
+                }
             }
             for (index, delay) in delays.enumerated() {
                 try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
@@ -881,16 +920,28 @@ final class HostSession {
             // Probe the LINK first, whether or not a terminal is on screen: a user parked on the list or a status page
             // would otherwise never find out the connection died while the phone slept.
             guard let conn = connection else { await retry(); return }
-            do { _ = try await conn.request("getSessions", nil, timeout: timing.probeTimeout) } catch { await retry(); return }
+            do { _ = try await conn.request("getSessions", nil, timeout: timing.probeTimeout) } catch { await replace(conn); return }
             for pane in panes {
+                guard connection === conn else { return }
                 guard let terminal = pane.session else { await bindIfPossible(pane); continue }
-                do { _ = try await terminal.catchUp(timeout: timing.probeTimeout) } catch { await retry(); return }
+                do { _ = try await terminal.catchUp(timeout: timing.probeTimeout) } catch { await replace(conn); return }
             }
         case .failed(.lost), .failed(.unreachable), .failed(.timedOut), .failed(.hostOffline):
             await retry()
         default:
             break
         }
+    }
+
+    /// `conn` gave no answer. Handled like a drop, so the screens stay as they are while the new connection is made.
+    private func replace(_ conn: HostConnection) async {
+        if connection === conn {
+            connectionLost()
+            conn.close()
+        }
+        // The drop may have been noticed by itself meanwhile, and the new connection be there.
+        guard case .failed = phase else { return }
+        await retry()
     }
 
     // MARK: terminals
@@ -933,7 +984,7 @@ final class HostSession {
         async let sessionsReq = try? TerminalSession.list(on: conn)
         async let workspacesReq = try? TerminalSession.listWorkspaces(on: conn)
         guard let list = await sessionsReq else {
-            if markConnectedBeforeSync && connection === conn {
+            if markConnectedBeforeSync && connection === conn && conn.state == .admitted {
                 phase = .connected
                 isRetrying = false
                 reconnectAttempt = 0
@@ -941,7 +992,7 @@ final class HostSession {
             return
         }
         let ws = await workspacesReq
-        guard connection === conn else { return }
+        guard connection === conn, conn.state == .admitted else { return }
         terminals = list
         let liveIDs = Set(list.map(\.id))
         if !claimedHistoryByTerminal.isEmpty {

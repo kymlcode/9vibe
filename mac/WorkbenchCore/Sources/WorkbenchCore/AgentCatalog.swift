@@ -144,9 +144,10 @@ public struct AgentKind: Hashable, Identifiable, Sendable {
         switch id {
         case "claude":
             return [
-                ModelOption(id: "claude-opus-4-6", displayName: "Claude Opus 4.6", badge: "Flagship", switchCommand: "/model claude-opus-4-6"),
-                ModelOption(id: "claude-sonnet-4-6", displayName: "Claude Sonnet 4.6", badge: "Balanced", switchCommand: "/model claude-sonnet-4-6"),
-                ModelOption(id: "claude-haiku-4-5", displayName: "Claude Haiku 4.5", badge: "Fast", switchCommand: "/model claude-haiku-4-5"),
+                ModelOption(id: "claude-opus-5-5", displayName: "Claude Opus 5.5", badge: "Flagship", switchCommand: "/model claude-opus-5-5"),
+                ModelOption(id: "claude-sonnet-5-5", displayName: "Claude Sonnet 5.5", badge: "Balanced", switchCommand: "/model claude-sonnet-5-5"),
+                ModelOption(id: "claude-fable-5-2", displayName: "Claude Fable 5.2", badge: "Reasoning", switchCommand: "/model claude-fable-5-2"),
+                ModelOption(id: "claude-haiku-5-5", displayName: "Claude Haiku 5.5", badge: "Fast", switchCommand: "/model claude-haiku-5-5"),
                 ModelOption(id: "default", displayName: "Default", badge: nil, switchCommand: "/model default"),
             ]
         case "codex":

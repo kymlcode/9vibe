@@ -264,7 +264,7 @@ public final class RemoteDesktopSession {
     private var noFrameTask: Task<Void, Never>?
     private var focus: (zoom: Double, viewerWidth: Double, dpr: Double, quality: QualityMode?) = (1, 0, 1, nil)
     private var fastStartEnabled = false
-    private weak var owner: AnyObject?
+    public private(set) weak var owner: AnyObject?
 
     private var pendingAck: Double?
     private var ackTask: Task<Void, Never>?

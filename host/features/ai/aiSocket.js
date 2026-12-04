@@ -6,6 +6,7 @@ import { listSkills } from "./skills.js";
 import { listMcpServers } from "./mcp.js";
 import { searchRepoFiles } from "./files.js";
 import {
+  listModelOptions,
   listModelOptionsForAsync,
   normalizeAntigravityModelAndEffort,
   resolveDefaultModel,
@@ -492,7 +493,9 @@ export function publicSession(session) {
 // Two engines answer a catalog read by spawning a CLI — cache it across connects (non-blocking async).
 const modelCache = new Map();
 
-async function cachedModelOptionsFor(engine, { ttlMs = AI_MODEL_CACHE_TTL_MS } = {}) {
+async function cachedModelOptionsFor(engine, { ttlMs = AI_MODEL_CACHE_TTL_MS, force = false } = {}) {
+  // `claude` takes seconds to start. The health monitor asks it; a conversation that opens reads what it said last.
+  if (engine === AI_ENGINES.CLAUDE && !force) return listModelOptions();
   const hit = modelCache.get(engine);
   const now = Date.now();
   if (hit && now - hit.at < ttlMs) return hit.options;
@@ -1605,7 +1608,7 @@ export function setupAiHandlers(socket, io, manager = globalAiManager) {
   socket.on("ai:models", async ({ engine = "claude", sessionId = null, cwd = null, force = false } = {}, cb) => {
     try {
       if (force) modelCache.delete(engine);
-      const modelOptions = (await cachedModelOptionsFor(engine)) || [];
+      const modelOptions = (await cachedModelOptionsFor(engine, { force: Boolean(force) })) || [];
       const defaultModel = defaultModelFor(engine, modelOptions);
       const defaultEffort = defaultEffortFor(engine);
       let sessionModel = "";

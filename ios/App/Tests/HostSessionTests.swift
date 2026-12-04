@@ -32,11 +32,13 @@ final class HostSessionTests: XCTestCase {
         var peek = 5
         var admit = true
         var failConnect = false
+        var holdAcks = false
         var workspaceDoc: [String: Any]? = nil
         var workspaceRevision = 0
         func make() -> FakeWire {
             let w = FakeWire()
             w.refuseConnect = failConnect
+            w.holdAcks = holdAcks
             w.onEmit = { [unowned w] e, _ in
                 guard e == "device:clientReady" else { return }
                 if self.admit { w.deliver("terminal:ready"); w.deliver("device:approved") } else { w.deliver("device:pendingApproval") }
@@ -121,10 +123,10 @@ final class HostSessionTests: XCTestCase {
         }
     }
 
-    func make(_ world: World, secrets: SecretStore? = nil) -> (HostSession, InMemorySecretStore) {
+    func make(_ world: World, secrets: SecretStore? = nil, timing: HostSession.Timing? = nil) -> (HostSession, InMemorySecretStore) {
         let store = (secrets as? InMemorySecretStore) ?? InMemorySecretStore()
         if store.items[profile.secretAccount] == nil, secrets == nil { try? store.set("mnpqrstu", for: profile.secretAccount) }
-        let s = HostSession(profile: profile, deviceId: "ios-test", secrets: store, makeWire: { _ in world.make() }, timing: fast)
+        let s = HostSession(profile: profile, deviceId: "ios-test", secrets: store, makeWire: { _ in world.make() }, timing: timing ?? fast)
         return (s, store)
     }
 
@@ -329,6 +331,91 @@ final class HostSessionTests: XCTestCase {
         await s.resumeIfNeeded()
         XCTAssertEqual(s.phase, .connected)
         XCTAssertEqual(world.wires.count, 2, "a fresh connection was opened")
+    }
+
+    /// A desktop on screen is asked for as soon as the computer lets the phone in, once, and not again while its first picture is on the way.
+    func testAReconnectAsksForTheDesktopBeforeTheListsAndOnlyOnce() async throws {
+        let world = World()
+        let (s, _) = make(world)
+        await s.connect()
+        let desktop = s.tabDesktopModel
+        desktop.appeared(hidden: false)
+        XCTAssertEqual(world.wires[0].emitted("start-streaming").count, 1)
+
+        world.holdAcks = true                           // the lists take their time
+        world.wires[0].ackReply = { _, _ in nil }       // the old link is dead and says nothing
+        let resume = Task { await s.resumeIfNeeded() }
+        let asked = await until { world.wires.count == 2 && world.wires[1].emitted("start-streaming").count == 1 }
+        XCTAssertTrue(asked, "asked for while the lists are still loading")
+        XCTAssertNotEqual(s.phase, .connected)
+        XCTAssertTrue(s.isRetrying, "shown as a reconnect, so a picture on screen stays")
+        world.wires[1].holdAcks = false
+        world.wires[1].releaseHeldAcks(Array(0..<world.wires[1].heldAckCount))
+        await resume.value
+        XCTAssertEqual(s.phase, .connected)
+        desktop.connectionPhaseChanged()                // the view does this when the phase and the warm-up change
+        desktop.warmUpEnded()
+        XCTAssertEqual(world.wires[1].emitted("start-streaming").count, 1)
+        XCTAssertTrue(world.wires[1].emitted("stop-streaming").isEmpty)
+        XCTAssertEqual(world.wires.count, 2)
+        desktop.disappeared()
+    }
+
+    /// Hidden and shown again while the first picture is on its way: a request that got lost is still repeated.
+    func testALostDesktopRequestIsRepeatedAfterAQuickTabSwitch() async throws {
+        let world = World()
+        let (s, _) = make(world)
+        await s.connect()
+        let desktop = s.tabDesktopModel
+        desktop.appeared(hidden: false)
+        desktop.hiddenChanged(true)
+        desktop.hiddenChanged(false)
+        XCTAssertEqual(world.wires[0].emitted("start-streaming").count, 1)
+        let repeated = await until(4) { world.wires[0].emitted("start-streaming").count > 1 }
+        XCTAssertTrue(repeated)
+        desktop.disappeared()
+    }
+
+    func testADropWhileTheListsLoadIsReconnected() async throws {
+        let world = World()
+        world.holdAcks = true
+        let (s, _) = make(world)
+        let connecting = Task { await s.connect() }
+        let loading = await until { world.wires.first?.emitted("getSessions").isEmpty == false }
+        XCTAssertTrue(loading)
+        world.holdAcks = false
+        world.wires[0].drop("the network changed")
+        await connecting.value
+        XCTAssertNotEqual(s.phase, .connected, "there is no connection")
+        let back = await until { s.phase == .connected }
+        XCTAssertTrue(back)
+        XCTAssertEqual(world.wires.count, 2)
+    }
+
+    /// The drop comes while the loop that made the connection is still joining the terminals: a new loop starts, and the old
+    /// one does not report it as given up.
+    func testADropRightAfterAReconnectStartsAFreshLoop() async throws {
+        let world = World()
+        let (s, _) = make(world, timing: .init(openTimeout: 0.3, probeTimeout: 0.2, reconnectDelays: [0.1]))
+        let p = s.pane(UUID())
+        let sink = Sink()
+        await s.connect()
+        await p.bind(sink: sink, cols: 80, rows: 24)
+        world.holdAcks = true
+        world.wires[0].drop("the network changed")
+        let loading = await until { world.wires.count == 2 && world.wires[1].heldAckCount == 2 }
+        XCTAssertTrue(loading)
+        world.wires[1].releaseHeldAcks([0, 1])              // the lists; the answer to the join stays out
+        let again = await until { s.phase == .connected && world.wires[1].heldAckCount > 0 }
+        XCTAssertTrue(again)
+        world.holdAcks = false
+        world.wires[1].drop("and again")
+        XCTAssertTrue(s.isReconnecting)
+        try await Task.sleep(nanoseconds: 30_000_000)
+        XCTAssertTrue(s.isReconnecting || s.phase == .connected, "not given up")
+        let back = await until { s.phase == .connected }
+        XCTAssertTrue(back)
+        XCTAssertEqual(world.wires.count, 3)
     }
 
     func testReturningToTheForegroundWithAHealthyLinkOnlyPatchesMissedOutput() async throws {

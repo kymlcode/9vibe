@@ -292,6 +292,42 @@ final class PairingTests: XCTestCase {
         XCTAssertEqual(host.endpoints.last?.absoluteString, "http://192.168.1.99:2308")
     }
 
+    /// Through the relay a dial takes longer than the head start of the remembered address. The backend names the same
+    /// address, so the dial goes on: starting it again made every return to the app twice as slow.
+    func testASlowDialToTheAddressTheBackendConfirmsIsNotStartedAgain() async throws {
+        let id = Identity(), host = Host()
+        let backend = FakeBackend.client { _ in (200, self.answer(id.keys)) }
+        let store = InMemorySecretStore()
+        let p = pairedProfile(id, pending: false)
+        try store.set("longtail", for: p.secretAccount)
+        let timing = HostSession.Timing(openTimeout: 5, probeTimeout: 0.15, reconnectDelays: [0.02], fastDirectTimeout: 0.1, silentDialTimeout: 2)
+        let s = HostSession(profile: p, deviceId: "ios-test", secrets: store, makeWire: { host.make($0) }, makeBackend: { _ in backend }, timing: timing)
+        await s.connect()
+        XCTAssertEqual(host.wires.count, 1)
+
+        host.reply = { w in
+            Task { @MainActor in
+                try? await Task.sleep(nanoseconds: 500_000_000)
+                w.deliver("terminal:ready"); w.deliver("device:approved")
+            }
+        }
+        host.wires[0].drop("the phone slept")
+        for _ in 0..<150 where s.phase != .connected { try? await Task.sleep(nanoseconds: 10_000_000) }
+        XCTAssertEqual(s.phase, .connected)
+        XCTAssertEqual(host.wires.count, 2, "one dial, not one that is given up and another")
+
+        // It is given up when nothing answers at all, also by the second attempt, which has no remembered address.
+        host.reply = { _ in }
+        let short = HostSession.Timing(openTimeout: 30, probeTimeout: 0.15, reconnectDelays: [], fastDirectTimeout: 0.1, silentDialTimeout: 0.3)
+        let t = HostSession(profile: p, deviceId: "ios-test", secrets: store, makeWire: { host.make($0) }, makeBackend: { _ in backend }, timing: short)
+        await t.connect()
+        XCTAssertEqual(t.phase, .failed(.unreachable))
+        let from = Date()
+        await t.retry()
+        XCTAssertEqual(t.phase, .failed(.unreachable))
+        XCTAssertLessThan(Date().timeIntervalSince(from), 3)
+    }
+
     func testCloudBootstrapConnectsWithoutPreStoredTailAndSavesIssuedPermanentTail() async throws {
         let id = Identity(), host = Host()
         host.reply = { w in

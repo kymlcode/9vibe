@@ -260,3 +260,32 @@ What the host guarantees when a folder is deleted, so that a client cannot lose 
 - A list entry of a worktree inside the folder that cannot be removed stays in git until `git worktree prune`.
 
 **Not verified:** Windows and Linux, git older than the one on this Mac, repositories with git-lfs.
+
+## 2026-12-04 — After the first run on a real iPhone: rate control over a relay, and Claude's own model list
+
+The owner measured about 30 pictures/s and 250 ms on Wi-Fi, 20 pictures/s and 450 ms on 5G, both through the relay (`docs/roadmap.md`).
+
+**Rate control** (`remote/video/VideoRateController.js`, `REMOTE_CONFIG.video.rate`):
+- It took a delay that varies for a link that is too slow, and went down to the smallest picture and bitrate. Now the shortest wait of the last 400 ms and of at least the last 8 pictures counts. One wait above 500 ms is enough by itself.
+- At most 16 pictures could be on the way, which is 37 pictures/s at 420 ms. Now 32.
+- What is on the way is also limited to 700 KB, and the bitrate with it: otherwise a link that collapses on a long round trip would have made the viewer wait twice as long as before.
+
+Simulated links, pictures that change all the time, the mean after 20 s:
+
+| Link | Before | Now |
+|---|---|---|
+| 180 to 330 ms, 30 Mbit/s | 26 pictures/s, scale 0.4, 0.4 Mbit/s | 51 pictures/s, full size, 14 Mbit/s |
+| 350 to 500 ms, 20 Mbit/s | 29 pictures/s | 54 pictures/s, scale 0.93 |
+| 420 ms, steady | about 37 pictures/s | 59 pictures/s, full size |
+| 180 to 330 ms, 5 small pictures/s (typing) | scale 0.4, 0.4 Mbit/s | full size |
+| 450 ms, drops to 2 Mbit/s | worst delay 2.9 s | 2.5 s |
+
+Known limit: when a link with a 450 ms round trip drops to 1 Mbit/s, the delay needs about 12 s to settle (6 s before); its worst value is a little lower than before (4.7 s instead of 5.5 s).
+
+The host writes one line every 10 s into `agent.log` (`[remote] video: …`): pictures/s, data rate, picture scale, time to the ack, smallest round trip, queue; and the time from the start to the first confirmed picture.
+
+**Claude models** (`ai/models.js`, `providerHealth.js`, `aiSocket.js`): the list was three old models in our code. Now the installed `claude` is asked: the `initialize` request of its stream-json mode answers with the models of the signed-in account. No message is sent, no hook or MCP server runs, no session is saved. The health monitor asks (at the start, then regularly); a conversation that opens reads the last answer and does not wait. Without an answer there is a built-in list of the four current models. Model names in `env` of `~/.claude/settings.json` (a gateway) stay the whole list.
+
+**Verified:** `videoRate.test.mjs` (19 checks, the relay, typing and collapse cases are new), `videoStream.test.mjs`, `claudeModelCatalog.test.mjs` (8 checks with a fake CLI, new), `aiSocket`, `providerSwitch`, and every file whose name has `ai`, `claude`, `codex`, `provider`, `remote` or `video`: the 6 red ones (`aiDaemonSession`, `aiHookSessionEnv`, `aiModels`, `aiTurnSpan`, `claudeSessionState`, `codexRewind`) are on the known list, and `aiModels` fails in the same one of 12 checks without this change. The real `claude` on this Mac answered the handshake with 13 models. The whole host suite was not run again.
+
+**Not verified:** the real relay and 5G (the numbers above are a simulation), and the host that runs on the owner's Mac, which does not have this version yet.

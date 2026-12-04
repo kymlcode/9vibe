@@ -827,3 +827,9 @@ Start the app with a clean environment (`env -i HOME=… PATH=… TMPDIR="$(getc
 **Found, not fixed:** the host that the app starts prints the pairing screen, with the full key and the one-time code, into `~/.9vibe/logs/mac-app-host.log` (readable by the owner only). It should not be in a log.
 
 **Not verified:** the first capture by the program in the bundle, under the app's Screen Recording permission.
+
+## 2026-12-04 — An empty conversation no longer reloads
+
+`ConversationModel.refresh()` showed the loading screen with every poll of a conversation without messages. Only the first read and the new `retry()` (the Retry button) do that now. `AgentCatalog` has the four current Claude models for a host that sends no list. The same change as on iOS (`docs/ios-app.md`).
+
+**Verified:** `WorkbenchCore` 47 tests pass, Release build into a separate DerivedData folder. **Not verified:** the new build was not started; the running TAO.app is the one before.

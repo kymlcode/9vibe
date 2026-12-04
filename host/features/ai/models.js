@@ -7,7 +7,7 @@ import { createRequire } from "node:module";
 import { PATHS } from "../../lib/constants.js";
 import { writeJsonAtomic } from "../../lib/atomicFile.js";
 import { getExtendedEnv } from "./adapters/env.js";
-import { AI_MODEL_CACHE_TTL_MS } from "./constants.js";
+import { AI_MODEL_CACHE_TTL_MS, claudeBin } from "./constants.js";
 
 const require = createRequire(import.meta.url);
 
@@ -22,12 +22,27 @@ const SLOTS = [
 
 const CLAUDE_EFFORTS = ["low", "medium", "high", "xhigh", "max"];
 
-// Fallback aliases when no custom models are configured.
+// Shown until the installed CLI has reported its own list. `alias` is the name `/model` accepts.
 const FALLBACK = [
-  { id: "claude-opus-4-6", label: "Claude Opus 4.6", short: "Opus 4.6", efforts: CLAUDE_EFFORTS, defaultEffort: "high" },
-  { id: "claude-sonnet-4-6", label: "Claude Sonnet 4.6", short: "Sonnet 4.6", efforts: CLAUDE_EFFORTS, defaultEffort: "high" },
-  { id: "claude-haiku-4-5", label: "Claude Haiku 4.5", short: "Haiku 4.5", efforts: ["low", "medium", "high"], defaultEffort: "medium" },
+  { id: "claude-opus-5-5", alias: "opus", label: "Opus 5.5", short: "Opus 5.5", desc: "", provider: "claude", efforts: CLAUDE_EFFORTS, defaultEffort: "high" },
+  { id: "claude-sonnet-5-5", alias: "sonnet", label: "Sonnet 5.5", short: "Sonnet 5.5", desc: "", provider: "claude", efforts: CLAUDE_EFFORTS, defaultEffort: "high" },
+  { id: "claude-fable-5-2", alias: "fable", label: "Fable 5.2", short: "Fable 5.2", desc: "", provider: "claude", efforts: CLAUDE_EFFORTS, defaultEffort: "high" },
+  { id: "claude-haiku-5-5", alias: "haiku", label: "Haiku 5.5", short: "Haiku 5.5", desc: "", provider: "claude", efforts: CLAUDE_EFFORTS, defaultEffort: "high" },
 ];
+
+// The stream-json handshake lists the models of the signed-in account; stdin closes after it, so no message is sent.
+const CLAUDE_CATALOG_ARGS = [
+  "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
+  "--no-session-persistence", "--strict-mcp-config", "--setting-sources", "user",
+  "--settings", JSON.stringify({ disableAllHooks: true }), "--tools", ""
+];
+const CLAUDE_CATALOG_REQUEST = JSON.stringify({
+  type: "control_request", request_id: "models", request: { subtype: "initialize" }
+}) + "\n";
+const CLAUDE_CATALOG_TIMEOUT_MS = 6000;
+
+// Last list the CLI reported; kept when a later handshake fails.
+let claudeCliModels = [];
 
 const CODEX_CATALOG_TIMEOUT_MS = 5000;
 const OPENCODE_CATALOG_TIMEOUT_MS = 10000;
@@ -51,12 +66,58 @@ function claudeModelEffort(settings, modelId) {
   return typeof settings?.effortLevel === "string" ? settings.effortLevel.trim() : "";
 }
 
+export function parseClaudeModelFrames(stdout) {
+  for (const line of String(stdout || "").split("\n")) {
+    let frame;
+    try { frame = JSON.parse(line); } catch { continue; }
+    const models = frame?.type === "control_response" ? frame.response?.response?.models : null;
+    if (!Array.isArray(models)) continue;
+    const options = [];
+    for (const m of models) {
+      const id = String(m?.resolvedModel || m?.value || "").trim();
+      // "default" only names the recommended model; the model has its own row.
+      if (!id || m.value === "default" || options.some((o) => o.id === id)) continue;
+      const label = m.displayName || id;
+      options.push({
+        id,
+        alias: m.value || id,
+        label,
+        short: label,
+        desc: m.description || "",
+        provider: "claude",
+        efforts: Array.isArray(m.supportedEffortLevels) ? m.supportedEffortLevels : []
+      });
+    }
+    // The first option is what a new conversation runs, so it has to be the CLI's own default.
+    const recommended = models.find((m) => m?.value === "default")?.resolvedModel;
+    const at = options.findIndex((o) => o.id === recommended);
+    if (at > 0) options.unshift(...options.splice(at, 1));
+    return options;
+  }
+  return [];
+}
+
+async function refreshClaudeCliModels() {
+  const out = await spawnStdoutAsync(claudeBin(), CLAUDE_CATALOG_ARGS, {
+    input: CLAUDE_CATALOG_REQUEST,
+    timeoutMs: CLAUDE_CATALOG_TIMEOUT_MS
+  });
+  const models = parseClaudeModelFrames(out);
+  if (models.length > 0) claudeCliModels = models;
+}
+
+function claudeCatalogEntry(name) {
+  const clean = String(name || "").trim().toLowerCase();
+  const catalog = claudeCliModels.length > 0 ? claudeCliModels : FALLBACK;
+  return catalog.find((m) => m.id.toLowerCase() === clean || m.alias.toLowerCase() === clean) || null;
+}
+
 export function listModelOptions() {
   const settings = readClaudeSettings();
   const env = settings.env || {};
   const options = [];
   const seen = new Set();
-  const pushOption = (id, label, desc = "") => {
+  const pushOption = (id, label, desc = "", efforts = CLAUDE_EFFORTS) => {
     const clean = typeof id === "string" ? id.trim() : "";
     if (!clean || seen.has(clean.toLowerCase())) return;
     seen.add(clean.toLowerCase());
@@ -66,17 +127,20 @@ export function listModelOptions() {
       short: label || clean,
       desc,
       provider: "claude",
-      efforts: CLAUDE_EFFORTS,
-      defaultEffort: claudeModelEffort(settings, clean) || "high"
+      efforts,
+      defaultEffort: efforts.length > 0 ? claudeModelEffort(settings, clean) || "high" : ""
     });
   };
 
   if (typeof settings.model === "string" && settings.model.trim()) {
     const alias = settings.model.trim();
     const slot = SLOTS.find(([, label]) => label.toLowerCase() === alias.toLowerCase());
-    const resolved = (slot && typeof env[slot[0]] === "string" && env[slot[0]].trim()) ? env[slot[0]].trim() : alias;
+    const custom = (slot && typeof env[slot[0]] === "string") ? env[slot[0]].trim() : "";
+    const known = custom ? null : claudeCatalogEntry(alias);
+    const resolved = custom || known?.id || alias;
     const slotName = slot ? env[`${slot[0]}_NAME`] : "";
-    pushOption(resolved, (typeof slotName === "string" && slotName.trim()) || resolved, "Default in ~/.claude/settings.json");
+    const label = (typeof slotName === "string" && slotName.trim()) || known?.label || resolved;
+    pushOption(resolved, label, "Default in ~/.claude/settings.json", known?.efforts);
   }
   if (typeof env.ANTHROPIC_MODEL === "string" && env.ANTHROPIC_MODEL.trim()) {
     pushOption(env.ANTHROPIC_MODEL.trim(), env.ANTHROPIC_MODEL.trim(), "ANTHROPIC_MODEL");
@@ -88,7 +152,12 @@ export function listModelOptions() {
     pushOption(id, customName || id, fallbackLabel);
   }
 
-  return options.length > 0 ? options : FALLBACK;
+  // Models named in env mean a gateway with ids of its own; the account's list does not apply there.
+  if (["ANTHROPIC_MODEL", ...SLOTS.map(([key]) => key)].some((key) => typeof env[key] === "string" && env[key].trim())) return options;
+  for (const m of claudeCliModels.length > 0 ? claudeCliModels : FALLBACK) {
+    pushOption(m.id, m.label, m.desc, m.efforts);
+  }
+  return options;
 }
 
 const FALLBACK_CODEX_MODELS = [
@@ -565,7 +634,7 @@ const DEFAULT_MODEL_READERS = {
     const alias = typeof settings.model === "string" ? settings.model.trim() : "";
     if (alias) {
       const slot = SLOTS.find(([, label]) => label.toLowerCase() === alias.toLowerCase());
-      return (slot && typeof env[slot[0]] === "string" && env[slot[0]].trim()) || alias;
+      return (slot && typeof env[slot[0]] === "string" && env[slot[0]].trim()) || claudeCatalogEntry(alias)?.id || alias;
     }
     if (typeof env.ANTHROPIC_MODEL === "string" && env.ANTHROPIC_MODEL.trim()) {
       return env.ANTHROPIC_MODEL.trim();
@@ -1063,6 +1132,7 @@ export async function listModelOptionsForAsync(engine) {
   const run = (async () => {
     switch (engine) {
       case "claude":
+        await refreshClaudeCliModels();
         return listModelOptions();
       case "codex": {
         const profileOptions = readCodexProfiles();

@@ -212,6 +212,8 @@ export const REMOTE_CONFIG = {
     // Display plugged in, unplugged or resized while streaming.
     monitorCheckMs: 3000,
     qualityEveryMs: 1000,
+    // One line in the log about what the viewer really gets.
+    statsEveryMs: 10000,
     // A capture program that does not answer this long hangs.
     pingMs: 2000,
     // The capture program ends this long after the last viewer left.
@@ -229,7 +231,12 @@ export const REMOTE_CONFIG = {
       smoothing: 0.25,
       assumedRoundTripMs: 50,
       roundTripWindowMs: 30000,
-      // Time the pictures wait on the way: above high the link is too slow for the bitrate, below low it has room.
+      // Time every picture of the last `standingMs`, and at least the last `standingPictures`, waited on the way: above high the
+      // link is too slow for the bitrate, below low it has room.
+      standingMs: 400,
+      standingPictures: 8,
+      // No link varies this much: the pictures before it say nothing any more.
+      surelyQueueMs: 500,
       highQueueMs: 90,
       lowQueueMs: 30,
       keyQueueMs: 400,
@@ -244,9 +251,10 @@ export const REMOTE_CONFIG = {
       // Pictures on the way at once: enough to fill one round trip, never so many that they pile up.
       windowMarginMs: 50,
       minWindow: 3,
-      maxWindow: 16,
+      maxWindow: 32,
       shrinkQueueMs: 150,
       minWindowBytes: 64 * 1024,
+      maxWindowBytes: 700 * 1024,
       byteWindowMarginMs: 200,
       fullFpsBitrate: 1_500_000,
       lowFps: 30,
@@ -364,6 +372,7 @@ export const REMOTE_CONFIG = {
   logging: {
     lifecycle: false,
     errors: true,
+    video: true,
     dpiDetection: false,
     focus: false,
     focusEveryFrames: 60,

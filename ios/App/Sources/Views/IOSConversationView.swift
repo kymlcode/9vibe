@@ -842,7 +842,7 @@ struct IOSConversationView: View {
                                 .font(.caption)
                                 .foregroundStyle(theme.swiftUIMuted)
                                 .multilineTextAlignment(.center)
-                            Button("Retry") { Task { await conversation.refresh() } }
+                            Button("Retry") { Task { await conversation.retry() } }
                                 .buttonStyle(.borderedProminent)
                                 .tint(theme.swiftUIAccent)
                                 .controlSize(.small)
@@ -2174,9 +2174,10 @@ struct IOSConversationView: View {
         switch agent {
         case .claude:
             return [
-                .init(engine: "claude", id: "claude-opus-4-6", displayName: "Opus 4.6", badge: nil, description: "", efforts: ["low", "medium", "high", "max"], defaultEffort: "high"),
-                .init(engine: "claude", id: "claude-sonnet-4-6", displayName: "Sonnet 4.6", badge: nil, description: "", efforts: ["low", "medium", "high"], defaultEffort: "medium"),
-                .init(engine: "claude", id: "claude-haiku-4-5", displayName: "Haiku 4.5", badge: nil, description: "", efforts: ["low", "medium"], defaultEffort: "low"),
+                .init(engine: "claude", id: "claude-opus-5-5", displayName: "Opus 5.5", badge: nil, description: "", efforts: ["low", "medium", "high", "xhigh", "max"], defaultEffort: "high"),
+                .init(engine: "claude", id: "claude-sonnet-5-5", displayName: "Sonnet 5.5", badge: nil, description: "", efforts: ["low", "medium", "high", "xhigh", "max"], defaultEffort: "high"),
+                .init(engine: "claude", id: "claude-fable-5-2", displayName: "Fable 5.2", badge: nil, description: "", efforts: ["low", "medium", "high", "xhigh", "max"], defaultEffort: "high"),
+                .init(engine: "claude", id: "claude-haiku-5-5", displayName: "Haiku 5.5", badge: nil, description: "", efforts: ["low", "medium", "high", "xhigh", "max"], defaultEffort: "high"),
             ]
         case .codex:
             return [

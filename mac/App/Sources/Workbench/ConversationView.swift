@@ -738,7 +738,7 @@ struct ConversationView: View {
                         case .failed(let message) where conversation.allItems.isEmpty:
                             EmptyStateView(symbol: "exclamationmark.triangle", title: "Could not load the conversation",
                                            detail: LocalizedStringKey(message)) {
-                                Button("Retry") { Task { await conversation.refresh() } }
+                                Button("Retry") { Task { await conversation.retry() } }
                                     .t3Tooltip("Reload conversation history")
                             }
                         default:

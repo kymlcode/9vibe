@@ -1164,3 +1164,19 @@ Contains the hardware video with its readout and the working folders per task (t
 - `Upload succeeded` at 10:36 JST. App Store Connect reports `VALID`, and `MISSING_EXPORT_COMPLIANCE` for internal testing: the account holder answers that question, then the build can be installed.
 
 **Not verified:** everything on a real iPhone. On iPad and iPhone Duo only the welcome screen was looked at.
+
+## 2026-12-04 — After the first run of 0.1.49 on a real iPhone
+
+What the owner reported, and what was changed:
+
+- **5 s until the picture is back after the background or the lock screen.** The dial to the remembered address was closed after 1.2 s although a good one through the relay takes about 1.3 s, and then started again. Now it goes on when the backend confirms the address. It is still closed after 1.2 s when the backend names another address or fails, and any dial ends after 8 s without a word from the computer (it could hang for 180 s). Waiting for the person at the computer keeps its 180 s.
+- The desktop stream is asked for as soon as the computer let the phone in, before the lists are loaded, and is not started over while its first picture is on the way (it was asked for three times). A link that does not answer the probe is treated like a drop, so the old picture stays on screen.
+- **A connection that drops while the lists load** used to count as connected, and nothing reconnected until the app was opened again. Found in the review, fixed.
+- **An empty conversation showed the loading screen again and again**: every poll did that. Only the first read and Retry show it now, and one failed poll does not replace a loaded conversation with the error page. The same on the Mac.
+- **The list of models** comes from the host (`docs/host-real.md`); the built-in one has the four current Claude models.
+
+**Verified**
+- `VibeAppTests` on the iPhone 18 Pro, iPad Pro 13-inch (M5) and iPhone Duo simulators (iOS 27.2): 199 tests, 1 skipped, 0 failures on each. Six are new. With the old behaviour put back, each of them fails.
+- `(cd ios/VibeTransport && swift test)`: 429 tests, 17 skipped, 0 failures.
+
+**Not verified:** a real iPhone. The time until the picture is back should be 2 to 3.5 s through the relay; that is calculated from the round trips, not measured.

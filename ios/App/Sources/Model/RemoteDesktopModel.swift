@@ -232,7 +232,12 @@ final class RemoteDesktopModel {
         if tookOwnership {
             wireDesktopCallbacks()
         }
-        guard host.phase == .connected else { return }
+        guard host.isAdmitted else { return }
+        // Asked for on this connection already: starting over only makes the first picture later. The watchdog repeats a lost request.
+        if !tookOwnership, desktop.isBoundToCurrentConnection, desktop.state == .waitingForHost || desktop.state == .stillWaiting {
+            if startWatchdogTask == nil { scheduleStartWatchdog() }     // it ended when the view was hidden
+            return
+        }
         if !desktop.isBoundToCurrentConnection || desktop.state != .streaming {
             if desktop.state != .idle || !desktop.isBoundToCurrentConnection {
                 desktop.stop()
@@ -261,7 +266,7 @@ final class RemoteDesktopModel {
             while !Task.isCancelled {
                 try? await Task.sleep(nanoseconds: 2_500_000_000)
                 guard !Task.isCancelled, let self, self.visible, !self.obscured, self.foreground else { return }
-                guard self.host.phase == .connected else { continue }
+                guard self.host.isAdmitted else { continue }
                 if !self.desktop.isOwner(self) || !self.desktop.isBoundToCurrentConnection || self.desktop.state == .idle {
                     self.ensureLiveStream()
                 }
@@ -440,7 +445,7 @@ final class RemoteDesktopModel {
     /// The connection came back (or went away): restart the stream on the new one, or let go of the old one.
     func connectionPhaseChanged() {
         disarm(.connectionChanged)
-        if host.phase == .connected {
+        if host.isAdmitted {
             if visible && !obscured {
                 ensureLiveStream()
                 startLiveHealthLoop()
@@ -479,7 +484,7 @@ final class RemoteDesktopModel {
             for delayNs: UInt64 in [220_000_000, 650_000_000, 1_300_000_000, 2_200_000_000] {
                 try? await Task.sleep(nanoseconds: delayNs)
                 guard !Task.isCancelled, let self, self.visible, !self.obscured, self.foreground else { return }
-                guard self.host.phase == .connected else { continue }
+                guard self.host.isAdmitted else { continue }
                 if !self.desktop.isOwner(self) {
                     self.wireDesktopCallbacks()
                 }
@@ -513,7 +518,7 @@ final class RemoteDesktopModel {
         // Start immediately with `fastStart: true` (lightweight Frame 1 preview) whenever the Remote Desktop view is
         // visible and connected — never block an on-screen desktop window behind terminal warm-up replay or an unmeasured
         // initial SwiftUI layout pass on cold start.
-        guard visible, !obscured, foreground, host.phase == .connected, desktop.isOwner(self) else { return }
+        guard visible, !obscured, foreground, host.isAdmitted, desktop.isOwner(self) else { return }
         guard desktopState == .idle else { return }
         let effectiveViewer = viewer ?? (
             width: Double(max(UIScreen.main.bounds.width, 320)),
@@ -579,7 +584,7 @@ final class RemoteDesktopModel {
     // MARK: pointer (percent of the screen)
 
     private func recoverOwnershipIfNeededForInput() {
-        guard visible, !obscured, foreground, host.phase == .connected else { return }
+        guard visible, !obscured, foreground, host.isAdmitted else { return }
         if !desktop.isOwner(self) || !desktop.isBoundToCurrentConnection {
             ensureLiveStream()
         }

@@ -216,11 +216,11 @@ export async function probeClaudeProvider(installed) {
   const label = meta?.label || "Claude Code";
   const short = meta?.short || "Claude";
   const checkedAt = Date.now();
-  const modelOptions = listModelOptions() || [];
-  const defaultModel = defaultModelForProvider(AI_ENGINES.CLAUDE, modelOptions);
-  const defaultEffort = defaultEffortForProvider(AI_ENGINES.CLAUDE, modelOptions, defaultModel);
 
   if (!installed) {
+    const modelOptions = listModelOptions();
+    const defaultModel = defaultModelForProvider(AI_ENGINES.CLAUDE, modelOptions);
+    const defaultEffort = defaultEffortForProvider(AI_ENGINES.CLAUDE, modelOptions, defaultModel);
     return {
       engine: AI_ENGINES.CLAUDE,
       label,
@@ -241,10 +241,13 @@ export async function probeClaudeProvider(installed) {
 
   const bin = claudeBin();
   const customAuth = detectClaudeCustomAuth();
-  const [authRes, verRes] = await Promise.all([
+  const [authRes, verRes, modelOptions] = await Promise.all([
     runProbeCommand(bin, ["auth", "status"], { timeoutMs: DEFAULT_PROBE_TIMEOUT_MS }),
-    runProbeCommand(bin, ["--version"], { timeoutMs: 4_000 })
+    runProbeCommand(bin, ["--version"], { timeoutMs: 4_000 }),
+    listModelOptionsForAsync(AI_ENGINES.CLAUDE)
   ]);
+  const defaultModel = defaultModelForProvider(AI_ENGINES.CLAUDE, modelOptions);
+  const defaultEffort = defaultEffortForProvider(AI_ENGINES.CLAUDE, modelOptions, defaultModel);
   const version = parseVersionText(verRes.stdout || verRes.stderr);
 
   let parsed = null;
