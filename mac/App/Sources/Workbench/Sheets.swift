@@ -316,7 +316,7 @@ struct CommandPalette: View {
 
     private var items: [Item] {
         var out: [Item] = []
-        for row in SessionGrouping.filter(model.allRows, query: query) {
+        for row in SessionGrouping.filter(model.allRows, query: query) where model.session(for: row.computerID)?.isConnected == true {
             let computer = model.session(for: row.computerID)?.profile.name ?? ""
             out.append(Item(id: row.id, title: row.summary.name,
                             subtitle: [computer, row.folder.map { ($0 as NSString).lastPathComponent }].compactMap { $0 }.joined(separator: " · "),

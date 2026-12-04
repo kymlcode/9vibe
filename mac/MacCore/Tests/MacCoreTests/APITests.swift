@@ -119,6 +119,18 @@ final class HostAPITests: XCTestCase {
         XCTAssertEqual(StubProtocol.seen.last?.method, "POST")
     }
 
+    func testTheLocalKeyIsReadOnlyWhenAskedFor() async throws {
+        StubProtocol.routes["/api/key/local"] = (200, #"{"key":"sk-abcd1234-qrstuvwx-mnpqrstu","hostPublicKey":"E","hostX25519Key":"X"}"#)
+        let key = try await api.localKey()
+        XCTAssertEqual(key, LocalKey(key: "sk-abcd1234-qrstuvwx-mnpqrstu", hostPublicKey: "E", hostX25519Key: "X"))
+        StubProtocol.routes = [:]
+        do { _ = try await api.localKey(); XCTFail("no key") } catch {}
+    }
+
+    func testAnswersOfTheHostNeverReachAnOnDiskCache() {
+        XCTAssertNil(HostAPI.uncached.configuration.urlCache)
+    }
+
     func testTheClientOnlyEverTalksToLoopback() {
         XCTAssertEqual(api.base.host, "127.0.0.1")
         XCTAssertEqual(HostAPI(port: 4444).base.absoluteString, "http://127.0.0.1:4444")

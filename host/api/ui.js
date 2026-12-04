@@ -333,6 +333,7 @@ export function handleStateGet(req, res) {
   // localIp + loopbackOrigin ride along so a page served elsewhere (the web dev
   // server) can open the direct carriers without waiting on the Worker — the
   // tunnel only feeds the tunnel rung.
+  res.setHeader("Cache-Control", "no-store"); // it holds the key
   jsonOk(res, {
     ...uiState, ...cachedPermissions, desktopEnabled, remoteAvailable,
     localIp: getLocalEndpoint(), loopbackOrigin: getLoopbackOrigin(),

@@ -4537,6 +4537,28 @@
         }
       }
     },
+    "Starting TAO on this Mac…": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在启动本机的 TAO 服务…"
+          }
+        }
+      }
+    },
+    "TAO is not running on this Mac": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "本机的 TAO 服务没有运行"
+          }
+        }
+      }
+    },
     "The folder has changes you have not seen yet. Look at it again before deleting it." : {
       "extractionState" : "manual",
       "localizations" : {
@@ -4676,6 +4698,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "电脑不允许访问该文件夹。"
+          }
+        }
+      }
+    },
+    "The host on this Mac did not give its key. Restart it from the menu bar.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "本机服务没有给出连接密钥，请在菜单栏里重启它。"
           }
         }
       }
@@ -6722,17 +6755,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "远程访问"
-          }
-        }
-      }
-    },
-    "Remote access is off on this Mac, so no pairing code can be made. Turn it on in the menu bar.": {
-      "extractionState": "manual",
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "本机已关闭远程访问，无法生成配对码。请在菜单栏中打开。"
           }
         }
       }
@@ -9286,17 +9308,6 @@
         }
       }
     },
-    "The host could not make a pairing code.": {
-      "extractionState": "manual",
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "主机无法生成配对码。"
-          }
-        }
-      }
-    },
     "The host failed to start several times.": {
       "extractionState": "manual",
       "localizations": {
@@ -10302,6 +10313,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "编写提交信息并提交"
+          }
+        }
+      }
+    },
+    "Your sessions are kept. Start it to go on working.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "会话都还在，启动后就能接着用。"
           }
         }
       }

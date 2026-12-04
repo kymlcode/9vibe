@@ -48,11 +48,20 @@ public final class ComputerSession {
     @ObservationIgnored public var onProfileChanged: ((ComputerProfile) -> Void)?
     /// The key was proven and the computer is asking its person to allow this device.
     @ObservationIgnored public var onAwaitingApproval: ((ComputerSession) -> Void)?
+    /// Let in, with its lists loaded (after every reconnect too).
+    @ObservationIgnored public var onConnected: ((ComputerSession) -> Void)?
     /// A live status change after the first snapshot (not fired for the initial hydration).
     @ObservationIgnored public var onStatusTransition: ((_ terminalID: String, _ previous: TerminalSession.AgentStatus.State?, _ next: TerminalSession.AgentStatus) -> Void)?
 
+    /// This Mac only: the key its host uses right now. Asked for when the host refuses the stored one (the key was regenerated).
+    @ObservationIgnored public var currentLocalKey: (@MainActor () async -> LocalHostKey?)?
+
     public let deviceId: String
+    /// Waiting for the person at the computer (includes the connect itself).
     public var openTimeout: TimeInterval = 180
+    /// How long a dial may go without a word from the computer. Over loopback an answer takes milliseconds; a dial that hits the
+    /// port before the host listens hears nothing at all.
+    public var silentDialTimeout: TimeInterval
     /// Pauses between automatic reconnects; the last one repeats while the failure is one that can fix itself.
     public var reconnectDelays: [TimeInterval] = [0.3, 1, 2.5, 5, 10, 20]
     /// How long a new shell gets before an agent command is typed into it (zsh discards input before its first prompt).
@@ -61,6 +70,8 @@ public final class ComputerSession {
     @ObservationIgnored private let secrets: SecretStore
     @ObservationIgnored private let makeWire: (HostEndpoint) -> WireSocket?
     @ObservationIgnored private let makeBackend: (URL) -> BackendClient
+    @ObservationIgnored private let lists: SessionListCache?
+    @ObservationIgnored private var savedLists: SessionListCache.Lists?
     @ObservationIgnored private var connection: HostConnection?
     @ObservationIgnored private var subscriptions: [HostConnection.Subscription] = []
     @ObservationIgnored private var attempt = 0
@@ -79,15 +90,33 @@ public final class ComputerSession {
 
     public init(profile: ComputerProfile, deviceId: String, secrets: SecretStore,
                 makeWire: @escaping (HostEndpoint) -> WireSocket? = { _ in nil },
-                makeBackend: @escaping (URL) -> BackendClient = { BackendClient(baseURL: $0) }) {
+                makeBackend: @escaping (URL) -> BackendClient = { BackendClient(baseURL: $0) },
+                lists: SessionListCache? = nil) {
         self.profile = profile
         self.deviceId = deviceId
         self.secrets = secrets
         self.makeWire = makeWire
         self.makeBackend = makeBackend
+        self.lists = lists
+        silentDialTimeout = profile.kind == .thisMac ? 2 : 8
+        if let remembered = lists?.load(for: profile.id) {
+            savedLists = remembered
+            terminals = remembered.terminals
+            workspaces = remembered.workspaces
+        }
     }
 
     public var isConnected: Bool { phase == .connected }
+
+    /// The lists from last time can be shown (not used) while the connection is on its way.
+    public var showsRememberedLists: Bool {
+        guard !terminals.isEmpty || !workspaces.isEmpty else { return false }
+        switch phase {
+        case .idle, .connecting, .awaitingApproval: return true
+        case .failed: return isReconnecting
+        case .connected: return false
+        }
+    }
 
     /// What the computer shows when asking to allow this device (same 12 characters the host prints).
     public var deviceCode: String { String(deviceId.prefix(12)) }
@@ -102,21 +131,35 @@ public final class ComputerSession {
     // MARK: connecting
 
     public func connect() async {
+        let mine = attempt + 1
+        await connectOnce()
+        guard mine == attempt, case .failed = phase else { return }       // not this try's business any more
+        scheduleReconnect()
+    }
+
+    /// One try. Whoever calls it decides about the next one.
+    private func connectOnce() async {
         switch phase {
         case .idle, .failed: break
         case .connecting, .awaitingApproval, .connected: return
         }
         phase = .connecting
+        attempt += 1
+        let mine = attempt
         let tail: String
         do {
-            guard let stored = try secrets.get(profile.secretAccount), !stored.isEmpty else { phase = .failed(.noKey); return }
-            tail = stored
+            if let stored = try secrets.get(profile.secretAccount), !stored.isEmpty {
+                tail = stored
+            } else if let fresh = await renewedLocalTail(insteadOf: nil, attempt: mine) {
+                tail = fresh
+            } else {
+                if mine == attempt { phase = .failed(.noKey) }
+                return
+            }
         } catch {
             phase = .failed(.other(String(describing: error)))
             return
         }
-        attempt += 1
-        let mine = attempt
         var address = profile.serverURL
         if let backend = profile.backendURL {
             switch await resolveAddress(via: backend) {
@@ -129,22 +172,55 @@ public final class ComputerSession {
                     address = cached                       // backend down: the last verified address may still work
                 } else {
                     phase = .failed(failure)
-                    scheduleReconnect()
                     return
                 }
             }
             guard mine == attempt, phase == .connecting else { return }
         }
         do {
-            let conn = try await dial(address, tail: tail)
+            let conn: HostConnection
+            do {
+                conn = try await dial(address, tail: tail)
+            } catch let refusal as HostError where Self.mayBeAStaleKey(refusal) {
+                guard let fresh = await renewedLocalTail(insteadOf: tail, attempt: mine) else { throw refusal }
+                conn = try await dial(address, tail: fresh)
+            }
             guard connection === conn, mine == attempt else { return }
             await finishConnected(on: conn)
         } catch {
             guard mine == attempt else { return }
             let waiting = phase == .awaitingApproval
             phase = .failed(Self.failure(for: error, waitingForPerson: waiting, pendingCode: profile.pendingTempKey != nil))
-            scheduleReconnect()
         }
+    }
+
+    /// A refused key, or silence: after several wrong keys the host holds its refusal back for longer than a dial may stay silent.
+    private static func mayBeAStaleKey(_ error: HostError) -> Bool {
+        switch error {
+        case .rejected(.mismatch), .connectionLost: true
+        default: false
+        }
+    }
+
+    /// This Mac's host is known to answer now: connect at once instead of sitting out a dial or a pause begun before it did.
+    public func hostIsUp() async {
+        switch phase {
+        case .connected, .awaitingApproval: return
+        case .idle, .connecting, .failed: await retry()
+        }
+    }
+
+    /// The host on this Mac refused the stored key: its key was regenerated. Takes over the current one, which only a program on
+    /// this Mac can ask for. Nil when there is nothing newer, or when the host is not the one that was pinned (the pins stay).
+    private func renewedLocalTail(insteadOf refused: String?, attempt mine: Int) async -> String? {
+        guard profile.kind == .thisMac, let currentLocalKey, let key = await currentLocalKey(), mine == attempt else { return nil }
+        if let pinned = profile.hostX25519, pinned != key.hostKeys.x25519 { return nil }
+        if let pinned = profile.hostEd25519, pinned != key.hostKeys.ed25519 { return nil }
+        guard key.tail != refused || profile.pendingTempKey != nil else { return nil }
+        do { try secrets.set(key.tail, for: profile.secretAccount) } catch { return nil }
+        profile = key.profile(name: profile.name, replacing: profile, loopbackURL: profile.serverURL)
+        onProfileChanged?(profile)
+        return key.tail
     }
 
     /// The user leaves this computer (or removes it).
@@ -186,6 +262,12 @@ public final class ComputerSession {
             self?.pairingCompleted()
         }
         connection = conn
+        let silence = Task { [weak conn, silentDialTimeout] in
+            try? await Task.sleep(nanoseconds: UInt64(silentDialTimeout * 1_000_000_000))
+            guard !Task.isCancelled, let conn, conn.state == .connecting else { return }
+            conn.close()
+        }
+        defer { silence.cancel() }
         do {
             try await conn.open(timeout: openTimeout)
             return conn
@@ -205,8 +287,10 @@ public final class ComputerSession {
         try? TerminalSession.requestStatusState(on: conn)
         await refreshTerminals()
         guard connection === conn else { return }
+        guard conn.state == .admitted else { connectionLost(); return }      // dropped while the lists loaded
         phase = .connected
         isReconnecting = false
+        onConnected?(self)
     }
 
     private func resolveAddress(via backend: URL) async -> Result<URL, Failure> {
@@ -266,9 +350,11 @@ public final class ComputerSession {
         }
     }
 
+    /// Tries again after growing pauses while the failure can fix itself. One loop at a time: a new one replaces the old, which
+    /// then leaves the state alone.
     private func scheduleReconnect() {
-        reconnectTask?.cancel()
         guard shouldKeepRetrying, !reconnectDelays.isEmpty else { isReconnecting = false; return }
+        reconnectTask?.cancel()
         isReconnecting = true
         let delays = reconnectDelays
         reconnectTask = Task { [weak self] in
@@ -279,7 +365,8 @@ public final class ComputerSession {
                 try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
                 guard !Task.isCancelled, let self, self.shouldKeepRetrying else { return }
                 self.phase = .idle
-                await self.connect()
+                await self.connectOnce()
+                guard !Task.isCancelled else { return }
                 if self.phase == .connected || !self.shouldKeepRetrying {
                     self.isReconnecting = false
                     return
@@ -390,8 +477,16 @@ public final class ComputerSession {
 
     public func refreshTerminals() async {
         guard let conn = connection else { return }
-        if let list = try? await TerminalSession.list(on: conn), connection === conn, list != terminals { terminals = list }
-        if let ws = try? await TerminalSession.listWorkspaces(on: conn), connection === conn, ws != workspaces { workspaces = ws }
+        async let sessions = try? TerminalSession.list(on: conn)
+        async let folders = try? TerminalSession.listWorkspaces(on: conn)
+        let (list, ws) = await (sessions, folders)
+        guard connection === conn else { return }
+        if let list, list != terminals { terminals = list }
+        if let ws, ws != workspaces { workspaces = ws }
+        let current = SessionListCache.Lists(terminals: terminals, workspaces: workspaces)
+        guard current != savedLists else { return }
+        savedLists = current
+        lists?.save(current, for: profile.id)
     }
 
     public func status(for terminalID: String?) -> TerminalSession.AgentStatus? {

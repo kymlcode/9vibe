@@ -370,16 +370,19 @@ struct SidebarView: View {
         .padding(.vertical, 5)
 
         if isExpanded {
-            if let session, session.isConnected {
+            if let session, session.isConnected || session.showsRememberedLists {
                 let groups = SessionGrouping.byWorkspace(
                     rows: model.rows(for: profile.id),
                     workspaces: session.workspaces,
                     emptyWorkspaceTitle: String(localized: "Workspace"),
                     otherTerminalsTitle: String(localized: "Other terminals")
                 )
+                // Last time's list while the connection is on its way: to look at, not yet to use.
                 ForEach(groups) { group in
                     workspaceGroupView(group, profile: profile, session: session)
                 }
+                .disabled(!session.isConnected)
+                .opacity(session.isConnected ? 1 : 0.6)
             } else if let session {
                 ComputerPhaseRow(session: session)
                     .padding(.leading, 26)
@@ -1255,8 +1258,13 @@ struct ComputerPhaseRow: View {
         HStack(spacing: 8) {
             switch session.phase {
             case .connecting, .idle:
-                TaoGeometricLoader(size: .small)
-                Text("Connecting…")
+                if session.profile.kind == .thisMac, HostModel.shared.isStopped {
+                    Image(systemName: "power")
+                    Text("TAO is not running on this Mac")
+                } else {
+                    TaoGeometricLoader(size: .small)
+                    Text("Connecting…")
+                }
             case .awaitingApproval:
                 Image(systemName: "lock.shield")
                 Text("Waiting for approval (\(session.deviceCode))")

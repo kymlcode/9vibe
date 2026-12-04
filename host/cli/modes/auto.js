@@ -8,7 +8,7 @@ import { headOf } from "../utils/apiKey.js";
 import { killCloudflared, spawnQuickTunnel } from "../utils/cloudflared.js";
 import { updateTunnelHealthUrl } from "../utils/tunnelHealth.js";
 import {
-  isServerRunning, pushUiState, setStep,
+  apiPost, isServerRunning, pushUiState, setStep,
 } from "../core/localApi.js";
 import { startServerWithRestart, setupExitHandler } from "../core/lifecycle.js";
 import { setupCmdPoller } from "../core/cmdPoller.js";
@@ -28,6 +28,16 @@ async function startServerAndTunnel(selectedKey) {
   await setStep(STEP.PREPARING);
 
   try { killCloudflared(); await new Promise((r) => setTimeout(r, DELAYS.killCloudflaredMs)); } catch {}
+
+  // The server first: this computer's own app uses it over loopback and must not wait for the Worker to answer.
+  const alreadyRunning = await isServerRunning();
+  const serverManager = alreadyRunning
+    ? { getProcess: () => null, shutdown: () => {} }
+    : startServerWithRestart(null, null);
+  const tunnelRef = { current: null };
+  // Registered now, not when all is up: a stop during the wait for the Worker must take the server along.
+  setupExitHandler(serverManager, { kill: () => tunnelRef.current?.kill() });
+  const serverBooted = alreadyRunning ? Promise.resolve() : new Promise((r) => setTimeout(r, DELAYS.serverBootMs));
 
   // User-switched off → local-only boot, no Worker attempt at all. Tell the
   // Worker first: a crash while remote was on leaves agentOnline=1, and login
@@ -51,17 +61,13 @@ async function startServerAndTunnel(selectedKey) {
     needsBackgroundSessionRegister = true;
   }
 
-  const alreadyRunning = await isServerRunning();
-  const serverManager = alreadyRunning
-    ? { getProcess: () => null, shutdown: () => {} }
-    : startServerWithRestart(null, null);
-
-  if (!alreadyRunning) await new Promise((r) => setTimeout(r, DELAYS.serverBootMs));
+  await serverBooted;
+  // The server may have knocked on the signaling room before this key was registered: let it try again.
+  if (remoteOnline && !alreadyRunning) await apiPost("/api/signaling/retry", {});
 
   logger.info("Starting tunnel...");
   await setStep(STEP.CONNECTING);
 
-  const tunnelRef = { current: null };
   let tunnelUrl = "";
   const onUrlUpdate = async (newUrl) => {
     logger.info(`Tunnel URL rotated: ${newUrl}`);
@@ -142,7 +148,7 @@ async function startServerAndTunnel(selectedKey) {
     tunnelPid: tunnelRef.current?.pid,
   });
 
-  return { serverManager, tunnelRef, tunnelUrl, remoteOnline };
+  return { tunnelRef, tunnelUrl, remoteOnline };
 }
 
 export async function autoStartDev() {
@@ -150,13 +156,12 @@ export async function autoStartDev() {
   const keyData = await ensureKeyData();
   logger.info(`Using key: ${maskApiKey(keyData.key)} (${keyData.name})`);
 
-  const { serverManager, tunnelRef, tunnelUrl, remoteOnline } = await startServerAndTunnel(keyData.key);
+  const { tunnelRef, tunnelUrl, remoteOnline } = await startServerAndTunnel(keyData.key);
 
   // Offline: showConnectionInfo would mint a temp key that cannot succeed and
   // its READY fallback would mask the STOPPED state the retry button keys off.
   if (remoteOnline) await showConnectionInfo(keyData.key, tunnelUrl);
   else console.log(`⚠ ${loadSettings().remoteEnabled === false ? "Remote is disabled — enable it in Web UI settings" : "Remote not connected — tap \"remote · offline\" in the Web UI to retry"}. Local mode.`);
-  setupExitHandler(serverManager, tunnelRef.current);
   setupCmdPoller(() => tunnelRef.current, (t) => { tunnelRef.current = t; }, keyData.key);
 
   const startTime = Date.now();

@@ -225,6 +225,18 @@ public struct QuotaSnapshot: Decodable, Equatable, Sendable {
     }
 }
 
+/// What this Mac's own window needs to reach its own host: the connection key and the host's public keys. Asked for only to
+/// connect (the poll never reads it), never shown and never logged.
+public struct LocalKey: Decodable, Equatable, Sendable {
+    public let key: String
+    public let hostPublicKey: String
+    public let hostX25519Key: String
+
+    public init(key: String, hostPublicKey: String, hostX25519Key: String) {
+        self.key = key; self.hostPublicKey = hostPublicKey; self.hostX25519Key = hostX25519Key
+    }
+}
+
 public struct OneTimeKey: Decodable, Equatable, Sendable {
     public let oneTimeKey: String
     public let qrUrl: String
@@ -275,7 +287,15 @@ public struct HostAPI: Sendable {
     public let base: URL
     private let session: URLSession
 
-    public init(port: Int = HostEnvironment.port, session: URLSession = .shared) {
+    /// Nothing the host says goes to disk: `URLSession.shared` keeps answers in `Cache.db`, and `/api/ui/state` holds the key.
+    public static let uncached: URLSession = {
+        let config = URLSessionConfiguration.ephemeral
+        config.urlCache = nil
+        config.requestCachePolicy = .reloadIgnoringLocalCacheData
+        return URLSession(configuration: config)
+    }()
+
+    public init(port: Int = HostEnvironment.port, session: URLSession = HostAPI.uncached) {
         self.base = URL(string: "http://127.0.0.1:\(port)")!
         self.session = session
     }
@@ -301,8 +321,8 @@ public struct HostAPI: Sendable {
     }
 
     /// True when a 9Vibe host answers. Anything else listening on the port does not.
-    public func isHealthy() async -> Bool {
-        guard let data = try? await request("api/health", timeout: 2),
+    public func isHealthy(timeout: TimeInterval = 2) async -> Bool {
+        guard let data = try? await request("api/health", timeout: timeout),
               let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return false }
         return obj["status"] as? String == "ok"
     }
@@ -405,6 +425,10 @@ public struct HostAPI: Sendable {
 
     public func quota() async throws -> QuotaSnapshot {
         try decode(QuotaSnapshot.self, try await request("api/quota", timeout: 20))
+    }
+
+    public func localKey() async throws -> LocalKey {
+        try decode(LocalKey.self, try await request("api/key/local"))
     }
 
     public func newOneTimeKey() async throws -> OneTimeKey {

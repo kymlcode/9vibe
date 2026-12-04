@@ -67,6 +67,30 @@ public struct ComputerProfile: Codable, Identifiable, Equatable, Hashable, Senda
     }
 }
 
+/// The key this Mac's own host uses right now, as its loopback API gives it: enough to connect without a one-time code, without
+/// the backend, and with remote access off.
+public struct LocalHostKey: Equatable, Sendable {
+    public let apiKeyHead: String
+    public let tail: String
+    public let hostKeys: HostKeys
+
+    /// Nil when `key` is not `sk-{machine8}-{rand8}-{rand8}`.
+    public init?(key: String, hostKeys: HostKeys) {
+        let parts = key.split(separator: "-", omittingEmptySubsequences: false)
+        guard parts.count == 4, parts[0] == "sk", parts.dropFirst().allSatisfy({ $0.count == 8 }) else { return nil }
+        apiKeyHead = parts.dropLast().joined(separator: "-")
+        tail = String(parts[3])
+        self.hostKeys = hostKeys
+    }
+
+    /// The profile for this Mac. `replacing` keeps the identity of an earlier one, so the selection and conversations stay.
+    public func profile(name: String, replacing old: ComputerProfile? = nil,
+                        loopbackURL: URL = URL(string: "http://127.0.0.1:2308")!) -> ComputerProfile {
+        ComputerProfile(id: old?.id ?? UUID(), name: old?.name ?? name, kind: .thisMac, serverURL: loopbackURL, apiKeyHead: apiKeyHead,
+                        hostX25519: hostKeys.x25519, hostEd25519: hostKeys.ed25519, addedAt: old?.addedAt ?? Date())
+    }
+}
+
 /// Where device secrets (key tails) are kept. Never UserDefaults, never a file.
 public protocol SecretStore: AnyObject {
     func get(_ account: String) throws -> String?

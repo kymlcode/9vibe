@@ -88,6 +88,13 @@ final class HostModel {
     private var userExplicitlyStopped = false
     private(set) var consecutiveFailures = 0
 
+    /// Not running and not about to: nothing happens until the person acts.
+    var isStopped: Bool {
+        switch phase {
+        case .stopped, .problem: true
+        case .checking, .starting, .running: false
+        }
+    }
     var isRunning: Bool {
         if case .running = phase { return true }
         return false
@@ -182,8 +189,22 @@ final class HostModel {
                 }
                 await self.tick(first: first)
                 first = false
-                try? await Task.sleep(nanoseconds: 1_000_000_000)
+                await self.pauseBetweenTicks()
             }
+        }
+    }
+
+    /// One second; while the host starts, only until it answers, so the window connects the moment it can.
+    private func pauseBetweenTicks() async {
+        guard phase == .starting else {
+            try? await Task.sleep(nanoseconds: 1_000_000_000)
+            return
+        }
+        let end = Date().addingTimeInterval(1)
+        while Date() < end {
+            try? await Task.sleep(nanoseconds: 100_000_000)
+            if Task.isCancelled { return }
+            if await api.isHealthy(timeout: 0.3) { return }
         }
     }
 
@@ -334,10 +355,10 @@ final class HostModel {
             updateSleepAssertion()
             let wasRunning = isRunning
             if case .running(let a) = phase, a == attached {} else { phase = .running(attached: attached); refusal = nil }
-            await refreshHostData()
             if !wasRunning {
                 WorkbenchModel.shared.onHostBecameHealthy()
             }
+            await refreshHostData()
             await offerApproval()
             return
         }
@@ -371,6 +392,12 @@ final class HostModel {
                 start()
                 return
             }
+        }
+        // The app just opened: start at once. The pauses below are for a host that keeps dying.
+        if first && desiredRunning && !userExplicitlyStopped {
+            phase = .starting
+            start()
+            return
         }
         if desiredRunning && keepAlwaysRunning && !userExplicitlyStopped && refusal == nil {
             if restartTask == nil { scheduleAutoRestart(exitStatus: nil) }

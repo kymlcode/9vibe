@@ -7,6 +7,19 @@ struct NineVibeApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
     private let model = HostModel.shared
 
+    init() { Self.dropOnDiskWebCache() }
+
+    /// Versions up to 2026-12-04 let the system keep the local host's answers, the connection key among them, in `Cache.db`.
+    private static func dropOnDiskWebCache() {
+        URLCache.shared = URLCache(memoryCapacity: 8 << 20, diskCapacity: 0)
+        guard let bundleID = Bundle.main.bundleIdentifier,
+              let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first else { return }
+        let folder = caches.appendingPathComponent(bundleID, isDirectory: true)
+        for name in ["Cache.db", "Cache.db-wal", "Cache.db-shm", "fsCachedData"] {
+            try? FileManager.default.removeItem(at: folder.appendingPathComponent(name))
+        }
+    }
+
     var body: some Scene {
         MenuBarExtra {
             MenuContent(model: model)

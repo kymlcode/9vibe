@@ -188,6 +188,8 @@ final class WorkbenchModel {
     @ObservationIgnored private var cachedSkillsByRoot: [String: [SkillScanner.Skill]] = [:]
     @ObservationIgnored private var cachedLocalCatalogByAgent: [String: CLIModelDiscovery.Catalog] = [:]
     @ObservationIgnored private var started = false
+    @ObservationIgnored private var restoredSelection: SessionSelection?
+    @ObservationIgnored private let sessionLists = SessionListCache()
     @ObservationIgnored private var approvingOwnDevice = false
 
     func skills(for workspaceRoot: String?, force: Bool = false) async -> [SkillScanner.Skill] {
@@ -243,11 +245,11 @@ final class WorkbenchModel {
         guard !started else { return }
         started = true
         for profile in computers { makeSession(for: profile) }
-        for session in sessions.values { Task { await session.connect() } }
-        if selection == nil { selection = allRows.first.map { SessionSelection(computerID: $0.computerID, terminalID: $0.terminalID) } }
-        // Automatically connect this Mac once signed in so workspaces & connected-phone sessions appear right away.
-        if auth.isSignedIn && thisMac == nil && HostModel.shared.isRunning && HostModel.shared.remoteEnabled {
-            Task { await pairThisMac() }
+        for session in sessions.values where session.profile.kind == .remote { Task { await session.connect() } }
+        if HostModel.shared.isRunning { connectThisMac() }              // else `onHostBecameHealthy` does it, the moment the host answers
+        if selection == nil {
+            selection = lastSelection ?? firstSelection
+            restoredSelection = selection
         }
         Task {
             await auth.bootstrap()
@@ -340,7 +342,7 @@ final class WorkbenchModel {
 
         Task {
             await syncThisMacHostWithAccount()
-            if thisMac == nil && HostModel.shared.isRunning && HostModel.shared.remoteEnabled {
+            if thisMac == nil && HostModel.shared.isRunning {
                 await pairThisMac()
             }
             // If the host wasn't polled yet during sign-in, verify live approved devices and enter the Workbench
@@ -367,7 +369,7 @@ final class WorkbenchModel {
         isPreviewingPostLoginPairing = false
         let queued = pendingPostAuthAction
         pendingPostAuthAction = nil
-        if auth.isSignedIn && thisMac == nil && HostModel.shared.isRunning && HostModel.shared.remoteEnabled {
+        if auth.isSignedIn && thisMac == nil && HostModel.shared.isRunning {
             Task { await pairThisMac() }
         }
         queued?()
@@ -391,6 +393,7 @@ final class WorkbenchModel {
     /// Called by `HostModel` as soon as the local host becomes reachable so Cloud Connect configures `cloudLink.json`
     /// even when the host starts slightly after launch or sign-in.
     func onHostBecameHealthy() {
+        if started { connectThisMac() }
         guard auth.isSignedIn else { return }
         Task { await syncThisMacHostWithAccount() }
     }
@@ -400,6 +403,35 @@ final class WorkbenchModel {
     func onHostApprovedDevicesChanged() {
         guard auth.isSignedIn else { return }
         Task { await syncThisMacHostWithAccount() }
+    }
+
+    /// The session picked from last time's list may have ended since: then show another one, not "has ended".
+    private func checkRestoredSelection(_ session: ComputerSession) {
+        guard let restored = restoredSelection, restored.computerID == session.profile.id else { return }
+        restoredSelection = nil
+        guard selection == restored, session.summary(for: restored.terminalID) == nil else { return }
+        selection = session.rows.first.map { SessionSelection(computerID: $0.computerID, terminalID: $0.terminalID) } ?? firstSelection
+    }
+
+    private var firstSelection: SessionSelection? {
+        allRows.first.map { SessionSelection(computerID: $0.computerID, terminalID: $0.terminalID) }
+    }
+
+    /// The session that was open when the app was last used, if it is (still) in a list.
+    private var lastSelection: SessionSelection? {
+        guard let saved = UserDefaults.standard.stringArray(forKey: Self.lastSelectionKey), saved.count == 2 else { return nil }
+        return allRows.first { $0.computerID.uuidString == saved[0] && $0.terminalID == saved[1] }
+            .map { SessionSelection(computerID: $0.computerID, terminalID: $0.terminalID) }
+    }
+    private static let lastSelectionKey = "workbench.lastSelection"
+
+    /// The host on this Mac answers: connect to it, or (signed in, first time) add this Mac so its sessions appear right away.
+    private func connectThisMac() {
+        if let mac = thisMac, let session = sessions[mac.id] {
+            Task { await session.hostIsUp() }
+        } else if auth.isSignedIn {
+            Task { await pairThisMac() }
+        }
     }
 
     /// Configures `~/.9vibe/config/cloudLink.json` on the local host and registers this Mac's `apiKeyHead`
@@ -608,8 +640,10 @@ final class WorkbenchModel {
     @discardableResult
     private func makeSession(for profile: ComputerProfile) -> ComputerSession {
         if let existing = sessions[profile.id] { return existing }
-        let session = ComputerSession(profile: profile, deviceId: deviceId, secrets: secrets)
+        let session = ComputerSession(profile: profile, deviceId: deviceId, secrets: secrets, lists: sessionLists)
+        if profile.kind == .thisMac { session.currentLocalKey = { [weak self] in try? await self?.localHostKey() } }
         session.onProfileChanged = { [weak self] updated in self?.replace(updated) }
+        session.onConnected = { [weak self] s in self?.checkRestoredSelection(s) }
         session.onAwaitingApproval = { [weak self] s in self?.approveOwnDeviceIfThisMac(s) }
         session.onStatusTransition = { [weak self, weak session] tid, prev, next in
             guard let self, let session else { return }
@@ -630,20 +664,27 @@ final class WorkbenchModel {
         try? store.save(.init(deviceId: deviceId, computers: computers))
     }
 
-    /// Pairs the workbench with the host on this Mac: mints a one-time code through the loopback API, checks the host's
-    /// keys against the code's fingerprint like any phone would, then dials loopback. The pending-device prompt that
-    /// follows is answered here (and suppressed in the menu bar), because the person at the workbench is at this Mac.
+    /// What this Mac's host says its key is now. A host from before this route answers 404, which throws.
+    private func localHostKey() async throws -> LocalHostKey {
+        let key = try await hostAPI.localKey()
+        guard let parsed = LocalHostKey(key: key.key, hostKeys: HostKeys(ed25519: key.hostPublicKey, x25519: key.hostX25519Key)) else {
+            throw HostAPIError.badBody
+        }
+        return parsed
+    }
+
+    /// Adds this Mac: takes the key and the host's public keys from the loopback API (no internet, no one-time code), then dials
+    /// loopback. The pending-device prompt that follows is answered here (and suppressed in the menu bar), because the person at
+    /// the workbench is at this Mac.
     func pairThisMac() async {
         guard !pairingThisMac else { return }
         pairingThisMac = true
         pairingError = nil
         defer { pairingThisMac = false }
         do {
-            let key = try await hostAPI.newOneTimeKey()
-            let paired = try await PairingFlow.pair(code: key.qrUrl, backend: BackendClient(baseURL: Self.backendURL))
-            let name = Host.current().localizedName ?? String(localized: "This Mac")
-            let profile = ComputerProfile.paired(paired, name: name, kind: .thisMac, backendURL: Self.backendURL)
-            try secrets.set(paired.codeTail, for: profile.secretAccount)
+            let key = try await localHostKey()
+            let profile = key.profile(name: Host.current().localizedName ?? String(localized: "This Mac"))
+            try secrets.set(key.tail, for: profile.secretAccount)
             if let old = thisMac { removeComputer(old) }
             computers.insert(profile, at: 0)
             persist()
@@ -652,8 +693,7 @@ final class WorkbenchModel {
         } catch let e as HostAPIError {
             pairingError = switch e {
             case .unreachable: String(localized: "The host on this Mac is not running. Start it from the menu bar first.")
-            case .badStatus(409): String(localized: "Remote access is off on this Mac, so no pairing code can be made. Turn it on in the menu bar.")
-            default: String(localized: "The host could not make a pairing code.")
+            default: String(localized: "The host on this Mac did not give its key. Restart it from the menu bar.")
             }
         } catch {
             pairingError = Self.describe(error)
@@ -693,6 +733,7 @@ final class WorkbenchModel {
     func removeComputer(_ profile: ComputerProfile) {
         sessions[profile.id]?.disconnect()
         sessions[profile.id] = nil
+        sessionLists.remove(for: profile.id)
         try? secrets.remove(profile.secretAccount)
         computers.removeAll { $0.id == profile.id }
         if selection?.computerID == profile.id { selection = nil }
@@ -764,6 +805,7 @@ final class WorkbenchModel {
     private func selectionChanged(from old: SessionSelection?) {
         if let old, old != selection { conversations[old]?.stopLive() }
         guard let selection, let session = sessions[selection.computerID] else { return }
+        UserDefaults.standard.set([selection.computerID.uuidString, selection.terminalID], forKey: Self.lastSelectionKey)
         session.markSeen(selection.terminalID)
         WorkbenchNotifications.shared.clearDelivered(computerID: selection.computerID, terminalID: selection.terminalID)
         updateDockBadge()

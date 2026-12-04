@@ -419,6 +419,195 @@ final class ComputerSessionTests: XCTestCase {
         XCTAssertEqual(session.phase, .connected)
     }
 
+    // MARK: this Mac's own host
+
+    private func localKey(tail: String, x25519: String = "X") throws -> LocalHostKey {
+        try XCTUnwrap(LocalHostKey(key: "sk-abcd1234-newhead1-\(tail)", hostKeys: HostKeys(ed25519: "E", x25519: x25519)))
+    }
+
+    private func session(tail: String?, wires: [FakeWire], secrets: InMemorySecretStore, x25519: String? = nil,
+                         lists: SessionListCache? = nil) throws -> ComputerSession {
+        let profile = ComputerProfile(name: "This Mac", kind: .thisMac, serverURL: URL(string: "http://127.0.0.1:2308")!,
+                                      apiKeyHead: "sk-abcd1234-oldhead1", hostX25519: x25519)
+        if let tail { try secrets.set(tail, for: profile.secretAccount) }
+        var left = wires
+        let s = ComputerSession(profile: profile, deviceId: "mac-test-device", secrets: secrets,
+                                makeWire: { _ in left.count > 1 ? left.removeFirst() : left[0] }, lists: lists)
+        s.reconnectDelays = []
+        return s
+    }
+
+    private func answering(_ wire: FakeWire) -> FakeWire {
+        wire.ackReply = { event, _ in
+            switch event {
+            case "getSessions": return [[["id": "t1", "name": "Claude", "agent": "claude", "cwd": "/repo"]]]
+            case "getWorkspaces": return [[["id": "w1", "name": "repo", "path": "/repo"]]]
+            default: return [["success": true]]
+            }
+        }
+        return wire
+    }
+
+    func testLocalKeyIsSplitIntoItsRoutingAndSecretPart() throws {
+        let key = try localKey(tail: "mnpqrstu")
+        XCTAssertEqual(key.apiKeyHead, "sk-abcd1234-newhead1")
+        XCTAssertEqual(key.tail, "mnpqrstu")
+        for bad in ["", "sk-abcd1234-newhead1", "xx-abcd1234-newhead1-mnpqrstu", "sk-abcd1234-newhead1-mnp"] {
+            XCTAssertNil(LocalHostKey(key: bad, hostKeys: HostKeys(ed25519: "E", x25519: "X")), bad)
+        }
+    }
+
+    func testARegeneratedKeyIsTakenOverFromThisMacsHostAndTheComputerStaysTheSame() async throws {
+        let secrets = InMemorySecretStore()
+        let good = answering(.admitting())
+        let s = try session(tail: "oldtail1", wires: [.rejecting("mismatch"), good], secrets: secrets)
+        let id = s.profile.id
+        var saved: ComputerProfile?
+        s.onProfileChanged = { saved = $0 }
+        let fresh = try localKey(tail: "newtail1")
+        s.currentLocalKey = { fresh }
+        await s.connect()
+        XCTAssertEqual(s.phase, .connected)
+        XCTAssertEqual(s.profile.id, id)
+        XCTAssertEqual(saved?.apiKeyHead, "sk-abcd1234-newhead1")
+        XCTAssertEqual(try secrets.get(s.profile.secretAccount), "newtail1")
+    }
+
+    func testAMissingKeyIsTakenOverToo() async throws {
+        let secrets = InMemorySecretStore()
+        let s = try session(tail: nil, wires: [answering(.admitting())], secrets: secrets)
+        let fresh = try localKey(tail: "newtail1")
+        s.currentLocalKey = { fresh }
+        await s.connect()
+        XCTAssertEqual(s.phase, .connected)
+    }
+
+    func testTheSameKeyRefusedAgainIsFinalAndAskedForOnce() async throws {
+        let refusing = FakeWire.rejecting("mismatch")
+        let s = try session(tail: "oldtail1", wires: [refusing], secrets: InMemorySecretStore())
+        var asked = 0
+        let same = try localKey(tail: "oldtail1")
+        s.currentLocalKey = { asked += 1; return same }
+        await s.connect()
+        XCTAssertEqual(s.phase, .failed(.rejected("mismatch")))
+        XCTAssertEqual(asked, 1)
+        XCTAssertEqual(refusing.connectCount, 1)
+    }
+
+    func testAHostWithOtherKeysThanThePinnedOnesGetsNoNewTrust() async throws {
+        let secrets = InMemorySecretStore()
+        let pinned = Data(repeating: 9, count: 32).base64EncodedString()
+        let s = try session(tail: "oldtail1", wires: [.rejecting("mismatch"), answering(.admitting())], secrets: secrets, x25519: pinned)
+        let other = try localKey(tail: "newtail1", x25519: "someone else")
+        s.currentLocalKey = { other }
+        await s.connect()
+        XCTAssertNotEqual(s.phase, .connected)
+        XCTAssertEqual(try secrets.get(s.profile.secretAccount), "oldtail1")
+        XCTAssertEqual(s.profile.hostX25519, pinned)
+    }
+
+    func testADialBegunBeforeTheHostListensEndsSoonAndTheHostComingUpConnectsAtOnce() async throws {
+        let deaf = FakeWire()
+        deaf.refuseConnect = true
+        let s = try session(tail: "mnpqrstu", wires: [deaf, answering(.admitting())], secrets: InMemorySecretStore())
+        XCTAssertEqual(s.silentDialTimeout, 2)
+        s.silentDialTimeout = 0.05
+        await s.connect()
+        XCTAssertEqual(s.phase, .failed(.unreachable))
+
+        s.silentDialTimeout = 60
+        let s2 = try session(tail: "mnpqrstu", wires: [deaf, answering(.admitting())], secrets: InMemorySecretStore())
+        s2.silentDialTimeout = 60
+        let stuck = Task { await s2.connect() }
+        while deaf.connectCount < 2 { await Task.yield() }
+        await s2.hostIsUp()
+        XCTAssertEqual(s2.phase, .connected)
+        await stuck.value
+        XCTAssertEqual(s2.phase, .connected, "the abandoned dial must not overwrite the new connection")
+    }
+
+    func testPausesBetweenReconnectsGrow() async throws {
+        let deaf = FakeWire()
+        deaf.refuseConnect = true
+        let s = try session(tail: "mnpqrstu", wires: [deaf], secrets: InMemorySecretStore())
+        s.silentDialTimeout = 0.02
+        s.reconnectDelays = [0.02, 60]
+        await s.connect()
+        try await Task.sleep(nanoseconds: 500_000_000)
+        XCTAssertEqual(deaf.connectCount, 2, "the first dial, one after the short pause, and then the long pause")
+        XCTAssertTrue(s.isReconnecting)
+        s.disconnect()
+    }
+
+    func testAReconnectThatDropsAtOnceIsTriedAgain() async throws {
+        let first = answering(.admitting())
+        let flaky = FakeWire.admitting()
+        flaky.ackReply = { [unowned flaky] _, _ in flaky.drop(); return nil }
+        let s = try session(tail: "mnpqrstu", wires: [first, flaky, answering(.admitting())], secrets: InMemorySecretStore())
+        s.reconnectDelays = [0.02]
+        await s.connect()
+        XCTAssertEqual(s.phase, .connected)
+        var connected = 0
+        s.onConnected = { _ in connected += 1 }
+        first.drop()
+        for _ in 0..<100 where connected == 0 { try await Task.sleep(nanoseconds: 20_000_000) }
+        XCTAssertEqual(connected, 1)
+        XCTAssertEqual(s.phase, .connected)
+        XCTAssertFalse(s.isReconnecting)
+    }
+
+    func testAHeldBackRefusalDoesNotHideARegeneratedKey() async throws {
+        let silent = FakeWire()
+        silent.refuseConnect = true
+        let s = try session(tail: "oldtail1", wires: [silent, answering(.admitting())], secrets: InMemorySecretStore())
+        s.silentDialTimeout = 0.05
+        let fresh = try localKey(tail: "newtail1")
+        s.currentLocalKey = { fresh }
+        await s.connect()
+        XCTAssertEqual(s.phase, .connected)
+    }
+
+    func testWaitingForThePersonIsNotCutShortBySilence() async throws {
+        let host = FakeWire.requiringApproval()
+        _ = answering(host.wire)
+        let s = try session(tail: "mnpqrstu", wires: [host.wire], secrets: InMemorySecretStore())
+        s.silentDialTimeout = 0.05
+        s.onAwaitingApproval = { _ in
+            Task { try? await Task.sleep(nanoseconds: 200_000_000); host.approve() }
+        }
+        await s.connect()
+        XCTAssertEqual(s.phase, .connected)
+    }
+
+    func testALinkThatDropsWhileTheListsLoadIsNotCalledConnected() async throws {
+        let wire = FakeWire.admitting()
+        wire.ackReply = { [unowned wire] event, _ in
+            if event == "getSessions" { wire.drop() }
+            return nil
+        }
+        let s = try session(tail: "mnpqrstu", wires: [wire], secrets: InMemorySecretStore())
+        await s.connect()
+        XCTAssertEqual(s.phase, .failed(.lost))
+    }
+
+    func testTheListsFromLastTimeAreThereBeforeTheConnection() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let cache = SessionListCache(directory: dir)
+        let secrets = InMemorySecretStore()
+        let first = try session(tail: "mnpqrstu", wires: [answering(.admitting())], secrets: secrets, lists: cache)
+        XCTAssertFalse(first.showsRememberedLists)
+        await first.connect()
+        XCTAssertFalse(first.showsRememberedLists, "connected: these are the real ones")
+
+        let next = ComputerSession(profile: first.profile, deviceId: "mac-test-device", secrets: secrets, makeWire: { _ in FakeWire() }, lists: cache)
+        XCTAssertEqual(next.terminals, first.terminals)
+        XCTAssertEqual(next.workspaces, first.workspaces)
+        XCTAssertTrue(next.showsRememberedLists)
+        cache.remove(for: first.profile.id)
+        XCTAssertNil(cache.load(for: first.profile.id))
+    }
+
     func testRejectedCodeAndMissingKeyAreFinal() async throws {
         let session = try makeSession(wire: .rejecting("mismatch"))
         await session.connect()

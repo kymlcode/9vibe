@@ -11,6 +11,7 @@ import { createTempKey, connectUrlOf, registerSession } from "../cli/utils/token
 import { initSignalingGlobal, retrySignalingNow, getSignalingState } from "../lib/signalingGlobal.js";
 import { headOf } from "../cli/utils/apiKey.js";
 import { WORKER_URL } from "../cli/config.js";
+import { getHostPublicKeyB64, getHostX25519PublicKeyB64 } from "../lib/hostKey.js";
 
 /** Remote off = local-only: pairing codes and key registration all live on the
  *  Worker, so these handlers must not reach it. One gate for the whole file. */
@@ -18,6 +19,14 @@ function remoteDisabled(res) {
   if (loadSettings().remoteEnabled !== false) return false;
   jsonErr(res, 409, "Remote access is off");
   return true;
+}
+
+// What an app on this computer needs to reach its own host: no Worker, no one-time code, works offline.
+export function handleLocalKey(req, res) {
+  const key = loadKey()?.key;
+  if (!key) { jsonErr(res, 404, "No key yet"); return; }
+  res.setHeader("Cache-Control", "no-store");
+  jsonOk(res, { key, hostPublicKey: getHostPublicKeyB64(), hostX25519Key: getHostX25519PublicKeyB64() });
 }
 
 export async function handleOneTimeKey(req, res) {

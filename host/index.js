@@ -37,7 +37,7 @@ import {
 } from "./api/ui.js";
 import { broadcastServerInfo, setConnectCheckHandler } from "./features/terminal/terminalSocket.js";
 import { UPDATE } from "./cli/config.js";
-import { handleOneTimeKey, handleRegenerate, handleSignalingRetry } from "./api/key.js";
+import { handleLocalKey, handleOneTimeKey, handleRegenerate, handleSignalingRetry } from "./api/key.js";
 import { handleCloudLinkGet, handleCloudLinkPost, handleCloudLinkDelete, handleCloudDeviceApprovalPost, handleCloudMintPost } from "./api/cloud.js";
 import { handleApprove, handleReject, handlePending, handleApproved, handleRemove, handleDisconnect, handleRejected, handleApproveRejected, handleClearRejected, handleGetAutoApprove, handleSetAutoApprove, handleSetLabel } from "./api/device.js";
 import { handleNotifyPost, handleNotifyGet } from "./api/notify.js";
@@ -270,6 +270,7 @@ const ROUTES = [
   { path: "/api/quota",            method: "GET",  handler: async (req, res) => jsonOk(res, await getQuotaSnapshot()) },
 
   // Key management (localhost-only)
+  { path: "/api/key/local",        method: "GET",  handler: handleLocalKey },
   { path: "/api/key/one-time",     method: "POST", handler: handleOneTimeKey },
   { path: "/api/key/regenerate",   method: "POST", handler: handleRegenerate },
   { path: "/api/signaling/retry",  method: "POST", handler: handleSignalingRetry },

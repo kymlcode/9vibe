@@ -877,8 +877,39 @@ struct EmptyStateView<Actions: View>: View {
 /// Shown while a computer connects, waits for approval, or failed.
 struct ComputerStatusView: View {
     let session: ComputerSession
+    private var host: HostModel { HostModel.shared }
 
     var body: some View {
+        if session.profile.kind == .thisMac, !host.isRunning { localHost } else { connection }
+    }
+
+    /// This Mac cannot be connected to before its own host runs: say that, and offer to start it.
+    @ViewBuilder
+    private var localHost: some View {
+        switch host.phase {
+        case .stopped where host.refusal != nil, .problem where host.refusal != nil:
+            if let refusal = host.refusal {
+                RefusalView(refusal: refusal, model: host)
+                    .frame(maxWidth: 420)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+        case .stopped, .problem:
+            EmptyStateView(symbol: "power", title: "TAO is not running on this Mac",
+                           detail: "Your sessions are kept. Start it to go on working.") {
+                Button("Start") { host.start() }
+                    .buttonStyle(.borderedProminent)
+            }
+        case .checking, .starting, .running:
+            VStack(spacing: 12) {
+                TaoGeometricLoader(size: .regular)
+                Text("Starting TAO on this Mac…").foregroundStyle(.secondary)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+    }
+
+    @ViewBuilder
+    private var connection: some View {
         switch session.phase {
         case .idle, .connecting:
             VStack(spacing: 12) {
