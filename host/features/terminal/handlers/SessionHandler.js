@@ -15,6 +15,7 @@ import { engineFromAgent, modeFromAgent } from "../conversationModes.js";
 import { isCodespaces } from "../codespaceManager.js";
 import { broadcast } from "../../../transport/broadcast.js";
 import { isSensitivePath } from "../../fileExplorer/pathGuard.js";
+import { placeOfTask, readCheckout } from "../../fileExplorer/taskWorktree.js";
 import { currentSeq, getGap, clearSession } from "../seqStore.js";
 import { globalAiManager } from "../../ai/aiManager.js";
 import { recoverFromTranscript, readLatestSessionModel } from "../../ai/transcript.js";
@@ -535,6 +536,12 @@ export function setupSessionHandlers(socket, io, sessions, workspaces, sessionWo
           if (row?.id && row?.cwd) liveCwdById.set(row.id, row.cwd);
         }
       }
+      // Several sessions usually share a folder.
+      const checkouts = new Map();
+      const checkoutOf = (dir) => {
+        if (!checkouts.has(dir)) checkouts.set(dir, readCheckout(dir));
+        return checkouts.get(dir);
+      };
       const list = [...sessions.entries()].map(([id, session]) => {
         let cwd = session.cwd;
         const liveCwd = liveCwdById.get(id);
@@ -547,6 +554,7 @@ export function setupSessionHandlers(socket, io, sessions, workspaces, sessionWo
           // workspacePath is fixed at creation: a `cd` must not move a terminal to another
           // workspace. cwd above is the live one, for display only.
           workspacePath: session.workspacePath || workspaces.get(workspaceId)?.path || null,
+          git: checkoutOf(cwd),
           groupId: workspaceId, // legacy field, drop at 2.6
           agent: session.agent || getSessionAgent(id) || null,
           agentsUsed: getSessionAgentsUsed(id, [session.agentsUsed, session.agent, getSessionAgent(id)])
@@ -849,7 +857,8 @@ export function setupSessionHandlers(socket, io, sessions, workspaces, sessionWo
     const { name, shellId, workspaceId, groupId, cwd, nameIsAuto, agent, replaces, claim } = payload ?? {};
     const sessionId = `session-${Date.now()}`;
     const wsId = workspaceId ?? groupId;
-    const workspace = wsId ? workspaces.get(wsId) : null;
+    // A task's folder is elsewhere on disk; its terminal is still listed with the project.
+    const workspace = workspaces.get(wsId ?? placeOfTask(cwd, [...workspaces.values()])?.workspaceId) ?? null;
     const agentId = typeof agent === "string" ? agent : agent?.id || null;
     // Just-in-time browserUse skill — installs only if the feature is enabled.
     if (agentId) queueSkillInstall(engineFromAgent(agentId) || agentId);

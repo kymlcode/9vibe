@@ -814,16 +814,23 @@ final class WorkbenchModel {
         }
     }
 
-    func newAgent(on computerID: UUID, agent: AgentKind, folder: String?, workspaceId: String?, name: String) async throws {
+    enum AgentPlace {
+        case folder(String?)
+        /// A new working folder of the project, on a new branch from `base` (nil: what is checked out there).
+        case taskFolder(of: String, base: String?)
+    }
+
+    func newAgent(on computerID: UUID, agent: AgentKind, in place: AgentPlace, workspaceId: String?, name: String) async throws {
         guard let session = sessions[computerID] else { return }
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        let id = try await session.createTerminal(
-            name: trimmed.isEmpty ? agent.displayName : trimmed,
-            cwd: folder,
-            workspaceId: workspaceId,
-            agent: agent,
-            preferStructuredUI: true
-        )
+        let title = trimmed.isEmpty ? agent.displayName : trimmed
+        func create(_ cwd: String?) async throws -> String {
+            try await session.createTerminal(name: title, cwd: cwd, workspaceId: workspaceId, agent: agent, preferStructuredUI: true)
+        }
+        let id = switch place {
+        case .folder(let folder): try await create(folder)
+        case .taskFolder(let project, let base): try await session.git.withTaskFolder(of: project, name: title, base: base) { try await create($0.cwd) }
+        }
         selection = SessionSelection(computerID: computerID, terminalID: id)
         centerMode = agent == .shell ? .terminal : .conversation
     }
@@ -834,6 +841,15 @@ final class WorkbenchModel {
         let id = try await session.resume(item, workspaceId: workspaceId, cwd: cwd, preferStructuredUI: useStructured)
         selection = SessionSelection(computerID: computerID, terminalID: id)
         centerMode = item.agent == "tmux" ? .terminal : .conversation
+    }
+
+    /// Deletes the folder that was made for the session, and the session with it. When the host refuses, the session goes on.
+    /// `losses` is what the person was shown.
+    func closeTerminal(_ row: SessionRow, deleting folder: RemoteGit.Worktree, losses: RemoteGit.WorktreeLosses) async throws {
+        guard let session = sessions[row.computerID] else { return }
+        try await session.git.removeWorktree(folder.path, of: folder.main, branch: row.summary.git?.branch, agreedTo: losses)
+        await closeTerminal(row)
+        await session.refreshTerminals()
     }
 
     func closeTerminal(_ row: SessionRow) async {
@@ -880,6 +896,15 @@ final class WorkbenchModel {
             case .tooManyAttempts: return String(localized: "Too many attempts. Wait a minute and try again.")
             case .unreachable: return String(localized: "Could not reach the pairing server.")
             case .badReply(let text): return text
+            }
+        case let e as RemoteGit.GitError:
+            switch e {
+            case .notConnected: return String(localized: "That computer is not online.")
+            case .notARepo: return String(localized: "This folder is in no git repository.")
+            case .accessDenied: return String(localized: "The computer does not allow access to this folder.")
+            case .emptyMessage: return String(localized: "A name is missing.")
+            case .folderHasChanges: return String(localized: "The folder has changes you have not seen yet. Look at it again before deleting it.")
+            case .host(let text): return text
             }
         default:
             return String(describing: error)

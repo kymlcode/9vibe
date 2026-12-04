@@ -169,3 +169,26 @@ NOT verified:
 - A phone, the relay, a real mobile network, and how the picture looks.
 - The program started by a host that TAO.app started. Screen Recording permission belongs to the app that started the host, which is how `screencapture` already works; the measurements ran under a terminal that has the permission.
 - Permission denied, a locked screen, display sleep, plugging a display in or out while streaming, Intel Macs, macOS 14 and 15.
+
+## 2026-12-04 — A working folder and branch per task
+
+Roadmap item 2.1. Wire format: `shared/protocol.md` 10a. Code: `features/fileExplorer/taskWorktree.js` (new), the worktree events in `GitHandler.js`, the `git` field and the workspace of a new session in `SessionHandler.js`, `assignOrphanSessions` in `workspaceMigration.js` (`matchWorkspacePath` moved there from `terminalSocket.js`).
+
+What the host guarantees when a folder is deleted, so that a client cannot lose work by mistake:
+
+- Uncommitted changes go only with `force`, and only as many as the client says the person saw. Worktrees that an agent made inside the folder count too, also where git ignores them (`.claude/worktrees`).
+- No commit is lost. A task branch is deleted only when all its commits are also on another branch, tag or remote; commits on no branch (a detached HEAD, an interrupted rebase) get a branch `tao/saved-…`. Submodule commits that were not pushed live in the folder only, so they count as changes.
+- A refusal comes before the sessions inside are closed. It is checked once more after they ended.
+- Files that git ignores (`.env`, `node_modules`) do go with the folder. The apps say so.
+
+**Verified** (macOS, temp homes, real git): `host/test/taskWorktree.test.mjs` (17 checks, through the socket handlers where it matters: failing checkout, failing hook, detached HEAD, nested and locked worktrees, submodules, symlinked paths, a branch of the person's own), `workspaceMigration.test.mjs`, `gitRepoScan.test.mjs`, `jarvisTools.test.mjs`. `LiveHostTests/testAWorkingFolderForATaskAgainstTheRealHost` runs the whole way from the Swift client against a sandboxed host: make the folder, start a session in it, find it in the list with its branch and its project, be refused, delete. The whole host suite: 124 of 145 files pass, and the 21 that fail are exactly the known-red list (run before the last edit, which makes every path in a reply a real path; the four files above ran again after it).
+
+**Known limits**
+
+- A name without Latin letters becomes `task-MMDD`.
+- Ignored files are not copied into the new folder, so a project that needs `.env` or `npm install` needs that again there.
+- An agent started in terminal mode may ask whether it can trust the new folder.
+- When the connection drops between making the folder and starting the session, the folder stays. It is in the list of working folders.
+- A list entry of a worktree inside the folder that cannot be removed stays in git until `git worktree prune`.
+
+**Not verified:** Windows and Linux, git older than the one on this Mac, repositories with git-lfs.

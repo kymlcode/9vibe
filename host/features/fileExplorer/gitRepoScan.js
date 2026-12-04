@@ -135,14 +135,13 @@ export function parseBranchList(stdout = "", worktrees = []) {
   return branches;
 }
 
-// Terminals whose fixed workspacePath sits inside a worktree. Removing that worktree
-// would pull the ground out from under them, so the caller must warn first.
+/** Symlinks resolved, so that two spellings of one folder compare equal. A path that is gone stays as it is. */
+export const realpath = (p) => { try { return fs.realpathSync(p); } catch { return path.resolve(p); } };
+export const isInside = (p, root) => p === root || p.startsWith(root + path.sep);
+
+// Terminals that belong to a worktree or stand in one: a task's terminal belongs to the project and runs in its own
+// worktree. Removing that worktree would pull the ground out from under them, so the caller must warn first.
 export function terminalsInWorktree(worktreePath, sessions = []) {
-  const root = path.resolve(worktreePath);
-  return sessions.filter((s) => {
-    const base = s?.workspacePath || s?.cwd;
-    if (!base) return false;
-    const resolved = path.resolve(base);
-    return resolved === root || resolved.startsWith(root + path.sep);
-  });
+  const root = realpath(worktreePath);
+  return sessions.filter((s) => [s?.workspacePath, s?.cwd].some((base) => base && isInside(realpath(base), root)));
 }

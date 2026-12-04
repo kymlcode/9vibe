@@ -33,7 +33,10 @@ struct SidebarView: View {
     @State private var renamingComputer: ComputerProfile?
     @State private var renamingWorkspace: (session: ComputerSession, id: String, name: String)?
     @State private var newWorkspaceSession: ComputerSession?
-    @State private var closing: SessionRow?
+    @State private var closing: ClosingSession?
+    @State private var workingFolders: WorkingFoldersTarget?
+    @State private var newAgentAfterFolders: NewAgentPreset?
+    @State private var folderError: String?
     @State private var closingOther: (session: ComputerSession, ids: [String])?
 
     private var browseMode: BrowseMode { BrowseMode(rawValue: browseModeRaw) ?? .list }
@@ -126,13 +129,41 @@ struct SidebarView: View {
         }
         .confirmationDialog("Close this session?", isPresented: Binding(get: { closing != nil }, set: { if !$0 { closing = nil } }),
                             titleVisibility: .visible) {
-            Button("Close Session", role: .destructive) {
-                if let row = closing { Task { await model.closeTerminal(row) } }
-                closing = nil
+            if let item = closing {
+                Button(item.folder == nil ? "Close Session" : "Close Session, Keep Folder", role: .destructive) {
+                    closing = nil
+                    Task { await model.closeTerminal(item.row) }
+                }
+                if let folder = item.folder {
+                    Button("Close Session and Delete Folder", role: .destructive) {
+                        closing = nil
+                        Task {
+                            do { try await model.closeTerminal(item.row, deleting: folder.worktree, losses: folder.losses) } catch {
+                                folderError = WorkbenchModel.describe(error)
+                            }
+                        }
+                    }
+                }
             }
             Button("Cancel", role: .cancel) { closing = nil }
         } message: {
-            Text("This ends the terminal (and the agent in it) on the computer.")
+            if let item = closing, let folder = item.folder {
+                Text(verbatim: String(localized: "This ends the terminal (and the agent in it) on the computer.") + "\n\n"
+                    + folder.losses.text(branch: item.row.summary.git?.branch, besides: item.row.terminalID))
+            } else {
+                Text("This ends the terminal (and the agent in it) on the computer.")
+            }
+        }
+        .alert("The working folder was not deleted", isPresented: Binding(get: { folderError != nil }, set: { if !$0 { folderError = nil } })) {
+            Button("OK") { folderError = nil }
+        } message: {
+            Text(verbatim: folderError ?? "")
+        }
+        .sheet(item: $workingFolders, onDismiss: {
+            if let preset = newAgentAfterFolders { model.presentNewAgent(preset: preset) }
+            newAgentAfterFolders = nil
+        }) { target in
+            WorkingFoldersSheet(target: target) { newAgentAfterFolders = $0 }
         }
         .confirmationDialog("Close all terminals outside workspaces?",
                             isPresented: Binding(get: { closingOther != nil }, set: { if !$0 { closingOther = nil } }),
@@ -462,6 +493,9 @@ struct SidebarView: View {
                 }
                 if let path = group.path {
                     Button { model.openInspectorPanel(.files, focusPath: path) } label: { Label("Open folder", systemImage: "folder") }
+                    Button {
+                        workingFolders = WorkingFoldersTarget(session: session, project: path, title: group.title, workspaceId: group.workspaceId)
+                    } label: { Label("Working Folders…", systemImage: "arrow.triangle.branch") }
                     if profile.kind == .thisMac {
                         Button { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)]) } label: {
                             Label("Reveal in Finder", systemImage: "finder")
@@ -543,6 +577,15 @@ struct SidebarView: View {
                         .font(.callout.weight(isSelected ? .semibold : .regular))
                         .foregroundStyle(.primary)
                         .lineLimit(1)
+                        .layoutPriority(1)
+                    if let branch = row.ownBranch {
+                        Label { Text(verbatim: branch).truncationMode(.middle) } icon: { Image(systemName: "arrow.triangle.branch").font(.system(size: 8.5)) }
+                            .labelStyle(TightLabelStyle())
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                            .frame(minWidth: 28)
+                    }
                     Spacer(minLength: 4)
                     AgentStatusBadge(state: row.status?.state)
                 }
@@ -632,10 +675,17 @@ struct SidebarView: View {
 
                 // Card interior matching iOS HomeHubView.sessionGridCard (AppTheme.background / muted / accent)
                 VStack(alignment: .leading, spacing: 4) {
-                    Text(verbatim: shortFolder(row.folder))
-                        .font(.system(size: 11, design: .monospaced))
-                        .foregroundStyle(cardTheme.muted)
-                        .lineLimit(1)
+                    Group {
+                        if let branch = row.ownBranch {
+                            Label { Text(verbatim: branch) } icon: { Image(systemName: "arrow.triangle.branch").font(.system(size: 9)) }
+                                .labelStyle(TightLabelStyle())
+                        } else {
+                            Text(verbatim: shortFolder(row.folder))
+                        }
+                    }
+                    .font(.system(size: 11, design: .monospaced))
+                    .foregroundStyle(cardTheme.muted)
+                    .lineLimit(1)
                     Text(verbatim: row.agent?.command.map { "$ \($0)" } ?? "$ \(row.summary.shellLabel ?? "zsh")")
                         .font(.system(size: 11.5, weight: .medium, design: .monospaced))
                         .foregroundStyle(row.agent == .claude ? ClaudePixelMascot.terracotta : cardTheme.accent)
@@ -679,6 +729,16 @@ struct SidebarView: View {
             }
         ))
         .contextMenu { rowMenu(row, profile: profile, session: session) }
+    }
+
+    /// A session with a folder of its own is asked about together with it, so the person first sees what is in there.
+    private func askToClose(_ row: SessionRow, session: ComputerSession) {
+        guard let worktree = row.taskFolder else { closing = ClosingSession(row: row); return }
+        Task {
+            let losses = try? await session.git.losses(removing: worktree.path, of: worktree.main, timeout: 5)
+            // Another session may have been asked about meanwhile.
+            if closing == nil { closing = ClosingSession(row: row, folder: losses.map { (worktree, $0) }) }
+        }
     }
 
     private func shortFolder(_ path: String?) -> String {
@@ -951,7 +1011,7 @@ struct SidebarView: View {
             }
         }
         Divider()
-        Button("Close Session…", role: .destructive) { closing = row }
+        Button("Close Session…", role: .destructive) { askToClose(row, session: session) }
     }
 
     // MARK: bottom-left footer (Settings on bottom-left, like T3 Code)
@@ -1306,5 +1366,12 @@ private struct SidebarScrollerHider: NSViewRepresentable {
             sv.horizontalScroller?.alphaValue = 0
             sv.horizontalScroller?.isHidden = true
         }
+    }
+}
+
+/// Icon and text close together, for a branch inside a row.
+private struct TightLabelStyle: LabelStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        HStack(spacing: 2.5) { configuration.icon; configuration.title }
     }
 }

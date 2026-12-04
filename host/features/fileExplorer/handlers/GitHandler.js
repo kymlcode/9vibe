@@ -1,12 +1,15 @@
 import fs from "fs";
 import path from "path";
 import { spawn, spawnSync, execSync } from "child_process";
-import { BINARY_EXTENSIONS, MAX_FILE_SIZE, DEFAULT_GIT_LOG_LIMIT, MAX_GIT_OUTPUT_SIZE, MAX_GIT_DIFF_SIZE, MIME_BY_EXT, MAX_IMAGE_RAW_SIZE } from "../constants.js";
+import { BINARY_EXTENSIONS, TASK_WORKTREE, MAX_FILE_SIZE, DEFAULT_GIT_LOG_LIMIT, MAX_GIT_OUTPUT_SIZE, MAX_GIT_DIFF_SIZE, MIME_BY_EXT, MAX_IMAGE_RAW_SIZE } from "../constants.js";
 import { isSensitivePath } from "../pathGuard.js";
 import { scaleImageBuffer } from "./FileHandler.js";
 import {
   scanReposCached, invalidateRepoScan, parseWorktreeList, parseBranchList, terminalsInWorktree
 } from "../gitRepoScan.js";
+import {
+  addTaskWorktree, deleteTaskBranch, isTaskWorktree, removalRefusal, saveLooseHeads, worktreeLosses
+} from "../taskWorktree.js";
 import { listSessionRoots } from "../../terminal/terminalSocket.js";
 import { destroySessionById } from "../../terminal/handlers/SessionHandler.js";
 import { getSessionAgent } from "../../terminal/statusManager.js";
@@ -496,7 +499,7 @@ export function setupGitHandlers(socket) {
     try {
       const r = await runGit(["worktree", "list", "--porcelain"], repoPath);
       if (r.code !== 0) return callback({ success: false, error: r.stderr.trim() });
-      callback({ success: true, worktrees: parseWorktreeList(r.stdout) });
+      callback({ success: true, worktrees: parseWorktreeList(r.stdout).map((tree) => ({ ...tree, isTask: isTaskWorktree(tree.path) })) });
     } catch (error) {
       callback({ success: false, error: error.message });
     }
@@ -518,9 +521,25 @@ export function setupGitHandlers(socket) {
     }
   });
 
+  // The host picks folder and branch, so a client needs no more than the project and a name for the task.
+  socket.on("gitTaskWorktreeAdd", async (data, callback) => {
+    const { repoPath, name, base } = data ?? {};
+    if (typeof callback !== "function") return;
+    if (typeof repoPath !== "string" || !repoPath) return callback({ success: false, error: "repoPath required" });
+    if (base !== undefined && typeof base !== "string") return callback({ success: false, error: "base must be a name" });
+    if (isSensitivePath(repoPath)) return callback({ success: false, error: "Access denied" });
+    try {
+      const result = await addTaskWorktree({ repoPath, name, base, runGit });
+      if (result.success) invalidateRepoScan(repoPath);
+      callback(result);
+    } catch (error) {
+      callback({ success: false, error: error.message });
+    }
+  });
+
   // Refuses while terminals are still rooted inside, unless the client confirms — pulling
   // the directory out from under a running shell is not something to do silently.
-  socket.on("gitWorktreeRemove", async ({ repoPath, worktreePath, force, confirmed, deleteBranch, probe }, callback) => {
+  socket.on("gitWorktreeRemove", async ({ repoPath, worktreePath, force, confirmed, deleteBranch, probe, seenChanges }, callback) => {
     if (!worktreePath) return callback({ success: false, error: "worktreePath required" });
     if (isSensitivePath(worktreePath)) return callback({ success: false, error: "Access denied" });
     try {
@@ -551,29 +570,54 @@ export function setupGitHandlers(socket) {
           const m = await runGit(["branch", "--merged"], mainRepo);
           if (m.code === 0) branchMerged = m.stdout.split("\n").map((l) => l.replace(/^\*?\s+/, "").trim()).includes(branch);
         }
+        const { changedCount, ownCommits } = await worktreeLosses(worktreePath, runGit);
         return callback({
           success: true,
           probe: true,
           branchMerged,
+          changedCount,
+          ownCommits,
           sessions: busy.map((s) => ({ id: s.id, name: s.name, chat: (getSessionAgent(s.id) || "").endsWith("-ui") }))
         });
       }
       if (busy.length && !confirmed) {
         return callback({ success: false, busy: busy.map((s) => ({ id: s.id, name: s.name })) });
       }
+      const isTask = isTaskWorktree(worktreePath);
+      const onDisk = fs.existsSync(worktreePath);
+      let losses = onDisk ? await worktreeLosses(worktreePath, runGit) : null;
+      // Git would refuse too, but only after the sessions inside were closed for nothing.
+      const refusal = losses && removalRefusal(worktreePath, losses, { force, seenChanges });
+      if (refusal) return callback({ success: false, ...refusal });
       // Close the rooted sessions first — on Windows a live cwd inside blocks the
       // removal, and the standard destroy path also tears down a chat CLI if any.
       for (const s of busy) await destroySessionById(s.id);
-      if (!fs.existsSync(worktreePath)) {
+      if (!onDisk) {
         await runGit(["worktree", "prune"], mainRepo);
       } else {
-        const args = ["worktree", "remove", worktreePath];
-        if (force) args.splice(2, 0, "--force");
+        if (busy.length) {
+          // What they wrote until they ended counts too.
+          losses = await worktreeLosses(worktreePath, runGit);
+          const late = removalRefusal(worktreePath, losses, { force, seenChanges });
+          if (late) return callback({ success: false, ...late });
+        }
+        await saveLooseHeads(losses.looseHeads, mainRepo, runGit);
+        // Twice: agents lock the worktrees they make.
+        for (const inner of losses.nested) await runGit(["worktree", "remove", "--force", "--force", inner], mainRepo);
+        // Git wants --force for any folder with submodules; what is in them was counted above.
+        const args = ["worktree", "remove", ...(force || losses.hasSubmodules ? ["--force"] : []), worktreePath];
         const r = await runGit(args, mainRepo);
         if (r.code !== 0) return callback({ success: false, error: r.stderr.trim() });
       }
       invalidateRepoScan(mainRepo);
       if (repoPath !== mainRepo) invalidateRepoScan(repoPath);
+      // The branch made with the folder, which may have another one checked out by now.
+      const { branchPrefix } = TASK_WORKTREE;
+      if (isTask) await deleteTaskBranch(branchPrefix + path.basename(worktreePath), mainRepo, runGit);
+      if (String(deleteBranch ?? "").startsWith(branchPrefix)) {
+        const gone = await deleteTaskBranch(deleteBranch, mainRepo, runGit);
+        return callback(gone ? { success: true } : { success: true, branchKept: true });
+      }
       // Optional branch cleanup: safe delete only — git refuses unmerged or checked-out
       // branches, and a refusal keeps the branch rather than failing the removal.
       if (deleteBranch) {

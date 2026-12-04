@@ -79,6 +79,7 @@
 		80D395F2CFD48F8A9EE4A253 /* pierre_stylelint.png in Resources */ = {isa = PBXBuildFile; fileRef = B916484296F46B18C27883C8 /* pierre_stylelint.png */; };
 		858633496C87FAD8B42653A8 /* pierre_bootstrap.png in Resources */ = {isa = PBXBuildFile; fileRef = 9CF7D690CF202642F1B458BF /* pierre_bootstrap.png */; };
 		88AAE0194B29A9D416BB3C2E /* pierre_dart.png in Resources */ = {isa = PBXBuildFile; fileRef = AFB2B80B7C8D806D09C2653F /* pierre_dart.png */; };
+		88F594AECA3CB99F376FD536 /* WorkingFolders.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5B1530FB871C7BF2BBC8A546 /* WorkingFolders.swift */; };
 		8C9778CF5031845FD8D3326D /* pierre_markdown.png in Resources */ = {isa = PBXBuildFile; fileRef = 0B7E7E7C6FBF15DF2988EBDF /* pierre_markdown.png */; };
 		8D23175E0317891E3E4A22E8 /* pierre_csharp.png in Resources */ = {isa = PBXBuildFile; fileRef = 85A69044499958D90473074F /* pierre_csharp.png */; };
 		92BCAFD8FC1EEA723025606C /* MacAccountViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7F4ECF5F640D05C401BACFE8 /* MacAccountViews.swift */; };
@@ -211,6 +212,7 @@
 		54B182EB9E07D4A97D978A59 /* pierre_haskell.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = pierre_haskell.png; sourceTree = "<group>"; };
 		57D54FD38CD3C82A1F8F4835 /* FilesPanel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FilesPanel.swift; sourceTree = "<group>"; };
 		57E7B7FE643E0FD722F9BDBD /* pierre_javascript_test.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = pierre_javascript_test.png; sourceTree = "<group>"; };
+		5B1530FB871C7BF2BBC8A546 /* WorkingFolders.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkingFolders.swift; sourceTree = "<group>"; };
 		5E69784AC3BAE4616CBB261D /* WorkbenchNotifications.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkbenchNotifications.swift; sourceTree = "<group>"; };
 		617E23673D53A22CAB93E128 /* desktop-stream */ = {isa = PBXFileReference; includeInIndex = 0; path = "desktop-stream"; sourceTree = BUILT_PRODUCTS_DIR; };
 		62F0E04C91FE6BEE3E3D83B1 /* en */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = en; path = en.lproj/InfoPlist.strings; sourceTree = "<group>"; };
@@ -363,6 +365,7 @@
 				0203F221B55A9352FAC3BECF /* WorkbenchTheme.swift */,
 				C3FC32245362DD9CEF7F8402 /* WorkbenchView.swift */,
 				91E4F6DCC6ACB019E9C7BA7C /* WorkbenchWindow.swift */,
+				5B1530FB871C7BF2BBC8A546 /* WorkingFolders.swift */,
 			);
 			path = Workbench;
 			sourceTree = "<group>";
@@ -763,6 +766,7 @@
 				4EB7D5AC172D5BA5A2F66876 /* WorkbenchTheme.swift in Sources */,
 				26BA9A01E3D804C5A1263A0D /* WorkbenchView.swift in Sources */,
 				1EF45EE91BFA0B24BDEF95FF /* WorkbenchWindow.swift in Sources */,
+				88F594AECA3CB99F376FD536 /* WorkingFolders.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

@@ -60,6 +60,10 @@ struct HomeHubView: View {
     @State private var renameWorkspaceText = ""
     @State private var renamingSession: (session: HostSession, id: String)?
     @State private var renameSessionText = ""
+    @State private var workingFolders: WorkingFoldersTarget?
+    @State private var newTerminalAfterFolders: TerminalTarget?
+    @State private var closingWithFolder: ClosingWithFolder?
+    @State private var folderError: String?
     @State private var joinKeyText = ""
     @State private var cloudSyncError: String?
     @State private var revealSyncKey = false
@@ -251,13 +255,12 @@ struct HomeHubView: View {
                 workspaceName: target.workspaceName,
                 cwd: target.cwd,
                 nextNumber: target.session.terminals.count + 1,
-                onCreate: { name, agentTag, launchCmd in
-                    if let created = await target.session.createTerminal(
-                        name: name, workspaceId: target.workspaceId, cwd: target.cwd,
+                onCreate: { name, agentTag, launchCmd, cwd in
+                    let created = try await target.session.startTerminal(
+                        name: name, workspaceId: target.workspaceId, cwd: cwd,
                         agent: agentTag, launchCommand: launchCmd
-                    ) {
-                        app.openTerminal(created, on: target.profile, workspaceFolderID: target.workspaceId)
-                    }
+                    )
+                    app.openTerminal(created, on: target.profile, workspaceFolderID: target.workspaceId)
                 },
                 onResumeHistory: { item in
                     if let resumed = await target.session.resumeHistoryItem(
@@ -292,6 +295,38 @@ struct HomeHubView: View {
 
     private var rootWithDialogs: some View {
         rootWithSheets
+        .sheet(item: $workingFolders, onDismiss: {
+            newTerminalTarget = newTerminalAfterFolders
+            newTerminalAfterFolders = nil
+        }) { target in
+            WorkingFoldersSheet(target: target) { path in
+                newTerminalAfterFolders = TerminalTarget(profile: target.session.profile, session: target.session, workspaceId: target.workspaceId,
+                                                         workspaceName: target.title, cwd: path)
+            }
+        }
+        .confirmationDialog("Close the session and delete its folder?", isPresented: Binding(
+            get: { closingWithFolder != nil },
+            set: { if !$0 { closingWithFolder = nil } }
+        ), titleVisibility: .visible, presenting: closingWithFolder) { target in
+            Button("Close Session and Delete Folder", role: .destructive) {
+                Task {
+                    do { try await target.session.destroyTerminal(target.item, deleting: target.folder, losses: target.losses) } catch {
+                        folderError = GitModel.describe(error)
+                    }
+                }
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: { target in
+            Text(verbatim: target.losses.text(branch: target.item.git?.branch, besides: target.item.id))
+        }
+        .alert("The working folder was not deleted", isPresented: Binding(
+            get: { folderError != nil },
+            set: { if !$0 { folderError = nil } }
+        )) {
+            Button("OK") { folderError = nil }
+        } message: {
+            Text(verbatim: folderError ?? "")
+        }
         .alert("Rename computer", isPresented: Binding(
             get: { renamingComputer != nil },
             set: { if !$0 { renamingComputer = nil } }
@@ -1159,6 +1194,9 @@ struct HomeHubView: View {
                     mainItems.append(VibeMenuItem(title: String(localized: "Open folder"), symbol: "folder") {
                         app.openFiles(path: path, on: profile)
                     })
+                    mainItems.append(VibeMenuItem(title: String(localized: "Working folders"), symbol: "arrow.triangle.branch", deferAction: true) {
+                        workingFolders = WorkingFoldersTarget(session: session, project: path, title: group.title, workspaceId: group.workspaceId)
+                    })
                 }
 
                 var sections: [VibeMenuSection] = [VibeMenuSection(items: mainItems)]
@@ -1477,7 +1515,10 @@ struct HomeHubView: View {
                         Text(AgentStatusBadge.gridLabel(for: status?.state))
                             .font(.system(size: 10, weight: .medium))
                             .foregroundStyle(status?.state == .blocked ? .orange : (status?.state == .working ? theme.swiftUIAccent : theme.swiftUIMuted))
-                        Spacer()
+                            .lineLimit(1)
+                            .layoutPriority(1)
+                        if let branch = item.ownBranch { BranchLabel(branch: branch).foregroundStyle(theme.swiftUIMuted) }
+                        Spacer(minLength: 0)
                         if let timeText {
                             Text(verbatim: timeText)
                                 .font(.system(size: 10, design: .monospaced))
@@ -1573,11 +1614,13 @@ struct HomeHubView: View {
                         .font(.body)
                         .foregroundStyle(theme.swiftUIForeground)
                         .lineLimit(1)
+                        .layoutPriority(1)
                     if inCanvas {
                         Image(systemName: "rectangle.inset.filled")
                             .font(.system(size: 10))
                             .foregroundStyle(theme.swiftUIAccent)
                     }
+                    if let branch = item.ownBranch { BranchLabel(branch: branch).foregroundStyle(theme.swiftUIMuted) }
                     Spacer(minLength: 4)
                     AgentStatusBadge(state: status?.state, compact: true)
                 }
@@ -1624,9 +1667,26 @@ struct HomeHubView: View {
         profile: HostProfile,
         session: HostSession
     ) -> VibeMenuSpec {
-        VibeMenuSpec(
+        var closeItems = [
+            VibeMenuItem(title: String(localized: "Close this terminal"), symbol: "xmark", isDestructive: true) {
+                Task { await session.destroyTerminal(item.id) }
+            }
+        ]
+        if let folder = item.taskFolder {
+            closeItems.append(VibeMenuItem(title: String(localized: "Close and delete its folder"), symbol: "trash", isDestructive: true, deferAction: true) {
+                Task {
+                    do {
+                        let losses = try await session.git.losses(removing: folder.path, of: folder.main)
+                        closingWithFolder = ClosingWithFolder(session: session, item: item, folder: folder, losses: losses)
+                    } catch {
+                        folderError = GitModel.describe(error)
+                    }
+                }
+            })
+        }
+        return VibeMenuSpec(
             title: label,
-            subtitle: Self.shortPath(item.cwd ?? item.workspacePath),
+            subtitle: item.git?.branch ?? Self.shortPath(item.cwd ?? item.workspacePath),
             symbol: "terminal",
             accessibilityID: "hub-session-menu-sheet",
             sections: [
@@ -1642,11 +1702,7 @@ struct HomeHubView: View {
                         renamingSession = (session, item.id)
                     }
                 ]),
-                VibeMenuSection(items: [
-                    VibeMenuItem(title: String(localized: "Close this terminal"), symbol: "xmark", isDestructive: true) {
-                        Task { await session.destroyTerminal(item.id) }
-                    }
-                ])
+                VibeMenuSection(items: closeItems)
             ]
         )
     }

@@ -46,7 +46,8 @@ struct NewTerminalSheet: View {
     let workspaceName: String?
     let cwd: String?
     let nextNumber: Int
-    let onCreate: (String?, String?, String?) async -> Void
+    /// Name, agent, the command that starts it, and the folder.
+    let onCreate: (String?, String?, String?, String?) async throws -> Void
     let onResumeHistory: (TerminalSession.AgentHistoryItem) async -> Void
 
     @Environment(\.dismiss) private var dismiss
@@ -57,6 +58,14 @@ struct NewTerminalSheet: View {
     @State private var creating = false
     @State private var history: [TerminalSession.AgentHistoryItem] = []
     @State private var loadingHistory = false
+    /// nil while the computer has not answered, when the folder is in no repository, and from an older host.
+    @State private var offer: RemoteGit.TaskFolderOffer?
+    @State private var offerLoaded = false
+    @State private var creation: Task<Void, Never>?
+    @State private var separate: Bool?
+    @State private var base: String?
+    @State private var createError: String?
+    @AppStorage("newTerminalSeparateFolder") private var separateLastTime = false
 
     private static let accent = Color(red: 217 / 255, green: 119 / 255, blue: 87 / 255)
     private static let sheetBg = Color(red: 22 / 255, green: 22 / 255, blue: 26 / 255)
@@ -110,6 +119,94 @@ struct NewTerminalSheet: View {
             loadingHistory = true
             history = await session.listAgentSessions(cwd: cwd)
             loadingHistory = false
+        }
+        .task {
+            // Until the computer answers: the phone may still be connecting.
+            while !Task.isCancelled, (try? await loadOffer()) == nil, !offerLoaded { try? await Task.sleep(for: .seconds(1)) }
+        }
+        // Closed while a folder is being made: it goes away again instead of starting an agent nobody waits for.
+        .onDisappear { creation?.cancel() }
+    }
+
+    private func loadOffer() async throws -> RemoteGit.TaskFolderOffer? {
+        if !offerLoaded, let cwd, !cwd.isEmpty { offer = try await session.git.taskFolderOffer(for: cwd) }
+        offerLoaded = true
+        return offer
+    }
+
+    private func isSeparate(_ offer: RemoteGit.TaskFolderOffer) -> Bool { separate ?? (separateLastTime && !offer.isInTaskFolder) }
+
+    private func create() {
+        creating = true
+        createError = nil
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let finalName = trimmed.isEmpty ? placeholderName : trimmed
+        let command = engine.launchCommand(skipPermissions: skipPermissions)
+        creation = Task {
+            defer { creating = false }
+            do {
+                // Asked again when the answer is not there yet: an agent must not land in the project because the button was quick.
+                let offer = try await (separate ?? separateLastTime) ? loadOffer() : nil
+                try Task.checkCancellation()
+                if let cwd, let offer, isSeparate(offer) {
+                    try await session.git.withTaskFolder(of: cwd, name: finalName, base: base) { folder in
+                        try await onCreate(finalName, engine.agentTag, command, folder.cwd)
+                    }
+                } else {
+                    try await onCreate(finalName, engine.agentTag, command, cwd)
+                }
+                dismiss()
+            } catch {
+                createError = error is RemoteGit.GitError ? GitModel.describe(error) : error.localizedDescription
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func taskFolderControls(_ offer: RemoteGit.TaskFolderOffer) -> some View {
+        let isOn = isSeparate(offer)
+        VStack(alignment: .leading, spacing: 10) {
+            Button { separate = !isOn; separateLastTime = !isOn } label: {
+                HStack(alignment: .top, spacing: 10) {
+                    Image(systemName: isOn ? "checkmark.square.fill" : "square")
+                        .font(.system(size: 18))
+                        .foregroundStyle(isOn ? Self.accent : .secondary)
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("Work in a separate folder").font(.subheadline.weight(.medium)).foregroundStyle(.white.opacity(0.9))
+                        Text("A copy of the project on its own branch, so several agents can work at the same time. Files git ignores, like .env or node_modules, are not copied.")
+                            .font(.caption).foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    Spacer(minLength: 0)
+                }
+                .multilineTextAlignment(.leading)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityAddTraits(isOn ? .isSelected : [])
+            .accessibilityIdentifier("new-terminal-separate-folder")
+            if isOn {
+                Menu {
+                    Picker("Start from", selection: $base) {
+                        Text(verbatim: offer.current ?? String(localized: "Current state")).tag(String?.none)
+                        ForEach(offer.others, id: \.self) { Text(verbatim: $0).tag(Optional($0)) }
+                    }
+                } label: {
+                    HStack(spacing: 8) {
+                        Text("Start from").foregroundStyle(.secondary)
+                        Spacer()
+                        Image(systemName: "arrow.triangle.branch").font(.system(size: 12)).foregroundStyle(.secondary)
+                        Text(verbatim: base ?? offer.current ?? String(localized: "Current state")).foregroundStyle(.white).lineLimit(1).truncationMode(.middle)
+                        Image(systemName: "chevron.up.chevron.down").font(.system(size: 11)).foregroundStyle(.secondary)
+                    }
+                    .font(.subheadline)
+                    .padding(.horizontal, 12)
+                    .frame(height: 42)
+                    .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("new-terminal-base-branch")
+            }
         }
     }
 
@@ -176,6 +273,8 @@ struct NewTerminalSheet: View {
                         .accessibilityIdentifier("new-terminal-skip-permissions")
                     }
 
+                    if let offer { taskFolderControls(offer) }
+
                     // Optional name field
                     VStack(alignment: .leading, spacing: 6) {
                         Text("Name (optional)")
@@ -194,6 +293,13 @@ struct NewTerminalSheet: View {
                 .padding(18)
             }
 
+            if let createError {
+                Text(verbatim: createError)
+                    .font(.footnote).foregroundStyle(.red)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 18).padding(.vertical, 8)
+            }
+
             // Full-width Cancel / Create footer
             HStack(spacing: 12) {
                 Button { dismiss() } label: {
@@ -208,13 +314,7 @@ struct NewTerminalSheet: View {
                 .accessibilityIdentifier("new-terminal-cancel")
 
                 Button {
-                    creating = true
-                    Task {
-                        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
-                        let finalName = trimmed.isEmpty ? placeholderName : trimmed
-                        await onCreate(finalName, engine.agentTag, engine.launchCommand(skipPermissions: skipPermissions))
-                        dismiss()
-                    }
+                    create()
                 } label: {
                     Group {
                         if creating { TaoGeometricLoader(size: .small, color: .white) }

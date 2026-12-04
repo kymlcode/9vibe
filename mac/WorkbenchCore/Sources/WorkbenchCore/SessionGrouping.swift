@@ -38,6 +38,9 @@ public struct SessionRow: Identifiable, Equatable, Sendable {
 
     /// Folder the session runs in, for grouping and for the review panel.
     public var folder: String? { summary.cwd ?? summary.workspacePath }
+
+    public var ownBranch: String? { summary.ownBranch }
+    public var taskFolder: RemoteGit.Worktree? { summary.taskFolder }
 }
 
 public enum SessionGrouping {
@@ -59,7 +62,7 @@ public enum SessionGrouping {
         let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !q.isEmpty else { return rows }
         return rows.filter { row in
-            [row.summary.name, row.folder, row.agent?.displayName, row.status?.message]
+            [row.summary.name, row.folder, row.agent?.displayName, row.status?.message, row.ownBranch]
                 .compactMap { $0 }
                 .contains { $0.localizedCaseInsensitiveContains(q) }
         }

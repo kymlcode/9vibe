@@ -51,6 +51,7 @@
 		989827B0877C000F028BA2D2 /* WorkspaceStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 57CB6C808103108CB44EB4AC /* WorkspaceStore.swift */; };
 		998335C41AA12AAECD4702E8 /* Stage7Tests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8B6A6BD1B1D9550FA06CE971 /* Stage7Tests.swift */; };
 		9AA543FD5C2BAD716DFA6CD9 /* NoteBlockView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B7B1DDBE417D0E8B29596C32 /* NoteBlockView.swift */; };
+		9B82F23B9D0117A46D189B94 /* WorkingFoldersSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 56D172A6B0BFC8DF28E2FD8F /* WorkingFoldersSheet.swift */; };
 		9D33FD403B583D888C7B9471 /* QRScannerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 28C2B32A8B756F489D8F09DA /* QRScannerView.swift */; };
 		9D5030D27E4A8E1DCA21A080 /* HostDraftTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = DEDA8C36A29D0E8AFA8C258F /* HostDraftTests.swift */; };
 		A3F527A44EE828E2FD8AFC3C /* ThemeGalleryView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 34658771B4024D64366C9BDA /* ThemeGalleryView.swift */; };
@@ -128,6 +129,7 @@
 		4BE8104438FBCB88DB1B56F1 /* RemoteDesktopModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RemoteDesktopModel.swift; sourceTree = "<group>"; };
 		4CB19080B0412EC80290EC60 /* FilesView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FilesView.swift; sourceTree = "<group>"; };
 		52D10A93D14FDACB3E3F9283 /* LandscapeDesktopKeyboardView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LandscapeDesktopKeyboardView.swift; sourceTree = "<group>"; };
+		56D172A6B0BFC8DF28E2FD8F /* WorkingFoldersSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkingFoldersSheet.swift; sourceTree = "<group>"; };
 		57CB6C808103108CB44EB4AC /* WorkspaceStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkspaceStore.swift; sourceTree = "<group>"; };
 		631D8A91C9FE52823D59DDA5 /* VibeMenuSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VibeMenuSheet.swift; sourceTree = "<group>"; };
 		63481DE746785E4434942387 /* DuoPostureManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DuoPostureManager.swift; sourceTree = "<group>"; };
@@ -178,7 +180,7 @@
 		F231A68FF513B632B8D29B96 /* VibeWorkspace */ = {isa = PBXFileReference; lastKnownFileType = folder; name = VibeWorkspace; path = ../VibeWorkspace; sourceTree = SOURCE_ROOT; };
 		F53274D9E267E5EF20522A3A /* PatientLoadingView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PatientLoadingView.swift; sourceTree = "<group>"; };
 		FE0D887FBC5F7E5C5D382881 /* WorkspaceView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkspaceView.swift; sourceTree = "<group>"; };
-		"TEMP_3F9F2626-F446-431A-88B5-214A3CD163C4" /* VibeTransport */ = {isa = PBXFileReference; lastKnownFileType = folder; name = VibeTransport; path = ../VibeTransport; sourceTree = SOURCE_ROOT; };
+		"TEMP_F3EA740D-86C7-45E9-AC73-4076287F84C7" /* VibeTransport */ = {isa = PBXFileReference; lastKnownFileType = folder; name = VibeTransport; path = ../VibeTransport; sourceTree = SOURCE_ROOT; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -240,6 +242,7 @@
 				34658771B4024D64366C9BDA /* ThemeGalleryView.swift */,
 				CAE223465C910B076D9B4DE8 /* TranscriptViewerSheet.swift */,
 				631D8A91C9FE52823D59DDA5 /* VibeMenuSheet.swift */,
+				56D172A6B0BFC8DF28E2FD8F /* WorkingFoldersSheet.swift */,
 				FE0D887FBC5F7E5C5D382881 /* WorkspaceView.swift */,
 			);
 			path = Views;
@@ -544,6 +547,7 @@
 				C6E7B4D2BDAF881F744BE04C /* TranscriptViewerSheet.swift in Sources */,
 				C74BA719D88C6C42FAE1CC94 /* VibeApp.swift in Sources */,
 				6061E6362E488ED4EFF565BE /* VibeMenuSheet.swift in Sources */,
+				9B82F23B9D0117A46D189B94 /* WorkingFoldersSheet.swift in Sources */,
 				D6CD8E73E8A436FEB79A24AB /* WorkspaceModel.swift in Sources */,
 				989827B0877C000F028BA2D2 /* WorkspaceStore.swift in Sources */,
 				1BDFFE06455AA8D5C6E6032A /* WorkspaceView.swift in Sources */,

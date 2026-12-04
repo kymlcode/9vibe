@@ -94,6 +94,8 @@ public struct RemoteGit {
         case notARepo
         case accessDenied
         case emptyMessage
+        /// A working folder has more changes than the person agreed to lose.
+        case folderHasChanges
         case host(String)
     }
 
@@ -211,7 +213,7 @@ public struct RemoteGit {
 
     // MARK: helpers
 
-    private func ask(_ event: String, _ payload: [String: Any], timeout: TimeInterval) async throws -> [String: Any] {
+    func ask(_ event: String, _ payload: [String: Any], timeout: TimeInterval) async throws -> [String: Any] {
         guard let conn = connection(), conn.state == .admitted else { throw GitError.notConnected }
         let reply: Any
         do {
@@ -232,6 +234,7 @@ public struct RemoteGit {
         if lower.contains("not a git repository") { return .notARepo }
         if lower.contains("access denied") { return .accessDenied }
         if lower.contains("empty message") { return .emptyMessage }
+        if lower.contains("use --force to delete") { return .folderHasChanges }
         return .host(message.isEmpty ? "Git request failed" : message)
     }
 

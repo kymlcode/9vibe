@@ -85,6 +85,20 @@ final class PureLogicTests: XCTestCase {
         XCTAssertEqual(rows[0].agent, .claude)
     }
 
+    func testRowsShowABranchOnlyInAWorkingFolderOfTheirOwn() {
+        func row(_ id: String, _ git: RemoteGit.Checkout?) -> SessionRow {
+            SessionRow(computerID: UUID(), summary: .init(id: id, name: id, cwd: "/repo", git: git), status: nil)
+        }
+        let task = RemoteGit.Worktree(path: "/home/me/.tao/worktrees/app/fix-login", main: "/repo", isTask: true)
+        let own = RemoteGit.Worktree(path: "/repo-hotfix", main: "/repo", isTask: false)
+        let rows = [row("a", nil), row("b", .init(branch: "main")), row("c", .init(branch: "tao/fix-login", worktree: task)),
+                    row("d", .init(branch: "hotfix", worktree: own))]
+        XCTAssertEqual(rows.map(\.ownBranch), [nil, nil, "fix-login", "hotfix"])
+        XCTAssertEqual(rows.map(\.taskFolder), [nil, nil, task, nil], "a folder the person made is never offered for deletion")
+        XCTAssertEqual(SessionGrouping.filter(rows, query: "LOGIN").map(\.terminalID), ["c"])
+        XCTAssertTrue(SessionGrouping.filter(rows, query: "main").isEmpty, "every other session is on the project's branch")
+    }
+
     func testUnifiedDiffParsesFilesHunksAndLineNumbers() {
         let diff = """
         diff --git a/src/app.swift b/src/app.swift

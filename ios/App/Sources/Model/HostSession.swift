@@ -1195,10 +1195,17 @@ final class HostSession {
     func createTerminal(name: String? = nil, workspaceId: String? = nil, cwd: String? = nil, agent: String? = nil,
                         launchCommand: String? = nil,
                         claim: (agent: String, conversationId: String)? = nil) async -> String? {
-        guard phase == .connected, let conn = connection else { return nil }
+        try? await startTerminal(name: name, workspaceId: workspaceId, cwd: cwd, agent: agent, launchCommand: launchCommand, claim: claim)
+    }
+
+    /// The same, with the reason when the computer did not make it.
+    func startTerminal(name: String? = nil, workspaceId: String? = nil, cwd: String? = nil, agent: String? = nil,
+                       launchCommand: String? = nil,
+                       claim: (agent: String, conversationId: String)? = nil) async throws -> String {
+        guard phase == .connected, let conn = connection else { throw RemoteGit.GitError.notConnected }
         let trimmed = name?.trimmingCharacters(in: .whitespacesAndNewlines)
         let label = (trimmed?.isEmpty == false ? trimmed! : "Terminal \(terminals.count + 1)")
-        guard let created = try? await TerminalSession.create(on: conn, name: label, cwd: cwd, workspaceId: workspaceId, agent: agent, claim: claim) else { return nil }
+        let created = try await TerminalSession.create(on: conn, name: label, cwd: cwd, workspaceId: workspaceId, agent: agent, claim: claim)
         if let claim {
             claimedHistoryByTerminal[created.id] = "\(claim.agent):\(claim.conversationId)"
         }
@@ -1214,6 +1221,13 @@ final class HostSession {
         }
         await refreshTerminals()
         return created.id
+    }
+
+    /// Deletes the folder that was made for the session's task, and the session with it. When the host refuses, the session goes
+    /// on. `losses` is what the person was shown.
+    func destroyTerminal(_ item: TerminalSession.Summary, deleting folder: RemoteGit.Worktree, losses: RemoteGit.WorktreeLosses) async throws {
+        try await git.removeWorktree(folder.path, of: folder.main, branch: item.git?.branch, agreedTo: losses)
+        await destroyTerminal(item.id)
     }
 
     /// Ends a terminal by id from outside a specific pane (e.g. from the sessions list).
@@ -1724,6 +1738,7 @@ enum HostSessionSnapshotCache {
             let agentsUsed: [String]?
             let createdAt: Double?
             let shellLabel: String?
+            let git: RemoteGit.Checkout?
         }
         struct CachedWorkspace: Codable {
             let id: String
@@ -1750,7 +1765,7 @@ enum HostSessionSnapshotCache {
                 .init(id: $0.id, name: $0.name, cwd: $0.cwd, workspaceId: $0.workspaceId,
                       workspacePath: $0.workspacePath, agent: $0.agent,
                       agentsUsed: $0.agentsUsed.isEmpty ? nil : $0.agentsUsed,
-                      createdAt: $0.createdAt, shellLabel: $0.shellLabel)
+                      createdAt: $0.createdAt, shellLabel: $0.shellLabel, git: $0.git)
             },
             workspaces: workspaces.map {
                 .init(id: $0.id, name: $0.name, path: $0.path, createdAt: $0.createdAt)
@@ -1772,7 +1787,7 @@ enum HostSessionSnapshotCache {
                 TerminalSession.Summary(id: $0.id, name: $0.name, cwd: $0.cwd, workspaceId: $0.workspaceId,
                                         workspacePath: $0.workspacePath, agent: $0.agent,
                                         agentsUsed: $0.agentsUsed ?? [], createdAt: $0.createdAt,
-                                        shellLabel: $0.shellLabel)
+                                        shellLabel: $0.shellLabel, git: $0.git)
             },
             workspaces: snap.workspaces.map {
                 TerminalSession.HostWorkspace(id: $0.id, name: $0.name, path: $0.path, createdAt: $0.createdAt)

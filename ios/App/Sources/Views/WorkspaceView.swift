@@ -287,21 +287,18 @@ struct WorkspaceView: View {
                 workspaceName: target.workspaceName,
                 cwd: target.cwd,
                 nextNumber: target.session.terminals.count + 1,
-                onCreate: { name, agent, launchCommand in
-                    if let createdID = await target.session.createTerminal(
+                onCreate: { name, agent, launchCommand, cwd in
+                    let createdID = try await target.session.startTerminal(
                         name: name,
                         workspaceId: target.workspaceId,
-                        cwd: target.cwd,
+                        cwd: cwd,
                         agent: agent,
                         launchCommand: launchCommand
-                    ) {
-                        if let replacePane = target.replacePane {
-                            _ = target.session.select(createdID, in: replacePane)
-                        } else {
-                            model.openTerminal(createdID, on: target.session.profile.id)
-                        }
-                    } else if target.replacePane == nil {
-                        _ = model.add(.terminal(sessionID: nil), on: target.session.profile.id)
+                    )
+                    if let replacePane = target.replacePane {
+                        _ = target.session.select(createdID, in: replacePane)
+                    } else {
+                        model.openTerminal(createdID, on: target.session.profile.id)
                     }
                 },
                 onResumeHistory: { item in

@@ -4460,6 +4460,292 @@
         }
       }
     },
+    "A copy of the project on its own branch, so several agents can work at the same time. Files git ignores, like .env or node_modules, are not copied." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "为项目创建一份副本，使用单独的分支，这样多个 Agent 可以同时工作。git 忽略的文件（如 .env、node_modules）不会被复制。"
+          }
+        }
+      }
+    },
+    "A name is missing." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "缺少名称。"
+          }
+        }
+      }
+    },
+    "All changes in the folder are committed. Files git ignores, like .env, are deleted too." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "文件夹中的改动都已提交。git 忽略的文件（如 .env）也会一并删除。"
+          }
+        }
+      }
+    },
+    "Changes that are in no commit and will be lost: %lld. Files git ignores, like .env, are deleted too." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "尚未提交、删除后会丢失的改动：%lld 处。git 忽略的文件（如 .env）也会一并删除。"
+          }
+        }
+      }
+    },
+    "Close Session and Delete Folder" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "关闭会话并删除文件夹"
+          }
+        }
+      }
+    },
+    "Close Session, Keep Folder" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "关闭会话，保留文件夹"
+          }
+        }
+      }
+    },
+    "Commits that are on no branch: %lld. They are kept on a new branch." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "不属于任何分支的提交：%lld 个。它们会保留在一个新分支上。"
+          }
+        }
+      }
+    },
+    "The folder has changes you have not seen yet. Look at it again before deleting it." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "该文件夹中出现了你还没看到的新改动。请重新查看后再删除。"
+          }
+        }
+      }
+    },
+    "Commits that exist only on the branch %@: %lld. The branch stays." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "仅存在于分支 %@ 上的提交：%lld 个。该分支会保留。"
+          }
+        }
+      }
+    },
+    "Current state" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "当前状态"
+          }
+        }
+      }
+    },
+    "Delete Folder" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "删除文件夹"
+          }
+        }
+      }
+    },
+    "Delete this working folder" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "删除这个工作文件夹"
+          }
+        }
+      }
+    },
+    "Delete this working folder?" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "删除这个工作文件夹？"
+          }
+        }
+      }
+    },
+    "New Agent Here" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在此新建 Agent"
+          }
+        }
+      }
+    },
+    "No branch" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无分支"
+          }
+        }
+      }
+    },
+    "No working folders yet. Choose “Work in a separate folder” when you start an agent." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "还没有工作文件夹。启动 Agent 时选择“在独立文件夹中工作”即可创建。"
+          }
+        }
+      }
+    },
+    "Start an agent in this folder" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在这个文件夹中启动 Agent"
+          }
+        }
+      }
+    },
+    "Start from" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "起始分支"
+          }
+        }
+      }
+    },
+    "The computer could not tell whether the folder has changes. It is only deleted when it has none." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "电脑无法判断该文件夹是否有改动。只有在没有改动时才会删除。"
+          }
+        }
+      }
+    },
+    "The computer does not allow access to this folder." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "电脑不允许访问该文件夹。"
+          }
+        }
+      }
+    },
+    "The working folder was not deleted" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "工作文件夹未被删除"
+          }
+        }
+      }
+    },
+    "These sessions also run in the folder and end: %@" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "以下会话也在该文件夹中运行，会一并结束：%@"
+          }
+        }
+      }
+    },
+    "This folder is in no git repository." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "该文件夹不在任何 git 仓库中。"
+          }
+        }
+      }
+    },
+    "Work in a separate folder" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在独立文件夹中工作"
+          }
+        }
+      }
+    },
+    "Working Folders" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "工作文件夹"
+          }
+        }
+      }
+    },
+    "Working Folders…" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "工作文件夹…"
+          }
+        }
+      }
+    },
     "New Agent": {
       "extractionState": "manual",
       "localizations": {

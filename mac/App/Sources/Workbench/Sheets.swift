@@ -17,6 +17,13 @@ struct NewAgentSheet: View {
     @State private var error: String?
     @State private var history: [TerminalSession.AgentHistoryItem] = []
     @State private var loadingHistory = false
+    /// Asked for `offerKey`; nil while that is not answered, and when the folder is in no repository.
+    @State private var offer: RemoteGit.TaskFolderOffer?
+    @State private var offerKey: String?
+    @State private var creation: Task<Void, Never>?
+    @State private var separate: Bool?
+    @State private var base: String?
+    @AppStorage("newAgentSeparateFolder") private var separateLastTime = false
 
     private var connected: [ComputerProfile] {
         model.computers.filter { model.session(for: $0.id)?.isConnected ?? false }
@@ -73,10 +80,19 @@ struct NewAgentSheet: View {
                             }
                         }
                     }
+                    if let offer, offerKey == folderKey {
+                        TaskFolderControls(offer: offer, separate: Binding(get: { isSeparate(offer) }, set: { separate = $0; separateLastTime = $0 }), base: $base)
+                    }
                     TextField("Name", text: $name, prompt: Text(agent.displayName))
                         .t3IBeamCursor()
                 }
                 .formStyle(.grouped)
+                .disabled(busy)
+                .task(id: folderKey) {
+                    // The folder is being typed; after that, until the computer answers.
+                    var pause = Duration.milliseconds(300)
+                    while (try? await Task.sleep(for: pause)) != nil, (try? await loadOffer()) == nil, offerKey != folderKey { pause = .seconds(1) }
+                }
                 .onChange(of: folder) { _, _ in Task { await loadHistory() } }
 
                 if agent != .shell {
@@ -142,6 +158,8 @@ struct NewAgentSheet: View {
             }
             Task { await loadHistory() }
         }
+        // Closed while a folder is being made: it goes away again instead of starting an agent nobody waits for.
+        .onDisappear { creation?.cancel() }
     }
 
     private func chooseFolder() {
@@ -161,14 +179,31 @@ struct NewAgentSheet: View {
         history = fetched.filter { !session.isHistoryItemOpen($0) }
     }
 
+    private var folderPath: String { folder.trimmingCharacters(in: .whitespacesAndNewlines) }
+    private var folderKey: String { "\(computerID?.uuidString ?? "")|\(folderPath)" }
+
+    private func isSeparate(_ offer: RemoteGit.TaskFolderOffer) -> Bool { separate ?? (separateLastTime && !offer.isInTaskFolder) }
+
+    private func loadOffer() async throws -> RemoteGit.TaskFolderOffer? {
+        let key = folderKey
+        if offerKey == key { return offer }
+        let found = try await folderPath.isEmpty ? nil : session?.git.taskFolderOffer(for: folderPath)
+        if key == folderKey { (offer, offerKey, base) = (found, key, nil) }
+        return found
+    }
+
     private func create() {
         guard let computerID else { return }
         busy = true
         error = nil
-        let cwd = folder.trimmingCharacters(in: .whitespacesAndNewlines)
-        Task {
+        let cwd = folderPath
+        creation = Task {
             do {
-                try await model.newAgent(on: computerID, agent: agent, folder: cwd.isEmpty ? nil : cwd, workspaceId: workspaceId, name: name)
+                // Asked again when the answer is not there yet: an agent must not land in the project because Start was quick.
+                let offer = try await (separate ?? separateLastTime) ? loadOffer() : nil
+                try Task.checkCancellation()
+                let place: WorkbenchModel.AgentPlace = offer.map(isSeparate) == true ? .taskFolder(of: cwd, base: base) : .folder(cwd.isEmpty ? nil : cwd)
+                try await model.newAgent(on: computerID, agent: agent, in: place, workspaceId: workspaceId, name: name)
                 dismiss()
             } catch {
                 self.error = WorkbenchModel.describe(error)

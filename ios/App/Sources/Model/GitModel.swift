@@ -260,6 +260,8 @@ final class GitModel {
             return String(localized: "The computer refused access to this repository.")
         case RemoteGit.GitError.emptyMessage:
             return String(localized: "Enter a commit message.")
+        case RemoteGit.GitError.folderHasChanges:
+            return String(localized: "The folder has changes you have not seen yet. Look at it again before deleting it.")
         case RemoteGit.GitError.host(let msg):
             return msg
         default:

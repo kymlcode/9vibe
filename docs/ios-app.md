@@ -1137,3 +1137,17 @@ Verified:
 - `xcodebuild … -destination 'generic/platform=iOS Simulator' build` succeeded.
 
 NOT verified: anything on a device or simulator. Frame rate, delay, sharpness, battery use, going to the background and back while streaming, and the switch between video and tiles on screen are all for the first run on a real iPhone (`docs/roadmap.md` 1.4). `VibeAppTests` was not run.
+
+## 2026-12-04 — A working folder and branch per task
+
+Roadmap item 2.1, the same as on the Mac (`docs/mac-app.md`, `docs/host-real.md` of the same day).
+
+- **New terminal sheet:** a row "Work in a separate folder" and the branch to start from, only when the folder is in a git repository and the host can do it. Remembered (`newTerminalSeparateFolder`). The sheet asks again until the computer answers, because the phone may still be connecting. It now stays open and shows the reason when the computer did not start the session; before, it closed silently (from the canvas it added an empty block instead).
+- **Home:** rows and cards show the branch of a session in a working folder. The session menu has "Close and delete its folder", which first says what is in there. A workspace's menu has "Working folders" (`WorkingFoldersSheet.swift`, new). The branch is in the offline snapshot too.
+
+**Verified**
+- `(cd ios/VibeTransport && swift test)`: 429 tests, 17 skipped, 0 failures. `testAWorkingFolderForATaskAgainstTheRealHost` passes against a sandboxed host.
+- `VibeAppTests` on the iPhone 18 Pro simulator (iOS 27.2): 193 tests, 1 skipped, 0 failures.
+- Clicked through on that simulator, in Chinese, against a sandboxed host: the branch shows only on sessions with a folder of their own; a session started in a new folder from another branch; closing with deletion said "2 changes", was refused after a file was added behind the open dialog (session and files stayed), and then worked; the list of working folders, starting an agent there, deleting from the list, and the empty list.
+
+**Not verified:** a real iPhone, the relay, iPad and iPhone Duo. There is no TestFlight build yet.

@@ -10,7 +10,8 @@ import { isMobileAvailable, setupMobileHandlers } from "../mobile/mobileBus.js";
 import { isRemoteReady, setRemoteReadyChangeHandler, getUpdateInfo } from "../../api/ui.js";
 import { isCodespaces, getCodespaceInfo, trackConnection, trackDisconnection } from "./codespaceManager.js";
 import { listSavedBufferSessions, loadSessionMetadata, loadSessionMetadataResult, loadGroups, loadWorkspaces, saveWorkspaces, saveSessionMetadata, saveSessionMetadataRaw, buildSessionMetadata } from "./ptyHelper.js";
-import { migrateGroupsToWorkspaces, assignOrphanSessions } from "./workspaceMigration.js";
+import { migrateGroupsToWorkspaces, assignOrphanSessions, matchWorkspacePath } from "./workspaceMigration.js";
+import { placeOfTask } from "../fileExplorer/taskWorktree.js";
 import { setupSessionHandlers, syncAutoNames, pickRespawnSize } from "./handlers/SessionHandler.js";
 import { setupInputHandlers } from "./handlers/InputHandler.js";
 import { setupPushHandlers } from "./handlers/PushHandler.js";
@@ -239,7 +240,7 @@ async function respawnPendingSessions() {
 function adoptOrphanSessions() {
   const { assignments, created } = assignOrphanSessions({
     sessions, workspaces: [...workspaces.values()], sessionWorkspaces
-  });
+  }, undefined, placeOfTask);
   if (!Object.keys(assignments).length) return;
 
   for (const w of created) workspaces.set(w.id, w);
@@ -274,28 +275,6 @@ export function listSessionRoots() {
 
 export function getTerminalSessions() {
   return sessions;
-}
-
-/**
- * Which workspace a path belongs to: the deepest workspace whose root CONTAINS it
- * (or that it contains) — exact string equality misses trailing slashes, a `cd`
- * into a subfolder, and a path the caller only knows approximately. Pure, so the
- * matching rule is testable without touching the persisted maps.
- */
-export function matchWorkspacePath(workspaceList, targetPath) {
-  const target = targetPath ? resolve(targetPath) : "";
-  if (!target) return null;
-  let exact = null, contains = null, within = null;
-  for (const w of workspaceList || []) {
-    if (!w?.path) continue;
-    const p = resolve(w.path);
-    if (target === p) exact = w;
-    // The workspace root contains the target — deepest wins.
-    else if (target.startsWith(p + "/") && (!contains || p.length > resolve(contains.path).length)) contains = w;
-    // The target contains the workspace — closest (shallowest) wins.
-    else if (p.startsWith(target + "/") && (!within || p.length < resolve(within.path).length)) within = w;
-  }
-  return exact || contains || within || null;
 }
 
 /**

@@ -139,6 +139,28 @@ export function migrateGroupsToWorkspaces(legacy = {}, sessions = new Map(), io 
 }
 
 /**
+ * Which workspace a path belongs to: the deepest workspace whose root CONTAINS it
+ * (or that it contains) — exact string equality misses trailing slashes, a `cd`
+ * into a subfolder, and a path the caller only knows approximately. Pure, so the
+ * matching rule is testable without touching the persisted maps.
+ */
+export function matchWorkspacePath(workspaceList, targetPath) {
+  const target = targetPath ? path.resolve(targetPath) : "";
+  if (!target) return null;
+  let exact = null, contains = null, within = null;
+  for (const w of workspaceList || []) {
+    if (!w?.path) continue;
+    const p = path.resolve(w.path);
+    if (target === p) exact = w;
+    // The workspace root contains the target — deepest wins.
+    else if (target.startsWith(p + "/") && (!contains || p.length > path.resolve(contains.path).length)) contains = w;
+    // The target contains the workspace — closest (shallowest) wins.
+    else if (p.startsWith(target + "/") && (!within || p.length < path.resolve(within.path).length)) within = w;
+  }
+  return exact || contains || within || null;
+}
+
+/**
  * Place sessions that belong to no workspace. Each one joins the workspace whose path is
  * its own git root; failing that, sessions sharing a directory are pooled into a new
  * workspace at that directory. A session with nowhere to go is left alone rather than
@@ -147,10 +169,12 @@ export function migrateGroupsToWorkspaces(legacy = {}, sessions = new Map(), io 
  * Runs on every startup, not once: terminals created against an older agent, or moved by
  * a `cd` before their workspace existed, keep arriving.
  *
+ * `placeOf(dir, workspaces)` says where a working folder made for a task belongs ({ workspaceId, root }), null for any other.
+ *
  * @returns {{assignments: Object, created: Array}} sessionId -> workspaceId, and any new
  *   workspaces the caller still has to register.
  */
-export function assignOrphanSessions({ sessions, workspaces, sessionWorkspaces }, io = fs) {
+export function assignOrphanSessions({ sessions, workspaces, sessionWorkspaces }, io = fs, placeOf = () => null) {
   const entries = sessions instanceof Map ? [...sessions.entries()] : Object.entries(sessions || {});
   const orphans = entries.filter(([id]) => !sessionWorkspaces?.[id]);
   if (!orphans.length) return { assignments: {}, created: [] };
@@ -165,12 +189,13 @@ export function assignOrphanSessions({ sessions, workspaces, sessionWorkspaces }
   const pending = new Map(); // candidate root -> sessionIds waiting on it
 
   for (const [sessionId, session] of orphans) {
-    const root = rootForSessions([session], io);
+    const task = placeOf(session?.workspacePath || session?.cwd, workspaces || []);
+    const root = task?.root ?? rootForSessions([session], io);
     if (!root) continue;
     const resolved = path.resolve(root);
 
     // An existing workspace wins outright; no new one is invented for a path we know.
-    const existing = byPath.get(resolved);
+    const existing = task?.workspaceId ?? byPath.get(resolved);
     if (existing) {
       assignments[sessionId] = existing;
       continue;

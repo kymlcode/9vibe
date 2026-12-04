@@ -248,6 +248,17 @@ test("loose terminals in the same repo pool into one new workspace", () => {
   assert.equal(r.assignments.s1, r.assignments.s2);
 });
 
+test("a terminal in a task's own folder belongs to the project, also when that is not a workspace yet", () => {
+  const task = path.resolve("/home/me/.tao/worktrees/app/fix");
+  const withTask = fakeIo(new Set([path.join(repo, ".git"), path.join(task, ".git")]));
+  const placeOf = (dir, workspaces) => (dir === task ? { workspaceId: workspaces[0]?.id ?? null, root: repo } : null);
+  const sessions = new Map([["s1", { cwd: task }]]);
+  const known = assignOrphanSessions({ sessions, workspaces: [{ id: "w1", path: repo }], sessionWorkspaces: {} }, withTask, placeOf);
+  assert.deepEqual([known.assignments.s1, known.created.length], ["w1", 0]);
+  const unknown = assignOrphanSessions({ sessions, workspaces: [], sessionWorkspaces: {} }, withTask, placeOf);
+  assert.equal(unknown.created[0].path, repo);
+});
+
 test("terminals in unrelated directories do not get lumped together", () => {
   const bare = fakeIo(new Set());
   const r = assignOrphanSessions({

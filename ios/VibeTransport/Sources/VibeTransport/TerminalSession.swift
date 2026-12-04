@@ -144,10 +144,12 @@ public final class TerminalSession {
         public var agentsUsed: [String]
         public var createdAt: Double?
         public var shellLabel: String?
+        /// Branch and working folder of `cwd`; nil outside a repository and from a host that does not report it.
+        public var git: RemoteGit.Checkout?
 
         public init(id: String, name: String, cwd: String? = nil, workspaceId: String? = nil,
                     workspacePath: String? = nil, agent: String? = nil, agentsUsed: [String] = [],
-                    createdAt: Double? = nil, shellLabel: String? = nil) {
+                    createdAt: Double? = nil, shellLabel: String? = nil, git: RemoteGit.Checkout? = nil) {
             self.id = id
             self.name = name
             self.cwd = cwd
@@ -157,7 +159,14 @@ public final class TerminalSession {
             self.agentsUsed = agentsUsed
             self.createdAt = createdAt
             self.shellLabel = shellLabel
+            self.git = git
         }
+
+        /// The branch, for a session in a working folder of its own; the others all stand on the project's branch.
+        public var ownBranch: String? { git?.worktree == nil ? nil : git?.shortBranch }
+
+        /// The folder that was made for this session's task, and may be deleted with it.
+        public var taskFolder: RemoteGit.Worktree? { git?.worktree.flatMap { $0.isTask ? $0 : nil } }
     }
 
     public struct JoinInfo: Equatable, Sendable {
@@ -335,7 +344,8 @@ public final class TerminalSession {
             let created = (row["createdAt"] as? Double) ?? (row["createdAt"] as? Int).map(Double.init)
             return Summary(id: id, name: row["name"] as? String ?? id, cwd: row["cwd"] as? String,
                            workspaceId: wsId, workspacePath: row["workspacePath"] as? String, agent: agent,
-                           agentsUsed: agentsUsed, createdAt: created, shellLabel: row["shellLabel"] as? String)
+                           agentsUsed: agentsUsed, createdAt: created, shellLabel: row["shellLabel"] as? String,
+                           git: RemoteGit.checkout(from: row["git"]))
         }
     }
 

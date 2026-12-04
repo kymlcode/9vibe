@@ -24,6 +24,9 @@ export const MAX_PREVIEW_SESSIONS = 16;
 // Tags the nav reports injected into previewed HTML. Mirrors PREVIEW_NAV_SOURCE in
 // web/features/fileExplorer/constants/fileExplorer.js — change both together.
 export const PREVIEW_NAV_SOURCE = "9vibe-preview";
+// Working folders made for one task: ~/.tao/worktrees/<repository>/<task> on branch tao/<task>. Not below ~/.9vibe, which the
+// path guard closes to the file explorer.
+export const TASK_WORKTREE = { dir: [".tao", "worktrees"], branchPrefix: "tao/", savedPrefix: "tao/saved-", maxSlug: 40, maxTries: 50 };
 export const DEFAULT_TREE_DEPTH = 3;
 export const DEFAULT_GIT_LOG_LIMIT = 20;
 // spawnSync defaults to a 1MB stdout buffer — a whole-repo `git diff` blows past that and

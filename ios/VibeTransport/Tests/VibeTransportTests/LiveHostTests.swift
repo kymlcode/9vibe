@@ -237,6 +237,88 @@ final class LiveHostTests: XCTestCase {
         return Data(out)
     }
 
+#if os(macOS)
+    /// A task gets a folder and a branch of its own; the session in it belongs to the project; deleting says what is lost first.
+    func testAWorkingFolderForATaskAgainstTheRealHost() async throws {
+        let h = try host()
+        let id = newDevice()
+        let conn = HostConnection(endpoint: h.endpoint, identity: id, credentials: credentials(h))
+        let approver = Task { await approve(id.deviceId, on: h) }
+        defer { approver.cancel(); conn.close() }
+        try await conn.open(timeout: 30)
+
+        let repo = h.workdir + "/shop"
+        func git(_ args: String..., at dir: String? = nil) throws -> String {
+            let p = Process(), out = Pipe()
+            p.executableURL = URL(fileURLWithPath: "/usr/bin/git")
+            p.arguments = ["-C", dir ?? repo, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false"] + args
+            p.standardOutput = out
+            p.standardError = Pipe()
+            try p.run()
+            let text = String(decoding: out.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+            p.waitUntilExit()
+            return text.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        try FileManager.default.createDirectory(atPath: repo + "/web", withIntermediateDirectories: true)
+        _ = try git("init", "-q", "-b", "main")
+        try Data("one".utf8).write(to: URL(fileURLWithPath: repo + "/web/a.txt"))
+        _ = try git("add", "-A")
+        _ = try git("commit", "-q", "-m", "first")
+        XCTAssertFalse(try git("rev-parse", "HEAD").isEmpty)
+
+        let remote = RemoteGit(connection: { conn })
+        let plain = try await remote.taskFolderOffer(for: h.workdir)
+        XCTAssertNil(plain, "a folder in no repository has nothing to offer")
+        let offer = try await remote.taskFolderOffer(for: repo + "/web")
+        XCTAssertEqual(offer?.current, "main")
+        let workspace = try await TerminalSession.createWorkspace(on: conn, name: "Shop", path: repo)
+
+        var folder: RemoteGit.NewTaskFolder?
+        let session = try await remote.withTaskFolder(of: repo + "/web", name: "Fix the menu", base: nil) { made in
+            folder = made
+            return try await TerminalSession.create(on: conn, name: "Fix the menu", cwd: made.cwd, workspaceId: workspace.id)
+        }
+        let made = try XCTUnwrap(folder)
+        XCTAssertEqual(made.branch, "tao/fix-the-menu")
+        XCTAssertTrue(made.cwd.hasSuffix("/shop/fix-the-menu/web"), made.cwd)
+
+        let row = try await TerminalSession.list(on: conn).first { $0.id == session.id }
+        XCTAssertEqual(row?.workspaceId, workspace.id, "the session stays with its project")
+        XCTAssertEqual(row?.ownBranch, "fix-the-menu")
+        XCTAssertEqual(row?.taskFolder?.path, made.path)
+        XCTAssertEqual(row?.taskFolder?.main.hasSuffix(repo), true, "git gives the real path, /private/tmp for /tmp")
+        XCTAssertEqual(try git("status", "--porcelain"), "", "the project itself is untouched")
+
+        try Data("two".utf8).write(to: URL(fileURLWithPath: made.path + "/web/b.txt"))
+        let losses = try await remote.losses(removing: made.path, of: repo)
+        XCTAssertEqual(losses.changedFiles, 1)
+        XCTAssertEqual(losses.sessions.map(\.id), [session.id])
+        do {
+            try await remote.removeWorktree(made.path, of: repo, branch: made.branch, agreedTo: nil)
+            XCTFail("a folder with changes must not go unasked")
+        } catch {}
+        let stillThere = try await TerminalSession.list(on: conn).contains { $0.id == session.id }
+        XCTAssertTrue(stillThere, "a refused removal leaves the session running")
+
+        _ = try git("add", "-A", at: made.path)
+        _ = try git("commit", "-q", "-m", "menu", at: made.path)
+        let committed = try await remote.losses(removing: made.path, of: repo)
+        XCTAssertEqual(committed.changedFiles, 0)
+        XCTAssertEqual(committed.ownCommits, 1)
+        let kept = try await remote.removeWorktree(made.path, of: repo, branch: made.branch, agreedTo: nil)
+        XCTAssertTrue(kept, "a branch with commits of its own stays")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: made.path))
+        XCTAssertFalse(try git("rev-parse", "--verify", "tao/fix-the-menu").isEmpty)
+        let again = try await remote.withTaskFolder(of: repo + "/web", name: "Second", base: nil) { made in
+            try await TerminalSession.create(on: conn, name: "Second", cwd: made.cwd)
+        }
+        let second = try await TerminalSession.list(on: conn).first { $0.id == again.id }
+        XCTAssertEqual(second?.workspaceId, workspace.id, "also when the app did not say which workspace")
+        let gone = try await TerminalSession.list(on: conn).contains { $0.id == session.id }
+        XCTAssertFalse(gone, "the session in the folder ended with it")
+    }
+#endif
+
     /// `download:start` and the `file-bin` frames, against the real handlers: the bytes that arrive are compared with the
     /// bytes written to disk. Fixtures live inside the sandbox work dir.
     func testDownloadingFilesAgainstTheRealHost() async throws {

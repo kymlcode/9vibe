@@ -11,7 +11,7 @@ import { JARVIS_TOOLS, jarvisToolManifest, makeListFleetTool, makeCreateSessionT
 import { makeReportTaskTool } from "../mcp/tools/reportTask.js";
 import { cleanTerminalOutput } from "../features/jarvis/terminalText.js";
 import { emptyBoard, applyKanbanAction } from "../features/jarvis/jarvisKanban.js";
-import { matchWorkspacePath } from "../features/terminal/terminalSocket.js";
+import { matchWorkspacePath } from "../features/terminal/workspaceMigration.js";
 
 let pass = 0, fail = 0;
 const cases = [];

@@ -804,3 +804,16 @@ Verified:
 - The appearance panel rendered off screen in light and dark at 720 pt width and looked at.
 
 NOT verified: the new build was not launched, because the user's TAO.app and host were running and were left alone. So: clicking through the appearance panel, a font change in an open terminal, the video panel on screen, and the host finding and starting the bundled program with the app's Screen Recording permission.
+
+## 2026-12-04 — A working folder and branch per task
+
+Roadmap item 2.1; what the host does is in `docs/host-real.md` of the same day.
+
+- **New Agent** has a switch "Work in a separate folder" when the folder is in a git repository and the host can do it, with the branch to start from. The choice is remembered (`newAgentSeparateFolder`); it is off when the folder already is a task's own one. Start waits for the computer's answer when it is not there yet, and reports a lost connection, rather than starting the agent in the project. Closing the sheet while the folder is being made removes the folder again.
+- **Sidebar:** rows and cards of a session in a working folder show its branch (without `tao/`); the search finds it. Other sessions show no branch, because they all stand on the project's.
+- **Close Session…** on a session with a task folder says what is in the folder and offers "Keep Folder" and "Delete Folder". When the host refuses the deletion, the session goes on.
+- **Working Folders…** in a workspace's menu lists all worktrees of the project: start an agent there, or delete the ones made for a task. The person's own worktrees have no delete button.
+
+Files: `Workbench/WorkingFolders.swift` (new), `Sheets.swift`, `SidebarView.swift`, `WorkbenchModel.swift`, `WorkbenchCore/SessionGrouping.swift`. The calls, the types and the text of the question are shared with iOS: `ios/VibeTransport/.../RemoteWorktrees.swift`.
+
+**Verified:** Release build; `WorkbenchCore` 46 tests and `MacCore` 57 pass; `VibeTransport` tests (see `docs/ios-app.md`). **Not verified:** nobody has clicked through the new sheet, the dialogs and the list. It needs a host with this version.
