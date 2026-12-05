@@ -285,6 +285,11 @@ public final class RemoteDesktopSession {
     public var onVideoStopped: (() -> Void)?
     /// The picture that shows now came as video.
     public private(set) var isVideo = false
+    /// The part of the computer's display this device enlarged, nil for all of it (roadmap 1.7). Only for a device that draws
+    /// pictures of a part where `DesktopVideoPacket.region` says. Kept over restarts and reconnects.
+    public var videoRegion: DesktopVideoPacket.Region? {
+        didSet { if videoRegion != oldValue { sendVideoRegion() } }
+    }
     /// Why the host sends image tiles although this device asked for video, nil while it does not (or never had video to give).
     public private(set) var videoPause: VideoPause?
 
@@ -423,7 +428,15 @@ public final class RemoteDesktopSession {
         }
         try conn.send("set-focus", Self.focusPayload(zoom: 1, viewerWidth: viewerWidth, dpr: dpr, quality: requestedQuality, fastStart: fastStart))
         try conn.send("start-streaming", streamPayload())
+        // The host forgets it with each start.
+        if videoRegion != nil { sendVideoRegion() }
         armNoFrameTimer()
+    }
+
+    private func sendVideoRegion() {
+        guard started else { return }
+        let payload: [String: Any] = videoRegion.map { ["x": $0.x, "y": $0.y, "w": $0.w, "h": $0.h] } ?? [:]
+        try? send("video-region", payload)
     }
 
     private func streamPayload() -> [String: Any]? {
@@ -1112,6 +1125,7 @@ public final class RemoteDesktopSession {
         }
         try? conn.send("set-focus", Self.focusPayload(zoom: focus.zoom, viewerWidth: focus.viewerWidth, dpr: focus.dpr, quality: focus.quality, fastStart: fastStartEnabled))
         try? conn.send("start-streaming", streamPayload())
+        if videoRegion != nil { sendVideoRegion() }
     }
 
     private func handleStreamQuality(_ items: [Any]) {

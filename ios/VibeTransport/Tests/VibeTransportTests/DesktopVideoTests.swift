@@ -284,6 +284,40 @@ final class DesktopVideoTests: XCTestCase {
         XCTAssertNil(r.session.videoPause)
     }
 
+    func testAPictureOfARegionSaysWhichPart() throws {
+        var d = Self.packet(3)
+        d[2] |= 4
+        d.insert(contentsOf: [0x00, 0x40, 0x00, 0x80, 0x00, 0x80, 0x00, 0x80] as [UInt8], at: 24)
+        let p = try XCTUnwrap(DesktopVideoPacket.parse(d))
+        let region = try XCTUnwrap(p.region)
+        XCTAssertEqual(region.x, 0.25, accuracy: 0.0001)
+        XCTAssertEqual(region.y, 0.5, accuracy: 0.0001)
+        XCTAssertEqual([region.w, region.h].map { ($0 * 1000).rounded() }, [500, 500])
+        XCTAssertEqual(p.payload, Data([0, 0, 0, 2, 9, 9]))
+        XCTAssertNil(DesktopVideoPacket.parse(Self.packet(3))?.region)
+        var beyond = d
+        beyond.replaceSubrange(24..<26, with: [0x00, 0xC0])            // 0.75 + 0.5 is past the edge
+        XCTAssertNil(DesktopVideoPacket.parse(beyond))
+        var short = Self.packet(3, payload: Data())
+        short[2] |= 4
+        XCTAssertNil(DesktopVideoPacket.parse(short))
+    }
+
+    func testTheRegionIsToldAndToldAgainAfterEachStart() async throws {
+        let r = try await started()
+        func regions() -> [NSDictionary] { r.wire.emitted("video-region").compactMap { $0.first as? NSDictionary } }
+        XCTAssertEqual(regions(), [], "nothing while the whole display shows")
+        r.session.videoRegion = .init(x: 0.25, y: 0.25, w: 0.5, h: 0.5)
+        r.session.videoRegion = .init(x: 0.25, y: 0.25, w: 0.5, h: 0.5)
+        XCTAssertEqual(regions(), [["x": 0.25, "y": 0.25, "w": 0.5, "h": 0.5]])
+        try r.session.start(viewerWidth: 400, dpr: 3)
+        XCTAssertEqual(regions().count, 2, "the host forgot it with the start")
+        let order = r.wire.emitted.map { $0.event }.filter { $0 == "start-streaming" || $0 == "video-region" }
+        XCTAssertEqual(order.suffix(2), ["start-streaming", "video-region"])
+        r.session.videoRegion = nil
+        XCTAssertEqual(regions().last, [:])
+    }
+
     func testAFullPictureIsAKeyFrameWhileVideoRuns() async throws {
         let r = try await started()
         announce(r)

@@ -31,6 +31,16 @@ public struct DesktopVideoPacket: Equatable, Sendable {
     public var parameterSets: [Data]
     /// NAL units, each behind a 4-byte big-endian length.
     public var payload: Data
+    /// The part of the display the picture shows, nil for all of it (`video-region`, roadmap 1.7).
+    public var region: Region? = nil
+
+    /// A part of the display, as fractions of its width and height from its top left corner.
+    public struct Region: Equatable, Sendable {
+        public var x: Double, y: Double, w: Double, h: Double
+        public init(x: Double, y: Double, w: Double, h: Double) { (self.x, self.y, self.w, self.h) = (x, y, w, h) }
+    }
+
+    static let regionFlag: UInt8 = 4
 
     public static let headerSize = 24
     public static let maxEdge = 16_384
@@ -52,6 +62,15 @@ public struct DesktopVideoPacket: Equatable, Sendable {
         guard timestamp.isFinite, (1...maxEdge).contains(width), (1...maxEdge).contains(height),
               setCount <= maxParameterSets, isKey == (setCount > 0) else { return nil }
         var at = headerSize
+        var region: Region?
+        if flags & regionFlag != 0 {
+            guard data.count > headerSize + 8 else { return nil }
+            let v = (0..<4).map { Double(r.u16(headerSize + $0 * 2)) / 65535 }
+            // A part of the display, and not nothing of it; a little rounding is allowed.
+            guard v[2] > 0, v[3] > 0, v[0] + v[2] <= 1.0001, v[1] + v[3] <= 1.0001 else { return nil }
+            region = Region(x: v[0], y: v[1], w: v[2], h: v[3])
+            at += 8
+        }
         var sets: [Data] = []
         for _ in 0..<setCount {
             guard at + 2 <= data.count else { return nil }
@@ -64,7 +83,8 @@ public struct DesktopVideoPacket: Equatable, Sendable {
         let payload = r.slice(at, data.count - at)
         guard hasWholeUnits(payload) else { return nil }
         return DesktopVideoPacket(codec: codec, isKey: isKey, isRefinement: flags & 2 != 0, sequence: r.u32(4), timestamp: timestamp,
-                                  width: width, height: height, hostDelayMs: Double(r.u16(20)) / 10, parameterSets: sets, payload: payload)
+                                  width: width, height: height, hostDelayMs: Double(r.u16(20)) / 10, parameterSets: sets, payload: payload,
+                                  region: region)
     }
 
     private static func hasWholeUnits(_ payload: Data) -> Bool {
