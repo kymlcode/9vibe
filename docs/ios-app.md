@@ -1407,7 +1407,7 @@ The one review (Opus) found 2 must-fix and 2 should-fix, all fixed in the same s
 - `cd host/native/desktop-stream && swift test`: 18 (new: crop position on both axes with gradients made in memory, a region of another shape fills the picture without bars, the shared picture keeps no crop, `region` command, packet bytes).
 - `node shared/tools/run-tests.mjs . host --only videoStream`: 1/1 (38 checks; new: `readVideoRegion`, region told to the program after open and after a restart, kept/cleared per connection, a try that has shown nothing answers whole-frame requests with tiles). Mutation: dropping the region after a program restart, and not clearing it on start, both turn it red.
 - `cd ios/VibeTransport && swift test`: 468, 17 skipped (live), 0 failures (new: region packet parse and refusals, `video-region` sent once and again after each start).
-- `VibeAppTests` on iPhone 18 Pro (iOS 27): 208, 1 skipped, 0 failures before the review fixes; the two new tests (`testDesktopScrollViewTellsWhichPartShows`, `testTheViewThatTakesTheDesktopOverSaysWhichPartItShows`) pass after them.
+- `VibeAppTests` on iPhone 18 Pro (iOS 27) after the review fixes: 209, 1 skipped, 0 failures (new: `testDesktopScrollViewTellsWhichPartShows`, `testTheViewThatTakesTheDesktopOverSaysWhichPartItShows`).
 - Mac app builds (Debug, separate DerivedData) with the changed capture program and transport.
 
 **Not verified:** any real capture (sharpness, bitrate, GPU cost of capturing at full resolution while zoomed), the picture on a phone (placement, backdrop, flashes), the placement logic in `RemoteDesktopModel` has no automated test, iPad and iPhone Duo runs, a host with several viewers where one is zoomed.
