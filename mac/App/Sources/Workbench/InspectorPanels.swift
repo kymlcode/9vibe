@@ -217,6 +217,8 @@ struct InspectorView: View {
                             .id("review-\(session.profile.id)-\(model.selectedRow?.folder ?? "")")
                     case .desktop:
                         DesktopPanel(model: model)
+                    case .browser:
+                        BrowserPanel(model: model)
                     case .quota:
                         UsagePanel(session: session)
                             .id("usage-\(session.profile.id)")
@@ -224,6 +226,9 @@ struct InspectorView: View {
                 }
             } else if active == .desktop {
                 DesktopPanel(model: model)
+            } else if active == .browser {
+                // This Mac's own pages, so it needs no connection.
+                BrowserPanel(model: model)
             } else {
                 EmptyStateView(symbol: "bolt.horizontal.circle", title: "Not connected",
                                detail: "Connect a computer to use this panel.") { EmptyView() }

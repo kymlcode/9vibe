@@ -28,6 +28,7 @@ enum InspectorTab: String, CaseIterable, Identifiable {
     case files2
     case review
     case desktop
+    case browser
     case quota
 
     var id: String { rawValue }
@@ -37,7 +38,7 @@ enum InspectorTab: String, CaseIterable, Identifiable {
     }
 
     static var primaryLauncherCases: [InspectorTab] {
-        [.diff, .files, .review, .desktop, .quota]
+        [.diff, .files, .review, .desktop, .browser, .quota]
     }
 
     var title: LocalizedStringKey {
@@ -47,6 +48,7 @@ enum InspectorTab: String, CaseIterable, Identifiable {
         case .files2: "Files 2"
         case .review: "Git & Review"
         case .desktop: "Remote Desktop"
+        case .browser: "Browser"
         case .quota: "Usage"
         }
     }
@@ -58,6 +60,7 @@ enum InspectorTab: String, CaseIterable, Identifiable {
         case .files2: "Second independent file browser & preview"
         case .review: "Branches, staging, commit, push and agent review"
         case .desktop: "View and control the computer's screen"
+        case .browser: "Open this Mac's pages and pick elements for the assistant"
         case .quota: "Model token usage and estimated API cost"
         }
     }
@@ -69,6 +72,7 @@ enum InspectorTab: String, CaseIterable, Identifiable {
         case .files2: "folder.badge.plus"
         case .review: "arrow.triangle.branch"
         case .desktop: "display"
+        case .browser: "globe"
         case .quota: "chart.xyaxis.line"
         }
     }
@@ -80,6 +84,7 @@ enum InspectorTab: String, CaseIterable, Identifiable {
         case .files2: "⇧F"
         case .review: "G"
         case .desktop: "R"
+        case .browser: "B"
         case .quota: "Q"
         }
     }
@@ -200,6 +205,8 @@ final class WorkbenchModel {
     var citations: [SessionSelection: [ChatCitation]] = [:]
     /// Text inserted into a composer from elsewhere (a review action, a file reference), consumed by the composer.
     var composerInsert: [SessionSelection: String] = [:]
+    /// PNG pictures added to a composer's attachments from elsewhere (an element picked in the browser), consumed by it.
+    var composerImages: [SessionSelection: [Data]] = [:]
 
     let deviceId: String
     @ObservationIgnored private let store: ComputerStore

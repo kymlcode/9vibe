@@ -46,6 +46,11 @@
 	<string>14.0</string>
 	<key>LSUIElement</key>
 	<false/>
+	<key>NSAppTransportSecurity</key>
+	<dict>
+		<key>NSAllowsArbitraryLoadsInWebContent</key>
+		<true/>
+	</dict>
 	<key>NSAppleEventsUsageDescription</key>
 	<string>TAO checks whether Screen Recording and Accessibility are on, so your phone can see and control this Mac.</string>
 	<key>NSLocalNetworkUsageDescription</key>

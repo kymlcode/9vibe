@@ -1,6 +1,171 @@
 {
   "sourceLanguage": "en",
   "strings": {
+    "Added to the message": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已放进消息"
+          }
+        }
+      }
+    },
+    "Browser": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "浏览器"
+          }
+        }
+      }
+    },
+    "Click an element on the page · Esc to stop": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "点页面上的一个元素 · 按 Esc 停止"
+          }
+        }
+      }
+    },
+    "Dismiss": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "关闭"
+          }
+        }
+      }
+    },
+    "Forward": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "前进"
+          }
+        }
+      }
+    },
+    "Not opened here: this browser opens only this Mac's pages and addresses you type.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "没有在这里打开：这个浏览器只开本机网页和你输入的地址。"
+          }
+        }
+      }
+    },
+    "Open in your browser": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在你的浏览器中打开"
+          }
+        }
+      }
+    },
+    "Open this Mac's pages and pick elements for the assistant": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "打开本机网页，点选元素发给助手"
+          }
+        }
+      }
+    },
+    "Opens pages on this Mac, like localhost:3000, and addresses you type. Press the pick button, then click an element to send it to the assistant.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "打开本机的网页（比如 localhost:3000）和你输入的地址。按下点选按钮，再点页面上的元素，就会发给助手。"
+          }
+        }
+      }
+    },
+    "Pick an element and send it to the assistant": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "点选一个元素发给助手"
+          }
+        }
+      }
+    },
+    "Reload": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "重新载入"
+          }
+        }
+      }
+    },
+    "Select a conversation, then send the element": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "先选一个对话，再发送这个元素"
+          }
+        }
+      }
+    },
+    "Stop picking (Esc)": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "停止点选（Esc）"
+          }
+        }
+      }
+    },
+    "localhost:3000 or an address": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "localhost:3000 或一个地址"
+          }
+        }
+      }
+    },
+    "“%@” is not an address": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "“%@”不是一个地址"
+          }
+        }
+      }
+    },
     "%@ (%lld)": {
       "extractionState": "manual",
       "localizations": {

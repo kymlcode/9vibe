@@ -587,6 +587,7 @@ struct ConversationView: View {
         }
         .onAppear {
             conversation.startLive()
+            takeInsertedContent()
             cachedMinimapItems = TimelineMinimapItem.build(from: conversation.timelineEntries)
             refreshCLIModelsAndSkills()
         }
@@ -638,12 +639,8 @@ struct ConversationView: View {
         .onChange(of: cursorUTF16) { _, _ in
             if !isComposing { updateTriggerState() }
         }
-        .onChange(of: model.composerInsert[selection]) { _, text in
-            guard let text, !text.isEmpty else { return }
-            draft = draft.isEmpty ? text : draft + "\n\n" + text
-            model.composerInsert[selection] = nil
-            editorController.focus()
-        }
+        .onChange(of: model.composerInsert[selection]) { _, _ in takeInsertedContent() }
+        .onChange(of: model.composerImages[selection]) { _, _ in takeInsertedContent() }
     }
 
     // MARK: slim T3-style context subheader
@@ -1964,6 +1961,23 @@ struct ConversationView: View {
             }
         }
         return accepted
+    }
+
+    /// Text and pictures other panels put into this conversation's message (a file reference, a picked page element).
+    private func takeInsertedContent() {
+        var took = false
+        if let text = model.composerInsert[selection] {
+            model.composerInsert[selection] = nil
+            if !text.isEmpty { draft = draft.isEmpty ? text : draft + "\n\n" + text; took = true }
+        }
+        if let images = model.composerImages[selection] {
+            model.composerImages[selection] = nil
+            for data in images {
+                appendImageData(data, filename: "element-\(Int(Date().timeIntervalSince1970)).png", mimeType: "image/png")
+                took = true
+            }
+        }
+        if took { editorController.focus() }
     }
 
     private func appendFileURL(_ url: URL) {

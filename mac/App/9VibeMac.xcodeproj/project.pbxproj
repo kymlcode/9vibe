@@ -112,6 +112,7 @@
 		C6F14DB66458FF59AB713D19 /* desktop-stream in Embed Dependencies */ = {isa = PBXBuildFile; fileRef = 617E23673D53A22CAB93E128 /* desktop-stream */; settings = {ATTRIBUTES = (CodeSignOnCopy, RemoveHeadersOnCopy, ); }; };
 		C706E05E821BAF959F3F462C /* TimelineViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = ED53C48C878B59C630AAC05F /* TimelineViews.swift */; };
 		C71ECE6083928145933BAFAE /* MacWelcomeAuthView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 760EB88180C4FB12E8FE3456 /* MacWelcomeAuthView.swift */; };
+		C7D86BB1C465563DE41F78A6 /* BrowserPanel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 998A2401F8EAC21865DBD2F0 /* BrowserPanel.swift */; };
 		D165B44A6BBE810C2F437CD8 /* InfoPlist.strings in Resources */ = {isa = PBXBuildFile; fileRef = 7F75BDF7AEBB9B5D07DD5D26 /* InfoPlist.strings */; };
 		D507AF2595F331258C48E719 /* pierre_css.png in Resources */ = {isa = PBXBuildFile; fileRef = 231BD9358EA60173B066370F /* pierre_css.png */; };
 		D58F3112B03FE375C82CD5B8 /* pierre_word.png in Resources */ = {isa = PBXBuildFile; fileRef = 0B03D4A462F51C6BB9FC04E1 /* pierre_word.png */; };
@@ -255,6 +256,7 @@
 		92D047ADDE512C0604016D3A /* pierre_postcss.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = pierre_postcss.png; sourceTree = "<group>"; };
 		9432EB481C1B3D2E158A2CD4 /* pierre_text.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = pierre_text.png; sourceTree = "<group>"; };
 		95064F9CC56161C3E51942BE /* SidebarView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SidebarView.swift; sourceTree = "<group>"; };
+		998A2401F8EAC21865DBD2F0 /* BrowserPanel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BrowserPanel.swift; sourceTree = "<group>"; };
 		9A901A869681A2CF71F88620 /* WorkbenchModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkbenchModel.swift; sourceTree = "<group>"; };
 		9AC6CAF8D54F5CF71B529D8D /* WorkbenchCore */ = {isa = PBXFileReference; lastKnownFileType = folder; name = WorkbenchCore; path = ../WorkbenchCore; sourceTree = SOURCE_ROOT; };
 		9AD1CAE05F579325FF96F7EB /* pierre_zig.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = pierre_zig.png; sourceTree = "<group>"; };
@@ -348,6 +350,7 @@
 			children = (
 				4783BF1535C07355F6F45797 /* ActivityFeedViews.swift */,
 				EED293F66A3246D4DD83785F /* AgentIconView.swift */,
+				998A2401F8EAC21865DBD2F0 /* BrowserPanel.swift */,
 				AC1FEB6D76F6D5986517BD7E /* ChatCitations.swift */,
 				25E6B64B367AC42EF626C5EC /* ComposerTextView.swift */,
 				3AAFEA1680A86DED0945BF66 /* ConversationView.swift */,
@@ -749,6 +752,7 @@
 			files = (
 				FF8BC73995C407B611F0865F /* ActivityFeedViews.swift in Sources */,
 				2B6351646F747DFF9AACCEF9 /* AgentIconView.swift in Sources */,
+				C7D86BB1C465563DE41F78A6 /* BrowserPanel.swift in Sources */,
 				0B2BD44095E160884E924294 /* ChatCitations.swift in Sources */,
 				1465984A319430CEDB2310CB /* ComposerTextView.swift in Sources */,
 				FA17F8EF3B9A2561A5F4E036 /* ConversationView.swift in Sources */,

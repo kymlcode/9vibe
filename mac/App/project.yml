@@ -121,6 +121,10 @@ targets:
         # The workbench reaches other computers on the local network directly when their address is a LAN one, and the host
         # the phone that shows this Mac's screen.
         NSLocalNetworkUsageDescription: TAO connects to your phone and your other computers on this network, without going through a server.
+        # The workbench's browser shows plain-http pages (dev servers, typed http addresses); which addresses it opens at all
+        # is decided by BrowserGate (WorkbenchCore). The app's own connections keep the default rules.
+        NSAppTransportSecurity:
+          NSAllowsArbitraryLoadsInWebContent: true
         CFBundleURLTypes:
           - CFBundleTypeRole: Editor
             CFBundleURLName: cc.9vibe.mac.auth
