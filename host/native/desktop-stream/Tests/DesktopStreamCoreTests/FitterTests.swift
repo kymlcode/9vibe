@@ -4,12 +4,13 @@ import XCTest
 
 /// Roadmap 1.7: the part of the display a viewer enlarged is cut out of a picture made in memory, nothing is captured.
 final class FitterTests: XCTestCase {
-    func testARegionHasTheDisplaysShapeAndStaysOnIt() {
-        XCTAssertEqual(Region.fitted(x: 0.4, y: 0.4, w: 0.2, h: 0.1), Region(x: 0.4, y: 0.35, w: 0.2, h: 0.2))
+    func testARegionStaysOnTheDisplay() {
+        XCTAssertEqual(Region.fitted(x: 0.4, y: 0.4, w: 0.2, h: 0.1), Region(x: 0.4, y: 0.4, w: 0.2, h: 0.1))
         XCTAssertEqual(Region.fitted(x: 0.9, y: -0.2, w: 0.3, h: 0.3), Region(x: 0.7, y: 0, w: 0.3, h: 0.3))
-        XCTAssertEqual(Region.fitted(x: 0.495, y: 0.495, w: 0.01, h: 0.01), Region(x: 0.45, y: 0.45, w: 0.1, h: 0.1), "at least a tenth")
+        XCTAssertEqual(Region.fitted(x: 0.495, y: 0.2, w: 0.01, h: 0.5), Region(x: 0.45, y: 0.2, w: 0.1, h: 0.5), "at least a tenth")
+        XCTAssertEqual(Region.fitted(x: 0.25, y: -0.1, w: 0.5, h: 1.2), Region(x: 0.25, y: 0, w: 0.5, h: 1), "a portrait phone: all the height")
         XCTAssertNil(Region.fitted(x: 0, y: 0, w: 1, h: 1), "the whole display is no region")
-        XCTAssertNil(Region.fitted(x: 0.1, y: 0.1, w: 1.4, h: 0.2))
+        XCTAssertNil(Region.fitted(x: -0.1, y: 0, w: 1.4, h: 1))
         XCTAssertNil(Region.fitted(x: .nan, y: 0, w: 0.5, h: 0.5))
         XCTAssertNil(Region.fitted(x: 0, y: 0, w: 0, h: 0.5))
         XCTAssertEqual(Region.parse("0.25,0.25,0.5,0.5"), Region(x: 0.25, y: 0.25, w: 0.5, h: 0.5))
@@ -45,6 +46,16 @@ final class FitterTests: XCTestCase {
 
         let smaller = try PictureFitter(width: 160, height: 90).fit(down, region: Region(x: 0, y: 0, w: 0.5, h: 0.5))
         XCTAssertEqual(Double(Self.luma(smaller, x: 80, y: 88)), 126, accuracy: 6, "the bottom edge of the upper half")
+
+        // Another shape: the right half at full height fills the whole picture, stretched.
+        let tall = Region(x: 0.5, y: 0, w: 0.5, h: 1)
+        let stretched = try fitter.fit(across, region: tall)
+        XCTAssertEqual(Double(Self.luma(stretched, x: 2, y: 10)), 128, accuracy: 6, "no black bars at the side")
+        XCTAssertEqual(Double(Self.luma(stretched, x: 317, y: 170)), 254, accuracy: 6)
+        let full = try fitter.fit(down, region: tall)
+        XCTAssertEqual(Double(Self.luma(full, x: 160, y: 1)), 1, accuracy: 6, "and none at the top")
+        XCTAssertEqual(Double(Self.luma(full, x: 160, y: 178)), 254, accuracy: 6)
+        XCTAssertNil(CVBufferCopyAttachment(stretched, kCVImageBufferPixelAspectRatioKey, nil))
     }
 
     // MARK: pictures in memory

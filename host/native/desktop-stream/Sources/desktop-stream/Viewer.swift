@@ -140,7 +140,7 @@ final class Viewer {
     // MARK: encode
 
     /// Of the display's pixels, what the capture must have for this viewer: more while it looks at a region.
-    var captureScale: Double { min(request.scale / (region?.w ?? 1), 1) }
+    var captureScale: Double { min(request.scale / min(region?.w ?? 1, region?.h ?? 1), 1) }
 
     /// The capture may be larger than this viewer wants, for the sake of another or until it has changed. Smaller is taken as it
     /// is. A region is cut out and scaled to the size the whole display would have.

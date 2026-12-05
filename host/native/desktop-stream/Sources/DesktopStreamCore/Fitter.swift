@@ -3,22 +3,23 @@ import Foundation
 import IOSurface
 import VideoToolbox
 
-/// A part of the display a viewer has enlarged (roadmap 1.7), as fractions of the display's width and height. It always has the
-/// display's shape: as fractions that means `w == h`, so the picture keeps its size and the encoder is not made again.
+/// A part of the display a viewer has enlarged (roadmap 1.7), as fractions of the display's width and height. Its picture keeps
+/// the size the whole display would have, so the encoder is not made again and the bitrate stays; a region of another shape than
+/// the display just has pixels that are not square, which the viewer stretches back.
 public struct Region: Equatable, Sendable {
     public let x: Double, y: Double, w: Double, h: Double
 
-    /// The smallest part a viewer gets: a tenth of the display's width.
+    /// The smallest part a viewer gets: a tenth of the display's width or height.
     public static let minSize = 0.1
 
-    /// What a viewer asked for, grown around its middle to the display's shape and at least `minSize`, moved inside the
-    /// display. nil for the whole display, or for numbers that are no rectangle.
+    /// What a viewer asked for, grown around its middle to at least `minSize` each way, moved inside the display. nil for the
+    /// whole display, or for numbers that are no rectangle.
     public static func fitted(x: Double, y: Double, w: Double, h: Double) -> Region? {
         guard [x, y, w, h].allSatisfy(\.isFinite), w > 0, h > 0 else { return nil }
-        let size = min(max(w, h, minSize), 1)
-        guard size < 0.999 else { return nil }
-        let clamp = { (v: Double) in min(max(v, 0), 1 - size) }
-        return Region(x: clamp(x + w / 2 - size / 2), y: clamp(y + h / 2 - size / 2), w: size, h: size)
+        let (width, height) = (min(max(w, minSize), 1), min(max(h, minSize), 1))
+        guard width < 0.999 || height < 0.999 else { return nil }
+        let left = min(max(x + w / 2 - width / 2, 0), 1 - width), top = min(max(y + h / 2 - height / 2, 0), 1 - height)
+        return Region(x: left, y: top, w: width, h: height)
     }
 
     /// `"x,y,w,h"` as the host sends it.
@@ -88,8 +89,9 @@ public final class PictureFitter {
         }
         let status = VTPixelTransferSessionTransferImage(session, from: source, to: out)
         guard status == noErr else { throw FitError.failed("shrink: \(status)") }
-        // What the encoder gets is the whole picture.
+        // What the encoder gets is a whole picture of square pixels; the viewer knows the region from the packet.
         CVBufferRemoveAttachment(out, kCVImageBufferCleanApertureKey)
+        CVBufferRemoveAttachment(out, kCVImageBufferPixelAspectRatioKey)
         return out
     }
 

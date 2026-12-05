@@ -32,7 +32,7 @@ export const boundsOf = (entry) => `${entry.x},${entry.y},${entry.w},${entry.h}`
 
 /**
  * The part of the display a viewer enlarged, from `video-region {x, y, w, h}` (fractions of the display), or null for all of it.
- * The capture program gives it the display's shape and keeps it on the display.
+ * The capture program makes it at least a tenth each way and keeps it on the display.
  */
 export function readVideoRegion(data) {
   if (!data || typeof data !== "object" || Array.isArray(data)) return null;
