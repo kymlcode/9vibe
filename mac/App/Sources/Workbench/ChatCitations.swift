@@ -4,79 +4,6 @@ import WorkbenchCore
 
 // MARK: - Citation Data Models (1:1 T3 Code AssistantCitation)
 
-/// One quoted passage from a timeline message, with optional user annotation comment.
-struct ChatCitation: Identifiable, Equatable, Hashable {
-    let id: UUID
-    let entryID: String
-    let blockIndex: Int
-    let quotedText: String
-    let prefixContext: String
-    let suffixContext: String
-    let rangeLocation: Int
-    let rangeLength: Int
-    var comment: String
-
-    init(
-        id: UUID = UUID(),
-        entryID: String,
-        blockIndex: Int,
-        quotedText: String,
-        prefixContext: String = "",
-        suffixContext: String = "",
-        rangeLocation: Int = 0,
-        rangeLength: Int = 0,
-        comment: String = ""
-    ) {
-        self.id = id
-        self.entryID = entryID
-        self.blockIndex = blockIndex
-        self.quotedText = quotedText
-        self.prefixContext = prefixContext
-        self.suffixContext = suffixContext
-        self.rangeLocation = rangeLocation
-        self.rangeLength = rangeLength
-        self.comment = comment
-    }
-
-    /// Short label shown inside the composer citation chip (`AssistantCitationChip`).
-    var chipLabel: String {
-        let flatQuote = quotedText.replacingOccurrences(of: #"\s+"#, with: " ", options: .regularExpression)
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-        let shortQuote = flatQuote.count > 44 ? String(flatQuote.prefix(44)) + "…" : flatQuote
-        let trimmedComment = comment.trimmingCharacters(in: .whitespacesAndNewlines)
-        if trimmedComment.isEmpty {
-            return "“\(shortQuote)”"
-        }
-        let flatComment = trimmedComment.replacingOccurrences(of: #"\s+"#, with: " ", options: .regularExpression)
-        let shortComment = flatComment.count > 40 ? String(flatComment.prefix(40)) + "…" : flatComment
-        return "\(shortComment) · “\(shortQuote)”"
-    }
-
-    /// Serializes multiple citations + composer text into a clean structured prompt for any AI CLI.
-    static func composePrompt(citations: [ChatCitation], body: String) -> String {
-        guard !citations.isEmpty else { return body }
-        var sections: [String] = []
-        for (idx, c) in citations.enumerated() {
-            let quotedLines = c.quotedText
-                .components(separatedBy: .newlines)
-                .map { "> \($0)" }
-                .joined(separator: "\n")
-            let header = citations.count > 1 ? "[Citation \(idx + 1)]" : "[Citation]"
-            let trimmedComment = c.comment.trimmingCharacters(in: .whitespacesAndNewlines)
-            if trimmedComment.isEmpty {
-                sections.append("\(header)\n\(quotedLines)")
-            } else {
-                sections.append("\(header)\n\(quotedLines)\nNote: \(trimmedComment)")
-            }
-        }
-        let trimmedBody = body.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !trimmedBody.isEmpty {
-            sections.append(trimmedBody)
-        }
-        return sections.joined(separator: "\n\n")
-    }
-}
-
 /// Active selection detected in a chat message, used to float the "Cite / 引用" button near the selected text.
 struct ActiveTextSelection: Equatable {
     let entryID: String
@@ -1717,7 +1644,7 @@ struct ComposerCitationChip: View {
                 HStack(spacing: 4) {
                     Image(systemName: "quote.opening")
                         .font(.system(size: 10, weight: .semibold))
-                    Text(citation.chipLabel)
+                    Text(citation.chipLabel())
                         .font(.system(size: 12, weight: .medium))
                         .underline(linkHovered, color: accentColor)
                         .lineLimit(1)

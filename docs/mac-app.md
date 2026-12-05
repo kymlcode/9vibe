@@ -874,3 +874,9 @@ A phone that shows the desktop directly has two connections to the host. The men
 **On the running Mac** (updated with the owner's consent): host healthy about 2.5 s after the app was opened, the 10 sessions are the same, the terminal daemon went on, the relay is connected.
 
 **Not verified:** a phone with a direct connection in the list, and whether macOS asks about the local network.
+
+## 2026-12-05 — The conversation model is shared with the iPhone
+
+`ConversationModel`, `AgentCatalog`, `ActivityFeedModel`, `ConversationRewind`, `ChatCitation` and the detection of `@`, `#` and `/` moved from `mac/WorkbenchCore` to `ios/VibeConversation` (older sections still name the old place). `WorkbenchCore` re-exports the package; `ComputerSession+Conversation.swift` is the connection between the two. What was found and fixed on the way, and what was verified, is in `ios-app.md`, section 2026-12-05 of the same topic.
+
+**Not verified:** the Mac app by hand.

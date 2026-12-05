@@ -2,6 +2,7 @@ import PhotosUI
 import SwiftUI
 import UIKit
 import UniformTypeIdentifiers
+import VibeConversation
 import VibeTransport
 
 // MARK: - Main-thread Markdown Block Cache (smooth 120Hz scrolling on iOS)
@@ -143,7 +144,7 @@ struct IOSConversationView: View {
     }
 
     let session: HostSession
-    @Bindable var conversation: IOSConversationModel
+    @Bindable var conversation: ConversationModel
     let pane: TerminalPane
     var compact: Bool = false
     /// Off screen (inactive tab, minimised, behind a maximised block, or Canvas not visible): stop live polling so
@@ -173,7 +174,7 @@ struct IOSConversationView: View {
     @State private var stoppingPending = false
 
     // @ / # / / Command Drawer state
-    @State private var activeTrigger: IOSComposerTrigger? = nil
+    @State private var activeTrigger: ComposerTriggerDetector.Match? = nil
     @State private var dismissedTriggerRange: NSRange? = nil
     @State private var fileSuggestions: [RemoteFiles.FileSearchHit] = []
     @State private var fileSearchLoading = false
@@ -209,7 +210,7 @@ struct IOSConversationView: View {
         isWorking || optimisticWorking || !conversation.pendingPrompts.isEmpty
     }
 
-    private var activeAgent: AgentKind { conversation.agent }
+    private var activeAgent: AgentKind { conversation.agentKind }
 
     private var workspaceRoot: String? {
         conversation.summary?.cwd ?? conversation.summary?.workspacePath
@@ -346,7 +347,7 @@ struct IOSConversationView: View {
             return DisplayModelOption(
                 engine: activeEngineID,
                 id: id,
-                displayName: IOSConversationModel.prettyModelName(id),
+                displayName: ConversationModel.prettyModelName(id),
                 badge: "Active",
                 description: "",
                 efforts: Self.defaultEfforts(for: activeAgent, modelID: id),
@@ -571,8 +572,8 @@ struct IOSConversationView: View {
         }
         .onChange(of: session.phase) { _, phase in
             if phase == .connected, !hidden {
+                activateLive()
                 Task { await conversation.refresh() }
-                refreshModelsAndSkills()
             }
         }
         .onChange(of: conversation.draft) { _, _ in
@@ -665,7 +666,7 @@ struct IOSConversationView: View {
                        let idx = conversation.citations.firstIndex(where: { $0.id == editID }) {
                         conversation.citations[idx].comment = cleanComment
                     } else {
-                        conversation.citations.append(IOSChatCitation(
+                        conversation.citations.append(ChatCitation(
                             entryID: draftItem.entryID,
                             quotedText: cleanQuote,
                             comment: cleanComment
@@ -810,7 +811,7 @@ struct IOSConversationView: View {
         ScrollViewReader { proxy in
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: compact ? 10 : 13) {
-                    if conversation.canLoadOlder || conversation.isLoadingOlder {
+                    if conversation.hasMoreHistory || conversation.isLoadingEarlier {
                         loadOlderRow(proxy: proxy)
                     } else if conversation.truncated {
                         Label("Showing the latest \(conversation.items.count) of \(conversation.totalCount) entries.", systemImage: "info.circle")
@@ -964,13 +965,13 @@ struct IOSConversationView: View {
         }
     }
 
-    /// Top of the timeline: older history the host has not sent yet (the first window is the newest 120 items).
+    /// Top of the timeline: older history the host has not sent yet (it sends the newest ones first).
     private func loadOlderRow(proxy: ScrollViewProxy) -> some View {
         Button {
             loadOlder(proxy: proxy)
         } label: {
             HStack(spacing: 6) {
-                if conversation.isLoadingOlder {
+                if conversation.isLoadingEarlier {
                     TaoGeometricLoader(size: .mini)
                     Text("Loading earlier messages…")
                 } else {
@@ -990,7 +991,7 @@ struct IOSConversationView: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .disabled(conversation.isLoadingOlder)
+        .disabled(conversation.isLoadingEarlier)
         .onAppear {
             if !hidden && !followsLatest { loadOlder(proxy: proxy) }
         }
@@ -998,11 +999,11 @@ struct IOSConversationView: View {
     }
 
     private func loadOlder(proxy: ScrollViewProxy) {
-        guard conversation.canLoadOlder, !conversation.isLoadingOlder else { return }
+        guard conversation.hasMoreHistory, !conversation.isLoadingEarlier else { return }
         followsLatest = false
         let anchor = conversation.timelineEntries.first?.id
         Task { @MainActor in
-            await conversation.loadOlder()
+            await conversation.loadEarlierHistory()
             // Keep the message that was on top in place instead of jumping to the start or the end.
             if !hidden && !followsLatest, let anchor { proxy.scrollTo(anchor, anchor: .top) }
         }
@@ -1060,7 +1061,7 @@ struct IOSConversationView: View {
                 .tint(.orange)
                 .controlSize(.small)
 
-                if conversation.activePermission == nil, IOSApprovalKeys.keys(for: .allowAlways, agent: activeAgent) != nil {
+                if conversation.canAllowAlways {
                     Button {
                         try? conversation.answer(.allowAlways)
                     } label: {
@@ -1100,7 +1101,7 @@ struct IOSConversationView: View {
 
     // MARK: Attached @ / # / / Command Drawer
 
-    private func composerCommandDrawer(for trigger: IOSComposerTrigger) -> some View {
+    private func composerCommandDrawer(for trigger: ComposerTriggerDetector.Match) -> some View {
         let items = commandMenuItems
         return VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 6) {
@@ -1600,7 +1601,7 @@ struct IOSConversationView: View {
         }
     }
 
-    private func citationChip(_ citation: IOSChatCitation) -> some View {
+    private func citationChip(_ citation: ChatCitation) -> some View {
         let accent: Color = theme.isLight ? Color(red: 0.71, green: 0.33, blue: 0.04) : Color(red: 0.96, green: 0.73, blue: 0.44)
         return HStack(spacing: 5) {
             Button {
@@ -1610,7 +1611,7 @@ struct IOSConversationView: View {
                 HStack(spacing: 4) {
                     Image(systemName: "quote.opening")
                         .font(.system(size: 10, weight: .semibold))
-                    Text(verbatim: citation.chipLabel)
+                    Text(verbatim: citation.chipLabel(quoteLimit: 36, commentLimit: 32))
                         .font(.system(size: 12, weight: .medium))
                         .lineLimit(1)
                 }
@@ -1760,7 +1761,7 @@ struct IOSConversationView: View {
     }
 
     private func updateTriggerState() {
-        let detected = IOSComposerTrigger.detect(in: conversation.draft)
+        let detected = ComposerTriggerDetector.detect(in: conversation.draft, cursorUTF16: conversation.draft.utf16.count)
         if let dismissed = dismissedTriggerRange, let detected, dismissed == detected.utf16Range {
             return
         }
@@ -1955,10 +1956,10 @@ struct IOSConversationView: View {
                 if isCrossProvider {
                     try await conversation.switchProvider(target, model: trimmed)
                     let providerName = AgentKind.from(agent: target).displayName
-                    flashNotice(String(localized: "\(providerName) · \(IOSConversationModel.prettyModelName(trimmed))"))
+                    flashNotice(String(localized: "\(providerName) · \(ConversationModel.prettyModelName(trimmed))"))
                 } else {
                     try await conversation.switchModel(trimmed)
-                    flashNotice(String(localized: "Model → \(IOSConversationModel.prettyModelName(trimmed))"))
+                    flashNotice(String(localized: "Model → \(ConversationModel.prettyModelName(trimmed))"))
                 }
             } catch {
                 sendError = error.localizedDescription
@@ -2014,7 +2015,7 @@ struct IOSConversationView: View {
         if !skillNotes.isEmpty {
             body += "\n\n" + skillNotes.joined(separator: "\n")
         }
-        let outgoing = IOSChatCitation.composePrompt(citations: citationsToSend, body: body)
+        let outgoing = ChatCitation.composePrompt(citations: citationsToSend, body: body)
         scrollToBottomNonce += 1
         let wireAttachments = filesToSend.map {
             RemoteAI.Attachment(filename: $0.filename, mimeType: $0.mimeType, data: $0.data)
@@ -2126,7 +2127,7 @@ struct IOSConversationView: View {
         }
     }
 
-    private func triggerSymbol(_ kind: IOSComposerTrigger.Kind) -> String {
+    private func triggerSymbol(_ kind: ComposerTriggerDetector.Kind) -> String {
         switch kind {
         case .file: "doc.text.magnifyingglass"
         case .skill: "wand.and.stars"
@@ -2134,7 +2135,7 @@ struct IOSConversationView: View {
         }
     }
 
-    private func triggerHeaderTitle(_ kind: IOSComposerTrigger.Kind) -> LocalizedStringKey {
+    private func triggerHeaderTitle(_ kind: ComposerTriggerDetector.Kind) -> LocalizedStringKey {
         switch kind {
         case .file: "Files & folders (@)"
         case .skill: "Skills (#)"
@@ -2142,7 +2143,7 @@ struct IOSConversationView: View {
         }
     }
 
-    private func triggerEmptyMessage(_ kind: IOSComposerTrigger.Kind) -> LocalizedStringKey {
+    private func triggerEmptyMessage(_ kind: ComposerTriggerDetector.Kind) -> LocalizedStringKey {
         switch kind {
         case .file: "No matching files or folders."
         case .skill: "No skills found. Try / to browse CLI commands."
@@ -2167,7 +2168,7 @@ struct IOSConversationView: View {
 
     private static func displayLabel(for opt: RemoteAI.ModelOption) -> String {
         let raw = opt.label.trimmingCharacters(in: .whitespacesAndNewlines)
-        return (!raw.isEmpty && raw != opt.id) ? raw : IOSConversationModel.prettyModelName(opt.id)
+        return (!raw.isEmpty && raw != opt.id) ? raw : ConversationModel.prettyModelName(opt.id)
     }
 
     private static func fallbackModels(for agent: AgentKind) -> [DisplayModelOption] {
@@ -2543,7 +2544,7 @@ private struct IOSSelectableTextView: UIViewRepresentable {
 // MARK: - Timeline Rows (1:1 Mac TimelineViews)
 
 private struct IOSTimelineEntryView: View, Equatable {
-    let entry: IOSTimelineEntry
+    let entry: TimelineEntry
     let theme: AppTheme
     let compact: Bool
     let fontSize: CGFloat
@@ -2576,6 +2577,8 @@ private struct IOSTimelineEntryView: View, Equatable {
             }
         case .tools(let items):
             IOSToolGroup(items: items, theme: theme, fontSize: fontSize)
+        case .workLog, .plan:
+            EmptyView()   // only the Mac's activity feed makes these (ConversationStyle)
         }
     }
 }

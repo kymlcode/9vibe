@@ -1,6 +1,6 @@
 import XCTest
 import VibeTransport
-@testable import WorkbenchCore
+@testable import VibeConversation
 
 /// T3 Code "Edit from here" semantics (`useTimelineRewind.ts`, `chatViewSend.ts#rewindToMessage`).
 final class ConversationRewindTests: XCTestCase {

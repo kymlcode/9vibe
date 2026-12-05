@@ -3,6 +3,7 @@ import Observation
 import UIKit
 import VibeProtocol
 import VibeDirect
+import VibeConversation
 import VibeTransport
 
 /// Where terminal bytes go. The terminal view implements this; the session only knows this much about it.
@@ -148,7 +149,7 @@ final class HostSession {
     /// the user left (or retried) in the meantime and does nothing.
     @ObservationIgnored private var attempt = 0
     @ObservationIgnored private var connection: HostConnection?
-    fileprivate var liveConnection: HostConnection? { connection }
+    var liveConnection: HostConnection? { connection }
     @ObservationIgnored private var hostSubscriptions: [HostConnection.Subscription] = []
     /// File browsing on this computer. It asks for the CURRENT connection on every call: `connection` is replaced on each
     /// reconnect, so anything holding the old object would be talking to a dead socket.
@@ -199,7 +200,7 @@ final class HostSession {
     /// Structured AI protocol client on this computer (`ai:create` / `ai:models` / `ai:options` / `ai:prompt` / `ai:stop` / `ai:event`).
     @ObservationIgnored private(set) lazy var ai = RemoteAI(connection: { [weak self] in self?.connection })
     /// Cached per-terminal GUI conversation models so switching tabs or toggling GUI ↔ CLI preserves drafts, citations & timeline state.
-    @ObservationIgnored private var conversationsByTerminal: [String: IOSConversationModel] = [:]
+    @ObservationIgnored private var conversationsByTerminal: [String: ConversationModel] = [:]
     /// Cached remote `SKILL.md` catalog keyed by workspace root path (or `"__global__"`).
     @ObservationIgnored private var cachedRemoteSkills: [String: [IOSRemoteSkill]] = [:]
     /// One per terminal block on screen, in the order they were made.
@@ -836,11 +837,11 @@ final class HostSession {
     // MARK: Canvas GUI conversation helpers (1:1 Desktop Workbench parity)
 
     /// Returns (creating once) the persistent GUI conversation model for `terminalID` on this host.
-    func conversation(for terminalID: String) -> IOSConversationModel {
+    func conversation(for terminalID: String) -> ConversationModel {
         if let existing = conversationsByTerminal[terminalID] {
             return existing
         }
-        let created = IOSConversationModel(session: self, terminalID: terminalID)
+        let created = ConversationModel(session: self, terminalID: terminalID, style: .phone)
         conversationsByTerminal[terminalID] = created
         return created
     }
@@ -858,7 +859,7 @@ final class HostSession {
         return scanned
     }
 
-    func fetchTranscript(for terminalID: String, maxItems: Int = 600, beforeIndex: Int? = nil) async throws -> TerminalSession.SessionTranscript {
+    func transcript(for terminalID: String, maxItems: Int = 600, beforeIndex: Int? = nil) async throws -> TerminalSession.SessionTranscript {
         guard phase == .connected, let conn = connection else { throw HostError.notAdmitted }
         return try await TerminalSession.attach(to: terminalID, on: conn).fetchTranscript(maxItems: maxItems, beforeIndex: beforeIndex)
     }
@@ -873,13 +874,13 @@ final class HostSession {
         try await TerminalSession.setSessionMode(on: conn, sessionId: terminalID, mode: mode)
     }
 
-    func sendRawInput(_ text: String, to terminalID: String) throws {
+    func sendInput(_ text: String, to terminalID: String) throws {
         guard phase == .connected, let conn = connection else { throw HostError.notAdmitted }
         clearDoneStatus(for: terminalID)
         try TerminalSession.attach(to: terminalID, on: conn).input(text)
     }
 
-    func attachFileToTerminal(filename: String, mimeType: String, data: Data, to terminalID: String) async throws {
+    func attachFile(filename: String, mimeType: String, data: Data, to terminalID: String) async throws {
         guard phase == .connected, let conn = connection else { throw HostError.notAdmitted }
         clearDoneStatus(for: terminalID)
         try await TerminalSession.attach(to: terminalID, on: conn).attachFile(filename: filename, mimeType: mimeType, data: data)

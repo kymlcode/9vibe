@@ -1294,3 +1294,34 @@ Contains the section above. The host on the owner's Mac was restarted with the s
 - The same warning as before: no dSYM for `WebRTC.framework`.
 
 **Not verified:** a real iPhone (seventh round).
+
+## 2026-12-05 — One conversation model for iPhone, iPad and Mac (`ios/VibeConversation`)
+
+The two apps had a conversation model each, about 1800 lines, grown apart. Now there is one package, on top of `VibeTransport`:
+
+- `ConversationModel` (state, reading, paging, attaching) with `+Models`, `+Sending`, `+Rewind`, `+Events`. An app gives it a `ConversationHost`, its session with a computer, which outlives its connections, and a `ConversationStyle`: `.desktop` has the activity feed and follows the terminal's output, `.phone` has tool groups and polls less often.
+- `TimelineEntry`, `ActivityFeedModel`, `AgentCatalog` (which keys answer which agent's question), `ChatCitation`, `ComposerTrigger`, `SkillFrontmatter`.
+- In the iOS app `PhoneConversation.swift` is what only the phone has, on the Mac `ComputerSession+Conversation.swift` in `WorkbenchCore`. The views did not change.
+- The test target of the app does **not** link the package: it would bring a second copy of `VibeTransport` into the process, whose error types the app does not recognise (8 tests failed that way).
+
+**Faults of both old models, found while merging and by the review:**
+
+1. After a reconnect nothing live arrived any more: the subscriptions belonged to the old connection. A conversation hidden and shown again missed what was said meanwhile; one opened before there was a connection never became live.
+2. A message sent while the session was still opening was typed into the terminal, where a structured session has a bare shell: it ran as a command. Now nothing meant for an agent goes there, nor the keys of Allow and Deny.
+3. Events that came while the log was being read were lost. Now they wait and are applied by number and log generation (`epoch`); what the answer contains already is dropped.
+4. Old events changed the present: they ended the running turn, cleared the permission question, started a turn, or set the model and provider back.
+5. Older messages stayed in front of a new window although some were missing between the two, or were gone for good although the host had them. A network error while loading them ended the paging.
+6. A waiting message was shown twice when a citation was sent along, was dropped when another device made the host read its log again, or waited forever after a refusal. Files were lost when the host refused the structured session. A message that failed ended the running turn, or brought back one that had ended.
+7. An older answer could undo a change of provider. A session the host refuses was asked for every 2 s; now after 4, 8 … 60 s.
+
+**What is different on the phone:** a sent message shows at once; in a terminal, agents other than Claude, Codex, Gemini, Kimi and Antigravity get Enter for Allow instead of `y`, and no "Always" button (as the Mac had it).
+
+**Verified**
+- `VibeConversation`: 31 tests against a real `HostConnection` on a fake wire. Each of 25 deliberate breakages of the fixes above is caught by at least one.
+- `VibeTransport` 447 tests (17 skipped), `WorkbenchCore` 54 (3 need a host), 0 failures.
+- `LocalHostLiveTests` against a sandboxed real host over the real socket library, 3 tests: the new one has a conversation read a real terminal, loses the connection, connects again and reads on.
+- `VibeAppTests` on iPhone 18 Pro, iPad Pro 13 and iPhone Duo (iOS 27.2): 203 tests, 1 skipped, 0 failures on each (one test of a function that is gone was removed). The picture of a working conversation was looked at on all three.
+- The Mac app builds (Release).
+- One independent review; its 13 findings are fixed.
+
+**Not verified:** a structured session of a real agent with the merged model (the sandbox has none that is signed in), a real iPhone, the Mac app by hand.

@@ -227,6 +227,8 @@ public final class RemoteAI {
         public let events: [WireEvent]
         public let hasMore: Bool
         public let fromSeq: Int
+        /// Which generation of the host's log the events' numbers belong to. A later one is larger.
+        public let epoch: Int?
         public let activePermission: PermissionRequest?
         public let agentsUsed: [String]
         public let switched: Bool
@@ -457,6 +459,7 @@ public final class RemoteAI {
             events: events,
             hasMore: hasMore,
             fromSeq: fromSeq,
+            epoch: epoch,
             activePermission: activePerm,
             agentsUsed: agentsUsed,
             switched: dict["switched"] as? Bool == true,

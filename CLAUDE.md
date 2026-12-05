@@ -10,7 +10,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 - `web/`: Next.js (React 19) app deployed to Cloudflare Workers through OpenNext. It is both the browser client and the backend (session/pairing API on D1, signaling Durable Object). The backend only brokers: terminal, file and screen data flow host to client directly.
 - `desktop/`: Tauri shell that launches the host and shows its UI.
 - `mac/`: native SwiftUI menu bar app for the computer side (starts or attaches to the host, pairing code and QR, device approval, permission status); `docs/mac-app.md`. Logic in `mac/MacCore` (`swift test`), the app in `mac/App`.
-- `ios/`: native SwiftUI client (ours, not from upstream). Layers: `VibeProtocol` -> `VibeTransport` -> `App`, with `VibeDirect` (WebRTC, the direct connection) between the last two.
+- `ios/`: native SwiftUI client (ours, not from upstream). Layers: `VibeProtocol` -> `VibeTransport` -> `App`, with `VibeDirect` (WebRTC, the direct connection) and `VibeConversation` (the conversation model, shared with `mac/`) between the last two.
 - `shared/`: `protocol.md` (the wire spec, read from source and corrected by live runs), golden vectors, and the tools that run tests and hosts in a sandbox.
 - `docs/`: decision records and the verified / not-verified state of each part. Read the relevant one before changing an area. `docs/roadmap.md` is the plan: what is being built, in which order, and what is done.
 - `gitbook/` and `host/README.md`: still upstream text, to be rewritten; do not treat them as accurate.
@@ -70,6 +70,8 @@ npx eslint .                            # eslint-config-next; there is no other 
 (cd host/native/desktop-stream && swift build -c release && swift test)   # the macOS capture program for remote desktop video
 (cd ios/VibeProtocol && swift test)
 (cd ios/VibeTransport && swift test)                             # live-host tests skip
+(cd ios/VibeConversation && swift test)                          # the conversation model of the iOS AND the Mac app
+(cd mac/WorkbenchCore && swift test)                             # the Mac workbench's logic; live-host tests skip
 (cd ios/VibeTransport && swift test --filter OutputSequencerTests)   # one test class
 
 # Anything that needs a real host: starts one in a sandbox, exports VIBE_HOST_URL, VIBE_HEAD,
@@ -150,6 +152,7 @@ Beside these, a native client can open a **direct connection** past the relay (`
 - `VibeProtocol`: pure Swift + CryptoKit. Tail seal, fp2, codec v1/v2 and reassembly, pairing-code parsing. No network, no UI. Also builds `vibe-protocol-cli` for interop runs.
 - `VibeTransport`: `HostConnection` (connect, seal, wait for approval, admitted), `TerminalSession`, `RemoteFiles` (read-only file browsing; it asks for the CURRENT connection on every call because the app replaces its `HostConnection` on each reconnect), `OutputSequencer`, `PairingFlow`, `BackendClient`. Only `SocketIOWire.swift` imports socket.io-client-swift; everything else talks to the `WireSocket` protocol. `HostEndpoint` (url, path, headers, compress) is where a relay gets swapped in. Reasons and risks: `docs/transport-decision.md`, `docs/relay-notes.md`.
 - `VibeDirect`: the only package that imports WebRTC. `WebRTCLink` (offer over the relay, signature check against the pinned host key), `LocalBridge` (loopback door for the socket library). `DirectRoute` in `VibeTransport` decides when to connect, retry and let go.
+- `VibeConversation`: one session shown as a conversation, for iPhone, iPad and Mac (`ConversationModel`): structured `ai:*` events or the polled transcript, sending, models and providers, rewind, paging. The apps give it a `ConversationHost` and a `ConversationStyle`; a change here is a change of both apps. `VibeAppTests` must not link it (a second copy of `VibeTransport`).
 - `App`: SwiftUI, profiles on disk, TAIL in the Keychain, `HostSession` (reconnect back-off, foreground probe and catch-up), SwiftTerm terminal. `DevLaunch.swift` reads `VIBE_DEV_*` in Debug builds only.
 
 ## Conventions

@@ -1,4 +1,5 @@
 import Foundation
+import VibeConversation
 
 /// Scans local project and personal `SKILL.md` directories for the composer `#` skills picker,
 /// detects active `@` (file), `#` (skill), and `/` (slash command) composer triggers at the caret,
@@ -108,108 +109,7 @@ public enum SkillScanner {
         guard let text = String(data: data, encoding: .utf8) else {
             return (fallbackName, "")
         }
-        let lines = text.components(separatedBy: .newlines)
-        var name = fallbackName
-        var description = ""
-        var bodyStartIndex = 0
-
-        // Parse YAML frontmatter strictly on top-level (column-0) keys so nested fields
-        // (e.g. `inputs:\n  - name: API_KEY\n    description: ...`) never overwrite skill metadata.
-        if lines.first?.trimmingCharacters(in: .whitespaces) == "---" {
-            var i = 1
-            while i < lines.count {
-                let raw = lines[i]
-                let trimmed = raw.trimmingCharacters(in: .whitespaces)
-                if trimmed == "---" || trimmed == "..." {
-                    bodyStartIndex = i + 1
-                    break
-                }
-                // Only inspect column-0 keys (not indented sub-blocks like `metadata:` or `inputs:`).
-                let isTopLevel = !raw.hasPrefix(" ") && !raw.hasPrefix("\t")
-                if isTopLevel, raw.hasPrefix("name:") {
-                    let val = stripYamlQuotes(String(raw.dropFirst(5)))
-                    if !val.isEmpty { name = val }
-                    i += 1
-                    continue
-                }
-                if isTopLevel, raw.hasPrefix("description:") {
-                    let rhs = String(raw.dropFirst(12)).trimmingCharacters(in: .whitespaces)
-                    let blockIndicators: Set<String> = ["|", "|-", "|+", ">", ">-", ">+"]
-                    if rhs.isEmpty || blockIndicators.contains(rhs) {
-                        var blockLines: [String] = []
-                        var j = i + 1
-                        while j < lines.count {
-                            let next = lines[j]
-                            let nextTrim = next.trimmingCharacters(in: .whitespaces)
-                            if nextTrim == "---" || nextTrim == "..." { break }
-                            if nextTrim.isEmpty {
-                                blockLines.append("")
-                                j += 1
-                                continue
-                            }
-                            if !next.hasPrefix(" ") && !next.hasPrefix("\t") {
-                                break
-                            }
-                            blockLines.append(nextTrim)
-                            j += 1
-                        }
-                        let joined = blockLines
-                            .filter { !$0.isEmpty }
-                            .joined(separator: " ")
-                            .trimmingCharacters(in: .whitespacesAndNewlines)
-                        if !joined.isEmpty { description = stripYamlQuotes(joined) }
-                        i = j
-                        continue
-                    } else {
-                        // Single-line or wrapped plain/quoted scalar (collect any indented continuation lines).
-                        var parts = [rhs]
-                        var j = i + 1
-                        while j < lines.count {
-                            let next = lines[j]
-                            let nextTrim = next.trimmingCharacters(in: .whitespaces)
-                            if nextTrim.isEmpty || nextTrim == "---" || nextTrim == "..." { break }
-                            if !next.hasPrefix(" ") && !next.hasPrefix("\t") { break }
-                            parts.append(nextTrim)
-                            j += 1
-                        }
-                        let val = stripYamlQuotes(parts.joined(separator: " "))
-                        if !val.isEmpty { description = val }
-                        i = j
-                        continue
-                    }
-                }
-                i += 1
-            }
-        }
-
-        // Fallback: if frontmatter omitted `description`, extract the first plain text paragraph from body.
-        if description.isEmpty && bodyStartIndex < lines.count {
-            var para: [String] = []
-            for raw in lines[bodyStartIndex...] {
-                let t = raw.trimmingCharacters(in: .whitespaces)
-                if t.isEmpty {
-                    if !para.isEmpty { break }
-                    continue
-                }
-                if t.hasPrefix("#") || t.hasPrefix("```") || t.hasPrefix("---") {
-                    if !para.isEmpty { break }
-                    continue
-                }
-                para.append(t)
-                if para.count >= 3 { break }
-            }
-            description = para.joined(separator: " ").trimmingCharacters(in: .whitespacesAndNewlines)
-        }
-
-        return (name, description)
-    }
-
-    private static func stripYamlQuotes(_ raw: String) -> String {
-        var s = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        if (s.hasPrefix("\"") && s.hasSuffix("\"")) || (s.hasPrefix("'") && s.hasSuffix("'")) {
-            s = String(s.dropFirst().dropLast())
-        }
-        return s.trimmingCharacters(in: .whitespaces)
+        return SkillFrontmatter.parse(text, fallbackName: fallbackName)
     }
 }
 
@@ -279,70 +179,5 @@ public struct ComposerSlashCommand: Identifiable, Hashable, Sendable {
             ])
         }
         return common
-    }
-}
-
-/// Detects active `@` (file mention), `#` (skill, replacing T3 Code's `$`), and `/` (slash command) triggers at the caret.
-public enum ComposerTriggerDetector {
-    public enum Kind: String, Equatable, Sendable {
-        case file      // @
-        case skill     // #
-        case command   // /
-    }
-
-    public struct Match: Equatable, Sendable {
-        public let kind: Kind
-        public let query: String
-        /// UTF-16 offset range in the text (including the leading `@`, `#`, or `/`).
-        public let utf16Range: NSRange
-
-        public init(kind: Kind, query: String, utf16Range: NSRange) {
-            self.kind = kind
-            self.query = query
-            self.utf16Range = utf16Range
-        }
-    }
-
-    /// Inspects the token immediately before `cursorUTF16` in `text`.
-    public static func detect(in text: String, cursorUTF16: Int) -> Match? {
-        let ns = text as NSString
-        let clamped = max(0, min(ns.length, cursorUTF16))
-        guard clamped > 0 else { return nil }
-
-        // Walk backward to the start of the current whitespace-delimited token.
-        var tokenStart = clamped
-        while tokenStart > 0 {
-            let ch = ns.character(at: tokenStart - 1)
-            if isWhitespaceUTF16(ch) { break }
-            tokenStart -= 1
-        }
-        let tokenLen = clamped - tokenStart
-        guard tokenLen >= 1 else { return nil }
-
-        let token = ns.substring(with: NSRange(location: tokenStart, length: tokenLen))
-        guard let first = token.first else { return nil }
-        let query = String(token.dropFirst())
-        let range = NSRange(location: tokenStart, length: tokenLen)
-
-        switch first {
-        case "@":
-            return Match(kind: .file, query: query, utf16Range: range)
-        case "#":
-            return Match(kind: .skill, query: query, utf16Range: range)
-        case "/":
-            // Slash command only triggers at the beginning of the prompt or at the start of a line (no extra `/` in path).
-            if tokenStart == 0 || ns.character(at: tokenStart - 1) == 0x0A {
-                if !query.contains("/") {
-                    return Match(kind: .command, query: query, utf16Range: range)
-                }
-            }
-            return nil
-        default:
-            return nil
-        }
-    }
-
-    private static func isWhitespaceUTF16(_ unit: unichar) -> Bool {
-        unit == 0x20 || unit == 0x09 || unit == 0x0A || unit == 0x0D || unit == 0x3000
     }
 }

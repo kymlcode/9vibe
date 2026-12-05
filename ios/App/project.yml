@@ -34,6 +34,8 @@ packages:
     path: ../VibeTransport
   VibeWorkspace:
     path: ../VibeWorkspace
+  VibeConversation:
+    path: ../VibeConversation
   SwiftTerm:
     url: https://github.com/migueldeicaza/SwiftTerm
     exactVersion: 1.20.0
@@ -51,6 +53,7 @@ targets:
       - package: VibeTransport
       - package: VibeDirect
       - package: VibeWorkspace
+      - package: VibeConversation
       - package: SwiftTerm
     settings:
       base:
@@ -107,6 +110,7 @@ targets:
       - package: VibeTransportTesting
       - package: VibeProtocol
       - package: VibeWorkspace
+      # Not VibeConversation: it would bring a second copy of VibeTransport, whose error types the app does not recognise.
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: cc.9vibe.ios.tests

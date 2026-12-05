@@ -1,4 +1,5 @@
 import VibeProtocol
+import class VibeConversation.ConversationModel
 import VibeTransport
 import VibeTransportTesting
 import VibeWorkspace
@@ -1508,12 +1509,12 @@ final class RemoteDesktopVerticalCenteringAndAgentIconTests: XCTestCase {
         model.tearDownPanes()
     }
 
-    func testIOSConversationModelPaginationLimitsReachFullHistoryCeiling() {
-        XCTAssertEqual(IOSConversationModel.baseItemLimit, 600)
-        XCTAssertEqual(IOSConversationModel.maxItemLimit, 20000)
-        XCTAssertEqual(IOSConversationModel.nextItemLimit(after: 300), 1000)
-        XCTAssertEqual(IOSConversationModel.nextItemLimit(after: 1000), 3500)
-        XCTAssertEqual(IOSConversationModel.nextItemLimit(after: 3500), 10000)
-        XCTAssertEqual(IOSConversationModel.nextItemLimit(after: 10000), 20000)
+    func testConversationModelPaginationLimitsReachFullHistoryCeiling() {
+        XCTAssertEqual(ConversationModel.baseItemLimit, 600)
+        XCTAssertEqual(ConversationModel.maxItemLimit, 20000)
+        XCTAssertEqual(ConversationModel.nextItemLimit(after: 300), 1000)
+        XCTAssertEqual(ConversationModel.nextItemLimit(after: 1000), 3500)
+        XCTAssertEqual(ConversationModel.nextItemLimit(after: 3500), 10000)
+        XCTAssertEqual(ConversationModel.nextItemLimit(after: 10000), 20000)
     }
 }

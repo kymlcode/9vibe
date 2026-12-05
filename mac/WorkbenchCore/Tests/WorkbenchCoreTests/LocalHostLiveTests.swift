@@ -69,6 +69,46 @@ final class LocalHostLiveTests: XCTestCase {
         again.disconnect()
     }
 
+    /// The shared conversation (ios/VibeConversation) with what a real host really sends, before and after a reconnect.
+    func testAConversationReadsARealTerminalAndGoesOnAfterAReconnect() async throws {
+        let host = try hostURL()
+        let current = await currentKey(host)
+        let key = try XCTUnwrap(current)
+        let secrets = InMemorySecretStore()
+        let profile = ComputerProfile(name: "This Mac", kind: .thisMac, serverURL: host, apiKeyHead: key.apiKeyHead,
+                                      hostX25519: key.hostKeys.x25519, hostEd25519: key.hostKeys.ed25519)
+        try secrets.set(key.tail, for: profile.secretAccount)
+        let s = ComputerSession(profile: profile, deviceId: ComputerStore.newDeviceId(), secrets: secrets)
+        s.onAwaitingApproval = { [weak self] s in
+            Task { do { try await self?.approve(s.deviceId, at: host) } catch { XCTFail("approve: \(error)") } }
+        }
+        await s.connect()
+        XCTAssertEqual(s.phase, .connected)
+        let terminal = try await s.createTerminal(name: "live conversation", cwd: ProcessInfo.processInfo.environment["VIBE_WORKDIR"])
+        await s.refreshTerminals()
+        let conversation = ConversationModel(session: s, terminalID: terminal)
+        conversation.startLive()
+        defer { conversation.stopLive(); s.disconnect() }
+        func shows(_ text: String) async throws -> Bool {
+            for _ in 0..<80 {
+                if conversation.allItems.contains(where: { $0.text.contains(text) }) { return true }
+                try await Task.sleep(nanoseconds: 100_000_000)
+            }
+            return false
+        }
+        try conversation.send("echo BEFORE_$((6*7))")
+        let before = try await shows("BEFORE_42")
+        XCTAssertTrue(before)
+
+        s.disconnect()
+        await s.connect()
+        XCTAssertEqual(s.phase, .connected)
+        try conversation.send("echo AFTER_$((6*7))")
+        let after = try await shows("AFTER_42")
+        XCTAssertTrue(after, "nothing arrives after a reconnect")
+        XCTAssertEqual(Set(conversation.allItems.map(\.id)).count, conversation.allItems.count)
+    }
+
     func testAPortNobodyListensOnIsGivenUpInSeconds() async throws {
         _ = try hostURL()
         let secrets = InMemorySecretStore()

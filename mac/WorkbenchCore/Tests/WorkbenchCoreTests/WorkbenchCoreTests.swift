@@ -2,6 +2,7 @@ import XCTest
 import VibeProtocol
 import VibeTransport
 import VibeTransportTesting
+@testable import VibeConversation
 @testable import WorkbenchCore
 
 final class PureLogicTests: XCTestCase {

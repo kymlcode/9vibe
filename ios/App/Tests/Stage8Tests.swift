@@ -3,6 +3,10 @@ import UserNotifications
 import XCTest
 @testable import VibeApp
 import VibeProtocol
+import class VibeConversation.ConversationModel
+import enum VibeConversation.ComposerTriggerDetector
+import enum VibeConversation.SkillFrontmatter
+import struct VibeConversation.ChatCitation
 import VibeTransport
 import VibeTransportTesting
 
@@ -200,19 +204,19 @@ final class Stage8Tests: XCTestCase {
         ---
         # Body
         """
-        let parsed = IOSRemoteSkill.parseSkillFrontmatter(yaml, fallbackName: "fallback")
+        let parsed = SkillFrontmatter.parse(yaml, fallbackName: "fallback")
         XCTAssertEqual(parsed.name, "firecrawl-crawl")
         XCTAssertEqual(parsed.description, "Crawl websites recursively. Returns clean Markdown output.")
 
-        let triggerAt = IOSComposerTrigger.detect(in: "check @src/app.swift")
+        let triggerAt = ComposerTriggerDetector.detect(in: "check @src/app.swift", cursorUTF16: "check @src/app.swift".utf16.count)
         XCTAssertEqual(triggerAt?.kind, .file)
         XCTAssertEqual(triggerAt?.query, "src/app.swift")
 
-        let triggerHash = IOSComposerTrigger.detect(in: "use #firecrawl")
+        let triggerHash = ComposerTriggerDetector.detect(in: "use #firecrawl", cursorUTF16: "use #firecrawl".utf16.count)
         XCTAssertEqual(triggerHash?.kind, .skill)
         XCTAssertEqual(triggerHash?.query, "firecrawl")
 
-        let triggerSlash = IOSComposerTrigger.detect(in: "/mod")
+        let triggerSlash = ComposerTriggerDetector.detect(in: "/mod", cursorUTF16: "/mod".utf16.count)
         XCTAssertEqual(triggerSlash?.kind, .command)
         XCTAssertEqual(triggerSlash?.query, "mod")
 
@@ -220,10 +224,10 @@ final class Stage8Tests: XCTestCase {
         XCTAssertEqual(mentions.map(\.kind), [.file, .skill])
         XCTAssertEqual(mentions.map(\.value), ["src/a.swift", "deploy"])
 
-        let composed = IOSChatCitation.composePrompt(
+        let composed = ChatCitation.composePrompt(
             citations: [
-                IOSChatCitation(entryID: "m1", quotedText: "let x = 1", comment: "Use constant"),
-                IOSChatCitation(entryID: "m2", quotedText: "let y = 2", comment: "")
+                ChatCitation(entryID: "m1", quotedText: "let x = 1", comment: "Use constant"),
+                ChatCitation(entryID: "m2", quotedText: "let y = 2", comment: "")
             ],
             body: "Please refactor"
         )
@@ -253,7 +257,7 @@ final class Stage8Tests: XCTestCase {
         await session.connect()
         var convo = session.conversation(for: "empty")
 
-        func statesDuring(_ work: @escaping @MainActor () async -> Void) async -> [IOSConversationModel.Load] {
+        func statesDuring(_ work: @escaping @MainActor () async -> Void) async -> [ConversationModel.Load] {
             wire.holdAcks = true
             let task = Task { await work() }
             for _ in 0..<50 where wire.heldAckCount == 0 { try? await Task.sleep(nanoseconds: 2_000_000) }
@@ -286,7 +290,7 @@ final class Stage8Tests: XCTestCase {
         guard case .failed = convo.load else { return XCTFail("without a connection Retry leaves the error page, not an empty conversation") }
     }
 
-    func testIOSConversationModelSilentSwitchAndTimelineFolding() async throws {
+    func testConversationModelSilentSwitchAndTimelineFolding() async throws {
         let wire = FakeWire.admitting()
         wire.ackReply = { event, _ in
             switch event {
@@ -544,31 +548,6 @@ final class Stage8Tests: XCTestCase {
         XCTAssertLessThanOrEqual(questionRect.maxX, bounds.maxX - 20)
     }
 
-    func testConversationItemIDsStayStableAcrossSlidingAndGrowingWindows() {
-        typealias Item = TerminalSession.TranscriptItem
-        // The host numbers the returned tail 0..<n; 300 items exist in total.
-        let tail = (0..<120).map { Item(id: $0, role: $0 % 2 == 0 ? .user : .assistant, text: "m\($0 + 180)") }
-        let first = IOSConversationModel.stabilizedItems(tail, totalCount: 300)
-        XCTAssertEqual(first.first?.id, 180)
-        XCTAssertEqual(first.last?.id, 299)
-        // One more item arrived: the same texts must keep the same ids.
-        let slid = (0..<120).map { Item(id: $0, role: $0 % 2 == 0 ? .assistant : .user, text: "m\($0 + 181)") }
-        let second = IOSConversationModel.stabilizedItems(slid, totalCount: 301)
-        XCTAssertEqual(second.first(where: { $0.text == "m200" })?.id, first.first(where: { $0.text == "m200" })?.id)
-        // A larger window (older history) keeps every already-shown id.
-        let grown = (0..<301).map { Item(id: $0, role: .assistant, text: "m\($0)") }
-        let third = IOSConversationModel.stabilizedItems(grown, totalCount: 301)
-        XCTAssertEqual(third.first(where: { $0.text == "m250" })?.id, second.first(where: { $0.text == "m250" })?.id)
-        // A complete transcript is returned untouched.
-        XCTAssertEqual(IOSConversationModel.stabilizedItems(grown, totalCount: 301), grown)
-
-        XCTAssertEqual(IOSConversationModel.nextItemLimit(after: 300), 1000)
-        XCTAssertEqual(IOSConversationModel.nextItemLimit(after: 1000), 3500)
-        XCTAssertEqual(IOSConversationModel.nextItemLimit(after: 3500), 10000)
-        XCTAssertEqual(IOSConversationModel.nextItemLimit(after: 10000), 20000)
-        XCTAssertEqual(IOSConversationModel.nextItemLimit(after: 20000), 20000)
-    }
-
     func testConversationLoadOlderAsksForALargerWindow() async throws {
         let wire = FakeWire.admitting()
         wire.ackReply = { event, items in
@@ -589,15 +568,15 @@ final class Stage8Tests: XCTestCase {
         let convo = session.conversation(for: "c-1")
         await convo.refresh()
         XCTAssertEqual(convo.items.count, 600)
-        XCTAssertTrue(convo.canLoadOlder)
+        XCTAssertTrue(convo.hasMoreHistory)
         let newestID = convo.items.last?.id
-        await convo.loadOlder()
+        await convo.loadEarlierHistory()
         XCTAssertEqual(convo.itemLimit, 1000)
         XCTAssertEqual(convo.items.count, 1000)
         XCTAssertEqual(convo.items.last?.id, newestID, "the newest row keeps its identity while older rows load above it")
-        await convo.loadOlder()
+        await convo.loadEarlierHistory()
         XCTAssertEqual(convo.items.count, 1500)
-        XCTAssertFalse(convo.canLoadOlder, "everything is loaded")
+        XCTAssertFalse(convo.hasMoreHistory, "everything is loaded")
         let limits = wire.emitted("getSessionTranscript").compactMap { ($0.first as? [String: Any])?["maxItems"] as? Int }
         XCTAssertEqual(limits, [600, 1000, 3500])
     }
@@ -628,22 +607,22 @@ final class Stage8Tests: XCTestCase {
         await convo.refresh()
         XCTAssertEqual(convo.items.count, 600)
         XCTAssertEqual(convo.items.first?.id, 900)
-        XCTAssertTrue(convo.canLoadOlder)
+        XCTAssertTrue(convo.hasMoreHistory)
 
-        await convo.loadOlder()
+        await convo.loadEarlierHistory()
         XCTAssertEqual(convo.items.count, 1200)
         XCTAssertEqual(convo.items.first?.id, 300)
-        XCTAssertTrue(convo.canLoadOlder)
+        XCTAssertTrue(convo.hasMoreHistory)
 
         // Background tail refresh must NOT wipe out already-paginated older items!
         await convo.refresh()
         XCTAssertEqual(convo.items.count, 1200)
         XCTAssertEqual(convo.items.first?.id, 300)
 
-        await convo.loadOlder()
+        await convo.loadEarlierHistory()
         XCTAssertEqual(convo.items.count, 1500)
         XCTAssertEqual(convo.items.first?.id, 0)
-        XCTAssertFalse(convo.canLoadOlder)
+        XCTAssertFalse(convo.hasMoreHistory)
     }
 
     func testCanvasNeverAutoCreatesOrAdoptsTerminalsOutsideTheActiveFolder() async throws {
