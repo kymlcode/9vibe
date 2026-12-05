@@ -1371,3 +1371,13 @@ Contains roadmap 2.3 and 2.4 (`mac-app.md`, section of the same day). For the iP
 - Archive with real signing: `cc.9vibe.ios`, 0.1.56 (1), valid signature, `com.apple.developer.applesignin` = `Default`. `Upload succeeded` at 19:51 JST, processed by Apple (`VALID`) by 19:55; it waits for the export compliance answer, which is the owner's to give. The same warning as before: no dSYM for `WebRTC.framework`.
 
 **Not verified:** a real iPhone.
+
+## 2026-12-05 — The owner's test of 1.6 on 0.1.56 (public Wi-Fi)
+
+What the owner saw: typing zooms and follows line breaks, but in jumps; "Windows…" was in the More menu at first and later gone; tapping a window's traffic-light buttons did not zoom.
+
+What the host log says (only reasons and times read, no keys): every direct-connection attempt ended "never connected" (public Wi-Fi: devices cannot reach each other, the exit NAT changes ports per target), so everything went over the relay, about 200 ms round trip. At 14:31 UTC the capture service gave no call for 5 s six times in a row; the host gave up on video (`capture: no call from the capture service for 5 s`) and stayed on tiles. With tiles there is no `screen-dimensions.assist`, so the menu item, small-target clicks and caret following stop. A tap in Touchpad mode never asks about the target's size (by design, `DesktopSurface.clickOnce` sends `smallest` only for a direct tap), which may explain the traffic lights if they were tried that way.
+
+Changed: zh-Hans for "Windows…" is now "切换窗口…" (the catalog only; next TestFlight).
+
+To do (roadmap, "1.6 你的测试"): try video again some time after the host fell back to tiles, and say on screen that the picture is in tile mode. Why the capture service stalls is unknown.
