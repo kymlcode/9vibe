@@ -52,6 +52,8 @@ final class RemoteDesktopModel {
     private(set) var streamRttMs: Int?
     /// The video layer covers the tile picture.
     private(set) var showsVideo = false
+    /// The computer sends image tiles because its video stopped (`RemoteDesktopSession.videoPause`): a hint on the picture.
+    private(set) var videoPause: RemoteDesktopSession.VideoPause?
     /// The readout of frame rate, delay and data rate on the picture.
     var showsStats: Bool { didSet { UserDefaults.standard.set(showsStats, forKey: Self.statsKey) } }
     /// Enlarge the picture where something is too small to hit, and where somebody types.
@@ -213,9 +215,12 @@ final class RemoteDesktopModel {
         desktop.onBatch = { [weak self] batch in self?.renderer.draw(batch) }
         desktop.videoCodecs = DesktopVideoPlayer.codecs
         desktop.onVideo = { [video] packet in video.play(packet) }
+        desktop.onVideoStopped = { [weak self] in self?.videoPause = self?.desktop.videoPause }
+        videoPause = desktop.videoPause
         desktop.onStateChange = { [weak self] state in
             guard let self else { return }
             self.desktopState = state
+            self.videoPause = self.desktop.videoPause
             if state == .streaming { self.hasCachedFrame = true; self.showAwaitedWindow() }
             self.controls.streamingChanged(state)
             if !self.controls.allowsInput { self.armed = [] }
@@ -611,6 +616,7 @@ final class RemoteDesktopModel {
         desktop.videoShown(shown.sequence, decodeMs: shown.decodeMs)
         lastPaintedAt = Date()
         if !showsVideo && desktop.isVideo { showsVideo = true }
+        if videoPause != nil { videoPause = desktop.videoPause }
     }
 
     private func videoFailed(_ sequence: UInt32) {

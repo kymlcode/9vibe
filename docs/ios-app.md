@@ -1381,3 +1381,16 @@ What the host log says (only reasons and times read, no keys): every direct-conn
 Changed: zh-Hans for "Windows…" is now "切换窗口…" (the catalog only; next TestFlight).
 
 To do (roadmap, "1.6 你的测试"): try video again some time after the host fell back to tiles, and say on screen that the picture is in tile mode. Why the capture service stalls is unknown.
+
+## 2026-12-06 — Video comes back after a fallback to tiles; "image mode" hint
+
+Host (`ScreenHandler.js`, `VideoStreamer.js`, `REMOTE_CONFIG.video.retryAfterTilesMs`): after a fallback for any reason but a refused capture, a program that cannot start, `user-stopped`, `protocol`, `connection` or `exit 2`, the host tries video again after 15 s, 30 s, 1, 2, then every 5 min (back to 15 s once video ran a minute). Tiles go on during a try and stop once its first picture went out; `screen-dimensions` then brings `assist` back ("Windows…", small-target zoom, caret follow). `video-stopped` says `retryInMs` (`shared/protocol.md` 11a-2, "Trying again"). The app on the phone needs nothing for video to come back: a key frame after tiles already switched it.
+
+App: `RemoteDesktopSession.videoPause` (reason, retry time), mirrored in `RemoteDesktopModel.videoPause`; a small capsule bottom left on the picture, "Image mode · video comes back by itself" / "图片方式 · 视频会自动恢复" (only "Image mode" when the host will not retry).
+
+**Verified**
+- `node shared/tools/run-tests.mjs . host --only videoStream`: 1/1 file (35 checks), three runs. Three new checks: comes back and tiles stop when it shows (one tile loop); a failed try leaves tiles going with the longer pause next; stop-streaming / new start / disconnect end the waiting, a refused capture is not retried. Mutation: removing the "video shows" exit of the tile loop and always retrying both turn it red. Two mutations stay green and are known gaps: the timer clear in `stop-streaming` (the retry also checks `isStreaming`), and the one-loop guard of `runTiles` (needed only when video stops in the moment between its first picture and the tile loop noticing).
+- `swift test --filter DesktopVideoTests` in `ios/VibeTransport`: 19 passed, one new (tiles, then a key frame numbered 1 again takes over; pause parsed and cleared).
+- App compiles for the simulator (`xcodebuild build … generic/platform=iOS Simulator`).
+
+**Not verified:** a real capture stall (it was not reproduced), the hint on screen, the Mac app (gets the video back the same way, shows no hint).

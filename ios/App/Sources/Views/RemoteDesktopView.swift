@@ -407,6 +407,7 @@ struct RemoteDesktopView: View {
                 .zIndex(5)
             }
             if let notice = model.refusedKey { refusalToast(notice) }
+            if let pause = model.videoPause, pause.reason != "user-stopped", model.notice == .none, model.isStreaming { imageModeHint(pause) }
             if !model.composing.isEmpty { composingPreview }
             if model.isZoomedIn && model.notice == .none && controlling { wholeScreenButton }
         }
@@ -663,6 +664,19 @@ struct RemoteDesktopView: View {
             Spacer().frame(height: 0)
         }
         .allowsHitTesting(false)
+    }
+
+    /// The computer's video stopped and image tiles show instead: slower, and without the help for small targets and windows.
+    private func imageModeHint(_ pause: RemoteDesktopSession.VideoPause) -> some View {
+        Label(pause.retryIn == nil ? String(localized: "Image mode") : String(localized: "Image mode · video comes back by itself"),
+              systemImage: "photo")
+            .font(.caption.weight(.medium))
+            .padding(.horizontal, 10).padding(.vertical, 5)
+            .background(.thinMaterial, in: Capsule())
+            .padding(12)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
+            .allowsHitTesting(false)
+            .accessibilityIdentifier("desktop-image-mode")
     }
 
     private func refusalToast(_ text: String) -> some View {

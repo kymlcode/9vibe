@@ -285,6 +285,16 @@ public final class RemoteDesktopSession {
     public var onVideoStopped: (() -> Void)?
     /// The picture that shows now came as video.
     public private(set) var isVideo = false
+    /// Why the host sends image tiles although this device asked for video, nil while it does not (or never had video to give).
+    public private(set) var videoPause: VideoPause?
+
+    /// The host stopped the video of this stream (`video-stopped`, shared/protocol.md 11a-2).
+    public struct VideoPause: Equatable, Sendable {
+        /// The host's short code, not text for people.
+        public let reason: String
+        /// When the host tries video again by itself; nil when it does not.
+        public let retryIn: TimeInterval?
+    }
     /// The host has announced the screen since the last `start`: it works on the first picture, and asking again only delays that.
     public var isAnswered: Bool { started && !awaitingScreen }
 
@@ -397,6 +407,7 @@ public final class RemoteDesktopSession {
         awaitingScreen = true
         needsVideoKey = true
         firstVideo = nil
+        videoPause = nil
         unshownKeys = 0
         quality = nil
         meter.clear()
@@ -588,6 +599,7 @@ public final class RemoteDesktopSession {
         if firstVideo == nil { firstVideo = packet.sequence }
         if packet.isKey { unshownKeys += 1 }
         isVideo = true
+        videoPause = nil
         videoSize = (packet.width, packet.height)
         meter.received(at: clock(), bytes: data.count, isNew: !packet.isRefinement, hostDelay: packet.hostDelayMs)
         onVideo(packet)
@@ -595,8 +607,11 @@ public final class RemoteDesktopSession {
 
     private func handleVideoStopped(_ items: [Any]) {
         guard started else { return }
+        let payload = items.first as? [String: Any]
+        let reason = String((payload?["reason"] as? String ?? "").prefix(40))
+        videoPause = VideoPause(reason: reason, retryIn: WireNumber.int(payload?["retryInMs"], in: 1...86_400_000).map { Double($0) / 1000 })
         leaveVideo()
-        guard (items.first as? [String: Any])?["reason"] as? String == "user-stopped" else { return }
+        guard reason == "user-stopped" else { return }
         noFrameTask?.cancel(); noFrameTask = nil
         state = .unavailable(.stoppedAtComputer)
     }

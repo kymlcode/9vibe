@@ -253,6 +253,37 @@ final class DesktopVideoTests: XCTestCase {
         XCTAssertEqual(r.seen.stopped, 2)
     }
 
+    func testVideoThatTheHostTriesAgainTakesOverFromTheTiles() async throws {
+        let r = try await started()
+        announce(r)
+        deliver(r, 1, key: true)
+        r.session.videoShown(1, decodeMs: 3)
+        XCTAssertNil(r.session.videoPause)
+        r.wire.deliver("video-stopped", [["reason": "capture", "retryInMs": 15000] as [String: Any]])
+        XCTAssertEqual(r.session.videoPause, .init(reason: "capture", retryIn: 15))
+        var tile = Data([1, 0, 0, 0])
+        withUnsafeBytes(of: (1000.0).bitPattern.bigEndian) { tile.append(contentsOf: $0) }
+        for v: UInt32 in [0, 0, 0, 10, 10, 1, 0] { withUnsafeBytes(of: v.littleEndian) { tile.append(contentsOf: $0) } }
+        tile.append(1)
+        r.wire.deliver("tiles-bin-v2", [tile])
+        XCTAssertEqual(r.seen.batches, 1)
+        // The host's new stream numbers from 1 again, and announces the screen once its first picture went out.
+        deliver(r, 1, key: true)
+        XCTAssertTrue(r.session.isVideo)
+        XCTAssertNil(r.session.videoPause)
+        XCTAssertEqual(r.seen.pictures, [1, 1])
+        announce(r)
+        deliver(r, 2)
+        XCTAssertEqual(r.seen.pictures, [1, 1, 2])
+        // A refusal is not tried again, and a new start forgets it.
+        r.wire.deliver("video-stopped", [["reason": "permission"]])
+        XCTAssertEqual(r.session.videoPause, .init(reason: "permission", retryIn: nil))
+        r.wire.deliver("video-stopped", [["reason": 7, "retryInMs": "x"] as [String: Any]])
+        XCTAssertEqual(r.session.videoPause, .init(reason: "", retryIn: nil))
+        try r.session.start(viewerWidth: 400, dpr: 3)
+        XCTAssertNil(r.session.videoPause)
+    }
+
     func testAFullPictureIsAKeyFrameWhileVideoRuns() async throws {
         let r = try await started()
         announce(r)
