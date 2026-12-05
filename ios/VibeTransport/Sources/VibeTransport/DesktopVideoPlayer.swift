@@ -12,6 +12,8 @@ public final class DesktopVideoPlayer: @unchecked Sendable {
     public struct Shown: Sendable {
         public var sequence: UInt32
         public var decodeMs: Double
+        /// The part of the display this picture shows, nil for all of it.
+        public var region: DesktopVideoPacket.Region? = nil
     }
 
     /// What this device decodes in hardware, best first. Empty when it decodes neither: then the host sends image tiles.
@@ -63,6 +65,15 @@ public final class DesktopVideoPlayer: @unchecked Sendable {
         queue.async { [self] in completion(lastPicture) }
     }
 
+    /// The last picture as an image, after everything played before this call and before anything played after it.
+    public func still(_ completion: @escaping @Sendable (CGImage?) -> Void) {
+        queue.async { [self] in
+            var image: CGImage?
+            if let lastPicture { VTCreateCGImageFromCVPixelBuffer(lastPicture, options: nil, imageOut: &image) }
+            completion(image)
+        }
+    }
+
     public func play(_ packet: DesktopVideoPacket) {
         queue.async { [self] in decode(packet) }
     }
@@ -85,7 +96,8 @@ public final class DesktopVideoPlayer: @unchecked Sendable {
             broken = false
             lastPicture = picture
             for layer in layers.allObjects { Self.show(picture, on: layer) }
-            onShown?(Shown(sequence: packet.sequence, decodeMs: Double(DispatchTime.now().uptimeNanoseconds - began) / 1_000_000))
+            onShown?(Shown(sequence: packet.sequence, decodeMs: Double(DispatchTime.now().uptimeNanoseconds - began) / 1_000_000,
+                           region: packet.region))
         } catch {
             broken = true
             endSession()

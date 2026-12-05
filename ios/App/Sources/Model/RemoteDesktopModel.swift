@@ -54,6 +54,15 @@ final class RemoteDesktopModel {
     private(set) var showsVideo = false
     /// The computer sends image tiles because its video stopped (`RemoteDesktopSession.videoPause`): a hint on the picture.
     private(set) var videoPause: RemoteDesktopSession.VideoPause?
+    /// Where the video picture goes on the canvas: the part of the computer's display the shown picture is of, nil for all of it
+    /// (roadmap 1.7).
+    private(set) var videoRegion: DesktopVideoPacket.Region?
+    /// A picture of another part is on its way: the video waits for it and the backdrop shows meanwhile.
+    private(set) var videoAwaitsRegion = false
+    /// The whole screen as it was before a part of it was enlarged, under that part.
+    private(set) var videoBackdrop: CGImage?
+    /// The part the last picture handed to the player is of.
+    @ObservationIgnored private var playedRegion: DesktopVideoPacket.Region?
     /// The readout of frame rate, delay and data rate on the picture.
     var showsStats: Bool { didSet { UserDefaults.standard.set(showsStats, forKey: Self.statsKey) } }
     /// Enlarge the picture where something is too small to hit, and where somebody types.
@@ -214,8 +223,11 @@ final class RemoteDesktopModel {
         desktop.begin(owner: self)
         desktop.onBatch = { [weak self] batch in self?.renderer.draw(batch) }
         desktop.videoCodecs = DesktopVideoPlayer.codecs
-        desktop.onVideo = { [video] packet in video.play(packet) }
-        desktop.onVideoStopped = { [weak self] in self?.videoPause = self?.desktop.videoPause }
+        desktop.onVideo = { [weak self] packet in self?.playVideo(packet) }
+        desktop.onVideoStopped = { [weak self] in
+            self?.videoPause = self?.desktop.videoPause
+            self?.forgetRegionPicture()
+        }
         videoPause = desktop.videoPause
         desktop.onStateChange = { [weak self] state in
             guard let self else { return }
@@ -234,6 +246,7 @@ final class RemoteDesktopModel {
             guard let self, let screen = self.screen else { return }
             self.renderer.reset(width: screen.width, height: screen.height)
             self.video.reset()
+            self.forgetRegionPicture()
         }
         desktop.onMonitors = { [weak self] in
             guard let self else { return }
@@ -611,8 +624,42 @@ final class RemoteDesktopModel {
         desktop.acknowledge(timestamp: timestamp)
     }
 
+    /// A picture of another part than the one before waits until it is decoded; the whole screen before it goes underneath.
+    private func playVideo(_ packet: DesktopVideoPacket) {
+        if packet.region != playedRegion {
+            if playedRegion == nil {
+                // Runs on the player's queue before this packet is decoded, so it gets the last whole picture.
+                video.still { [weak self] image in
+                    DispatchQueue.main.async { MainActor.assumeIsolated { if self?.playedRegion != nil { self?.videoBackdrop = image } } }
+                }
+            }
+            playedRegion = packet.region
+            videoAwaitsRegion = true
+        }
+        video.play(packet)
+    }
+
+    private func forgetRegionPicture() {
+        playedRegion = nil
+        videoRegion = nil
+        videoAwaitsRegion = false
+        videoBackdrop = nil
+    }
+
+    /// The part of the computer's display that shows, settled after a move (nil: about all of it). The computer then sends only
+    /// that part, sharper.
+    func shownRegionChanged(_ region: DesktopVideoPacket.Region?) {
+        guard desktop.isOwner(self) else { return }
+        desktop.videoRegion = desktop.videoCodecs.isEmpty ? nil : region
+    }
+
     private func videoShown(_ shown: DesktopVideoPlayer.Shown) {
         guard desktop.isOwner(self) else { return }
+        if videoAwaitsRegion, shown.region == playedRegion {
+            videoRegion = shown.region
+            videoAwaitsRegion = false
+            if shown.region == nil { videoBackdrop = nil }
+        }
         desktop.videoShown(shown.sequence, decodeMs: shown.decodeMs)
         lastPaintedAt = Date()
         if !showsVideo && desktop.isVideo { showsVideo = true }

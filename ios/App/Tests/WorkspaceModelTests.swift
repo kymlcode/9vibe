@@ -793,6 +793,52 @@ final class WorkspaceModelTests: XCTestCase {
         XCTAssertEqual(scroll.contentView.backgroundColor, dayBG)
     }
 
+    /// Roadmap 1.7: the part of the computer's display that shows is told once the picture stands still, with a margin.
+    func testDesktopScrollViewTellsWhichPartShows() {
+        final class ZoomDelegate: NSObject, UIScrollViewDelegate {
+            weak var target: UIView?
+            func viewForZooming(in scrollView: UIScrollView) -> UIView? { target }
+        }
+        let scroll = DesktopScrollView(frame: CGRect(x: 0, y: 0, width: 402, height: 874))
+        let delegate = ZoomDelegate()
+        delegate.target = scroll.contentView
+        scroll.delegate = delegate
+        var told: [DesktopVideoPacket.Region?] = []
+        scroll.onRegion = { told.append($0) }
+        scroll.setCanvas(pixelWidth: 1920, pixelHeight: 1080)
+        scroll.layoutIfNeeded()
+        XCTAssertNil(scroll.shownRegion, "the whole screen")
+
+        // Twice the size: half the width shows, and all of the height (portrait), plus a quarter of the width on the open side.
+        scroll.zoomScale = scroll.fitScale * 2
+        scroll.contentOffset = CGPoint(x: 0, y: scroll.contentOffset.y)
+        scroll.layoutIfNeeded()
+        let left = try? XCTUnwrap(scroll.shownRegion)
+        XCTAssertEqual(left?.x ?? -1, 0, accuracy: 0.002)
+        XCTAssertEqual(left?.w ?? -1, 0.625, accuracy: 0.002)
+        XCTAssertEqual(left?.y ?? -1, 0, accuracy: 0.002)
+        XCTAssertEqual(left?.h ?? -1, 1, accuracy: 0.002)
+        scroll.contentOffset = CGPoint(x: scroll.contentSize.width - scroll.bounds.width, y: scroll.contentOffset.y)
+        scroll.layoutIfNeeded()
+        XCTAssertEqual(scroll.shownRegion?.x ?? -1, 0.375, accuracy: 0.002)
+        XCTAssertEqual(scroll.shownRegion?.w ?? -1, 0.625, accuracy: 0.002)
+
+        let settled = expectation(description: "told after it stood still")
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { settled.fulfill() }
+        wait(for: [settled], timeout: 2)
+        XCTAssertEqual(told.count, 1, "only where it stopped, not every step on the way: \(told)")
+        XCTAssertEqual(told.last??.x ?? -1, 0.375, accuracy: 0.002)
+
+        scroll.zoomScale = scroll.fitScale * 1.2
+        scroll.layoutIfNeeded()
+        XCTAssertNil(scroll.shownRegion, "a little larger is still the whole screen")
+        let back = expectation(description: "told that all of it shows again")
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { back.fulfill() }
+        wait(for: [back], timeout: 2)
+        XCTAssertEqual(told.count, 2)
+        XCTAssertNil(told.last ?? .some(.init(x: 9, y: 9, w: 9, h: 9)))
+    }
+
     func testFilesModelStage5RejectsTraversalNamesLocally() async {
         let model = FilesModel(files: RemoteFiles(connection: { nil }))
         let fakeEntry = RemoteFiles.Entry(name: "a.txt", path: "/work/a.txt", kind: .file, size: 1, modified: nil)

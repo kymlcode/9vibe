@@ -151,6 +151,10 @@ final class DesktopScrollView: UIScrollView {
         contentView.layer.contentsGravity = .resize
         contentView.layer.magnificationFilter = .linear
         contentView.layer.minificationFilter = .trilinear
+        backdropLayer.contentsGravity = .resize
+        backdropLayer.magnificationFilter = .linear
+        backdropLayer.isHidden = true
+        contentView.layer.insertSublayer(backdropLayer, at: 0)
         addSubview(contentView)
 
         contentView.addSubview(cursorView)
@@ -161,23 +165,82 @@ final class DesktopScrollView: UIScrollView {
     deinit { link?.invalidate() }
 
     private var videoLayer: CALayer?
+    /// The whole screen as it was before a part of it was enlarged, under the picture of that part (roadmap 1.7).
+    private let backdropLayer = CALayer()
 
-    /// Above the tile picture, below the pointer mark.
+    /// Above the tile picture and the backdrop, below the pointer mark.
     func setVideo(_ layer: CALayer) {
         videoLayer?.removeFromSuperlayer()
         videoLayer = layer
-        withoutAnimation {
-            layer.frame = contentView.bounds
-            layer.isHidden = !showsVideo
-            contentView.layer.insertSublayer(layer, at: 0)
-        }
+        withoutAnimation { contentView.layer.insertSublayer(layer, above: backdropLayer) }
+        placeVideo()
     }
 
     var showsVideo = false {
         didSet {
             guard showsVideo != oldValue else { return }
-            withoutAnimation { videoLayer?.isHidden = !showsVideo }
+            placeVideo()
             recenterIfNeeded()
+        }
+    }
+
+    /// The part of the computer's display the video picture is of, nil for all of it.
+    var videoRegion: DesktopVideoPacket.Region? { didSet { if videoRegion != oldValue { placeVideo() } } }
+    /// A picture of another part is on its way: until it is there the backdrop shows.
+    var videoAwaits = false { didSet { if videoAwaits != oldValue { placeVideo() } } }
+    var videoBackdrop: CGImage? { didSet { if videoBackdrop !== oldValue { placeVideo() } } }
+
+    private func placeVideo() {
+        let whole = contentView.bounds
+        withoutAnimation {
+            videoLayer?.frame = videoRegion.map {
+                CGRect(x: whole.width * $0.x, y: whole.height * $0.y, width: whole.width * $0.w, height: whole.height * $0.h)
+            } ?? whole
+            videoLayer?.isHidden = !showsVideo || videoAwaits
+            backdropLayer.frame = whole
+            backdropLayer.contents = videoBackdrop
+            backdropLayer.isHidden = !showsVideo || videoBackdrop == nil || (videoRegion == nil && !videoAwaits)
+        }
+    }
+
+    // MARK: the part that shows (roadmap 1.7)
+
+    /// This much larger than the whole screen, or more, and the computer is told which part shows.
+    static let regionZoom: CGFloat = 1.3
+    /// How long the picture has to stand still before that.
+    private static let regionSettle = 0.15
+    /// The part that shows changed and stood still for a moment (nil: about all of it).
+    var onRegion: ((DesktopVideoPacket.Region?) -> Void)?
+    /// What was seen last; `.none` before the first look, so that a new view always says it once.
+    private var seenRegion: DesktopVideoPacket.Region?? = .none
+    private var regionGeneration = 0
+
+    /// The part of the computer's display that shows, with a quarter of it more on each side for small moves; nil when the picture
+    /// is not enlarged, or that is all of it.
+    var shownRegion: DesktopVideoPacket.Region? {
+        let size = contentView.bounds.size
+        guard size.width > 0, size.height > 0, fitScale > 0, zoomScale / fitScale >= Self.regionZoom else { return nil }
+        let seen = convert(bounds, to: contentView).intersection(contentView.bounds)
+        guard !seen.isNull, seen.width > 0, seen.height > 0 else { return nil }
+        let (w, h) = (seen.width / size.width, seen.height / size.height)
+        let x0 = max(seen.minX / size.width - w / 4, 0), y0 = max(seen.minY / size.height - h / 4, 0)
+        let x1 = min(seen.maxX / size.width + w / 4, 1), y1 = min(seen.maxY / size.height + h / 4, 1)
+        guard x1 - x0 < 0.999 || y1 - y0 < 0.999 else { return nil }
+        func rounded(_ v: CGFloat) -> Double { (Double(v) * 1000).rounded() / 1000 }
+        return .init(x: rounded(x0), y: rounded(y0), w: rounded(x1 - x0), h: rounded(y1 - y0))
+    }
+
+    /// A scroll view lays itself out on every move and zoom.
+    private func reportRegionWhenStill() {
+        guard onRegion != nil else { return }
+        let region = shownRegion
+        if case .some(let seen) = seenRegion, seen == region { return }
+        seenRegion = .some(region)
+        regionGeneration += 1
+        let mine = regionGeneration
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.regionSettle) { [weak self] in
+            guard let self, self.regionGeneration == mine else { return }
+            self.onRegion?(region)
         }
     }
 
@@ -262,7 +325,7 @@ final class DesktopScrollView: UIScrollView {
         contentPoints = size
         zoomScale = 1                                         // set the frame at scale 1, or it would be scaled twice
         contentView.frame = CGRect(origin: .zero, size: size)
-        withoutAnimation { videoLayer?.frame = contentView.bounds }
+        placeVideo()
         contentSize = size
         isAutoZoomed = true
         updateZoomLimits()
@@ -285,6 +348,7 @@ final class DesktopScrollView: UIScrollView {
 
     override func layoutSubviews() {
         super.layoutSubviews()
+        reportRegionWhenStill()
         let originInWin = window.map { convert(CGPoint.zero, to: $0) }
         if bounds.size != lastBounds {
             lastBounds = bounds.size

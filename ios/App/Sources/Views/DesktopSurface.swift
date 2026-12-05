@@ -171,6 +171,9 @@ struct DesktopSurface: UIViewRepresentable {
             view.setVideo(model.video.makeLayer())
         }
         view.showsVideo = model.showsVideo
+        view.videoRegion = model.videoRegion
+        view.videoAwaits = model.videoAwaitsRegion
+        view.videoBackdrop = model.videoBackdrop
         view.ensureDisplayLinkWired(wake: model.isStreaming)
         context.coordinator.update(mode: model.mode, screen: model.screen, fitRequest: model.fitRequest,
                                    fillRequest: model.fillRequest, zoomRequest: model.zoomRequest,
@@ -288,6 +291,7 @@ struct DesktopSurface: UIViewRepresentable {
             view.onZoomChange = { [weak self] relative in
                 self?.model.zoomChanged(relativeZoom: relative)
             }
+            view.onRegion = { [weak self] region in self?.model.shownRegionChanged(region) }
 
             padPan.minimumNumberOfTouches = 1; padPan.maximumNumberOfTouches = 1
             padPan.addTarget(self, action: #selector(padPanned(_:)))
