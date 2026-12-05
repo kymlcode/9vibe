@@ -5,6 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { setupSessionHandlers } from "../features/terminal/handlers/SessionHandler.js";
 import { buildSessionMetadata } from "../features/terminal/ptyHelper.js";
+import { resolveSessionConversation, ensureTerminalAgentRunning } from "../features/terminal/sessionMode.js";
 
 function createFakeSocket() {
   const handlers = new Map();
@@ -92,5 +93,15 @@ describe("companion sessions (the shell under a conversation)", () => {
     const list = await socket.invoke("getSessions");
     assert.equal(list.some((s) => s.id === shell.sessionId), false);
     assert.equal(sessions.has(shell.sessionId), false, "an orphaned companion is closed, not kept hidden");
+  });
+
+  it("never gets a conversation or an agent resumed in it", async () => {
+    const parent = await create({});
+    const shell = await create({ companionOf: parent.sessionId });
+    // Stand-in for a conversation the folder scan would guess: the same id on both rows.
+    for (const id of [parent.sessionId, shell.sessionId]) Object.assign(sessions.get(id), { conversationId: "conv-1", agent: "claude" });
+    assert.notEqual(await resolveSessionConversation(parent.sessionId, sessions), null, "the ordinary session still resolves");
+    assert.equal(await resolveSessionConversation(shell.sessionId, sessions), null);
+    assert.equal((await ensureTerminalAgentRunning(shell.sessionId, sessions.get(shell.sessionId), { sessions })).launched, false);
   });
 });

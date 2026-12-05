@@ -23,7 +23,7 @@ final class WorkbenchLayoutTests: XCTestCase {
         layout.activeInspectorTab = "files"
         layout.dualFilesSplit = true
         layout.dualSplitRatio = 0.6
-        layout.terminalOpen = true
+        layout.terminalOpenSessions = ["s1", "s2"]
         layout.terminalShare = 0.5
         store.save(layout)
         XCTAssertEqual(store.load(knownTabs: tabs), layout)
@@ -42,11 +42,15 @@ final class WorkbenchLayoutTests: XCTestCase {
         XCTAssertEqual(store.load(knownTabs: tabs), WorkbenchLayout())
 
         // An older copy with only some keys, one of them the wrong type.
-        defaults.set(Data(#"{"sidebarWidth":"wide","terminalOpen":true,"inspectorWidth":800}"#.utf8),
+        defaults.set(Data(#"{"sidebarWidth":"wide","terminalOpenSessions":["s1"],"inspectorWidth":800}"#.utf8),
                      forKey: WorkbenchLayoutStore.defaultKey)
         let loaded = store.load(knownTabs: tabs)
         XCTAssertEqual(loaded.sidebarWidth, WorkbenchLayout().sidebarWidth)
-        XCTAssertTrue(loaded.terminalOpen)
+        XCTAssertEqual(loaded.terminalOpenSessions, ["s1"])
+
+        // The first build kept one flag for every session; it is dropped, so no session opens with a terminal.
+        defaults.set(Data(#"{"terminalOpen":true}"#.utf8), forKey: WorkbenchLayoutStore.defaultKey)
+        XCTAssertEqual(store.load(knownTabs: tabs).terminalOpenSessions, [])
         XCTAssertEqual(loaded.inspectorWidth, 800)
     }
 
@@ -68,6 +72,17 @@ final class WorkbenchLayoutTests: XCTestCase {
         XCTAssertEqual(out.inspectorTabs, ["review", "diff"])
         XCTAssertNil(out.activeInspectorTab)
         XCTAssertFalse(out.inspectorMaximized)
+    }
+
+    func testOpenTerminalsAreUniqueNonEmptyAndCapped() {
+        XCTAssertEqual(WorkbenchLayout.openTerminals(["a", "", "b", "a"]), ["b", "a"], "a repeat counts where it was last")
+        let many = (0..<100).map { "s\($0)" }
+        let kept = WorkbenchLayout.openTerminals(many)
+        XCTAssertEqual(kept.count, WorkbenchLayout.maxOpenTerminals)
+        XCTAssertEqual(kept.last, "s99", "the newest are kept")
+        var layout = WorkbenchLayout()
+        layout.terminalOpenSessions = ["x", "x", ""]
+        XCTAssertEqual(layout.sanitized(knownTabs: tabs).terminalOpenSessions, ["x"])
     }
 
     func testActiveTabKeptWhenOpen() {

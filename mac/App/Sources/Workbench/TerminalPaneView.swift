@@ -125,6 +125,8 @@ final class WorkbenchTerminalView: TerminalView {
 final class TerminalPaddedContainerView: NSView {
     let terminalView: WorkbenchTerminalView
     var contentInsets: NSEdgeInsets
+    /// Called once, after the first layout inside a window: the terminal's columns and rows are then the real ones.
+    var onFirstLayout: (() -> Void)?
 
     init(terminalView: WorkbenchTerminalView, contentInsets: NSEdgeInsets, backgroundColor: NSColor) {
         self.terminalView = terminalView
@@ -148,6 +150,10 @@ final class TerminalPaddedContainerView: NSView {
         )
         if terminalView.frame != insetRect {
             terminalView.frame = insetRect
+        }
+        if window != nil, bounds.width > 1, bounds.height > 1, let first = onFirstLayout {
+            onFirstLayout = nil
+            DispatchQueue.main.async(execute: first)
         }
     }
 }
@@ -179,7 +185,11 @@ struct TerminalPaneView: NSViewRepresentable {
             contentInsets: NSEdgeInsets(top: 10, left: 16, bottom: 10, right: 16),
             backgroundColor: Self.background
         )
-        DispatchQueue.main.async { context.coordinator.bindIfReady() }
+        // Join at the pane's real size: joining at the placeholder size resized the shell twice (to it, then back), and
+        // each resize makes a shell print its prompt again, one more line every time the pane was shown.
+        let coordinator = context.coordinator
+        container.onFirstLayout = { coordinator.bindIfReady() }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { coordinator.bindIfReady() }   // a pane never laid out
         return container
     }
 

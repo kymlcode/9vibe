@@ -88,6 +88,8 @@ export function findTranscriptOwnerEngine(cwd, conversationId, preferredEngine =
 export async function resolveSessionConversation(sessionId, sessions = null, expectedEngine = null, fallbackCwd = null) {
   const normExpected = normalizeEngineId(expectedEngine);
   const session = sessions?.get?.(sessionId) || null;
+  // A companion is a plain shell: guessing a conversation for it from its folder would resume an agent inside it.
+  if (session?.companionOf) return null;
   const cwd = session?.cwd || session?.workspacePath || fallbackCwd || null;
 
   if (normExpected) {
@@ -338,7 +340,7 @@ export function buildInteractiveResumeCommand(engine, conversationId = null, ski
  * CLIs untouched and debounces concurrent calls via `session.transitioningToTerminalUntil`.
  */
 export async function ensureTerminalAgentRunning(sessionId, session, { sessions = null, io = null } = {}) {
-  if (!session) return { launched: false };
+  if (!session || session.companionOf) return { launched: false };
   const currentAgent = session.agent || getSessionAgent(sessionId) || "";
   if (currentAgent.endsWith("-ui")) return { launched: false };
   if (globalAiManager.getSession(sessionId)) return { launched: false };

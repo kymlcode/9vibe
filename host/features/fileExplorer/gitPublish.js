@@ -61,33 +61,46 @@ async function currentBranch(repoPath, runGit) {
   return r.code === 0 ? r.stdout.trim() : "";
 }
 
-async function upstreamOf(repoPath, runGit) {
-  const r = await runGit(["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}"], repoPath);
+async function configValue(repoPath, runGit, key) {
+  const r = await runGit(["config", "--get", key], repoPath);
   return r.code === 0 ? r.stdout.trim() || null : null;
 }
 
-async function pushRemote(repoPath, runGit) {
+/** The branch's upstream as git keeps it: the remote ("." for a local branch) and the remote branch's full ref. */
+async function upstreamOf(repoPath, branch, runGit) {
+  const remote = await configValue(repoPath, runGit, `branch.${branch}.remote`);
+  const merge = await configValue(repoPath, runGit, `branch.${branch}.merge`);
+  return remote && merge ? { remote, merge } : null;
+}
+
+async function listRemotes(repoPath, runGit) {
   const r = await runGit(["remote"], repoPath);
-  if (r.code !== 0) return null;
-  const remotes = r.stdout.split("\n").map((s) => s.trim()).filter(Boolean);
+  return r.code === 0 ? r.stdout.split("\n").map((s) => s.trim()).filter(Boolean) : null;
+}
+
+function pickRemote(remotes) {
+  if (!remotes) return null;
   if (remotes.includes(GIT_PUBLISH.defaultRemote)) return GIT_PUBLISH.defaultRemote;
   return remotes.length === 1 ? remotes[0] : null;
 }
 
 /**
- * Pushes the checked-out branch. A branch that was never pushed (every task folder's branch) gets its upstream set on
- * `origin`, or on the only remote there is.
+ * Pushes the checked-out branch to the remote branch of the same name. A branch that was never pushed (every task
+ * folder's branch) gets its upstream set on `origin`, or on the only remote there is. So does a branch whose upstream is
+ * another branch (made with `git checkout -b x origin/main`): a plain push would go to that branch, which git refuses,
+ * and a pull request needs the branch under its own name.
  */
 export async function pushBranch(repoPath, { runGit }) {
   const branch = await currentBranch(repoPath, runGit);
   if (!branch) return { success: false, code: PUBLISH_CODE.detached, error: "Not on a branch" };
-  const upstream = await upstreamOf(repoPath, runGit);
-  if (upstream) {
+  const upstream = await upstreamOf(repoPath, branch, runGit);
+  if (upstream && upstream.remote !== "." && upstream.merge === `refs/heads/${branch}`) {
     const r = await runGit(["push"], repoPath, pushEnv());
     if (r.code !== 0) return { success: false, code: PUBLISH_CODE.pushFailed, output: text(r), error: r.stderr.trim() };
     return { success: true, output: text(r), setUpstream: false };
   }
-  const remote = await pushRemote(repoPath, runGit);
+  const remotes = await listRemotes(repoPath, runGit);
+  const remote = upstream && remotes?.includes(upstream.remote) ? upstream.remote : pickRemote(remotes);
   if (!remote) return { success: false, code: PUBLISH_CODE.noRemote, error: "No remote to push to (none, or several and none is origin)" };
   const r = await runGit(["push", "--set-upstream", remote, `HEAD:refs/heads/${branch}`], repoPath, pushEnv());
   if (r.code !== 0) return { success: false, code: PUBLISH_CODE.pushFailed, output: text(r), error: r.stderr.trim() };

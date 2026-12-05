@@ -65,6 +65,21 @@ describe("pushBranch", () => {
     assert.equal(git(bare, "rev-parse", "main"), git(work, "rev-parse", "HEAD"));
   });
 
+  it("pushes a branch made from another remote branch under its own name, not to that branch", async () => {
+    const { work, bare } = repoWithRemote();
+    const mainBefore = git(bare, "rev-parse", "main");
+    // `git checkout -b x origin/main` makes origin/main the upstream of x.
+    git(work, "checkout", "-q", "-b", "feature/x", "origin/main");
+    assert.equal(git(work, "rev-parse", "--abbrev-ref", "@{u}"), "origin/main");
+    git(work, "commit", "-q", "--allow-empty", "-m", "x");
+    const r = await pushBranch(work, { runGit });
+    assert.equal(r.success, true, JSON.stringify(r));
+    assert.equal(r.setUpstream, true);
+    assert.equal(git(bare, "rev-parse", "feature/x"), git(work, "rev-parse", "HEAD"));
+    assert.equal(git(bare, "rev-parse", "main"), mainBefore, "main is not touched");
+    assert.equal(git(work, "rev-parse", "--abbrev-ref", "@{u}"), "origin/feature/x");
+  });
+
   it("uses the only remote when there is no origin, refuses with none or several", async () => {
     const { work } = repoWithRemote({ remote: "upstream" });
     git(work, "checkout", "-q", "-b", "feature");

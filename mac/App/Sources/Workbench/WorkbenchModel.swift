@@ -126,8 +126,20 @@ final class WorkbenchModel {
     var inspectorWidth = CGFloat(WorkbenchLayout().inspectorWidth) { didSet { saveLayout() } }
     /// Share of the right panel the first of two side-by-side Files panels takes.
     var dualSplitRatio = CGFloat(WorkbenchLayout().dualSplitRatio) { didSet { saveLayout() } }
-    /// The terminal under the conversation (a shell in the session's folder) and its share of the column's height.
-    var terminalOpen = false { didSet { saveLayout() } }
+    /// The sessions whose terminal under the conversation (a shell in the session's folder) is open, and its share of
+    /// the column's height (one for all).
+    var terminalOpenSessions: [String] = [] { didSet { saveLayout() } }
+    /// Whether the selected session shows its terminal. Each session has its own, so switching to another session
+    /// shows that session's state, not this one's.
+    var terminalOpen: Bool {
+        get { selection.map { terminalOpenSessions.contains($0.terminalID) } ?? false }
+        set {
+            guard let id = selection?.terminalID else { return }
+            var ids = terminalOpenSessions.filter { $0 != id }
+            if newValue { ids.append(id) }
+            terminalOpenSessions = WorkbenchLayout.openTerminals(ids)
+        }
+    }
     var terminalShare = CGFloat(WorkbenchLayout().terminalShare) { didSet { saveLayout() } }
     @ObservationIgnored private var restoringLayout = false
     @ObservationIgnored private let layoutStore = WorkbenchLayoutStore()
@@ -285,7 +297,7 @@ final class WorkbenchModel {
         layout.activeInspectorTab = activeInspectorTab?.rawValue
         layout.dualFilesSplit = dualFilesSplit
         layout.dualSplitRatio = Double(dualSplitRatio)
-        layout.terminalOpen = terminalOpen
+        layout.terminalOpenSessions = terminalOpenSessions
         layout.terminalShare = Double(terminalShare)
         return layout
     }
@@ -307,7 +319,7 @@ final class WorkbenchModel {
         activeInspectorTab = layout.activeInspectorTab.flatMap(InspectorTab.init(rawValue:))
         dualFilesSplit = layout.dualFilesSplit
         dualSplitRatio = CGFloat(layout.dualSplitRatio)
-        terminalOpen = layout.terminalOpen
+        terminalOpenSessions = layout.terminalOpenSessions
         terminalShare = CGFloat(layout.terminalShare)
         return layout
     }

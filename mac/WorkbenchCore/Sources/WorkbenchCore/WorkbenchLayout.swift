@@ -9,6 +9,8 @@ public struct WorkbenchLayout: Codable, Equatable, Sendable {
     public static let splitRatioRange: ClosedRange<Double> = 0.22...0.78
     /// The terminal under the conversation, as a share of the center column's height.
     public static let terminalShareRange: ClosedRange<Double> = 0.15...0.8
+    /// How many sessions keep their terminal-open flag; the oldest drop off first.
+    public static let maxOpenTerminals = 64
 
     public var sidebarVisible = true
     public var sidebarWidth = 286.0
@@ -20,7 +22,9 @@ public struct WorkbenchLayout: Codable, Equatable, Sendable {
     public var activeInspectorTab: String?
     public var dualFilesSplit = false
     public var dualSplitRatio = 0.5
-    public var terminalOpen = false
+    /// The sessions (terminal ids) whose terminal under the conversation is open, oldest first. Each session has its
+    /// own; a session not listed shows none.
+    public var terminalOpenSessions: [String] = []
     public var terminalShare = 0.35
 
     public init() {}
@@ -37,7 +41,7 @@ public struct WorkbenchLayout: Codable, Equatable, Sendable {
         activeInspectorTab = (try? c.decodeIfPresent(String.self, forKey: .activeInspectorTab)) ?? nil
         dualFilesSplit = (try? c.decodeIfPresent(Bool.self, forKey: .dualFilesSplit)) ?? d.dualFilesSplit
         dualSplitRatio = (try? c.decodeIfPresent(Double.self, forKey: .dualSplitRatio)) ?? d.dualSplitRatio
-        terminalOpen = (try? c.decodeIfPresent(Bool.self, forKey: .terminalOpen)) ?? d.terminalOpen
+        terminalOpenSessions = (try? c.decodeIfPresent([String].self, forKey: .terminalOpenSessions)) ?? d.terminalOpenSessions
         terminalShare = (try? c.decodeIfPresent(Double.self, forKey: .terminalShare)) ?? d.terminalShare
     }
 
@@ -53,7 +57,15 @@ public struct WorkbenchLayout: Codable, Equatable, Sendable {
         out.inspectorTabs = inspectorTabs.filter { knownTabs.contains($0) && seen.insert($0).inserted }
         if let active = activeInspectorTab, !out.inspectorTabs.contains(active) { out.activeInspectorTab = nil }
         if !out.inspectorVisible { out.inspectorMaximized = false }
+        out.terminalOpenSessions = Self.openTerminals(terminalOpenSessions)
         return out
+    }
+
+    /// `ids` without empty or repeated entries (the later one counts), at most `maxOpenTerminals`, newest kept.
+    public static func openTerminals(_ ids: [String]) -> [String] {
+        var seen = Set<String>()
+        let unique = ids.reversed().filter { !$0.isEmpty && seen.insert($0).inserted }
+        return Array(unique.prefix(maxOpenTerminals).reversed())
     }
 
     private static func clamp(_ value: Double, _ range: ClosedRange<Double>, default fallback: Double) -> Double {
