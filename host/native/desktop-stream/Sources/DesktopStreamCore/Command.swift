@@ -39,6 +39,8 @@ public enum Command: Equatable, Sendable {
     case windows
     /// Bring this window of the list to the front. Answered with `shown`.
     case show(Int)
+    /// Only this part of the display from now on, nil for all of it (roadmap 1.7).
+    case region(Region?)
 
     public static let bitrateRange = 200_000...120_000_000
     public static let scaleRange = 0.2...1.0
@@ -76,6 +78,8 @@ public enum Command: Equatable, Sendable {
             guard let x = object["x"] as? Double, let y = object["y"] as? Double, abs(x) < 100_000, abs(y) < 100_000 else { return nil }
             return .hit(CGPoint(x: x, y: y))
         case "tune": return .tune(bitrate: bitrate, scale: scale, fps: fps)
+        // Anything that is no part of the display is all of it.
+        case "region": return .region((object["rect"] as? String).flatMap(Region.parse))
         default: return nil
         }
     }

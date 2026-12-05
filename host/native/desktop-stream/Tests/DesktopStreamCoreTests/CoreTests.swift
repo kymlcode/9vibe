@@ -13,6 +13,24 @@ final class CoreTests: XCTestCase {
         XCTAssertEqual([UInt8](HelperMessage.frame(kind: 2, viewer: 258, body: Data([5, 6]))), [7, 0, 0, 0, 2, 2, 1, 0, 0, 5, 6])
     }
 
+    func testARegionPacketSaysWhichPart() {
+        let packet = VideoPacket(codec: .h264, isKey: false, isRefinement: false, sequence: 9, timestamp: 0, width: 1000, height: 500,
+                                 hostDelay: 0, parameterSets: [], payload: Data([1, 2]), region: Region(x: 0.25, y: 0.5, w: 0.5, h: 0.5))
+        let b = [UInt8](packet.encoded())
+        XCTAssertEqual(b[2], 4, "the region flag")
+        XCTAssertEqual(Array(b[24..<32]), [0x00, 0x40, 0x00, 0x80, 0x00, 0x80, 0x00, 0x80])
+        XCTAssertEqual(Array(b[32...]), [1, 2])
+        XCTAssertEqual(b.count, 34)
+    }
+
+    func testRegionCommand() {
+        func command(_ fields: String) -> Command? { Command.parse(#"{"viewer":7,"# + fields + "}")?.command }
+        XCTAssertEqual(command(#""op":"region","rect":"0.25,0.25,0.5,0.5""#), .region(Region(x: 0.25, y: 0.25, w: 0.5, h: 0.5)))
+        XCTAssertEqual(command(#""op":"region""#), .region(nil))
+        XCTAssertEqual(command(#""op":"region","rect":"0,0,1,1""#), .region(nil))
+        XCTAssertEqual(command(#""op":"region","rect":7"#), .region(nil))
+    }
+
     func testCommands() {
         func command(_ fields: String) -> Command? { Command.parse(#"{"viewer":7,"# + fields + "}").map { XCTAssertEqual($0.viewer, 7); return $0.command } }
         XCTAssertEqual(command(#""op":"credit","n":4"#), .credit(4))

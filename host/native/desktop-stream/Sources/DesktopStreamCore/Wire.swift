@@ -21,6 +21,8 @@ public struct VideoPacket: Equatable, Sendable {
     public static let headerSize = 24
     public static let keyFlag: UInt8 = 1
     public static let refineFlag: UInt8 = 2
+    /// Only a region of the display: 4 × u16 (x, y, w, h in 1/65535 of the display) follow the header.
+    public static let regionFlag: UInt8 = 4
 
     public var codec: VideoCodec
     public var isKey: Bool
@@ -37,9 +39,12 @@ public struct VideoPacket: Equatable, Sendable {
     public var parameterSets: [Data]
     /// NAL units, each behind a 4-byte big-endian length, as VideoToolbox writes and reads them.
     public var payload: Data
+    /// The part of the display the picture shows, nil for all of it.
+    public var region: Region?
 
     public init(codec: VideoCodec, isKey: Bool, isRefinement: Bool, sequence: UInt32, timestamp: Double, width: UInt16,
-                height: UInt16, hostDelay: UInt16, parameterSets: [Data], payload: Data) {
+                height: UInt16, hostDelay: UInt16, parameterSets: [Data], payload: Data, region: Region? = nil) {
+        self.region = region
         self.codec = codec
         self.isKey = isKey
         self.isRefinement = isRefinement
@@ -53,10 +58,10 @@ public struct VideoPacket: Equatable, Sendable {
     }
 
     public func encoded() -> Data {
-        var out = Data(capacity: Self.headerSize + parameterSets.reduce(0) { $0 + 2 + $1.count } + payload.count)
+        var out = Data(capacity: Self.headerSize + 8 + parameterSets.reduce(0) { $0 + 2 + $1.count } + payload.count)
         out.append(Self.version)
         out.append(codec.rawValue)
-        out.append((isKey ? Self.keyFlag : 0) | (isRefinement ? Self.refineFlag : 0))
+        out.append((isKey ? Self.keyFlag : 0) | (isRefinement ? Self.refineFlag : 0) | (region != nil ? Self.regionFlag : 0))
         out.append(UInt8(parameterSets.count))
         out.appendLE(sequence)
         out.appendLE(timestamp.bitPattern)
@@ -64,6 +69,7 @@ public struct VideoPacket: Equatable, Sendable {
         out.appendLE(height)
         out.appendLE(hostDelay)
         out.appendLE(UInt16(0))
+        for value in region?.wire ?? [] { out.appendLE(value) }
         for set in parameterSets {
             out.appendLE(UInt16(set.count))
             out.append(set)

@@ -104,7 +104,7 @@ final class Capture: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Send
 
     /// nil when nobody watches: then it stays as it is.
     private var wantedShape: Shape? {
-        guard let scale = viewers.map(\.request.scale).max(), let fps = viewers.map(\.request.fps).max() else { return nil }
+        guard let scale = viewers.map(\.captureScale).max(), let fps = viewers.map(\.request.fps).max() else { return nil }
         let (width, height) = size(for: scale)
         return Shape(width: width, height: height, fps: fps)
     }

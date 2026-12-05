@@ -12,6 +12,8 @@ final class Viewer {
     private let onGone: () -> Void
     private var encoder: Encoder?
     private var shrinker: Shrinker?
+    /// The part of the display this viewer enlarged, nil for all of it.
+    private var region: Region?
     private var gate: FrameGate
     private var pacer = FramePacer()
     /// Counts the pictures that really went out; only the encoder's callback touches it.
@@ -124,27 +126,39 @@ final class Viewer {
             // A still screen brings no new picture by itself, and what is shown was made for less.
             if request.bitrate > before.bitrate { gate.sharpen() }
             if request.scale > before.scale, current != nil, gate.keyRequested() { encode(refinement: false) }
+        case .region(let region):
+            guard region != self.region else { return }
+            self.region = region
+            // The same size of picture, but other content: a new start for the viewer, which places it by the packet.
+            needsKey = true
+            capture?.reshape()
+            if current != nil, gate.keyRequested() { encode(refinement: false) }
         case .open, .close, .ping, .hit, .typing, .windows, .show: break
         }
     }
 
     // MARK: encode
 
-    /// The capture may be larger than this viewer wants, for the sake of another or until it has changed. Smaller is taken as it is.
-    private func fitted(_ image: CVPixelBuffer) throws -> CVPixelBuffer {
+    /// Of the display's pixels, what the capture must have for this viewer: more while it looks at a region.
+    var captureScale: Double { min(request.scale / (region?.w ?? 1), 1) }
+
+    /// The capture may be larger than this viewer wants, for the sake of another or until it has changed. Smaller is taken as it
+    /// is. A region is cut out and scaled to the size the whole display would have.
+    private func fitted(_ image: CVPixelBuffer, region: Region?) throws -> CVPixelBuffer {
         guard let capture else { return image }
         let wanted = capture.size(for: request.scale)
-        guard CVPixelBufferGetWidth(image) > wanted.width else { shrinker = nil; return image }
+        guard region != nil || CVPixelBufferGetWidth(image) > wanted.width else { shrinker = nil; return image }
         if shrinker == nil || shrinker!.width != wanted.width || shrinker!.height != wanted.height {
             shrinker = try Shrinker(width: wanted.width, height: wanted.height)
         }
-        return try shrinker!.shrink(image)
+        return try shrinker!.shrink(image, region: region)
     }
 
     private func encode(refinement: Bool) {
         guard let picture = current else { return }
+        let region = self.region
         do {
-            let image = try fitted(picture.image)
+            let image = try fitted(picture.image, region: region)
             let width = CVPixelBufferGetWidth(image), height = CVPixelBufferGetHeight(image)
             if encoder == nil || encoder!.width != width || encoder!.height != height {
                 encoder?.drain()
@@ -160,7 +174,8 @@ final class Viewer {
             let began = DispatchTime.now().uptimeNanoseconds
             try encoder!.encode(image, at: time, key: key) { [weak self] result in
                 let encodeMs = Double(DispatchTime.now().uptimeNanoseconds - began) / 1_000_000
-                self?.finish(result, askedKey: key, shownAt: shownAt, refinement: refinement, width: width, height: height, codec: codec, encodeMs: encodeMs)
+                self?.finish(result, askedKey: key, shownAt: shownAt, refinement: refinement, width: width, height: height, codec: codec,
+                             region: region, encodeMs: encodeMs)
             }
         } catch {
             fail(code: (error as? StreamError)?.code ?? "encoder", "\(error)")
@@ -168,7 +183,7 @@ final class Viewer {
     }
 
     private func finish(_ result: Result<Encoder.Output, Error>, askedKey: Bool, shownAt: Double, refinement: Bool, width: Int,
-                        height: Int, codec: VideoCodec, encodeMs: Double) {
+                        height: Int, codec: VideoCodec, region: Region?, encodeMs: Double) {
         switch result {
         case .success(let picture):
             sequence &+= 1
@@ -176,7 +191,7 @@ final class Viewer {
             let packet = VideoPacket(codec: codec, isKey: picture.isKey, isRefinement: refinement, sequence: sequence, timestamp: shownAt,
                                      width: UInt16(clamping: width), height: UInt16(clamping: height),
                                      hostDelay: UInt16(clamping: Int((delay * 10).rounded())),
-                                     parameterSets: picture.parameterSets, payload: picture.payload)
+                                     parameterSets: picture.parameterSets, payload: picture.payload, region: region)
             output.video(packet, to: id)
             queue.async {
                 self.failedInARow = 0
