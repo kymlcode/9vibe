@@ -1361,3 +1361,13 @@ Contains 2.2 (one conversation model) and 1.6 (the sections above). Before the u
 - Archive with real signing: `cc.9vibe.ios`, 0.1.55 (1), `com.apple.developer.applesignin` = `Default`. `Upload succeeded` at 13:07 JST, processed by Apple (`VALID`) by 13:09; it waits for the export compliance answer, which is the owner's to give. The same warning as before: no dSYM for `WebRTC.framework`.
 
 **Not verified:** a real iPhone; 1.6 on the owner's Mac (the Accessibility answers of real apps).
+
+## 2026-12-05 — TestFlight build 0.1.56 (1)
+
+Contains roadmap 2.3 and 2.4 (`mac-app.md`, section of the same day). For the iPhone the only change is that the session lists leave out the shells that belong to a conversation on the Mac (`withoutCompanions`); the pull-request calls in `RemoteGit` are in the package but no iPhone screen uses them yet. Before the upload the owner's Mac was moved to the same code (`mac-app.md`).
+
+**Verified**
+- `VibeAppTests` on iPhone 18 Pro (iOS 27.2): 207, 1 skipped, 0 failures. The 0.1.56 build installed and started on iPhone 18 Pro, iPad Pro 13-inch (M5) and iPhone Duo; the login screen and, after "Skip", the workspace screen looked at on all three.
+- Archive with real signing: `cc.9vibe.ios`, 0.1.56 (1), valid signature, `com.apple.developer.applesignin` = `Default`. `Upload succeeded` at 19:51 JST, processed by Apple (`VALID`) by 19:55; it waits for the export compliance answer, which is the owner's to give. The same warning as before: no dSYM for `WebRTC.framework`.
+
+**Not verified:** `VibeAppTests` on the iPad and iPhone Duo simulators (only the iPhone ran them this time; the app code they test did not change apart from the list filter); a real iPhone.

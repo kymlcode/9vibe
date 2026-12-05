@@ -902,3 +902,7 @@ Roadmap 2.3 and 2.4.
 **Verified:** host `gitPublish.test.mjs` 12 and `companionSession.test.mjs` 5 (each mutation-checked: `--title` as two arguments, push without `--set-upstream`, no cascade, no hand-over on replace); `VibeTransport` 465 tests (17 skipped), new `RemoteGitPublishTests` 6 and `CompanionSessionTests` 1; `WorkbenchCore` 63 (3 skipped) with `WorkbenchLayoutTests` 5 and `CompanionMergeTests` 4; the whole host suite 130 of 152 files, the 22 red are the 21 known ones plus `aiSocket` (times out at 90 s, and does the same on `cfb0963`, the commit before this work); `MacCore` 60; Mac app Debug build; iOS app build for the simulator SDK (not run).
 
 **Not verified:** nothing of this by hand in the app; `gh pr create` against real GitHub (the tests stand in a fake `gh`); a host restart with a companion open (its field is written to `sessions.json` and read back by both restore paths, not run); the web client lists companions as ordinary terminals, and so does an iPhone with 0.1.55 or older.
+
+## 2026-12-05 — The running Mac moved to the 2.3 + 2.4 state
+
+TAO.app rebuilt (Release) from the 2.3/2.4 commits and restarted (quit, start with a clean environment). Host up after about 3 s, the same 8 sessions, terminal daemon and the separate 9remote install untouched. **Not verified:** the new terminal drawer, the kept layout and "Create PR" by hand.
