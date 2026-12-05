@@ -1,6 +1,105 @@
 {
   "sourceLanguage": "en",
   "strings": {
+    "Too small to hit. Zoomed in, tap again.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "目标太小，已放大，请再点一次。"
+          }
+        }
+      }
+    },
+    "The computer did not say which windows are open.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "电脑没有返回打开的窗口。"
+          }
+        }
+      }
+    },
+    "The window did not come to the front.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "窗口没能切到最前面。"
+          }
+        }
+      }
+    },
+    "This computer cannot look for windows.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "这台电脑无法查找窗口。"
+          }
+        }
+      }
+    },
+    "%@ · minimised": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ · 已最小化"
+          }
+        }
+      }
+    },
+    "Minimised": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已最小化"
+          }
+        }
+      }
+    },
+    "No window shows “%@”": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "没有窗口显示“%@”"
+          }
+        }
+      }
+    },
+    "Windows…": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "窗口…"
+          }
+        }
+      }
+    },
+    "Enlarge small targets and typing": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "小目标和打字时自动放大"
+          }
+        }
+      }
+    },
     "%@ linked successfully.": {
       "extractionState": "manual",
       "localizations": {
