@@ -31,6 +31,18 @@ export function readVideoOffer(offer) {
 export const boundsOf = (entry) => `${entry.x},${entry.y},${entry.w},${entry.h}`;
 
 /**
+ * The part of the display a viewer enlarged, from `video-region {x, y, w, h}` (fractions of the display), or null for all of it.
+ * The capture program gives it the display's shape and keeps it on the display.
+ */
+export function readVideoRegion(data) {
+  if (!data || typeof data !== "object" || Array.isArray(data)) return null;
+  const values = ["x", "y", "w", "h"].map((key) => data[key]);
+  if (!values.every((v) => Number.isFinite(v) && Math.abs(v) <= 2) || !(data.w > 0) || !(data.h > 0)) return null;
+  const [x, y, w, h] = values.map((v) => Math.round(v * 10000) / 10000);
+  return w >= 1 && h >= 1 ? null : { x, y, w, h };
+}
+
+/**
  * Starts the stream for this viewer, or goes on with `previous`, the one it has. `onFail(reason)` is called at most once, when the viewer has to get
  * tiles after all, and never during this call. `onShowing()` once, when its first picture went out. `onMonitorCheck()` is called every few
  * seconds while the stream runs.
@@ -46,6 +58,7 @@ export function startVideo({ clientData, protocol, offer, previous, onFail, onSh
   }
   const request = {
     bounds: boundsOf(entry), codec: wanted.codec, maxFps: wanted.maxFps, mode: clientData.qualityMode ?? "auto",
+    region: clientData.videoRegion ?? null,
     send: (packet) => protocol.sendVideo(packet),
     isOpen: () => protocol.canSendVideo(),
     onQuality: (quality) => protocol.emit("stream-quality", quality),

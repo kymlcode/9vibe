@@ -16,7 +16,7 @@ register(new URL("./remoteSocketStubs.mjs", import.meta.url));
 const { HelperReader, parseVideoHeader } = await import("../features/remote/video/videoPacket.js");
 const { VideoStreamer } = await import("../features/remote/video/VideoStreamer.js");
 const { CaptureProgram, captureProgram } = await import("../features/remote/video/CaptureProgram.js");
-const { readVideoOffer, findCaptureProgram } = await import("../features/remote/video/startVideo.js");
+const { readVideoOffer, readVideoRegion, findCaptureProgram } = await import("../features/remote/video/startVideo.js");
 const { REMOTE_CONFIG } = await import("../features/remote/REMOTE_CONFIG.js");
 const { WsProtocol } = await import("../transport/WsProtocol.js");
 
@@ -56,7 +56,7 @@ await test("messages survive any cut, and a stream that is not ours is refused",
 });
 
 await test("the packet header", () => {
-  eq(parseVideoHeader(picture({ key: true, seq: 7 })), { codec: "hevc", isKey: true, isRefinement: false, seq: 7, timestamp: 1234.5, width: 2992, height: 1934, hostDelayMs: 15.1 });
+  eq(parseVideoHeader(picture({ key: true, seq: 7 })), { codec: "hevc", isKey: true, isRefinement: false, region: null, seq: 7, timestamp: 1234.5, width: 2992, height: 1934, hostDelayMs: 15.1 });
   assert(parseVideoHeader(Buffer.alloc(10)) === null && parseVideoHeader(picture({ codec: 9 })) === null && parseVideoHeader("x") === null);
 });
 
@@ -477,6 +477,33 @@ await test("questions to the program: answered, in time or not at all, and the t
   eq(programs[1].ops("typing")[1].on, false);
 });
 
+await test("a region (roadmap 1.7): checked at the edge, told to the program, and again when it starts over", async () => {
+  eq(readVideoRegion({ x: 0.25, y: 0.1, w: 0.5, h: 0.333333 }), { x: 0.25, y: 0.1, w: 0.5, h: 0.3333 });
+  for (const whole of [null, undefined, 1, "x", [], {}, { x: 0, y: 0, w: 1, h: 1 }, { x: 0, y: 0, w: 0, h: 0.5 }, { x: NaN, y: 0, w: 0.5, h: 0.5 },
+    { x: 0, y: 0, w: 0.5, h: "0.5" }, { x: 9, y: 0, w: 0.5, h: 0.5 }]) {
+    eq(readVideoRegion(whole), null, JSON.stringify(whole));
+  }
+  const region = { x: 0.25, y: 0.25, w: 0.5, h: 0.5 };
+  const r = rig({}, { region });
+  const program = () => r.programs.at(-1);
+  eq(program().ops("region").map((c) => c.rect), ["0.25,0.25,0.5,0.5"], "right after the open");
+  eq(program().commands.findIndex((c) => c.op === "region") > program().commands.findIndex((c) => c.op === "open"), true);
+  r.streamer.setRegion({ ...region });
+  eq(program().ops("region").length, 1, "the same again is nothing new");
+  r.streamer.setRegion(null);
+  eq(program().ops("region").at(-1).rect, undefined, "all of it");
+  r.streamer.setRegion(region);
+  program().exit(1);                                               // the program ended: the next one is told too
+  await until(() => r.programs.length === 2 && program().ops("region").length === 1, "told again");
+  eq(program().ops("region")[0].rect, "0.25,0.25,0.5,0.5");
+  eq(parseVideoHeader(Buffer.concat([picture({ key: true }).subarray(0, 24), Buffer.from([0, 64, 0, 128, 255, 127, 255, 127]), Buffer.alloc(4)])).region, null,
+    "no flag, no region");
+  const flagged = Buffer.concat([picture({ key: true }).subarray(0, 24), Buffer.from([0, 64, 0, 128, 255, 127, 255, 127]), Buffer.alloc(4)]);
+  flagged[2] |= 4;
+  eq(parseVideoHeader(flagged).region.map((v) => Math.round(v * 1000) / 1000), [0.25, 0.5, 0.5, 0.5]);
+  r.streamer.stop();
+});
+
 await test("the WebSocket carrier: uncompressed, refused when the link stands still", () => {
   const calls = [];
   let buffered = 0;
@@ -695,6 +722,24 @@ if (process.platform === "darwin") {
     s.fire("typing-watch", { on: true });
     s.fire("disconnect", "x");
     eq(shared.typingWatchers.size, 0, "and with the connection");
+  });
+
+  await test("video-region: kept for the connection, passed to the stream, forgotten by a new start", async () => {
+    process.env.VIBE9_DESKTOP_STREAM = pictures;
+    const { s, video, client } = await connect("region");
+    await s.fire("start-streaming", { video: { codecs: ["hevc"] } });
+    await until(() => video.length >= 1, "pictures");
+    s.fire("video-region", { x: 0.1, y: 0.2, w: 0.3, h: 0.3 });
+    eq([client.videoRegion, client.video.region], [{ x: 0.1, y: 0.2, w: 0.3, h: 0.3 }, { x: 0.1, y: 0.2, w: 0.3, h: 0.3 }]);
+    s.fire("video-region", { x: "a" });
+    eq([client.videoRegion, client.video.region], [null, null], "anything else is all of the display");
+    s.fire("video-region", { x: 0.1, y: 0.2, w: 0.3, h: 0.3 });
+    await s.fire("start-streaming", { video: { codecs: ["hevc"] } });
+    eq([client.videoRegion, client.video.region], [null, null], "the client says it again after a start");
+    s.fire("stop-streaming");
+    s.fire("video-region", { x: 0.1, y: 0.2, w: 0.3, h: 0.3 });
+    eq(client.video, null, "no stream, nothing to tell");
+    s.fire("disconnect", "x");
   });
 
   await test("a stopped stream does not turn into tiles", async () => {

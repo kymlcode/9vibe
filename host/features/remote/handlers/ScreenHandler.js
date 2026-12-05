@@ -30,7 +30,7 @@ import { remoteLog } from "../utils/remoteLog.js";
 import { REMOTE_CONFIG } from "../REMOTE_CONFIG.js";
 import { pushUiLog, getPermissions, refreshPermissionsAsync, triggerFastPermissionPoll } from "../../../api/ui.js";
 import { requestAccessibilityPrompt } from "../../../cli/utils/permissions.js";
-import { boundsOf, findCaptureProgram, startVideo } from "../video/startVideo.js";
+import { boundsOf, findCaptureProgram, readVideoRegion, startVideo } from "../video/startVideo.js";
 import { captureProgram } from "../video/CaptureProgram.js";
 import { DesktopAssist } from "../assist/DesktopAssist.js";
 import { inputPipeline, isPlainObject } from "./InputPipeline.js";
@@ -186,6 +186,8 @@ export class ScreenHandler {
       clearTimeout(clientData.videoRetryTimer);
       clientData.videoRetryTimer = null;
       clientData.videoRetries = 0;
+      // A client that enlarges a region says so again after each start.
+      clientData.videoRegion = null;
 
       remoteLog.lifecycle("🚀 Remote streaming started");
       // Surface active tile codec in /logs to verify WebP is live (once per stream start)
@@ -422,6 +424,13 @@ export class ScreenHandler {
 
     socket.on("video-ack", requireAuth((data) => {
       this.resourceManager.getClient(socket.id)?.video?.ack(data?.seq);
+    }));
+
+    socket.on("video-region", requireAuth((data) => {
+      const clientData = this.resourceManager.getClient(socket.id);
+      if (!clientData) return;
+      clientData.videoRegion = readVideoRegion(data);
+      clientData.video?.setRegion(clientData.videoRegion);
     }));
 
     socket.on("video-key", requireAuth(() => {

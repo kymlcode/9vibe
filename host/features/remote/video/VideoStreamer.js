@@ -15,6 +15,7 @@ export class VideoStreamer {
    * @param {string} options.codec hevc or h264
    * @param {number} options.maxFps
    * @param {string} options.mode auto, or a preset of config.rate.presets
+   * @param {{x: number, y: number, w: number, h: number}|null} [options.region] only this part of the display (readVideoRegion)
    * @param {(packet: Buffer) => boolean} options.send false when the connection cannot take it
    * @param {() => boolean} options.isOpen false when the carrier for video is gone, not just busy
    * @param {{bitrate: number}|null} [options.learned] what `onLearned` was given by an earlier stream on this connection
@@ -26,7 +27,7 @@ export class VideoStreamer {
    *   config.monitorCheckMs, and at once when the display was lost
    * @param {object} options.config REMOTE_CONFIG.video
    */
-  constructor({ program, bounds, codec, maxFps, mode, send, isOpen, learned, onLearned, onQuality, onFail, onShowing, onMonitorCheck, config, now = () => performance.now() }) {
+  constructor({ program, bounds, codec, maxFps, mode, region = null, send, isOpen, learned, onLearned, onQuality, onFail, onShowing, onMonitorCheck, config, now = () => performance.now() }) {
     this.program = program;
     this.bounds = bounds;
     this.codec = codec;
@@ -53,6 +54,7 @@ export class VideoStreamer {
     this.lastQualityAt = -Infinity;
     this.stats = null;                  // { at, seq, bytes } at the last line in the log
     this.shownAt = null;                // when the first picture went out
+    this.region = region;
   }
 
   /** The viewer has been sent a picture of this stream. */
@@ -78,6 +80,7 @@ export class VideoStreamer {
       }
     });
     this.source = source;
+    if (this.region) this._sendRegion();
     this._expectPicture();
     this._reportQuality(true);
   }
@@ -97,11 +100,12 @@ export class VideoStreamer {
    * The viewer asked again (it does when it is not sure that it was heard). What runs goes on, with a key frame.
    * @returns false when this stream is not what it asks for now
    */
-  resume({ codec, maxFps, bounds, mode, ...callbacks }) {
+  resume({ codec, maxFps, bounds, mode, region = null, ...callbacks }) {
     if (this.ended || codec !== this.codec || maxFps !== this.rate.maxFps) return false;
     Object.assign(this, callbacks);
     this.lastQuality = "";
     this.setMode(mode);
+    this.setRegion(region);
     if (this.setBounds(bounds) || !this.source) return true;
     this.needKey = true;
     // It may never confirm what was on the way when it started over.
@@ -139,6 +143,20 @@ export class VideoStreamer {
     if (this.ended) return;
     this._tune(this.rate.setMode(mode));
     this._reportQuality(true);
+  }
+
+  /** Only this part of the display from now on (readVideoRegion), null for all of it. The program answers with a key frame. */
+  setRegion(region) {
+    if (this.ended) return;
+    const same = (a, b) => (a === null || b === null ? a === b : a.x === b.x && a.y === b.y && a.w === b.w && a.h === b.h);
+    if (same(this.region, region ?? null)) return;
+    this.region = region ?? null;
+    this._sendRegion();
+  }
+
+  _sendRegion() {
+    const r = this.region;
+    this._command(r ? { op: "region", rect: `${r.x},${r.y},${r.w},${r.h}` } : { op: "region" });
   }
 
   /** Another display, or the same one with another size or place. @returns false when nothing changed */

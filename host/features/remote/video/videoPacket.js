@@ -18,6 +18,10 @@ export function parseVideoHeader(packet) {
     codec,
     isKey: (packet[2] & 1) !== 0,
     isRefinement: (packet[2] & 2) !== 0,
+    // Only a part of the display (flag 4): x, y, w, h in 1/65535 of it follow the header.
+    region: (packet[2] & 4) !== 0 && packet.length >= VIDEO_HEADER_SIZE + 8
+      ? [0, 2, 4, 6].map((at) => packet.readUInt16LE(VIDEO_HEADER_SIZE + at) / 65535)
+      : null,
     seq: packet.readUInt32LE(SEQUENCE_OFFSET),
     timestamp: packet.readDoubleLE(8),
     width: packet.readUInt16LE(16),
