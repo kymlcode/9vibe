@@ -739,9 +739,9 @@ if (process.platform === "darwin") {
     eq(video[0].isKey, true, "starting with a key frame");
     assert(client.video?.isShowing, "it is the stream now");
     await until(() => out.filter((e) => e[0] === "screen-dimensions").length > dimensionsBefore, "dimensions with the desktop help");
-    await sleep(100);
+    await sleep(450);                                             // a tile loop sleeps up to 400 ms on a still screen
     const tiles = client.tileFrames;
-    await sleep(150);
+    await sleep(900);
     eq([client.tileFrames, loops.most], [tiles, 1], "no tiles while video shows, never two loops");
     s.fire("disconnect", "x");
   });
