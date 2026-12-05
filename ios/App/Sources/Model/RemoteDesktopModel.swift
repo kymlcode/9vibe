@@ -61,8 +61,12 @@ final class RemoteDesktopModel {
     private(set) var videoAwaitsRegion = false
     /// The whole screen as it was before a part of it was enlarged, under that part.
     private(set) var videoBackdrop: CGImage?
-    /// The part the last picture handed to the player is of.
-    @ObservationIgnored private var playedRegion: DesktopVideoPacket.Region?
+    /// The part the last picture handed to the player is of; `.none` once video stopped, so that whatever comes next is new.
+    @ObservationIgnored private var playedRegion: DesktopVideoPacket.Region?? = .none
+    /// The player's last picture is a whole one shown since video last (re)started, so it may go underneath a part.
+    @ObservationIgnored private var hasWholePicture = false
+    /// What this model's own view says shows, kept also while another model owns the session, which it gets back with it.
+    @ObservationIgnored private var viewRegion: DesktopVideoPacket.Region?
     /// The readout of frame rate, delay and data rate on the picture.
     var showsStats: Bool { didSet { UserDefaults.standard.set(showsStats, forKey: Self.statsKey) } }
     /// Enlarge the picture where something is too small to hit, and where somebody types.
@@ -223,10 +227,11 @@ final class RemoteDesktopModel {
         desktop.begin(owner: self)
         desktop.onBatch = { [weak self] batch in self?.renderer.draw(batch) }
         desktop.videoCodecs = DesktopVideoPlayer.codecs
+        desktop.videoRegion = desktop.videoCodecs.isEmpty ? nil : viewRegion
         desktop.onVideo = { [weak self] packet in self?.playVideo(packet) }
         desktop.onVideoStopped = { [weak self] in
             self?.videoPause = self?.desktop.videoPause
-            self?.forgetRegionPicture()
+            self?.videoStopped()
         }
         videoPause = desktop.videoPause
         desktop.onStateChange = { [weak self] state in
@@ -620,46 +625,71 @@ final class RemoteDesktopModel {
     func painted(_ timestamp: Double) {
         lastPaintedAt = Date()
         // Only now: until the first tiles are there, the last video picture is better than an empty canvas.
-        if showsVideo && !desktop.isVideo { showsVideo = false }
+        if showsVideo && !desktop.isVideo {
+            showsVideo = false
+            videoRegion = nil
+            videoBackdrop = nil
+        }
         desktop.acknowledge(timestamp: timestamp)
     }
 
     /// A picture of another part than the one before waits until it is decoded; the whole screen before it goes underneath.
     private func playVideo(_ packet: DesktopVideoPacket) {
-        if packet.region != playedRegion {
-            if playedRegion == nil {
+        let before = playedRegion
+        if before != .some(packet.region) {
+            switch (before, packet.region) {
+            case (.some(nil), .some) where hasWholePicture:
                 // Runs on the player's queue before this packet is decoded, so it gets the last whole picture.
                 video.still { [weak self] image in
-                    DispatchQueue.main.async { MainActor.assumeIsolated { if self?.playedRegion != nil { self?.videoBackdrop = image } } }
+                    DispatchQueue.main.async {
+                        MainActor.assumeIsolated {
+                            guard let self, self.playedRegion.flatMap({ $0 }) != nil else { return }
+                            self.videoBackdrop = image
+                        }
+                    }
                 }
+            case (.some(.some), .some):
+                break                                         // from one part to another: the same whole picture underneath
+            case (_, .some):
+                videoBackdrop = nil                           // no whole picture of now: the tile canvas shows around the part
+            default:
+                break                                         // the whole screen again: the backdrop goes once it shows
             }
-            playedRegion = packet.region
+            playedRegion = .some(packet.region)
             videoAwaitsRegion = true
         }
         video.play(packet)
     }
 
-    private func forgetRegionPicture() {
-        playedRegion = nil
-        videoRegion = nil
+    /// The last picture stays where it is until the tiles are painted (`painted`); what comes next is new.
+    private func videoStopped() {
+        playedRegion = .none
         videoAwaitsRegion = false
+        hasWholePicture = false
+    }
+
+    private func forgetRegionPicture() {
+        videoStopped()
+        videoRegion = nil
         videoBackdrop = nil
     }
 
     /// The part of the computer's display that shows, settled after a move (nil: about all of it). The computer then sends only
     /// that part, sharper.
     func shownRegionChanged(_ region: DesktopVideoPacket.Region?) {
+        viewRegion = region
         guard desktop.isOwner(self) else { return }
         desktop.videoRegion = desktop.videoCodecs.isEmpty ? nil : region
     }
 
     private func videoShown(_ shown: DesktopVideoPlayer.Shown) {
         guard desktop.isOwner(self) else { return }
-        if videoAwaitsRegion, shown.region == playedRegion {
+        if videoAwaitsRegion, .some(shown.region) == playedRegion {
             videoRegion = shown.region
             videoAwaitsRegion = false
             if shown.region == nil { videoBackdrop = nil }
         }
+        if shown.region == nil, playedRegion == .some(nil) { hasWholePicture = true }
         desktop.videoShown(shown.sequence, decodeMs: shown.decodeMs)
         lastPaintedAt = Date()
         if !showsVideo && desktop.isVideo { showsVideo = true }

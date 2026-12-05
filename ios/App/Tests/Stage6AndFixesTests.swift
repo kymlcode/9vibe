@@ -48,6 +48,31 @@ final class Stage6AndFixesTests: XCTestCase {
         XCTAssertEqual(session.remoteDesktop.preferredMonitorIndex, 1)
     }
 
+    /// Roadmap 1.7: the tab and a canvas block share one desktop session; whichever takes it over says what its own view shows.
+    func testTheViewThatTakesTheDesktopOverSaysWhichPartItShows() async throws {
+        let wire = FakeWire.admitting()
+        wire.ackReply = { event, _ in
+            if event == "getSessions" || event == "getWorkspaces" { return [[]] }
+            return [["success": true]]
+        }
+        let session = try await makeSession(wire: wire)
+        defer { session.disconnect() }
+        guard !DesktopVideoPlayer.codecs.isEmpty else { throw XCTSkip("no video decoder here") }
+        let part = DesktopVideoPacket.Region(x: 0.2, y: 0, w: 0.5, h: 1)
+        let tab = RemoteDesktopModel(host: session), block = RemoteDesktopModel(host: session)
+        tab.appeared(hidden: false)
+        block.shownRegionChanged(nil)                                 // laid out while the tab owns it: not sent
+        tab.shownRegionChanged(part)
+        XCTAssertEqual(session.remoteDesktop.videoRegion, part)
+        tab.disappeared()
+        block.appeared(hidden: false)
+        XCTAssertNil(session.remoteDesktop.videoRegion, "the block shows the whole screen")
+        block.disappeared()
+        tab.appeared(hidden: false)
+        XCTAssertEqual(session.remoteDesktop.videoRegion, part, "and the tab still its part")
+        tab.disappeared()
+    }
+
     func testFilesModelProjectSearchRunsAndClearsCleanly() async throws {
         let wire = FakeWire.admitting()
         wire.ackReply = { event, _ in

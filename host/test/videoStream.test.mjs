@@ -806,6 +806,27 @@ if (process.platform === "darwin") {
     s.fire("disconnect", "x");
   }, [100, 1200]);
 
+  await test("while a retry has shown nothing, the viewer has tiles: a whole frame is tiles, no desktop help", async () => {
+    process.env.VIBE9_DESKTOP_STREAM = pictures;
+    const { s, out, client } = await connect("trial");
+    await s.fire("start-streaming");
+    await until(() => client.tileFrames > 0, "tiles");
+    let keys = 0, compared = 0;
+    client.tileManager.compareClientTileHashes = async () => { compared++; return { tiles: [] }; };
+    client.video = { isShowing: false, requestKey: () => keys++, stop() {}, setRegion() {} };
+    client.videoTrial = true;
+    await s.fire("request-screen-with-hashes", { tileHashes: [] });
+    eq([keys, compared], [0, 1], "tiles answer");
+    await s.fire("get-screen-dimensions");
+    const dims = out.filter((e) => e[0] === "screen-dimensions").at(-1)[1];
+    eq(dims.assist, undefined);
+    client.video.isShowing = true;
+    await s.fire("request-screen-with-hashes", { tileHashes: [] });
+    eq([keys, compared], [1, 1], "once it shows, a key frame");
+    client.video = null;
+    s.fire("disconnect", "x");
+  });
+
   await withRetries("stop-streaming, a new start or a disconnect ends the waiting retry; a refused capture is never retried", async () => {
     flakyRun(1000);
     const { s, out, client } = await connect("retry3");

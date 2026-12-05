@@ -51,11 +51,16 @@ export class ScreenHandler {
     const inputControlAllowed = process.platform !== "darwin" || Boolean(perms?.accessibility);
     // Video never has the pointer in it, whatever the last tile capture had.
     return {
-      ...dims, cursorCaptured: Boolean(dims.cursorCaptured) && !clientData.video, inputControlAllowed,
+      ...dims, cursorCaptured: Boolean(dims.cursorCaptured) && !this._viewerHasVideo(clientData), inputControlAllowed,
       // macOS counts the clicks of a double click by what they say, so the first one need not wait for the second.
       clickAtOnce: process.platform === "darwin",
-      assist: inputControlAllowed ? clientData.assist?.describe() : undefined
+      assist: inputControlAllowed && this._viewerHasVideo(clientData) ? clientData.assist?.describe() : undefined
     };
+  }
+
+  // A stream that is tried again after a fallback is not what the viewer has until its first picture went out: it has tiles.
+  _viewerHasVideo(clientData) {
+    return Boolean(clientData.video) && (!clientData.videoTrial || clientData.video.isShowing);
   }
 
   // The capture program, which knows what is where, runs only while a viewer gets video.
@@ -135,7 +140,7 @@ export class ScreenHandler {
     socket.on("request-screen", requireAuth(async () => {
       const clientData = this.resourceManager.getClient(socket.id);
       if (!clientData) return;
-      if (clientData.video) return clientData.video.requestKey();
+      if (this._viewerHasVideo(clientData)) return clientData.video.requestKey();
       try {
         const changedTiles = await clientData.tileManager.detectChangedTiles();
         if (changedTiles.length > 0) {
@@ -152,7 +157,7 @@ export class ScreenHandler {
       const clientData = this.resourceManager.getClient(socket.id);
       if (!clientData) return;
       // A viewer that still waits for its first picture asks this way; tiles would only be in its way.
-      if (clientData.video) return clientData.video.requestKey();
+      if (this._viewerHasVideo(clientData)) return clientData.video.requestKey();
       try {
         const clientTileHashes = Array.isArray(data?.tileHashes) ? data.tileHashes : [];
         const result = await clientData.tileManager.compareClientTileHashes(clientTileHashes);
@@ -186,6 +191,7 @@ export class ScreenHandler {
       clearTimeout(clientData.videoRetryTimer);
       clientData.videoRetryTimer = null;
       clientData.videoRetries = 0;
+      clientData.videoTrial = false;
       // A client that enlarges a region says so again after each start.
       clientData.videoRegion = null;
 
@@ -324,6 +330,7 @@ export class ScreenHandler {
         clientData.videoRetryTimer = null;
         if (!socket.connected || !clientData.isStreaming || clientData.streamGen !== myGen || clientData.video) return;
         remoteLog.lifecycle("video: trying again after tiles");
+        clientData.videoTrial = true;
         clientData.video = startVideo({
           clientData, protocol, offer: data?.video, previous: null, onMonitorCheck, onFail: onVideoFail,
           // The viewer learns that it has the desktop help again.
