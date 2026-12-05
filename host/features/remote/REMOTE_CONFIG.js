@@ -203,6 +203,8 @@ export const REMOTE_CONFIG = {
     // is being unplugged or woken. One that never showed anything gets at most the first one, unless macOS refused the capture.
     restartPausesMs: [300, 1500, 3000],
     restartWindowMs: 60000,
+    // A capture that went on showing pictures for this long does not count as one of those restarts.
+    goodRunMs: 2000,
     // Choosing displays quickly starts one stream per this time, not one per choice.
     minStartIntervalMs: 400,
     // At most one key frame per this time, however often the viewer asks.

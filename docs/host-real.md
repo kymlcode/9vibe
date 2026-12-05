@@ -355,3 +355,13 @@ After the sixth round on the owner's 5G (direct connection up, about 50 pictures
 - Two peers over a lossy relay on this Mac (30 ms round trip, 1.3 Mbit/s of pictures): half of them arrive within 19 ms without loss, 20 at 1 % and 50 at 3 %, where a tenth needs 170 ms and more. Other congestion control modules, a larger first window and no delayed acknowledgements made no clear difference.
 
 **Not verified:** a phone on 5G, and whether it really loses packets; two full rounds (8192 ports) on small home routers; Windows.
+
+## 2026-12-05 — A capture that falls silent again and again, but works in between
+
+Seventh round, 18:58 to 19:05 UTC: the macOS capture service stopped calling five times in two and a half minutes, and `screencapture` timed out too. Each restart of the capture brought pictures back for 5 to 50 s, but after three restarts in a minute the video was given up and the viewer got tiles, which use the same service and showed next to nothing.
+
+`VideoStreamer.js`, `REMOTE_CONFIG.js` (`goodRunMs`): a capture that went on showing pictures for 2 s does not count as one of the three restarts. One that shows a single picture per start, or none, is given up as before.
+
+**Verified:** `videoStream.test.mjs`, 30 tests, one new with the three cases above.
+
+**Not verified:** the real case. Why the service fell silent is not known; the display had just been off and on, and three simulators had played an animation for three hours (WindowServer at 94 % of a core).

@@ -191,6 +191,25 @@ await test("all viewers share one process, and each gets only its own", async ()
   d.streamer.stop();
 });
 
+await test("a capture that falls silent again and again, but worked in between, is never given up", async () => {
+  // [ms between two pictures of one start, whether the pictures count as a run that worked]
+  for (const [pause, isKept] of [[60, true], [0, false], [null, false]]) {
+    const { streamer, programs: [p], sent, failures, opens } = rig({ goodRunMs: 40 });
+    for (let i = 1; i <= 5 && failures.length === 0; i++) {
+      await until(() => opens().length === i, `start ${i}`);
+      const before = sent.length;
+      if (pause !== null) { p.show(i, { key: true }); await until(() => sent.length === before + 1, `picture ${i}`); }
+      if (pause) { await sleep(pause); p.show(i); await until(() => sent.length === before + 2, `second picture ${i}`); }
+      // One picture and then silence is not a run, however long the silence took to notice.
+      else await sleep(60);
+      p.tell(i, { event: "error", code: "capture", message: "no call from the capture service for 5 s" });
+      await until(() => opens().length === i + 1 || failures.length === 1, `after ending ${i}`);
+    }
+    eq([failures.length, opens().length], isKept ? [0, 6] : [1, 3], `pause ${pause}`);
+    streamer.stop();
+  }
+});
+
 await test("a process that ends is started again for everybody; after that the caller is told once", async () => {
   const shared = fakeProgram();
   const a = rig({}, {}, shared), b = rig({}, {}, shared);

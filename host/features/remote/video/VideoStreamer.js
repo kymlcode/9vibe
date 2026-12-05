@@ -45,6 +45,7 @@ export class VideoStreamer {
     this.endings = [];
     this.lastKeyAt = -Infinity;
     this.startedAt = -Infinity;
+    this.run = null;                    // { from, to }: first and last picture since the last start
     this.timers = new Set();
     this.lastQuality = "";
     this.lastQualityAt = -Infinity;
@@ -55,6 +56,7 @@ export class VideoStreamer {
   start() {
     const credits = this.config.firstCredits;
     this.startedAt = this.now();
+    this.run = null;
     if (this.onMonitorCheck) this.monitorTimer ??= setInterval(this.onMonitorCheck, this.config.monitorCheckMs);
     this.rate.restarted(credits);
     this.needKey = true;
@@ -161,6 +163,8 @@ export class VideoStreamer {
       return;
     }
     this.seq = seq;
+    const at = this.now();
+    this.run = { from: this.run?.from ?? at, to: at };
     this.needKey = false;
     this.rate.sent(seq, packet.length, head.isKey);
     this._grant();
@@ -180,12 +184,14 @@ export class VideoStreamer {
     // it is still ending that of a host that was restarted, and that takes seconds.
     const isPatient = this.seq > 0 || reason.startsWith("capture");
     const pauses = isPatient ? restartPausesMs : restartPausesMs.slice(0, reason === NO_PICTURE ? 0 : 1);
-    if (this.endings.length >= pauses.length) return this._fail(reason);
+    // The capture service can fall silent again and again while each start brings the picture back. Tiles use the same service.
+    const isWorthIt = reason.startsWith("capture") && this.run !== null && this.run.to - this.run.from >= this.config.goodRunMs;
+    if (!isWorthIt && this.endings.length >= pauses.length) return this._fail(reason);
     remoteLog.warn(`desktop-stream: ${reason}, starting it again`);
     if (reason === NO_PICTURE) this.source?.giveUp();
     this.source = null;
-    this._startIn(pauses[this.endings.length]);
-    this.endings.push(now);
+    this._startIn(isWorthIt ? pauses[0] : pauses[this.endings.length]);
+    if (!isWorthIt) this.endings.push(now);
     // The display may be gone or have another size now.
     this.onMonitorCheck?.();
   }
