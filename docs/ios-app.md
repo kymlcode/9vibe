@@ -1394,3 +1394,20 @@ App: `RemoteDesktopSession.videoPause` (reason, retry time), mirrored in `Remote
 - App compiles for the simulator (`xcodebuild build … generic/platform=iOS Simulator`).
 
 **Not verified:** a real capture stall (it was not reproduced), the hint on screen, the Mac app (gets the video back the same way, shows no hint).
+
+## 2026-12-06 — 1.7: only the enlarged part of the screen is sent
+
+Phone: above 1.3× of the whole-screen zoom, 0.15 s after the picture stands still, `DesktopScrollView.shownRegion` (the part that shows plus a quarter of it on each side, as fractions of the display) goes through `RemoteDesktopModel.shownRegionChanged` to `RemoteDesktopSession.videoRegion`, which sends `video-region` and sends it again after every start. Host: `readVideoRegion` at the socket edge, kept per connection, cleared by `start-streaming`, passed to every stream (`VideoStreamer.setRegion`, op `region`). Capture program: `Region` and `PictureFitter` (`DesktopStreamCore/Fitter.swift`) cut the part out on the GPU through a second `CVPixelBuffer` over the same IOSurface (the shared capture is never changed) and scale it into the size the whole display would have (same encoder, same bitrate; another shape just has stretched pixels); the capture grows to `scale / min(w, h)`, at most the display's own pixels; a change of region brings a key frame; packets carry flag 4 + the region (`shared/protocol.md` 11a-2 "Region"). Phone display: a picture of another part waits until decoded, then the video layer sits over that part; underneath, the last whole picture (`DesktopVideoPlayer.still`), only when it is current, else the tile canvas shows around it.
+
+Differs from the plan: a region may have any shape, because a portrait phone zoomed 2× sees half the width and all the height, which forced to the display's shape would be the whole display.
+
+The one review (Opus) found 2 must-fix and 2 should-fix, all fixed in the same session: a backdrop from an old enlarged picture after video came back; a canvas block taking the desktop over while the host kept sending the tab's part (each model now keeps its own view's last report and sends it when it takes over; test `testTheViewThatTakesTheDesktopOverSaysWhichPartItShows`, mutation-checked); the enlarged picture stretched over the whole screen when video stopped (now kept in place until the tiles paint); and, from the retry fix, whole-frame requests during a try answered with a key frame instead of tiles. Not changed (nits): two key frames per start while zoomed (start clears the region, the client sends it again); no rate limit on `video-region`; possibly one frame of a new part at the old place, because the player shows a picture before SwiftUI moves the layer.
+
+**Verified**
+- `cd host/native/desktop-stream && swift test`: 18 (new: crop position on both axes with gradients made in memory, a region of another shape fills the picture without bars, the shared picture keeps no crop, `region` command, packet bytes).
+- `node shared/tools/run-tests.mjs . host --only videoStream`: 1/1 (38 checks; new: `readVideoRegion`, region told to the program after open and after a restart, kept/cleared per connection, a try that has shown nothing answers whole-frame requests with tiles). Mutation: dropping the region after a program restart, and not clearing it on start, both turn it red.
+- `cd ios/VibeTransport && swift test`: 468, 17 skipped (live), 0 failures (new: region packet parse and refusals, `video-region` sent once and again after each start).
+- `VibeAppTests` on iPhone 18 Pro (iOS 27): 208, 1 skipped, 0 failures before the review fixes; the two new tests (`testDesktopScrollViewTellsWhichPartShows`, `testTheViewThatTakesTheDesktopOverSaysWhichPartItShows`) pass after them.
+- Mac app builds (Debug, separate DerivedData) with the changed capture program and transport.
+
+**Not verified:** any real capture (sharpness, bitrate, GPU cost of capturing at full resolution while zoomed), the picture on a phone (placement, backdrop, flashes), the placement logic in `RemoteDesktopModel` has no automated test, iPad and iPhone Duo runs, a host with several viewers where one is zoomed.
