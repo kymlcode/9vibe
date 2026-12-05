@@ -96,7 +96,48 @@ public struct RemoteGit {
         case emptyMessage
         /// A working folder has more changes than the person agreed to lose.
         case folderHasChanges
+        /// Publishing: the GitHub CLI is not installed, or not signed in, on that computer.
+        case ghMissing
+        case ghLoggedOut
+        /// Publishing: the checkout is on no branch, or there is no remote (or several and none is `origin`).
+        case detached
+        case noRemote
         case host(String)
+    }
+
+    /// A pull request on GitHub, as the GitHub CLI on the computer reports it.
+    public struct PullRequest: Equatable, Sendable {
+        public var number: Int?
+        public var url: URL
+        /// OPEN, CLOSED or MERGED.
+        public var state: String
+        public var title: String
+
+        public var isOpen: Bool { state.uppercased() == "OPEN" }
+
+        public init(number: Int?, url: URL, state: String, title: String) {
+            self.number = number
+            self.url = url
+            self.state = state
+            self.title = title
+        }
+    }
+
+    /// Whether a pull request can be opened from that computer, and the one the branch already has.
+    public struct PullRequestStatus: Equatable, Sendable {
+        public enum CLI: Equatable, Sendable { case missing, loggedOut, ready }
+        public var cli: CLI
+        public var branch: String?
+        public var pullRequest: PullRequest?
+        /// Why the lookup failed, when it was not simply "no pull request yet" (no GitHub remote, network...).
+        public var problem: String?
+
+        public init(cli: CLI, branch: String? = nil, pullRequest: PullRequest? = nil, problem: String? = nil) {
+            self.cli = cli
+            self.branch = branch
+            self.pullRequest = pullRequest
+            self.problem = problem
+        }
     }
 
     let connection: @MainActor () -> HostConnection?
@@ -180,6 +221,41 @@ public struct RemoteGit {
         return dict["output"] as? String ?? ""
     }
 
+    public func pullRequestStatus(repoPath: String, timeout: TimeInterval = 30) async throws -> PullRequestStatus {
+        let dict = try await ask("gitPrStatus", ["repoPath": repoPath], timeout: timeout)
+        return Self.parsePullRequestStatus(dict)
+    }
+
+    /// Pushes the branch (setting its upstream the first time) and opens a pull request. Without a title the GitHub CLI
+    /// takes title and body from the commits. Returns the branch's open pull request when it already has one.
+    public func createPullRequest(repoPath: String, title: String? = nil, body: String? = nil, base: String? = nil,
+                                  draft: Bool = false, timeout: TimeInterval = 90) async throws -> (url: URL, existing: Bool) {
+        var payload: [String: Any] = ["repoPath": repoPath, "draft": draft]
+        if let title = title?.trimmingCharacters(in: .whitespacesAndNewlines), !title.isEmpty { payload["title"] = title }
+        if let body { payload["body"] = body }
+        if let base { payload["base"] = base }
+        let dict = try await ask("gitCreatePr", payload, timeout: timeout)
+        guard let text = dict["url"] as? String, let url = URL(string: text), url.scheme == "https" || url.scheme == "http" else {
+            throw HostError.badReply("gitCreatePr: \(dict)")
+        }
+        return (url, dict["existing"] as? Bool == true)
+    }
+
+    nonisolated static func parsePullRequestStatus(_ dict: [String: Any]) -> PullRequestStatus {
+        let cli: PullRequestStatus.CLI = switch dict["gh"] as? String {
+        case "ready": .ready
+        case "loggedOut": .loggedOut
+        default: .missing
+        }
+        var pr: PullRequest?
+        if let row = dict["pr"] as? [String: Any], let text = row["url"] as? String, let url = URL(string: text) {
+            pr = PullRequest(number: int(row["number"]), url: url, state: row["state"] as? String ?? "", title: row["title"] as? String ?? "")
+        }
+        let branch = (dict["branch"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+        let problem = (dict["prError"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+        return PullRequestStatus(cli: cli, branch: branch, pullRequest: pr, problem: problem)
+    }
+
     public func log(repoPath: String, limit: Int = 25, timeout: TimeInterval = 15) async throws -> [CommitEntry] {
         let dict = try await ask("gitLog", ["repoPath": repoPath, "limit": limit], timeout: timeout)
         guard let rows = dict["commits"] as? [[String: Any]] else { throw HostError.badReply("gitLog: \(dict)") }
@@ -224,7 +300,13 @@ public struct RemoteGit {
         guard let dict = reply as? [String: Any] else { throw HostError.badReply("\(event): \(reply)") }
         guard dict["success"] as? Bool == true else {
             let msg = (dict["error"] as? String) ?? (dict["output"] as? String) ?? ""
-            throw Self.mapError(msg)
+            switch dict["code"] as? String {
+            case "ghMissing": throw GitError.ghMissing
+            case "ghLoggedOut": throw GitError.ghLoggedOut
+            case "detached": throw GitError.detached
+            case "noRemote": throw GitError.noRemote
+            default: throw Self.mapError(msg)
+            }
         }
         return dict
     }

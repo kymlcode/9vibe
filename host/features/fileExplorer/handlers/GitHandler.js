@@ -14,6 +14,7 @@ import { listSessionRoots } from "../../terminal/terminalSocket.js";
 import { destroySessionById } from "../../terminal/handlers/SessionHandler.js";
 import { getSessionAgent } from "../../terminal/statusManager.js";
 import { findGitRoot } from "../../terminal/workspaceMigration.js";
+import { pushBranch, prStatus, createPr, makeGhRunner } from "../gitPublish.js";
 
 // Per-cwd TTL cache for gitChangedCount badge — prevents repeated git spawns on
 // rapid requests (e.g. terminal typing re-rendering the file watcher effect).
@@ -119,6 +120,13 @@ export function safeRepoRegularFile(repoPath, relFile) {
 function capDiff(diff) {
   if (diff.length <= MAX_GIT_DIFF_SIZE) return diff;
   return `${diff.slice(0, MAX_GIT_DIFF_SIZE)}\n\n... diff truncated (over ${Math.round(MAX_GIT_DIFF_SIZE / 1024 / 1024)}MB)`;
+}
+
+// Looked up again while gh is missing, so installing it works without restarting the host.
+let ghRunnerCache = null;
+function ghRunner() {
+  if (!ghRunnerCache?.available) ghRunnerCache = makeGhRunner();
+  return ghRunnerCache;
 }
 
 export function setupGitHandlers(socket) {
@@ -394,12 +402,29 @@ export function setupGitHandlers(socket) {
     }
   });
 
-  socket.on("gitPush", async ({ repoPath }, callback) => {
+  // A branch that was never pushed gets its upstream set, so a task folder's branch can be pushed with one click.
+  socket.on("gitPush", async ({ repoPath } = {}, callback) => {
+    if (typeof repoPath !== "string" || !findGitRoot(repoPath)) return callback({ success: false, error: "Not a git repository" });
     try {
-      const r = await runGit(["push"], repoPath);
-      const output = (r.stdout + r.stderr).trim();
-      if (r.code !== 0) return callback({ success: false, output, error: r.stderr.trim() });
-      callback({ success: true, output });
+      callback(await pushBranch(repoPath, { runGit }));
+    } catch (error) {
+      callback({ success: false, error: error.message });
+    }
+  });
+
+  socket.on("gitPrStatus", async ({ repoPath } = {}, callback) => {
+    if (typeof repoPath !== "string" || !findGitRoot(repoPath)) return callback({ success: false, error: "Not a git repository" });
+    try {
+      callback(await prStatus(repoPath, { runGit, runGh: ghRunner() }));
+    } catch (error) {
+      callback({ success: false, error: error.message });
+    }
+  });
+
+  socket.on("gitCreatePr", async ({ repoPath, title, body, base, draft } = {}, callback) => {
+    if (typeof repoPath !== "string" || !findGitRoot(repoPath)) return callback({ success: false, error: "Not a git repository" });
+    try {
+      callback(await createPr(repoPath, { title, body, base, draft }, { runGit, runGh: ghRunner() }));
     } catch (error) {
       callback({ success: false, error: error.message });
     }

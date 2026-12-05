@@ -28,6 +28,16 @@ export const PREVIEW_NAV_SOURCE = "9vibe-preview";
 // path guard closes to the file explorer.
 export const TASK_WORKTREE = { dir: [".tao", "worktrees"], branchPrefix: "tao/", savedPrefix: "tao/saved-", maxSlug: 40, maxTries: 50 };
 export const DEFAULT_TREE_DEPTH = 3;
+// Publishing a branch: push (setting the upstream the first time) and open a pull request with the GitHub CLI already
+// signed in on this computer. Programs started from a launcher often miss Homebrew's folders on PATH, hence the candidates.
+export const GIT_PUBLISH = {
+  defaultRemote: "origin",
+  ghCandidates: ["/opt/homebrew/bin/gh", "/usr/local/bin/gh", "/usr/bin/gh"],
+  extraPath: ["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin"],
+  ghTimeoutMs: 60000,
+  maxTitle: 256,
+  maxBody: 65536
+};
 export const DEFAULT_GIT_LOG_LIMIT = 20;
 // spawnSync defaults to a 1MB stdout buffer — a whole-repo `git diff` blows past that and
 // comes back truncated (or empty), which reads as "no changes" in the UI.

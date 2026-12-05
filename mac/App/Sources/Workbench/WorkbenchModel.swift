@@ -1001,6 +1001,10 @@ final class WorkbenchModel {
             case .accessDenied: return String(localized: "The computer does not allow access to this folder.")
             case .emptyMessage: return String(localized: "A name is missing.")
             case .folderHasChanges: return String(localized: "The folder has changes you have not seen yet. Look at it again before deleting it.")
+            case .ghMissing: return String(localized: "The GitHub CLI (gh) is not installed on that computer. Install it (brew install gh), then sign in with gh auth login.")
+            case .ghLoggedOut: return String(localized: "The GitHub CLI on that computer is not signed in. Run gh auth login there once.")
+            case .detached: return String(localized: "The folder is on no branch. Switch to a branch first.")
+            case .noRemote: return String(localized: "The repository has no remote called origin to push to.")
             case .host(let text): return text
             }
         default:

@@ -799,6 +799,8 @@ struct ReviewPanel: View {
     @State private var showHistory = false
     @State private var commits: [RemoteGit.CommitEntry] = []
     @State private var branches: [RemoteGit.BranchEntry] = []
+    @State private var prStatus: RemoteGit.PullRequestStatus?
+    @State private var showPrForm = false
 
     private var git: RemoteGit { session.git }
 
@@ -824,6 +826,7 @@ struct ReviewPanel: View {
             }
         }
         .task { await load() }
+        .task(id: repoPath) { await refreshPullRequest() }
     }
 
     private var toolbar: some View {
@@ -996,6 +999,7 @@ struct ReviewPanel: View {
                 .buttonStyle(.borderedProminent)
                 .t3Tooltip("Stage all changes and create a Git commit")
                 .disabled(commitMessage.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || changes.isEmpty)
+                pullRequestButton
                 Spacer()
                 Menu("Ask Agent") {
                     Button("Review these changes") {
@@ -1020,6 +1024,53 @@ struct ReviewPanel: View {
             if let error { Text(error).font(.caption).foregroundStyle(.red).lineLimit(3) }
         }
         .padding(12)
+    }
+
+    // MARK: pull request (GitHub CLI on the computer)
+
+    @ViewBuilder
+    private var pullRequestButton: some View {
+        if let pr = prStatus?.pullRequest, pr.isOpen {
+            Button {
+                NSWorkspace.shared.open(pr.url)
+            } label: {
+                Label(pr.number.map { String(localized: "PR #\($0)") } ?? String(localized: "Open PR"), systemImage: "arrow.up.forward.square")
+            }
+            .t3Tooltip("Open this branch's pull request in the browser")
+        } else {
+            Button {
+                showPrForm = true
+            } label: {
+                Label("Create PR", systemImage: "arrow.triangle.pull")
+            }
+            .t3Tooltip("Push this branch and open a pull request on GitHub")
+            .disabled(repoPath == nil || branch?.name.isEmpty != false)
+            .popover(isPresented: $showPrForm, arrowEdge: .top) {
+                PullRequestForm(status: prStatus, branch: branch?.name ?? "") { title, body, base, draft in
+                    showPrForm = false
+                    Task { await createPullRequest(title: title, body: body, base: base, draft: draft) }
+                }
+            }
+        }
+    }
+
+    private func refreshPullRequest() async {
+        guard let path = repoPath else { return }
+        prStatus = try? await git.pullRequestStatus(repoPath: path)
+    }
+
+    private func createPullRequest(title: String, body: String, base: String, draft: Bool) async {
+        let into = base.trimmingCharacters(in: .whitespaces)
+        await run { path in
+            let made = try await git.createPullRequest(
+                repoPath: path, title: title, body: body.isEmpty ? nil : body, base: into.isEmpty ? nil : into, draft: draft
+            )
+            NSWorkspace.shared.open(made.url)
+            return made.existing
+                ? String(localized: "This branch already has a pull request: \(made.url.absoluteString)")
+                : String(localized: "Pull request opened: \(made.url.absoluteString)")
+        }
+        await refreshPullRequest()
     }
 
     // MARK: actions
@@ -1073,7 +1124,7 @@ struct ReviewPanel: View {
             output = try await action(path)
             error = nil
         } catch {
-            self.error = String(describing: error)
+            self.error = error is RemoteGit.GitError ? WorkbenchModel.describe(error) : String(describing: error)
         }
         await reload()
     }
@@ -1257,5 +1308,55 @@ struct DiffLineRow: View {
         case .deletion: Color.red.opacity(0.12)
         default: .clear
         }
+    }
+}
+
+/// What a new pull request is called and where it goes. Empty title: the GitHub CLI takes title and description from the commits.
+private struct PullRequestForm: View {
+    let status: RemoteGit.PullRequestStatus?
+    let branch: String
+    let onCreate: (String, String, String, Bool) -> Void
+
+    @State private var title = ""
+    @State private var bodyText = ""
+    @State private var base = ""
+    @State private var draft = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("Pull request from \(branch)").font(.headline)
+            switch status?.cli {
+            case .missing?:
+                Text("The GitHub CLI (gh) is not installed on that computer. Install it (brew install gh), then sign in with gh auth login.")
+                    .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            case .loggedOut?:
+                Text("The GitHub CLI on that computer is not signed in. Run gh auth login there once.")
+                    .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            default:
+                if let problem = status?.problem {
+                    Text(problem).font(.caption).foregroundStyle(.orange).lineLimit(4)
+                }
+                TextField("Title (empty: from the commits)", text: $title)
+                    .textFieldStyle(.roundedBorder)
+                    .t3IBeamCursor()
+                TextField("Description", text: $bodyText, axis: .vertical)
+                    .lineLimit(3...8)
+                    .textFieldStyle(.roundedBorder)
+                    .t3IBeamCursor()
+                    .disabled(title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                TextField("Into branch (empty: the repository's default)", text: $base)
+                    .textFieldStyle(.roundedBorder)
+                    .t3IBeamCursor()
+                Toggle("Draft", isOn: $draft)
+                HStack {
+                    Spacer()
+                    Button("Push and Create") { onCreate(title, bodyText, base, draft) }
+                        .buttonStyle(.borderedProminent)
+                        .keyboardShortcut(.defaultAction)
+                }
+            }
+        }
+        .padding(14)
+        .frame(width: 380)
     }
 }
