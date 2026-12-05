@@ -107,13 +107,17 @@ public struct HostSessionItem: Decodable, Equatable, Sendable, Identifiable {
     public let agentStatus: String?
     public let agentMessage: String?
     public let conversationId: String?
+    /// Set for the shell under another session's conversation; such a terminal is not a session of its own.
+    public let companionOf: String?
 
     public init(id: String, name: String, createdAt: Double? = nil, shellLabel: String? = nil, cwd: String? = nil,
                 foregroundProcess: String? = nil, agent: String? = nil, agentsUsed: [String]? = nil,
-                agentStatus: String? = nil, agentMessage: String? = nil, conversationId: String? = nil) {
+                agentStatus: String? = nil, agentMessage: String? = nil, conversationId: String? = nil,
+                companionOf: String? = nil) {
         self.id = id; self.name = name; self.createdAt = createdAt; self.shellLabel = shellLabel
         self.cwd = cwd; self.foregroundProcess = foregroundProcess; self.agent = agent; self.agentsUsed = agentsUsed
         self.agentStatus = agentStatus; self.agentMessage = agentMessage; self.conversationId = conversationId
+        self.companionOf = companionOf
     }
 
     public var normalizedStatus: String {
@@ -409,7 +413,7 @@ public struct HostAPI: Sendable {
 
     public func sessions() async throws -> [HostSessionItem] {
         struct R: Decodable { let sessions: [HostSessionItem] }
-        return try decode(R.self, try await request("api/sessions")).sessions
+        return try decode(R.self, try await request("api/sessions")).sessions.filter { $0.companionOf == nil }
     }
 
     public func deleteSession(sessionId: String) async throws {

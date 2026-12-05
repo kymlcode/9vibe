@@ -38,6 +38,9 @@ public final class ComputerSession {
     public private(set) var profile: ComputerProfile
     public private(set) var phase: Phase = .idle
     public private(set) var terminals: [TerminalSession.Summary] = []
+    /// Session id to the id of its companion shell (the terminal under its conversation). Kept out of `terminals`.
+    public private(set) var companions: [String: String] = [:]
+    @ObservationIgnored private var companionRequests: [String: Task<String, Error>] = [:]
     public private(set) var workspaces: [TerminalSession.HostWorkspace] = []
     public private(set) var statuses: [String: TerminalSession.AgentStatus] = [:]
     public private(set) var historyByWorkspace: [String: [TerminalSession.AgentHistoryItem]] = [:]
@@ -232,6 +235,7 @@ public final class ComputerSession {
         tearDown()
         phase = .idle
         terminals = []
+        companions = [:]
         workspaces = []
         statuses = [:]
         hydrated = false
@@ -481,7 +485,12 @@ public final class ComputerSession {
         async let folders = try? TerminalSession.listWorkspaces(on: conn)
         let (list, ws) = await (sessions, folders)
         guard connection === conn else { return }
-        if let list, list != terminals { terminals = list }
+        if let list {
+            let shown = list.withoutCompanions
+            if shown != terminals { terminals = shown }
+            let pairs = list.companionIDs
+            if pairs != companions { companions = pairs }
+        }
         if let ws, ws != workspaces { workspaces = ws }
         let current = SessionListCache.Lists(terminals: terminals, workspaces: workspaces)
         guard current != savedLists else { return }
@@ -582,6 +591,26 @@ public final class ComputerSession {
     }
 
     /// A session object for a terminal view to join (it owns the join; detach it when the view goes away).
+    /// The shell under a session's conversation: made in the session's folder the first time it is asked for, then the
+    /// same one every time (the host keeps it, hides it from lists, and closes it with the session).
+    public func companionTerminal(for terminalID: String) async throws -> String {
+        if let id = companions[terminalID] { return id }
+        if let pending = companionRequests[terminalID] { return try await pending.value }
+        let conn = try requireConnection()
+        let parent = summary(for: terminalID)
+        let request = Task { @MainActor () throws -> String in
+            let created = try await TerminalSession.create(on: conn, name: "Terminal", cwd: parent?.cwd,
+                                                           workspaceId: parent?.workspaceId, companionOf: terminalID)
+            return created.id
+        }
+        companionRequests[terminalID] = request
+        defer { companionRequests[terminalID] = nil }
+        let id = try await request.value
+        companions[terminalID] = id
+        await refreshTerminals()
+        return id
+    }
+
     public func makeTerminalSession(_ terminalID: String) -> TerminalSession? {
         guard phase == .connected, let conn = connection else { return nil }
         return TerminalSession.attach(to: terminalID, on: conn)

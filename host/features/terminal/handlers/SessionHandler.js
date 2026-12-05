@@ -520,6 +520,10 @@ export function setupSessionHandlers(socket, io, sessions, workspaces, sessionWo
     if (sessionWorkspaces[sessionId]) { delete sessionWorkspaces[sessionId]; persist(); }
     deleteSessionNote(sessionId);
     saveSessionMetadata(sessions);
+    // A companion terminal belongs to its session and goes with it.
+    for (const [id, s] of [...sessions.entries()]) {
+      if (s.companionOf === sessionId && await destroySession(id)) broadcast(io, "sessionClosed", id);
+    }
     return true;
   };
   sessionDestroyer = destroySession;
@@ -557,7 +561,8 @@ export function setupSessionHandlers(socket, io, sessions, workspaces, sessionWo
           git: checkoutOf(cwd),
           groupId: workspaceId, // legacy field, drop at 2.6
           agent: session.agent || getSessionAgent(id) || null,
-          agentsUsed: getSessionAgentsUsed(id, [session.agentsUsed, session.agent, getSessionAgent(id)])
+          agentsUsed: getSessionAgentsUsed(id, [session.agentsUsed, session.agent, getSessionAgent(id)]),
+          companionOf: session.companionOf || null
         };
       });
       // Sort by persisted order; unranked ids (new sessions) fall to the end, stable
@@ -854,7 +859,13 @@ export function setupSessionHandlers(socket, io, sessions, workspaces, sessionWo
   });
 
   socket.on("createSession", async (payload, callback) => {
-    const { name, shellId, workspaceId, groupId, cwd, nameIsAuto, agent, replaces, claim } = payload ?? {};
+    const { name, shellId, workspaceId, groupId, cwd, nameIsAuto, agent, replaces, claim, companionOf: companionRequest } = payload ?? {};
+    // A companion is a plain shell that belongs to another session (the terminal under a conversation): lists hide it,
+    // and it is closed with that session. Only a top-level session can have one.
+    const companionOf = typeof companionRequest === "string" && companionRequest ? companionRequest : null;
+    if (companionRequest != null && (!companionOf || !sessions.has(companionOf) || sessions.get(companionOf).companionOf || agent)) {
+      return callback({ success: false, error: "Invalid companion session" });
+    }
     const sessionId = `session-${Date.now()}`;
     const wsId = workspaceId ?? groupId;
     // A task's folder is elsewhere on disk; its terminal is still listed with the project.
@@ -886,6 +897,10 @@ export function setupSessionHandlers(socket, io, sessions, workspaces, sessionWo
       // is announced as gone, so no client ever sees a list (or a pane row) without it.
       // The retired id travels on the ack so the caller can hand its slot over.
       const retire = async (result) => {
+        // The replacement takes over the old session's companions, so they survive the swap.
+        if (replaces && replaces !== result.sessionId) {
+          for (const s of sessions.values()) if (s.companionOf === replaces) s.companionOf = result.sessionId;
+        }
         const retired = replaces && replaces !== result.sessionId && await destroySession(replaces);
         broadcast(io, "sessionsChanged");
         callback({ ...result, replaced: retired ? replaces : null });
@@ -900,7 +915,7 @@ export function setupSessionHandlers(socket, io, sessions, workspaces, sessionWo
             claimResumedConversation(result.sessionId, { agent: claim.agent, sessionId: claim.conversationId });
             clearHistoryCache(resolvedCwd);
           }
-          sessions.set(result.sessionId, { daemon: true, name: autoName, autoNamed, createdAt: Date.now(), cwd: result.cwd, workspacePath, shellId: result.shellId, shellLabel: result.shellLabel, agent: agentId });
+          sessions.set(result.sessionId, { daemon: true, name: autoName, autoNamed, createdAt: Date.now(), cwd: result.cwd, workspacePath, shellId: result.shellId, shellLabel: result.shellLabel, agent: agentId, companionOf });
           if (workspace) { sessionWorkspaces[result.sessionId] = workspace.id; persist(); }
           saveSessionMetadata(sessions);
           await retire({ success: true, sessionId: result.sessionId, shellLabel: result.shellLabel });
@@ -916,7 +931,7 @@ export function setupSessionHandlers(socket, io, sessions, workspaces, sessionWo
         claimResumedConversation(sessionId, { agent: claim.agent, sessionId: claim.conversationId });
         clearHistoryCache(resolvedCwd);
       }
-      const sessionData = { pty: ptyProcess, name: autoName, autoNamed, createdAt: Date.now(), buffer: [], cwd: resolvedCwd, workspacePath, shellId: shellConfig.id, shellLabel: shellConfig.label, agent: agentId };
+      const sessionData = { pty: ptyProcess, name: autoName, autoNamed, createdAt: Date.now(), buffer: [], cwd: resolvedCwd, workspacePath, shellId: shellConfig.id, shellLabel: shellConfig.label, agent: agentId, companionOf };
 
       attachPtyListeners(ptyProcess, sessionId, sessionData, io, sessions);
       sessions.set(sessionId, sessionData);

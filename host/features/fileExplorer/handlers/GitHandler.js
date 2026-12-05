@@ -602,7 +602,8 @@ export function setupGitHandlers(socket) {
           branchMerged,
           changedCount,
           ownCommits,
-          sessions: busy.map((s) => ({ id: s.id, name: s.name, chat: (getSessionAgent(s.id) || "").endsWith("-ui") }))
+          // A companion shell is not named: it goes with its session.
+          sessions: busy.filter((s) => !s.companionOf).map((s) => ({ id: s.id, name: s.name, chat: (getSessionAgent(s.id) || "").endsWith("-ui") }))
         });
       }
       if (busy.length && !confirmed) {

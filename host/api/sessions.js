@@ -31,6 +31,7 @@ export function enrichSessionsWithStatuses(rawSessions, statuses = getStatuses()
       agentStatus: st?.state || "idle",
       agentMessage: st?.message || null,
       conversationId: st?.conversationId || term?.conversationId || null,
+      companionOf: term?.companionOf || null,
     };
   });
 }

@@ -1031,7 +1031,7 @@ final class HostSession {
         guard connection === conn else { return }
         async let sessionsReq = try? TerminalSession.list(on: conn)
         async let workspacesReq = try? TerminalSession.listWorkspaces(on: conn)
-        guard let list = await sessionsReq else {
+        guard let list = (await sessionsReq)?.withoutCompanions else {
             if markConnectedBeforeSync && connection === conn && conn.state == .admitted {
                 phase = .connected
                 isRetrying = false
@@ -1413,7 +1413,7 @@ final class HostSession {
                 cwd: scope?.cwd,
                 workspaceId: scope?.workspaceId
             ) else { return }
-            if let list = try? await TerminalSession.list(on: conn) { terminals = list }
+            if let list = try? await TerminalSession.list(on: conn) { terminals = list.withoutCompanions }
             guard let pane = panes.first(where: Self.wantsNewTerminal) else { return }
             pane.show(created.id)
             await bindIfPossible(pane)
@@ -1450,7 +1450,7 @@ final class HostSession {
         guard phase == .connected, let conn = connection else { return }
         let name = "Terminal \(terminals.count + 1)"
         guard let created = try? await TerminalSession.create(on: conn, name: name, cwd: cwd, workspaceId: workspaceId) else { return }
-        if let list = try? await TerminalSession.list(on: conn) { terminals = list }
+        if let list = try? await TerminalSession.list(on: conn) { terminals = list.withoutCompanions }
         pane.failedJoins = 0
         select(created.id, in: pane)
     }

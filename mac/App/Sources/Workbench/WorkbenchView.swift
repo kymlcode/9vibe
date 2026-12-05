@@ -15,6 +15,7 @@ struct WorkbenchView: View {
     @Environment(\.colorScheme) private var scheme
     @State private var dragStartSidebarWidth: CGFloat?
     @State private var dragStartInspectorWidth: CGFloat?
+    @State private var dragStartTerminalShare: CGFloat?
     @State private var dismissedPermissionBanner = false
 
     private let minSidebarWidth = CGFloat(WorkbenchLayout.sidebarWidthRange.lowerBound)
@@ -259,6 +260,15 @@ struct WorkbenchView: View {
                 TopBarIconButton(symbol: "command", help: "Command Palette", shortcut: "⌘K") {
                     model.toggleCommandPalette()
                 }
+                TopBarIconButton(
+                    symbol: "terminal",
+                    active: model.terminalOpen,
+                    help: model.terminalOpen ? "Hide terminal" : "Show terminal",
+                    shortcut: "⌘J"
+                ) {
+                    withAnimation(WorkbenchTheme.panelAnimation) { model.terminalOpen.toggle() }
+                }
+                .disabled(model.selectedRow == nil)
                 if !model.showInspector {
                     TopBarIconButton(
                         symbol: "sidebar.right",
@@ -290,18 +300,20 @@ struct WorkbenchView: View {
                             .t3Tooltip("Start a new agent session", shortcut: "⌘N")
                     }
                 } else {
-                    switch model.centerMode {
-                    case .conversation:
-                        if let convo = model.conversation(for: selection) {
-                            ConversationView(model: model, conversation: convo, session: session)
-                                .id(selection)
-                        }
-                    case .terminal:
-                        TerminalPaneView(session: session, terminalID: selection.terminalID)
-                            .id(selection)
-                            .onAppear {
-                                model.ensureTerminalAgentReady(for: selection)
+                    withTerminalDrawer(session: session, parentID: selection.terminalID) {
+                        switch model.centerMode {
+                        case .conversation:
+                            if let convo = model.conversation(for: selection) {
+                                ConversationView(model: model, conversation: convo, session: session)
+                                    .id(selection)
                             }
+                        case .terminal:
+                            TerminalPaneView(session: session, terminalID: selection.terminalID)
+                                .id(selection)
+                                .onAppear {
+                                    model.ensureTerminalAgentReady(for: selection)
+                                }
+                        }
                     }
                 }
             default:
@@ -334,12 +346,69 @@ struct WorkbenchView: View {
         }
     }
 
+    /// The center content with the session's own shell under it when the terminal is open (⌘J); the divider between
+    /// them drags, and the share is kept across launches.
+    private func withTerminalDrawer<Content: View>(session: ComputerSession, parentID: String,
+                                                   @ViewBuilder content: () -> Content) -> some View {
+        let content = content()
+        // One structure whether the terminal is open or not, so opening it does not rebuild the conversation.
+        return GeometryReader { geo in
+            let total = max(geo.size.height, 1)
+            let drawer = min(max(total * model.terminalShare, 90), max(90, total - 120))
+            VStack(spacing: 0) {
+                content
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                if model.terminalOpen {
+                    horizontalDivider(total: total)
+                    CompanionTerminalDrawer(session: session, parentID: parentID) {
+                        withAnimation(WorkbenchTheme.panelAnimation) { model.terminalOpen = false }
+                    }
+                    .id(parentID)
+                    .frame(height: drawer)
+                }
+            }
+        }
+    }
+
+    private func horizontalDivider(total: CGFloat) -> some View {
+        ZStack {
+            Rectangle()
+                .fill(Color(nsColor: .separatorColor))
+                .frame(height: 1)
+            Color.clear
+                .frame(height: 7)
+                .contentShape(Rectangle())
+                .t3Cursor(.resizeUpDown)
+                .gesture(
+                    DragGesture(minimumDistance: 1, coordinateSpace: .global)
+                        .onChanged { value in
+                            if dragStartTerminalShare == nil {
+                                T3TooltipController.shared.beginSplitterDrag(.resizeUpDown)
+                                dragStartTerminalShare = model.terminalShare
+                            }
+                            let start = dragStartTerminalShare ?? model.terminalShare
+                            let next = start - value.translation.height / total
+                            model.terminalShare = min(CGFloat(WorkbenchLayout.terminalShareRange.upperBound),
+                                                      max(CGFloat(WorkbenchLayout.terminalShareRange.lowerBound), next))
+                        }
+                        .onEnded { _ in
+                            dragStartTerminalShare = nil
+                            T3TooltipController.shared.endSplitterDrag()
+                        }
+                )
+        }
+        .frame(height: 1)
+        .zIndex(20)
+    }
+
     private var hiddenShortcuts: some View {
         Group {
             Button("") { model.centerMode = .conversation }.keyboardShortcut("1", modifiers: .command)
             Button("") { model.centerMode = .terminal }.keyboardShortcut("2", modifiers: .command)
             Button("") { model.presentNewAgent() }.keyboardShortcut("n", modifiers: .command)
             Button("") { model.toggleCommandPalette() }.keyboardShortcut("k", modifiers: .command)
+            Button("") { withAnimation(WorkbenchTheme.panelAnimation) { model.terminalOpen.toggle() } }
+                .keyboardShortcut("j", modifiers: .command)
             Button("") { withAnimation(WorkbenchTheme.panelAnimation) { model.toggleInspector() } }
                 .keyboardShortcut("i", modifiers: [.command, .option])
             Button("") { withAnimation(WorkbenchTheme.panelAnimation) { model.showSidebar.toggle() } }

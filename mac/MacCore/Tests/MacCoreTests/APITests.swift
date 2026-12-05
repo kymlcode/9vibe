@@ -221,7 +221,8 @@ final class HostAPITests: XCTestCase {
         {"sessions":[
           {"id":"s1","name":"Backend","createdAt":1700000000000,"shellLabel":"zsh","cwd":"/Users/me/proj",
            "foregroundProcess":"claude","agent":"claude","agentStatus":"BLOCKED","agentMessage":"Needs confirmation","conversationId":"c-1"},
-          {"id":"s2","name":"Plain","cwd":"/tmp"}
+          {"id":"s2","name":"Plain","cwd":"/tmp"},
+          {"id":"s3","name":"Terminal","cwd":"/tmp","companionOf":"s1"}
         ]}
         """#)
         StubProtocol.routes["/api/system/stats"] = (200, #"""
@@ -233,7 +234,7 @@ final class HostAPITests: XCTestCase {
         StubProtocol.routes["/api/logs"] = (200, #"{"logs":["[12:00:01] ready","[12:00:02] peer connected"]}"#)
 
         let sessions = try await api.sessions()
-        XCTAssertEqual(sessions.count, 2)
+        XCTAssertEqual(sessions.count, 2, "the shell under a conversation is not a session of its own")
         XCTAssertEqual(sessions[0].normalizedStatus, "blocked")
         XCTAssertEqual(sessions[0].agent, "claude")
         XCTAssertEqual(sessions[0].agentMessage, "Needs confirmation")

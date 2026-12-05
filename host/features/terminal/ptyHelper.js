@@ -200,7 +200,8 @@ export function buildSessionMetadata(session, sessionId) {
     // picks chat vs terminal by this string, so a chat written back as its bare
     // engine (conversationMetadata's `agent`) reopens as an ordinary terminal.
     agent: finalAgent,
-    ...(agentsUsed.length > 0 ? { agentsUsed } : {})
+    ...(agentsUsed.length > 0 ? { agentsUsed } : {}),
+    ...(session.companionOf ? { companionOf: session.companionOf } : {})
   };
 }
 

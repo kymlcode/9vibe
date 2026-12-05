@@ -888,3 +888,15 @@ The Mac app builds `host/native/desktop-stream` into its bundle. Roadmap 1.6 add
 ## 2026-12-05 — The running Mac moved to the 2.2 + 1.6 state
 
 TAO.app rebuilt from `003ae3a` and restarted (quit, start with a clean environment). Host up after about 3 s, the same 8 sessions, relay leg up past the proxy program. **Not verified:** the Mac's conversation (2.2) by hand, and the capture program's new Accessibility commands on this Mac.
+
+## 2026-12-05 — 2.3 and 2.4: terminal beside the conversation, layout kept, pull requests
+
+Roadmap 2.3 and 2.4.
+
+- **Layout kept across launches** (`WorkbenchCore/WorkbenchLayout.swift`, `UserDefaults` key `workbench.layout.v1`): sidebar shown and width, right panel width, open tabs and the active one, maximized, the two Files panels side by side and their split, the terminal under the conversation and its height. A damaged or older copy falls back field by field; sizes are clamped. The right panel reopens only once sign-in is known, because it is for signed-in use.
+- **Terminal under the conversation** (⌘J, or the terminal button in the top bar): a plain shell in the session's folder that belongs to that session (host `createSession {companionOf}`, `shared/protocol.md` 9). It is made on first open, the same one comes back every time, the session lists of the Mac, the iPhone and the menu bar leave it out, and it is closed with its session (and with a deleted task folder, where the delete dialog does not name it). Draggable divider, close button; it stays open when switching sessions, each session with its own shell. With the right panel (Code Diff or Git & Review) that gives conversation, terminal and changes side by side.
+- **Pull requests** (Git & Review): Push on a branch that was never pushed (every task folder's branch) now sets its upstream instead of failing. "Create PR" pushes and opens the pull request with the GitHub CLI signed in on that computer (title empty = from the commits; description, target branch, draft); the branch's open pull request shows as "PR #n" and opens in the browser. A computer without `gh`, or with `gh` not signed in, gets a sentence saying what to do. Host side `host/features/fileExplorer/gitPublish.js`, `shared/protocol.md` 10b.
+
+**Verified:** host `gitPublish.test.mjs` 12 and `companionSession.test.mjs` 4 (each mutation-checked: `--title` as two arguments, push without `--set-upstream`, no cascade, no hand-over on replace); `VibeTransport` 465 tests (17 skipped), new `RemoteGitPublishTests` 6 and `CompanionSessionTests` 1; `WorkbenchCore` 59 (3 skipped) with `WorkbenchLayoutTests` 5; `MacCore` 60; Mac app Debug build; iOS app build for the simulator SDK (not run).
+
+**Not verified:** nothing of this by hand in the app; `gh pr create` against real GitHub (the tests stand in a fake `gh`); a host restart with a companion open (its field is written to `sessions.json` and read back by both restore paths, not run); the web client lists companions as ordinary terminals, and so does an iPhone with 0.1.55 or older.

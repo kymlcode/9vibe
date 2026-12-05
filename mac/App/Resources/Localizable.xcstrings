@@ -10785,6 +10785,215 @@
           }
         }
       }
+    },
+    "PR #%lld": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "PR #%lld"
+          }
+        }
+      }
+    },
+    "Open PR": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "打开 PR"
+          }
+        }
+      }
+    },
+    "Open this branch's pull request in the browser": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在浏览器中打开这个分支的 PR"
+          }
+        }
+      }
+    },
+    "Create PR": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "创建 PR"
+          }
+        }
+      }
+    },
+    "Push this branch and open a pull request on GitHub": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "推送这个分支并在 GitHub 上创建 PR"
+          }
+        }
+      }
+    },
+    "This branch already has a pull request: %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "这个分支已经有 PR：%@"
+          }
+        }
+      }
+    },
+    "Pull request opened: %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已创建 PR：%@"
+          }
+        }
+      }
+    },
+    "Pull request from %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "从 %@ 创建 PR"
+          }
+        }
+      }
+    },
+    "The GitHub CLI (gh) is not installed on that computer. Install it (brew install gh), then sign in with gh auth login.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "那台电脑没有安装 GitHub 命令行工具（gh）。先安装（brew install gh），再用 gh auth login 登录。"
+          }
+        }
+      }
+    },
+    "The GitHub CLI on that computer is not signed in. Run gh auth login there once.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "那台电脑上的 GitHub 命令行工具还没登录。在那台电脑上运行一次 gh auth login。"
+          }
+        }
+      }
+    },
+    "Title (empty: from the commits)": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "标题（留空：取自提交记录）"
+          }
+        }
+      }
+    },
+    "Description": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "说明"
+          }
+        }
+      }
+    },
+    "Into branch (empty: the repository's default)": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "合并到分支（留空：仓库的默认分支）"
+          }
+        }
+      }
+    },
+    "Draft": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "草稿"
+          }
+        }
+      }
+    },
+    "Push and Create": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "推送并创建"
+          }
+        }
+      }
+    },
+    "The folder is on no branch. Switch to a branch first.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "这个文件夹不在任何分支上。先切换到一个分支。"
+          }
+        }
+      }
+    },
+    "The repository has no remote called origin to push to.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "这个仓库没有可以推送的远程仓库 origin。"
+          }
+        }
+      }
+    },
+    "Hide terminal": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "隐藏终端"
+          }
+        }
+      }
+    },
+    "Show terminal": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "显示终端"
+          }
+        }
+      }
     }
   },
   "version": "1.0"

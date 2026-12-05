@@ -290,3 +290,72 @@ struct TerminalPaneView: NSViewRepresentable {
         func rangeChanged(source: TerminalView, startY: Int, endY: Int) {}
     }
 }
+
+/// The terminal under the conversation: a plain shell in the session's folder that belongs to the session (made on first
+/// open, hidden from session lists, closed with the session). Draggable height and a close button live in `WorkbenchView`.
+struct CompanionTerminalDrawer: View {
+    let session: ComputerSession
+    let parentID: String
+    let onClose: () -> Void
+
+    @State private var error: String?
+
+    private var terminalID: String? { session.companions[parentID] }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 6) {
+                Image(systemName: "terminal")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(.secondary)
+                Text("Terminal")
+                    .font(.system(size: 11.5, weight: .semibold))
+                if let cwd = session.summary(for: parentID)?.cwd {
+                    Text((cwd as NSString).abbreviatingWithTildeInPath)
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .truncationMode(.head)
+                }
+                Spacer(minLength: 8)
+                Button(action: onClose) {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 20, height: 20)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .t3Tooltip("Hide terminal", shortcut: "⌘J")
+            }
+            .padding(.horizontal, 12)
+            .frame(height: 28)
+            .background(Color(nsColor: TerminalPaneView.background))
+            .foregroundStyle(Color(nsColor: TerminalPaneView.foreground))
+
+            if let terminalID {
+                TerminalPaneView(session: session, terminalID: terminalID)
+                    .id(terminalID)
+            } else if let error {
+                Text(error)
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .background(Color(nsColor: TerminalPaneView.background))
+            } else {
+                Color(nsColor: TerminalPaneView.background)
+                    .overlay { TaoGeometricLoader(size: .mini) }
+            }
+        }
+        // Asks again whenever the session's companion is gone (first open, or its shell was ended).
+        .task(id: "\(parentID)|\(terminalID ?? "-")") {
+            guard terminalID == nil else { return }
+            do {
+                error = nil
+                _ = try await session.companionTerminal(for: parentID)
+            } catch {
+                self.error = WorkbenchModel.describe(error)
+            }
+        }
+    }
+}

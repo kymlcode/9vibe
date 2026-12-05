@@ -177,6 +177,7 @@ async function _syncDaemonSessions() {
       lastRows: meta.rows ?? null,
       needsRespawn: !live,
       agent: meta.agent || null,
+      companionOf: meta.companionOf || null,
       conversationId: meta.conversationId || null,
       conversationEngine: meta.conversationEngine || null,
       agentsUsed: Array.isArray(meta.agentsUsed) ? meta.agentsUsed : []
@@ -270,7 +271,7 @@ export function workspaceOfSession(sessionId) {
 
 export function listSessionRoots() {
   return [...sessions.entries()].map(([id, s]) => ({
-    id, name: s.name, workspacePath: s.workspacePath || null, cwd: s.cwd || null
+    id, name: s.name, workspacePath: s.workspacePath || null, cwd: s.cwd || null, companionOf: s.companionOf || null
   }));
 }
 
@@ -401,6 +402,7 @@ export async function initializeTerminal() {
       cwd: meta.cwd,
       workspacePath: meta.workspacePath ?? migratedSessionPaths[sessionId] ?? null,
       shellId: meta.shellId,
+      companionOf: meta.companionOf || null,
       buffer: [],
       needsRestore: true
     });

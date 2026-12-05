@@ -153,10 +153,14 @@ public final class TerminalSession {
         public var shellLabel: String?
         /// Branch and working folder of `cwd`; nil outside a repository and from a host that does not report it.
         public var git: RemoteGit.Checkout?
+        /// The session this one belongs to: a shell shown under that session's conversation, kept out of session lists
+        /// and closed together with it (`shared/protocol.md` 9). Nil for an ordinary session.
+        public var companionOf: String?
 
         public init(id: String, name: String, cwd: String? = nil, workspaceId: String? = nil,
                     workspacePath: String? = nil, agent: String? = nil, agentsUsed: [String] = [],
-                    createdAt: Double? = nil, shellLabel: String? = nil, git: RemoteGit.Checkout? = nil) {
+                    createdAt: Double? = nil, shellLabel: String? = nil, git: RemoteGit.Checkout? = nil,
+                    companionOf: String? = nil) {
             self.id = id
             self.name = name
             self.cwd = cwd
@@ -167,6 +171,7 @@ public final class TerminalSession {
             self.createdAt = createdAt
             self.shellLabel = shellLabel
             self.git = git
+            self.companionOf = companionOf
         }
 
         /// The branch, for a session in a working folder of its own; the others all stand on the project's branch.
@@ -352,7 +357,8 @@ public final class TerminalSession {
             return Summary(id: id, name: row["name"] as? String ?? id, cwd: row["cwd"] as? String,
                            workspaceId: wsId, workspacePath: row["workspacePath"] as? String, agent: agent,
                            agentsUsed: agentsUsed, createdAt: created, shellLabel: row["shellLabel"] as? String,
-                           git: RemoteGit.checkout(from: row["git"]))
+                           git: RemoteGit.checkout(from: row["git"]),
+                           companionOf: (row["companionOf"] as? String).flatMap { $0.isEmpty ? nil : $0 })
         }
     }
 
@@ -563,8 +569,10 @@ public final class TerminalSession {
 
     public static func create(on connection: HostConnection, name: String, cwd: String? = nil,
                               workspaceId: String? = nil, agent: String? = nil,
-                              claim: (agent: String, conversationId: String)? = nil) async throws -> TerminalSession {
+                              claim: (agent: String, conversationId: String)? = nil,
+                              companionOf: String? = nil) async throws -> TerminalSession {
         var payload: [String: Any] = ["name": name]
+        if let companionOf { payload["companionOf"] = companionOf }
         if let cwd { payload["cwd"] = cwd }
         if let workspaceId { payload["workspaceId"] = workspaceId }
         if let agent { payload["agent"] = agent }
@@ -1184,5 +1192,17 @@ public final class TerminalSession {
         if let d = dict["data"] as? Data { return d }
         if let s = dict["data"] as? String { return Data(base64Encoded: s) ?? Data(s.utf8) }
         return nil
+    }
+}
+
+public extension Array where Element == TerminalSession.Summary {
+    /// The sessions a list shows: everything but companion shells.
+    var withoutCompanions: [TerminalSession.Summary] { filter { $0.companionOf == nil } }
+
+    /// Session id to the id of its companion shell (the first, should a host hold several).
+    var companionIDs: [String: String] {
+        reduce(into: [:]) { map, s in
+            if let parent = s.companionOf, map[parent] == nil { map[parent] = s.id }
+        }
     }
 }
