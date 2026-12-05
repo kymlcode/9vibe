@@ -161,14 +161,12 @@ export async function setupRemoteHandlers(socket, apiKey) {
     keyboardHandler = new KeyboardHandler(robot, resourceManager);
     screenHandler = new ScreenHandler(resourceManager, robot, { onMonitorSelected: rememberDeviceMonitor });
     resourceManager.startResourceMonitoring();
-    setPermissionsChangeHandler((perms) => {
-      if (!resourceManager?.clients) return;
-      const inputControlAllowed = process.platform !== "darwin" || Boolean(perms?.accessibility);
-      for (const cd of resourceManager.clients.values()) {
+    setPermissionsChangeHandler(() => {
+      for (const cd of resourceManager.activeClients.values()) {
         const tm = cd?.tileManager;
         const proto = cd?._protocol || cd?.protocol;
         if (!tm || !proto || tm.scaledWidth <= 0 || tm.scaledHeight <= 0) continue;
-        proto.emit("screen-dimensions", {
+        proto.emit("screen-dimensions", screenHandler._enrichDimensions(cd, {
           width: tm.scaledWidth,
           height: tm.scaledHeight,
           tileWidth: tm.tileSize,
@@ -177,9 +175,8 @@ export async function setupRemoteHandlers(socket, apiKey) {
           scaleFactor: tm.scaleFactor,
           originalWidth: tm.screenWidth,
           originalHeight: tm.screenHeight,
-          cursorCaptured: Boolean(tm.cursorCaptured) && !cd.video,
-          inputControlAllowed,
-        });
+          cursorCaptured: Boolean(tm.cursorCaptured)
+        }));
       }
     });
   }

@@ -60,10 +60,16 @@ public final class RemoteDesktopSession {
         public var cursorCaptured: Bool
         /// True when the host OS currently allows injected mouse/keyboard input (false when macOS Accessibility TCC is off).
         public var inputControlAllowed: Bool
+        /// The host's system takes a double click as a click and a second one, so a click need not wait for a possible second tap.
+        public var clickAtOnce: Bool
+        /// The screen in the computer's own points, from a host that can say what is where on it: `smallest` on a click, where
+        /// somebody types, its windows. Nil when it cannot.
+        public var assist: DesktopZoom.Size?
 
         public init(width: Int, height: Int, tileWidth: Int, tileHeight: Int, tileCount: Int,
                     scaleFactor: Double, originalWidth: Int, originalHeight: Int,
-                    cursorCaptured: Bool = false, inputControlAllowed: Bool = true) {
+                    cursorCaptured: Bool = false, inputControlAllowed: Bool = true,
+                    clickAtOnce: Bool = false, assist: DesktopZoom.Size? = nil) {
             self.width = width
             self.height = height
             self.tileWidth = tileWidth
@@ -74,6 +80,8 @@ public final class RemoteDesktopSession {
             self.originalHeight = originalHeight
             self.cursorCaptured = cursorCaptured
             self.inputControlAllowed = inputControlAllowed
+            self.clickAtOnce = clickAtOnce
+            self.assist = assist
         }
     }
 
@@ -87,6 +95,26 @@ public final class RemoteDesktopSession {
         public var scale: Double
         public var primary: Bool
         public var id: Int { index }
+    }
+
+    /// A click the computer did not make, because what is there is smaller than the click asked for (`click(smallest:)`).
+    public struct WithheldClick: Equatable, Sendable {
+        /// Where the click was meant to go, percent.
+        public var x: Double
+        public var y: Double
+        /// What is there; nil when the app does not say.
+        public var target: DesktopRect?
+    }
+
+    /// Where somebody types on the computer.
+    public struct TypingPlace: Equatable, Sendable {
+        /// Another number is another text field.
+        public var field: Int
+        /// The caret, or the whole field when its app does not say where the caret is. Percent.
+        public var rect: DesktopRect
+        public var isCaret: Bool
+
+        public init(field: Int, rect: DesktopRect, isCaret: Bool) { (self.field, self.rect, self.isCaret) = (field, rect, isCaret) }
     }
 
     public enum Button: String, Sendable { case left, right, middle }
@@ -239,6 +267,15 @@ public final class RemoteDesktopSession {
     /// The host announced the active encoding clarity tier (`stream-quality`).
     public var onQualityChange: ((StreamQuality) -> Void)?
 
+    /// The computer left out a click and waits for a better one.
+    public var onClickWithheld: ((WithheldClick) -> Void)?
+    /// Where somebody types now, nil for nowhere (or nowhere the computer knows). Only while `watchesTyping`.
+    public var onTypingPlace: ((TypingPlace?) -> Void)?
+    /// Asks the computer to say where somebody types. Kept over reconnects until set to false.
+    public var watchesTyping = false {
+        didSet { if watchesTyping != oldValue { sendTypingWatch() } }
+    }
+
     /// What this device can play (`DesktopVideoPlayer.codecs`), offered to the host when the stream starts. A host that can
     /// encode answers with video packets (`onVideo`), any other with image tiles (`onBatch`). Empty: tiles only.
     public var videoCodecs: [DesktopVideoPacket.Codec] = []
@@ -342,7 +379,8 @@ public final class RemoteDesktopSession {
         stop()
         owner = nil
         onBatch = nil; onStateChange = nil; onScreen = nil; onReset = nil; onMonitors = nil; onInputRejected = nil; onQualityChange = nil
-        onVideo = nil; onVideoStopped = nil
+        onVideo = nil; onVideoStopped = nil; onClickWithheld = nil; onTypingPlace = nil
+        watchesTyping = false
     }
 
     // MARK: lifecycle
@@ -636,10 +674,13 @@ public final class RemoteDesktopSession {
         try? send("mouse-move", ["x": move.x, "y": move.y])
     }
 
-    public func click(x: Double, y: Double, button: Button = .left, double: Bool = false) throws {
+    /// - Parameter smallest: what is smaller than this (percent of the screen) is not clicked; `onClickWithheld` tells. Nil clicks
+    ///   whatever is there, and so does a host without `ScreenInfo.assist`.
+    public func click(x: Double, y: Double, button: Button = .left, double: Bool = false, smallest: DesktopZoom.Size? = nil) throws {
         guard Self.finite(x, y) else { return }
         var payload = Self.point(x, y, ["button": button.rawValue])
         if double { payload["double"] = true }
+        if let smallest, screen?.assist != nil { payload["smallest"] = ["w": smallest.width, "h": smallest.height] }
         try pointerEvent("mouse-click", payload)
     }
 
@@ -897,6 +938,8 @@ public final class RemoteDesktopSession {
             conn.on("stream-quality") { [weak self] items in self?.handleStreamQuality(items) },
             conn.on("video-bin-v1") { [weak self] items in self?.handleVideo(items) },
             conn.on("video-stopped") { [weak self] items in self?.handleVideoStopped(items) },
+            conn.on("click-withheld") { [weak self] items in self?.handleClickWithheld(items) },
+            conn.on("typing-place") { [weak self] items in self?.handleTypingPlace(items) },
         ]
     }
 
@@ -909,6 +952,48 @@ public final class RemoteDesktopSession {
     /// Asks a macOS host to open System Settings -> Accessibility and trigger the native TCC prompt for 9Vibe.
     public func requestHostAccessibilityPrompt() throws {
         try send("request-accessibility")
+    }
+
+    // MARK: what is on the desktop
+
+    private static func size(_ any: Any?) -> DesktopZoom.Size? {
+        guard let d = any as? [String: Any], let w = WireNumber.double(d["width"], in: 1...Double(maxCanvasEdge)),
+              let h = WireNumber.double(d["height"], in: 1...Double(maxCanvasEdge)) else { return nil }
+        return DesktopZoom.Size(width: w, height: h)
+    }
+
+    private func sendTypingWatch() {
+        // Off is always said: the computer may have stopped offering it after it was switched on.
+        guard started, screen?.assist != nil || !watchesTyping else { return }
+        try? send("typing-watch", ["on": watchesTyping])
+    }
+
+    private func handleClickWithheld(_ items: [Any]) {
+        guard started, let d = items.first as? [String: Any], let x = WireNumber.double(d["x"], in: 0...100), let y = WireNumber.double(d["y"], in: 0...100) else { return }
+        onClickWithheld?(WithheldClick(x: x, y: y, target: DesktopRect(wire: d["rect"])))
+    }
+
+    private func handleTypingPlace(_ items: [Any]) {
+        guard started, watchesTyping else { return }
+        let d = items.first as? [String: Any]
+        guard let rect = DesktopRect(wire: d?["rect"]) else { onTypingPlace?(nil); return }
+        onTypingPlace?(TypingPlace(field: WireNumber.int(d?["field"], in: 0...Int(Int32.max)) ?? 0, rect: rect, isCaret: d?["caret"] as? Bool == true))
+    }
+
+    /// The windows on the computer; nil when it cannot say.
+    public func windows() async throws -> [DesktopWindow]? {
+        guard screen?.assist != nil else { return nil }
+        let answer = try await current().request("desktop-windows", [String: Any](), timeout: 6)
+        return DesktopWindow.list(wire: (answer as? [String: Any])?["windows"])
+    }
+
+    /// Brings a window to the front.
+    /// - Returns: the display it is on and where (percent of that display); nil when it is gone or did not come.
+    public func show(_ window: DesktopWindow) async throws -> (monitor: Int, rect: DesktopRect)? {
+        let answer = try await current().request("desktop-show", ["id": window.id], timeout: 6)
+        guard let shown = (answer as? [String: Any])?["shown"] as? [String: Any], let rect = DesktopRect(wire: shown["rect"]),
+              let monitor = WireNumber.int(shown["monitorIndex"], in: 0...Self.maxMonitorIndex) else { return nil }
+        return (monitor, rect)
     }
 
     // MARK: host events
@@ -930,10 +1015,14 @@ public final class RemoteDesktopSession {
                               originalWidth: WireNumber.int(d["originalWidth"], in: 1...Self.maxCanvasEdge) ?? w,
                               originalHeight: WireNumber.int(d["originalHeight"], in: 1...Self.maxCanvasEdge) ?? h,
                               cursorCaptured: d["cursorCaptured"] as? Bool == true,
-                              inputControlAllowed: (d["inputControlAllowed"] as? Bool) ?? true)
+                              inputControlAllowed: (d["inputControlAllowed"] as? Bool) ?? true,
+                              clickAtOnce: d["clickAtOnce"] as? Bool == true, assist: Self.size(d["assist"]))
+        let couldAssist = screen?.assist != nil && !awaitingScreen
         screen = info
         awaitingScreen = false
         onScreen?(info)
+        // A start of the stream, or one whose video came back, has forgotten it.
+        if !couldAssist, watchesTyping { sendTypingWatch() }
         // A screen size alone proves nothing about capture: the host answers with its monitor's metadata even when the
         // capture itself fails. Only a tile ends the waiting.
     }

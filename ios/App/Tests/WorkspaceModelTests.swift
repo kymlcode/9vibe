@@ -1340,17 +1340,17 @@ final class RemoteDesktopVerticalCenteringAndAgentIconTests: XCTestCase {
             width: 2992, height: 1934, tileWidth: 128, tileHeight: 128, tileCount: 384,
             scaleFactor: 1, originalWidth: 1496, originalHeight: 967, cursorCaptured: false
         )
-        coordinator.update(mode: .touchpad, screen: macScreen, fitRequest: 0, fillRequest: 0, keyboardVisible: false, streaming: true)
+        coordinator.update(mode: .touchpad, screen: macScreen, fitRequest: 0, fillRequest: 0, zoomRequest: nil, keyboardVisible: false, streaming: true)
         XCTAssertFalse(scrollView.cursorView.isHidden, "Touchpad mode shows MacPointerView when host frame omits OS cursor")
 
         let fallbackScreen = RemoteDesktopSession.ScreenInfo(
             width: 2992, height: 1934, tileWidth: 128, tileHeight: 128, tileCount: 384,
             scaleFactor: 1, originalWidth: 1496, originalHeight: 967, cursorCaptured: true
         )
-        coordinator.update(mode: .touchpad, screen: fallbackScreen, fitRequest: 0, fillRequest: 0, keyboardVisible: false, streaming: true)
+        coordinator.update(mode: .touchpad, screen: fallbackScreen, fitRequest: 0, fillRequest: 0, zoomRequest: nil, keyboardVisible: false, streaming: true)
         XCTAssertTrue(scrollView.cursorView.isHidden, "Must hide MacPointerView when host frame already captures OS cursor")
 
-        coordinator.update(mode: .direct, screen: macScreen, fitRequest: 0, fillRequest: 0, keyboardVisible: false, streaming: true)
+        coordinator.update(mode: .direct, screen: macScreen, fitRequest: 0, fillRequest: 0, zoomRequest: nil, keyboardVisible: false, streaming: true)
         XCTAssertTrue(scrollView.cursorView.isHidden, "Direct mode always hides local pointer")
         coordinator.teardown()
     }
@@ -1516,5 +1516,98 @@ final class RemoteDesktopVerticalCenteringAndAgentIconTests: XCTestCase {
         XCTAssertEqual(ConversationModel.nextItemLimit(after: 1000), 3500)
         XCTAssertEqual(ConversationModel.nextItemLimit(after: 3500), 10000)
         XCTAssertEqual(ConversationModel.nextItemLimit(after: 10000), 20000)
+    }
+}
+
+// MARK: 1.6: from a session to its window, typing that is followed
+
+extension WorkspaceModelTests {
+    /// A tab desktop model that streams from a Mac which can say where things are.
+    private func assistedDesktop(_ world: HostSessionTests.World, windows: [[String: Any]]) async throws -> (HostSession, RemoteDesktopModel) {
+        let s = session(world)
+        await s.connect()
+        let wire = world.wires[0]
+        let earlier = wire.ackReply
+        wire.ackReply = { event, items in
+            switch event {
+            case "desktop-windows": [["windows": windows] as [String: Any]]
+            case "desktop-show": [["shown": ["monitorIndex": 0, "rect": ["x": 10, "y": 20, "w": 50, "h": 60]]] as [String: Any]]
+            default: earlier?(event, items)
+            }
+        }
+        let model = s.tabDesktopModel
+        model.appeared(hidden: false)
+        model.viewportChanged(width: 390, dpr: 3)
+        wire.deliver("screen-dimensions", [[
+            "width": 1280, "height": 720, "tileWidth": 640, "tileHeight": 360, "tileCount": 4, "scaleFactor": 1.0,
+            "originalWidth": 1280, "originalHeight": 720, "clickAtOnce": true, "assist": ["width": 1280, "height": 720]
+        ] as [String: Any]])
+        var packet = Data()
+        func appendLE(_ v: UInt32) { var le = v.littleEndian; packet.append(Data(bytes: &le, count: 4)) }
+        appendLE(1)
+        var ts = Double(1000).bitPattern.bigEndian
+        packet.append(Data(bytes: &ts, count: 8))
+        let image = Data([0xFF, 0xD8, 0xFF, 0xD9])
+        appendLE(0); appendLE(0); appendLE(0); appendLE(64); appendLE(64); appendLE(UInt32(image.count)); appendLE(1)
+        packet.append(image)
+        wire.deliver("tiles-bin-v2", [packet])
+        try await Task.sleep(nanoseconds: 20_000_000)
+        XCTAssertTrue(model.isStreaming)
+        XCTAssertEqual(model.screen?.clickAtOnce, true)
+        return (s, model)
+    }
+
+    func testGoingToTheWindowOfAProjectBringsItAndZoomsToIt() async throws {
+        let world = HostSessionTests.World()
+        let (_, model) = try await assistedDesktop(world, windows: [
+            ["id": 1, "app": "Finder", "title": "Downloads"],
+            ["id": 2, "app": "TAO", "bundle": "cc.9vibe.mac", "title": "9vibe"],
+            ["id": 7, "app": "Code", "title": "DesktopZoom.swift — 9vibe"]
+        ])
+        model.goToWindow(of: ["/Users/me/src/9vibe/ios", "/Users/me/src/9vibe"])
+        for _ in 0..<50 where model.zoomRequest == nil { try await Task.sleep(nanoseconds: 20_000_000) }
+        let shown = world.wires[0].emitted("desktop-show").last?.first as? [String: Any]
+        XCTAssertEqual(shown?["id"] as? Int, 7, "our own app's window is never the one for a project")
+        XCTAssertEqual(model.zoomRequest?.reason, .window(DesktopRect(x: 10, y: 20, width: 50, height: 60)))
+        XCTAssertNil(model.windowList)
+    }
+
+    func testNoWindowForTheProjectOpensTheListAndSaysWhich() async throws {
+        let world = HostSessionTests.World()
+        let (_, model) = try await assistedDesktop(world, windows: [["id": 1, "app": "Finder", "title": "Downloads"]])
+        model.goToWindow(of: ["/Users/me/src/9vibe"])
+        for _ in 0..<50 where model.windowList == nil { try await Task.sleep(nanoseconds: 20_000_000) }
+        XCTAssertEqual(model.windowList?.missing, "9vibe")
+        XCTAssertEqual(model.windowList?.windows.map(\.id), [1])
+        XCTAssertTrue(world.wires[0].emitted("desktop-show").isEmpty)
+    }
+
+    func testTypingWhereTheComputerDoesNotSayFollowsTheLastClickAndEndsWithTheKeyboard() async throws {
+        let world = HostSessionTests.World()
+        let (_, model) = try await assistedDesktop(world, windows: [])
+        model.autoZoom = true
+        model.click(at: CGPoint(x: 40, y: 50))
+        model.typingChanged(true)
+        XCTAssertEqual((world.wires[0].emitted("typing-watch").last?.first as? [String: Any])?["on"] as? Bool, true)
+        for _ in 0..<60 where model.zoomRequest == nil { try await Task.sleep(nanoseconds: 20_000_000) }
+        guard case .typing(let place)? = model.zoomRequest?.reason else { return XCTFail("no typing zoom: \(String(describing: model.zoomRequest))") }
+        XCTAssertEqual(place.rect.x, 40, accuracy: 0.001)
+        XCTAssertEqual(place.rect.midY, 50, accuracy: 0.001)
+
+        model.typingChanged(false)
+        XCTAssertEqual(model.zoomRequest?.reason, .typingEnded)
+        XCTAssertEqual((world.wires[0].emitted("typing-watch").last?.first as? [String: Any])?["on"] as? Bool, false)
+    }
+
+    func testTheSwitchForEnlargingStopsFollowingTyping() async throws {
+        let world = HostSessionTests.World()
+        let (_, model) = try await assistedDesktop(world, windows: [])
+        model.autoZoom = false
+        model.click(at: CGPoint(x: 40, y: 50))
+        model.typingChanged(true)
+        try await Task.sleep(nanoseconds: 750_000_000)
+        XCTAssertNotEqual(model.zoomRequest.map { if case .typing = $0.reason { true } else { false } }, true)
+        XCTAssertNotEqual((world.wires[0].emitted("typing-watch").last?.first as? [String: Any])?["on"] as? Bool, true)
+        model.autoZoom = true
     }
 }

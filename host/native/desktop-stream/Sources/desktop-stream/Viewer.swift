@@ -124,7 +124,7 @@ final class Viewer {
             // A still screen brings no new picture by itself, and what is shown was made for less.
             if request.bitrate > before.bitrate { gate.sharpen() }
             if request.scale > before.scale, current != nil, gate.keyRequested() { encode(refinement: false) }
-        case .open, .close, .ping: break
+        case .open, .close, .ping, .hit, .typing, .windows, .show: break
         }
     }
 

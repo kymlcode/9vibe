@@ -71,6 +71,8 @@ export class ResourceManager {
       clientData.isStreaming = false;
       clientData.video?.stop();
       clientData.video = null;
+      clientData.assist?.stop();
+      clientData.assist = null;
       if (clientData?.streamingTimeout) {
         clearTimeout(clientData.streamingTimeout);
         clientData.streamingTimeout = null;

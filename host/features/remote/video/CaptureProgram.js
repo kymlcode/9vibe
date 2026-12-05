@@ -5,6 +5,8 @@ import { REMOTE_CONFIG } from "../REMOTE_CONFIG.js";
 import { HELPER_EVENT, HELPER_VIDEO, HelperReader } from "./videoPacket.js";
 import { remoteLog } from "../utils/remoteLog.js";
 
+const ANSWERS = new Set(["hit", "windows", "shown"]);
+
 export class CaptureProgram {
   /**
    * @param {object} options
@@ -17,6 +19,8 @@ export class CaptureProgram {
     this.spawnProcess = spawnProcess;
     this.child = null;
     this.viewers = new Map();
+    this.questions = new Map();
+    this.typingWatchers = new Map();
     this.lastNumber = 0;
     this.pingTimer = null;
   }
@@ -50,6 +54,36 @@ export class CaptureProgram {
     };
   }
 
+  /**
+   * Asks the running program something about the desktop (`hit`, `windows`, `show` in Command.swift).
+   * @returns {Promise<object|null>} its answer; null when no program runs or it does not answer in time
+   */
+  ask(question, timeoutMs) {
+    if (!this.child) return Promise.resolve(null);
+    const number = this.lastNumber = this.lastNumber + 1;
+    return new Promise((resolve) => {
+      const timer = setTimeout(() => this._answer(number, null), timeoutMs);
+      this.questions.set(number, (answer) => { clearTimeout(timer); resolve(answer); });
+      this._write({ ...question, viewer: number });
+    });
+  }
+
+  _answer(number, answer) {
+    const resolve = this.questions.get(number);
+    this.questions.delete(number);
+    resolve?.(answer);
+  }
+
+  /** `onPlace(event)` with the place where the person types, now and whenever it changes. @returns {() => void} ends it */
+  watchTyping(onPlace) {
+    const number = this.lastNumber = this.lastNumber + 1;
+    this.typingWatchers.set(number, onPlace);
+    this._write({ op: "typing", on: true, viewer: number });
+    return () => {
+      if (this.typingWatchers.delete(number)) this._write({ op: "typing", on: false, viewer: number });
+    };
+  }
+
   // The others may be looking at a still screen, where no news is normal. A program that does not answer takes them along.
   _ping(viewer) {
     if (this.pingTimer || !this.child) return;
@@ -75,6 +109,7 @@ export class CaptureProgram {
       return;
     }
     this.child = child;
+    for (const number of this.typingWatchers.keys()) this._write({ op: "typing", on: true, viewer: number });
     const gone = (reason) => {
       if (this.child !== child) return;
       this.child = null;
@@ -109,6 +144,8 @@ export class CaptureProgram {
     try { event = JSON.parse(body.toString("utf8")); } catch { return; }
     if (event.event === "warning") remoteLog.warn(`desktop-stream: ${event.message}`);
     if (event.event === "pong") this._gotPong();
+    if (event.event === "typing") this.typingWatchers.get(number)?.(event);
+    if (ANSWERS.has(event.event)) this._answer(number, event);
     if (event.event === "stats") remoteLog.stats(`desktop-stream ${number} ${JSON.stringify(event)}`);
     if (event.event !== "error") return;
     const viewer = this.viewers.get(number);
@@ -124,6 +161,7 @@ export class CaptureProgram {
     const viewers = [...this.viewers.values()];
     this.viewers.clear();
     clearTimeout(this.idleTimer);
+    for (const number of [...this.questions.keys()]) this._answer(number, null);
     for (const viewer of viewers) viewer.onEnd(reason);
   }
 

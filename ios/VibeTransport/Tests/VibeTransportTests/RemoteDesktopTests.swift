@@ -1170,6 +1170,88 @@ final class RemoteDesktopTests: XCTestCase {
         assertPayload(r.wire, "mouse-click", ["x": 3.0, "y": 4.0, "button": "middle"], 3)
     }
 
+    // MARK: what is on the desktop (shared/protocol.md 11a-3)
+
+    private func assisting() -> [Any] {
+        var d = dims()[0] as! [String: Any]
+        d["clickAtOnce"] = true
+        d["assist"] = ["width": 1728, "height": 1117]
+        return [d]
+    }
+
+    func testAClickWithASmallestSizeAndItsAnswer() async throws {
+        let r = try await streaming()
+        let smallest = DesktopZoom.Size(width: 2, height: 3)
+        try r.session.click(x: 5, y: 6, smallest: smallest)
+        assertPayload(r.wire, "mouse-click", ["x": 5.0, "y": 6.0, "button": "left"])
+        XCTAssertEqual(r.session.screen?.clickAtOnce, false, "a host that does not say so")
+        r.wire.deliver("screen-dimensions", assisting())
+        XCTAssertEqual(r.session.screen?.clickAtOnce, true)
+        XCTAssertEqual(r.session.screen?.assist, .init(width: 1728, height: 1117))
+        try r.session.click(x: 5, y: 6, smallest: smallest)
+        assertPayload(r.wire, "mouse-click", ["x": 5.0, "y": 6.0, "button": "left", "smallest": ["w": 2.0, "h": 3.0]], 1)
+        var withheld: [RemoteDesktopSession.WithheldClick] = []
+        r.session.onClickWithheld = { withheld.append($0) }
+        r.wire.deliver("click-withheld", [["x": 5.0, "y": 6.0, "rect": ["x": 4, "y": 5, "w": 1, "h": 1]] as [String: Any]])
+        r.wire.deliver("click-withheld", [["x": 5.0, "y": 6.0] as [String: Any]])
+        for bad: Any in ["x", ["x": 101, "y": 1], [:] as [String: Any]] { r.wire.deliver("click-withheld", [bad]) }
+        XCTAssertEqual(withheld, [.init(x: 5, y: 6, target: DesktopRect(x: 4, y: 5, width: 1, height: 1)), .init(x: 5, y: 6, target: nil)])
+    }
+
+    func testTheTypingPlaceIsWatchedOverEveryStartOfTheStream() async throws {
+        let r = try await started()
+        var places: [RemoteDesktopSession.TypingPlace?] = []
+        r.session.onTypingPlace = { places.append($0) }
+        r.session.watchesTyping = true
+        r.wire.deliver("screen-dimensions", dims())
+        XCTAssertEqual(r.wire.emitted("typing-watch").count, 0, "the host cannot say yet")
+        r.wire.deliver("screen-dimensions", assisting())
+        r.wire.deliver("screen-dimensions", assisting())
+        assertPayload(r.wire, "typing-watch", ["on": true])
+        XCTAssertEqual(r.wire.emitted("typing-watch").count, 1, "once")
+        r.wire.deliver("typing-place", [["field": 2, "rect": ["x": 1, "y": 2, "w": 0, "h": 1.5], "caret": true] as [String: Any]])
+        r.wire.deliver("typing-place", [[:] as [String: Any]])
+        XCTAssertEqual(places, [.init(field: 2, rect: DesktopRect(x: 1, y: 2, width: 0, height: 1.5), isCaret: true), nil])
+        r.session.stop()
+        try r.session.start(viewerWidth: 390, dpr: 3)
+        r.wire.deliver("screen-dimensions", assisting())
+        XCTAssertEqual(r.wire.emitted("typing-watch").count, 2, "a new stream has forgotten it")
+        r.session.watchesTyping = false
+        assertPayload(r.wire, "typing-watch", ["on": false], 2)
+        r.wire.deliver("typing-place", [["field": 3, "rect": ["x": 1, "y": 2, "w": 0, "h": 1.5]] as [String: Any]])
+        XCTAssertEqual(places.count, 2, "one that was still on its way")
+        // The computer stops offering it (the permission was taken away) while the phone watches: off is still said.
+        r.session.watchesTyping = true
+        XCTAssertEqual(r.wire.emitted("typing-watch").count, 4)
+        r.wire.deliver("screen-dimensions", dims())
+        r.session.watchesTyping = false
+        assertPayload(r.wire, "typing-watch", ["on": false], 4)
+    }
+
+    func testWindows() async throws {
+        let r = try await streaming()
+        r.wire.ackReply = { event, _ in
+            switch event {
+            case "desktop-windows": [["windows": [["id": 5, "app": "Xcode", "title": "9vibe"]]] as [String: Any]]
+            case "desktop-show": [["shown": ["monitorIndex": 1, "rect": ["x": -5, "y": 0, "w": 50, "h": 50]]] as [String: Any]]
+            default: nil
+            }
+        }
+        let none = try await r.session.windows()
+        XCTAssertNil(none, "an older host is not asked")
+        XCTAssertEqual(r.wire.emitted("desktop-windows").count, 0)
+        r.wire.deliver("screen-dimensions", assisting())
+        let windows = try await r.session.windows()
+        XCTAssertEqual(windows, [DesktopWindow(id: 5, app: "Xcode", title: "9vibe")])
+        let shown = try await r.session.show(windows![0])
+        XCTAssertEqual(shown?.monitor, 1)
+        XCTAssertEqual(shown?.rect, DesktopRect(x: -5, y: 0, width: 50, height: 50))
+        assertPayload(r.wire, "desktop-show", ["id": 5])
+        r.wire.ackReply = { _, _ in [["shown": NSNull()] as [String: Any]] }
+        let gone = try await r.session.show(windows![0])
+        XCTAssertNil(gone)
+    }
+
     func testPressReleaseAndDragSelectPayloads() async throws {
         let r = try await streaming()
         try r.session.press(x: 10, y: 20)

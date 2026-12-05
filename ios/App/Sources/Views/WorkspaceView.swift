@@ -1057,6 +1057,22 @@ struct WorkspaceView: View {
                 .background(theme.swiftUISurfaceElevated, in: Capsule())
                 .overlay(Capsule().strokeBorder(theme.swiftUIBorder, lineWidth: 0.75))
                 .accessibilityIdentifier("canvas-mode-switcher")
+
+                if let terminalID = model.pane(for: block.id)?.terminalID {
+                    Button {
+                        dismissKeyboard()
+                        app.showOnComputer(currentSession, terminalID: terminalID)
+                    } label: {
+                        Image(systemName: "display")
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(theme.swiftUIMuted)
+                            .frame(width: 26, height: 22)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Show on computer")
+                    .accessibilityIdentifier("canvas-show-on-computer")
+                }
             }
 
             if workspace.activeTiledArrangement != nil {

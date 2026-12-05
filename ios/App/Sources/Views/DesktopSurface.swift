@@ -173,7 +173,7 @@ struct DesktopSurface: UIViewRepresentable {
         view.showsVideo = model.showsVideo
         view.ensureDisplayLinkWired(wake: model.isStreaming)
         context.coordinator.update(mode: model.mode, screen: model.screen, fitRequest: model.fitRequest,
-                                   fillRequest: model.fillRequest,
+                                   fillRequest: model.fillRequest, zoomRequest: model.zoomRequest,
                                    keyboardVisible: model.keyboardVisible, streaming: model.isStreaming)
     }
 
@@ -245,6 +245,13 @@ struct DesktopSurface: UIViewRepresentable {
         private var appliedFit = 0
         private var appliedFill = 0
         private var appliedSize: (Int, Int)?
+        private var appliedZoom = 0
+
+        /// The last tap in direct mode: where it clicked (percent), where the finger was in the view, and whether it was a double.
+        private var lastTap: (target: CGPoint, finger: CGPoint, isDouble: Bool)?
+        /// The text field the picture was enlarged for, and whether it is still as that left it: then closing the keyboard undoes it.
+        private var typingField: Int?
+        private var isZoomedForTyping = false
 
         init(model: RemoteDesktopModel) { self.model = model }
 
@@ -269,6 +276,14 @@ struct DesktopSurface: UIViewRepresentable {
             view.onLayout = { [weak self, weak view] size in
                 guard let self, let view else { return }
                 self.model.viewportChanged(width: size.width, dpr: Double(view.traitCollection.displayScale))
+                // The keyboard came up and took a part of the view: the place where one types may be under it.
+                DispatchQueue.main.async { [weak self] in
+                    guard let self, self.model.isTyping, let place = self.model.typingPlace else { return }
+                    self.show(.typing(place))
+                }
+            }
+            view.onShowsWhole = { [weak self] whole in
+                DispatchQueue.main.async { if let self, self.model.isZoomedIn == whole { self.model.isZoomedIn = !whole } }
             }
             view.onZoomChange = { [weak self] relative in
                 self?.model.zoomChanged(relativeZoom: relative)
@@ -307,7 +322,7 @@ struct DesktopSurface: UIViewRepresentable {
         }
 
         func update(mode: RemoteDesktopModel.Mode, screen: RemoteDesktopSession.ScreenInfo?, fitRequest: Int,
-                    fillRequest: Int, keyboardVisible: Bool, streaming: Bool) {
+                    fillRequest: Int, zoomRequest: RemoteDesktopModel.ZoomRequest?, keyboardVisible: Bool, streaming: Bool) {
             guard let view else { return }
             if let screen, appliedSize?.0 != screen.width || appliedSize?.1 != screen.height {
                 appliedSize = (screen.width, screen.height)
@@ -321,6 +336,12 @@ struct DesktopSurface: UIViewRepresentable {
             if appliedFit != fitRequest {
                 appliedFit = fitRequest
                 view.fitToWindow()
+            }
+            if let zoomRequest, appliedZoom != zoomRequest.number {
+                // A view that was just made did not see the old ones, and must not act on one from long ago.
+                let isNew = appliedZoom != 0 || Date().timeIntervalSince(zoomRequest.made) < 1.5
+                appliedZoom = zoomRequest.number
+                if isNew { show(zoomRequest.reason) }
             }
             if appliedMode != mode {
                 appliedMode = mode
@@ -410,7 +431,53 @@ struct DesktopSurface: UIViewRepresentable {
             view.pinchGestureRecognizer?.isEnabled = true
         }
 
+        // MARK: showing a place larger
+
+        private func show(_ reason: RemoteDesktopModel.ZoomRequest.Reason) {
+            guard let view, let computer = model.computerSize else { return }
+            let zoom = DesktopZoom(computer: computer, view: view.viewSize)
+            let now = view.scale(of: computer)
+            switch reason {
+            case .target(let rect, let point):
+                // Only for the tap that was held back, and not when a second one made it a double click, which is not held back.
+                guard let tap = lastTap, !tap.isDouble, hypot(tap.target.x - point.x, tap.target.y - point.y) < 0.01 else { return }
+                lastTap = nil
+                let scale = zoom.scale(forTarget: rect, from: now)
+                // What was aimed at stays under the finger, so the second tap goes to the same place.
+                let middle = rect.map { DesktopZoom.Point(x: $0.midX, y: $0.midY) } ?? .init(x: Double(point.x), y: Double(point.y))
+                let isWide = rect.map { $0.width / 100 * computer.width * scale > Double(view.bounds.width) * 0.6 } ?? false
+                let aim = isWide ? DesktopZoom.Point(x: Double(point.x), y: middle.y) : middle
+                view.move(to: zoom.offset(of: aim, at: .init(x: Double(tap.finger.x), y: Double(tap.finger.y)), scale: scale), scale: scale, of: computer)
+                isZoomedForTyping = false
+                if let rect { view.showTarget(rect) }
+                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                model.explainZoom()
+            case .typing(let place):
+                let scale = typingField == place.field ? now : zoom.scale(forLine: place.rect, from: now)
+                typingField = place.field
+                if scale > now { isZoomedForTyping = isZoomedForTyping || view.showsWhole }
+                // Enlarged around the place itself, from where it is in the view now.
+                let caret = DesktopZoom.Point(x: place.rect.x, y: place.rect.y)
+                let finger = DesktopZoom.Point(x: place.rect.x / 100 * computer.width * now - view.corner.x, y: place.rect.y / 100 * computer.height * now - view.corner.y)
+                let from = scale > now ? zoom.offset(of: caret, at: finger, scale: scale) : view.corner
+                let to = zoom.offset(following: place.rect, from: from, scale: scale)
+                guard scale > now || abs(to.x - view.corner.x) > 0.5 || abs(to.y - view.corner.y) > 0.5 else { return }
+                view.move(to: to, scale: scale, of: computer)
+            case .typingEnded:
+                typingField = nil
+                if isZoomedForTyping { view.showWhole() }
+                isZoomedForTyping = false
+            case .window(let rect):
+                let scale = zoom.scale(forWindow: rect)
+                view.move(to: zoom.offset(of: .init(x: rect.midX, y: rect.midY), at: .init(x: zoom.view.width / 2, y: zoom.view.height / 2), scale: scale), scale: scale, of: computer)
+                isZoomedForTyping = false
+            }
+        }
+
         // MARK: UIScrollViewDelegate
+
+        /// From here on the picture is where the person put it.
+        func scrollViewWillBeginZooming(_ scrollView: UIScrollView, with sceneView: UIView?) { isZoomedForTyping = false }
 
         func viewForZooming(in scrollView: UIScrollView) -> UIView? { view?.contentView }
 
@@ -464,25 +531,49 @@ struct DesktopSurface: UIViewRepresentable {
             let direct = model.mode == .direct
             // A tap in the black margin around the picture is not a tap on the screen.
             let target: CGPoint? = direct ? view.percent(of: g.contentLocation) : nil
-            if direct, target == nil { return }
+            if direct && target == nil { return }
+            let atOnce = model.screen?.clickAtOnce == true
             switch sequencer.tap(x: Double(g.windowLocation.x), y: Double(g.windowLocation.y), time: now) {
             case .double:
                 doubleTapTask?.cancel(); doubleTapTask = nil
-                model.click(double: true, at: target)
+                // Both halves of a double click have to go to the same place, and the finger comes down a little beside the first.
+                let first = atOnce && direct ? lastTap?.target ?? target : target
+                model.click(double: true, at: first)
+                lastTap?.isDouble = true
                 view.showClickPulse(percent: model.cursor)
             case .deferSingle(let token):
-                // A double click must not be preceded by a single one: the single click waits for the second tap.
+                // While the picture moves to a place it was sent to, the finger is not on what it was aimed at.
+                guard !(direct && view.isMoving) else { sequencer.cancel(); return }
+                lastTap = target.map { target in
+                    let inView = view.contentView.convert(point(of: target, in: view), to: view)
+                    return (target, CGPoint(x: inView.x - view.bounds.minX, y: inView.y - view.bounds.minY), false)
+                }
                 doubleTapTask?.cancel()
+                if atOnce {
+                    clickOnce(at: target, in: view)
+                    break
+                }
+                // A double click must not be preceded by a single one: the single click waits for the second tap.
                 doubleTapTask = Task { [weak self] in
                     try? await Task.sleep(nanoseconds: UInt64(TouchPolicy.doubleTapWindow * 1_000_000_000))
-                    guard !Task.isCancelled, let self else { return }
-                    if self.sequencer.windowEnded(token: token) {
-                        self.model.click(at: target)
-                        self.view?.showClickPulse(percent: self.model.cursor)
-                    }
+                    guard !Task.isCancelled, let self, let view = self.view else { return }
+                    if self.sequencer.windowEnded(token: token) { self.clickOnce(at: target, in: view) }
                 }
             }
-            if let view = self.view { view.placeCursor(percent: model.cursor, follow: false) }
+            view.placeCursor(percent: model.cursor, follow: false)
+        }
+
+        private func point(of percent: CGPoint, in view: DesktopScrollView) -> CGPoint {
+            CGPoint(x: percent.x / 100 * view.contentView.bounds.width, y: percent.y / 100 * view.contentView.bounds.height)
+        }
+
+        private func clickOnce(at target: CGPoint?, in view: DesktopScrollView) {
+            var smallest: DesktopZoom.Size?
+            if target != nil, model.autoZoom, let computer = model.computerSize {
+                smallest = DesktopZoom(computer: computer, view: view.viewSize).smallestTarget(at: view.scale(of: computer))
+            }
+            model.click(at: target, smallest: smallest)
+            view.showClickPulse(percent: model.cursor)
         }
 
         @objc private func twoFingerTapped(_ g: DesktopTapRecognizer) {

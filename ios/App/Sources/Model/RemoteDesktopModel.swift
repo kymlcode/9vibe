@@ -31,10 +31,11 @@ final class RemoteDesktopModel {
     private static let controlKey = "remoteDesktopControlShortcuts"
     private static let qualityKey = "remoteDesktopQualityMode"
     private static let statsKey = "remoteDesktopStats"
+    private static let autoZoomKey = "remoteDesktopAutoZoom"
     private static func monitorKey(for profileID: UUID) -> String { "remoteDesktopMonitor.\(profileID.uuidString)" }
 
     @ObservationIgnored let host: HostSession
-    @ObservationIgnored private let desktop: RemoteDesktopSession
+    @ObservationIgnored let desktop: RemoteDesktopSession
     /// The picture when the computer sends image tiles, and its size in both cases.
     @ObservationIgnored let renderer = DesktopRenderer()
     /// The picture when the computer sends hardware video.
@@ -53,6 +54,20 @@ final class RemoteDesktopModel {
     private(set) var showsVideo = false
     /// The readout of frame rate, delay and data rate on the picture.
     var showsStats: Bool { didSet { UserDefaults.standard.set(showsStats, forKey: Self.statsKey) } }
+    /// Enlarge the picture where something is too small to hit, and where somebody types.
+    var autoZoom: Bool {
+        didSet {
+            UserDefaults.standard.set(autoZoom, forKey: Self.autoZoomKey)
+            if !autoZoom { zoom(to: .typingEnded) }
+            followTyping()
+        }
+    }
+    /// What the view was last asked to show larger, and why.
+    var zoomRequest: ZoomRequest?
+    /// The picture shows a part of the screen: the button that brings back the whole one is there.
+    var isZoomedIn = false
+    /// The computer's windows, while the list of them is open.
+    var windowList: WindowList?
     private(set) var screen: RemoteDesktopSession.ScreenInfo?
     private(set) var monitors: [RemoteDesktopSession.Monitor] = []
     private(set) var activeMonitor: Int?
@@ -73,6 +88,16 @@ final class RemoteDesktopModel {
     private(set) var fitRequest = 0
     /// Bumped to scale the picture to fill 100% of the screen (immersive maximized mode).
     private(set) var fillRequest = 0
+
+    // The state of RemoteDesktopAssist.swift.
+    @ObservationIgnored var isTyping = false
+    @ObservationIgnored var typingPlace: RemoteDesktopSession.TypingPlace?
+    /// Where the last click went, for a computer that does not say where somebody types.
+    @ObservationIgnored var lastClick: CGPoint?
+    @ObservationIgnored var typingFallback: Task<Void, Never>?
+    @ObservationIgnored var windowTask: Task<Void, Never>?
+    /// A window on another display: shown when that display's picture is there.
+    @ObservationIgnored var awaitedWindow: (monitor: Int, rect: DesktopRect)?
 
     @ObservationIgnored private var viewer: (width: Double, dpr: Double)?
     @ObservationIgnored private var relativeZoom = 1.0
@@ -145,6 +170,7 @@ final class RemoteDesktopModel {
         mode = UserDefaults.standard.string(forKey: Self.modeKey).flatMap(Mode.init(rawValue:)) ?? .touchpad
         controlShortcuts = UserDefaults.standard.bool(forKey: Self.controlKey)
         showsStats = UserDefaults.standard.bool(forKey: Self.statsKey)
+        autoZoom = UserDefaults.standard.object(forKey: Self.autoZoomKey) as? Bool ?? true
         let savedQuality = UserDefaults.standard.string(forKey: Self.qualityKey)
             .flatMap(RemoteDesktopSession.QualityMode.init(rawValue:)) ?? .auto
         qualityMode = savedQuality
@@ -190,10 +216,13 @@ final class RemoteDesktopModel {
         desktop.onStateChange = { [weak self] state in
             guard let self else { return }
             self.desktopState = state
-            if state == .streaming { self.hasCachedFrame = true }
+            if state == .streaming { self.hasCachedFrame = true; self.showAwaitedWindow() }
             self.controls.streamingChanged(state)
             if !self.controls.allowsInput { self.armed = [] }
         }
+        desktop.onClickWithheld = { [weak self] click in self?.clickWithheld(click) }
+        desktop.onTypingPlace = { [weak self] place in self?.typingPlaceChanged(place) }
+        desktop.watchesTyping = isTyping && autoZoom
         desktop.onInputRejected = { [weak self] in self?.showNotice(String(localized: "The computer is still busy typing. Some input was dropped.")) }
         desktop.onScreen = { [weak self] info in self?.screenChanged(info) }
         desktop.onReset = { [weak self] in
@@ -289,6 +318,8 @@ final class RemoteDesktopModel {
         guard obscured != hidden else { return }
         obscured = hidden
         if hidden { disarm(.screenClosed) }
+        // Looking for a window is for the screen in front of somebody.
+        if hidden { windowTask?.cancel(); windowTask = nil }
         if hidden {
             UIApplication.shared.isIdleTimerDisabled = false
             startWatchdogTask?.cancel()
@@ -558,6 +589,8 @@ final class RemoteDesktopModel {
         guard desktop.isOwner(self) else { return }
         disarm(.monitorPicked)
         activeMonitor = index
+        lastClick = nil
+        typingPlace = nil
         UserDefaults.standard.set(index, forKey: Self.monitorKey(for: host.profile.id))
         try? desktop.selectMonitor(index)
     }
@@ -621,12 +654,14 @@ final class RemoteDesktopModel {
         try? desktop.moveMouse(x: cursor.x, y: cursor.y)
     }
 
-    func click(button: RemoteDesktopSession.Button = .left, double: Bool = false, at point: CGPoint? = nil) {
+    /// - Parameter smallest: what is smaller than this is not clicked but shown larger (percent of the screen).
+    func click(button: RemoteDesktopSession.Button = .left, double: Bool = false, at point: CGPoint? = nil, smallest: DesktopZoom.Size? = nil) {
         recoverOwnershipIfNeededForInput()
         guard isStreaming else { return }
         if let point { cursor = clamped(point) }
+        lastClick = cursor
         try? desktop.boostStream()
-        try? desktop.click(x: cursor.x, y: cursor.y, button: button, double: double)
+        try? desktop.click(x: cursor.x, y: cursor.y, button: button, double: double, smallest: smallest)
     }
 
     func beginDrag(at point: CGPoint? = nil) {
@@ -692,7 +727,7 @@ final class RemoteDesktopModel {
         }
     }
 
-    private func showNotice(_ text: String) {
+    func showNotice(_ text: String) {
         refusedKey = text
         refusalTimer?.cancel()
         refusalTimer = Task { [weak self] in

@@ -5,6 +5,7 @@ import { createLogger } from "../../../lib/logger.js";
 import { DragMeter } from "../utils/dragMeter.js";
 import { remoteLog } from "../utils/remoteLog.js";
 import { inputPipeline, isPlainObject, finiteNumber } from "./InputPipeline.js";
+import { readSmallest } from "../assist/DesktopAssist.js";
 
 const log = createLogger("cursorShape");
 
@@ -161,10 +162,19 @@ export class MouseHandler {
       if (x === null || y === null) return;
       const button = BUTTONS.has(data.button) ? data.button : "left";
       const double = data.double === true;
-      this._submit(socket, () => {
+      // A double click is never held back: the person aimed at that place twice.
+      const smallest = double ? null : readSmallest(data.smallest);
+      this._submit(socket, async () => {
         try {
           const clientData = this.resourceManager.getClient(socket.id);
           if (!clientData) return;
+
+          // Too small to be hit with a finger at this zoom: the viewer zooms in and asks again (shared/protocol.md 11a-3).
+          if (smallest && clientData.assist) {
+            const small = await clientData.assist.smallTarget({ x, y }, smallest);
+            if (small && !small.moved) protocol?.emit?.("click-withheld", { x, y, ...small });
+            if (small || this.resourceManager.getClient(socket.id) !== clientData) return;
+          }
 
           const { x: finalX, y: finalY } = this._resolvePoint(socket, x, y);
           robot.moveMouse(finalX, finalY);

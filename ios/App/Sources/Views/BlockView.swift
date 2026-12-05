@@ -273,6 +273,11 @@ struct BlockView: View {
             if case .terminal = block.kind {
                 blockModeToggle
             }
+            if case .terminal = block.kind, let session = blockSession, let terminalID = model.pane(for: block.id)?.terminalID {
+                headerButton("display", label: "Show on computer", id: "block-show-on-computer") {
+                    app.showOnComputer(session, terminalID: terminalID)
+                }
+            }
             if case .terminal = block.kind, let session = blockSession, let pane = model.pane(for: block.id) {
                 TerminalMenu(
                     model: model,

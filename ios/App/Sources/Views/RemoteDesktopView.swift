@@ -220,8 +220,16 @@ struct RemoteDesktopView: View {
             // Re-fit remote desktop cleanly to the updated left viewport width after the slide animation settles.
             Task { @MainActor in
                 try? await Task.sleep(nanoseconds: 220_000_000)
+                // The picture follows the place one types in by now: fitting would throw that away.
+                if open && model.isTyping && model.autoZoom && model.isZoomedIn { return }
                 if isImmersive { model.fill() } else { model.fit() }
             }
+        }
+        .onChange(of: anyKeyboardVisible) { _, open in model.typingChanged(open) }
+        .onChange(of: model.windowList) { _, list in
+            guard let list else { return }
+            model.windowList = nil
+            presentWindowList(list)
         }
         .onAppear {
             model.appeared(token: mountToken, hidden: hidden)
@@ -400,8 +408,49 @@ struct RemoteDesktopView: View {
             }
             if let notice = model.refusedKey { refusalToast(notice) }
             if !model.composing.isEmpty { composingPreview }
+            if model.isZoomedIn && model.notice == .none && controlling { wholeScreenButton }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    /// Back from an enlarged part to the whole screen in one tap.
+    private var wholeScreenButton: some View {
+        Button {
+            if isImmersive { model.fill() } else { model.fit() }
+        } label: {
+            Image(systemName: "arrow.down.right.and.arrow.up.left.rectangle")
+                .font(.system(size: 15, weight: .semibold))
+                .foregroundStyle(theme.swiftUIForeground)
+                .frame(width: 38, height: 38)
+                .background(theme.swiftUISurfaceElevated.opacity(theme.isLight ? 0.88 : 0.72), in: Circle())
+                .overlay(Circle().strokeBorder(theme.swiftUIBorder, lineWidth: 0.8))
+        }
+        .buttonStyle(.plain)
+        .padding(12)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
+        .accessibilityLabel("Whole screen")
+        .accessibilityIdentifier("desktop-whole-screen")
+    }
+
+    private func presentWindowList(_ list: RemoteDesktopModel.WindowList) {
+        let items = list.windows.map { window -> VibeMenuItem in
+            let named = !window.title.isEmpty
+            let app = window.isMinimized ? String(localized: "\(window.app) · minimised") : window.app
+            return VibeMenuItem(
+                id: "desktop-window-\(window.id)",
+                title: named ? window.title : window.app,
+                subtitle: named ? app : (window.isMinimized ? String(localized: "Minimised") : nil),
+                symbol: window.isMinimized ? "menubar.dock.rectangle" : "macwindow"
+            ) {
+                model.show(window)
+            }
+        }
+        activeMenuSheet = VibeMenuSpec(
+            title: String(localized: "Windows"),
+            symbol: "macwindow.on.rectangle",
+            accessibilityID: "desktop-windows-sheet",
+            sections: [VibeMenuSection(title: list.missing.map { String(localized: "No window shows “\($0)”") }, items: items)]
+        )
     }
 
     // MARK: toolbar
@@ -788,6 +837,28 @@ struct RemoteDesktopView: View {
                 VibeMenuItem(title: String(localized: "Fit to window"), symbol: "viewfinder") {
                     model.fit()
                 },
+            ]))
+            var view: [VibeMenuItem] = []
+            if model.screen?.assist != nil {
+                view.append(VibeMenuItem(
+                    title: String(localized: "Windows…"),
+                    symbol: "macwindow.on.rectangle",
+                    deferAction: true,
+                    accessibilityID: "desktop-windows"
+                ) {
+                    model.openWindowList()
+                })
+            }
+            view.append(VibeMenuItem(
+                title: String(localized: "Enlarge small targets and typing"),
+                symbol: "plus.magnifyingglass",
+                isSelected: model.autoZoom,
+                accessibilityID: "desktop-auto-zoom"
+            ) {
+                model.autoZoom.toggle()
+            })
+            sections.append(VibeMenuSection(items: view))
+            sections.append(VibeMenuSection(items: [
                 VibeMenuItem(
                     title: String(localized: "Select all & copy"),
                     symbol: "doc.on.doc",

@@ -300,6 +300,10 @@ await test("nobody loses a still screen because another viewer waits in vain, un
     await until(() => a.sent.length === 1, "first");
     const b = rig({ firstPictureMs: 60 }, {}, shared);
     await until(() => b.failures.length === 1, "told");
+    if (hangs) {
+      await until(() => shared.programs[1]?.ops("open").length === 1, "the next process");
+      shared.programs[1].show(shared.programs[1].ops("open")[0].viewer, { key: true });
+    }
     await sleep(150);
     eq([p.ops("ping").length, shared.programs.length, p.exitCode], hangs ? [1, 2, 0] : [1, 1, null], hangs ? "hangs" : "answers");
     eq(a.failures, []);
@@ -441,6 +445,38 @@ await test("asking again goes on with what runs, with a key frame and fresh cred
   eq(streamer.resume({ ...request }), false, "one that gave up is not taken again");
 });
 
+await test("questions to the program: answered, in time or not at all, and the typing place is watched over a new process", async () => {
+  const { program, programs } = fakeProgram({ programIdleMs: 0 });
+  eq(await program.ask({ op: "windows" }, 1000), null, "no program runs, and none is started for it");
+  const places = [];
+  const unwatch = program.watchTyping((e) => places.push(e.field));
+  const request = { bounds: "0,0,1000,500", codec: "hevc", bitrate: 1, scale: 1, fps: 60, credits: 3 };
+  const ended = [];
+  const viewer = program.open(request, { onPicture() {}, onEnd: (r) => ended.push(r) });
+  const [p] = programs;
+  await until(() => p.ops("typing").length === 1, "the watch reaches the program");
+  p.tell(p.ops("typing")[0].viewer, { event: "typing", field: 1 });
+  const first = program.ask({ op: "hit", x: 1, y: 2 }, 1000), second = program.ask({ op: "windows" }, 1000);
+  await until(() => p.ops("windows").length === 1, "asked");
+  p.tell(p.ops("windows")[0].viewer, { event: "windows", windows: [] });
+  p.tell(p.ops("hit")[0].viewer, { event: "hit", kind: "unknown" });
+  eq([(await first).kind, (await second).windows], ["unknown", []], "each gets its own answer");
+  eq(await program.ask({ op: "hit", x: 1, y: 2 }, 20), null, "too late");
+  p.tell(p.ops("hit")[1].viewer, { event: "hit", kind: "unknown" });
+  const open = program.ask({ op: "hit", x: 1, y: 2 }, 1000);
+  p.exit(2);
+  eq([await open, ended, program.questions.size], [null, ["exit 2"], 0], "nobody waits for a program that is gone");
+  viewer.close();
+  program.open(request, { onPicture() {}, onEnd() {} });
+  await until(() => programs[1]?.ops("typing").length === 1, "the new process is asked again");
+  programs[1].tell(programs[1].ops("typing")[0].viewer, { event: "typing", field: 2 });
+  await until(() => places.length === 2, "both places");
+  eq(places, [1, 2]);
+  unwatch(); unwatch();
+  await until(() => programs[1].ops("typing").length === 2, "and told when it is over");
+  eq(programs[1].ops("typing")[1].on, false);
+});
+
 await test("the WebSocket carrier: uncompressed, refused when the link stands still", () => {
   const calls = [];
   let buffered = 0;
@@ -475,6 +511,10 @@ if (process.platform === "darwin") {
       if (op === "open") { tell(viewer, { event: "started" }); pic(viewer, true); timers[viewer] = setInterval(() => pic(viewer, false), 10); }
       if (op === "key") pic(viewer, true);
       if (op === "close") clearInterval(timers[viewer]);
+      if (op === "hit") tell(viewer, { event: "hit", kind: "control", rect: [495, 245, 10, 10] });
+      if (op === "windows") tell(viewer, { event: "windows", windows: [{ id: 5, app: "Xcode", bundle: "b", title: "9vibe", minimized: false, rect: [0, 0, 500, 250] }] });
+      if (op === "show") tell(viewer, { event: "shown", rect: [0, 0, 500, 250] });
+      if (op === "typing") tell(viewer, { event: "typing", field: 1, rect: [100, 100, 0, 20], caret: true });
     };`);
   const refused = (code) => script(`${code}.cjs`, `${common}
     const command = ({ op, viewer }) => { if (op === "open") tell(viewer, { event: "error", code: "${code}", message: "no" }); };`);
@@ -605,6 +645,36 @@ if (process.platform === "darwin") {
     await s.fire("request-screen");
     eq([keys, client.video.source === source], [3, true]);
     s.fire("disconnect", "x");
+  });
+
+  await test("what is on the desktop: only with video, and only with the permission to control it", async () => {
+    process.env.VIBE9_DESKTOP_STREAM = pictures;
+    const { refreshPermissionsAsync, getPermissions } = await import("../api/ui.js");
+    assert(typeof refreshPermissionsAsync === "function");
+    const { s, out, client } = await connect("v6");
+    const ask = (name, data) => new Promise((resolve) => s.fire(name, data, resolve));
+    eq(await ask("desktop-windows"), { windows: null }, "nothing streams");
+    s.fire("typing-watch", { on: true });
+    await s.fire("start-streaming", { video: { codecs: ["hevc"] } });
+    const dimensions = () => out.filter((e) => e[0] === "screen-dimensions").at(-1)[1];
+    eq([dimensions().clickAtOnce, dimensions().assist], [true, getPermissions().accessibility ? { width: 1000, height: 500 } : undefined]);
+    eq(await ask("desktop-windows", {}), { windows: [{ id: 5, app: "Xcode", bundle: "b", title: "9vibe", minimized: false }] });
+    eq(await ask("desktop-show", { id: 5 }), { shown: { monitorIndex: 0, rect: { x: 0, y: 0, w: 50, h: 50 } } });
+    eq(await ask("desktop-show", { id: "5" }), { shown: null });
+    s.fire("desktop-windows"); s.fire("desktop-show", null); s.fire("typing-watch");
+    s.fire("typing-watch", { on: true });
+    await until(() => out.some((e) => e[0] === "typing-place"), "where the person types");
+    eq(out.find((e) => e[0] === "typing-place")[1], { field: 1, rect: { x: 10, y: 20, w: 0, h: 4 }, caret: true });
+    s.fire("mouse-click", { x: 50, y: 50, smallest: { w: 2, h: 4 } });
+    await until(() => out.some((e) => e[0] === "click-withheld"), "too small");
+    eq(out.find((e) => e[0] === "click-withheld")[1], { x: 50, y: 50, rect: { x: 49.5, y: 49, w: 1, h: 2 } });
+    eq(shared.typingWatchers.size, 1);
+    s.fire("stop-streaming");
+    eq([client.assist, shared.typingWatchers.size], [null, 0], "over with the stream");
+    await s.fire("start-streaming", { video: { codecs: ["hevc"] } });
+    s.fire("typing-watch", { on: true });
+    s.fire("disconnect", "x");
+    eq(shared.typingWatchers.size, 0, "and with the connection");
   });
 
   await test("a stopped stream does not turn into tiles", async () => {

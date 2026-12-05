@@ -8,6 +8,7 @@
 import { MouseHandler } from "../features/remote/handlers/MouseHandler.js";
 import { KeyboardHandler } from "../features/remote/handlers/KeyboardHandler.js";
 import { ScreenHandler } from "../features/remote/handlers/ScreenHandler.js";
+import { DesktopAssist } from "../features/remote/assist/DesktopAssist.js";
 import { DragMeter } from "../features/remote/utils/dragMeter.js";
 import { InputPipeline, INPUT_QUEUE_MAX_PENDING } from "../features/remote/handlers/InputPipeline.js";
 
@@ -645,6 +646,99 @@ await test("objects with unusable fields do not act either (wrong types, NaN, In
   await a.fire("type-text", { text: "\u0001\u0002" });
   await settle(30);
   eq(log, []);
+});
+
+await test("a click with a smallest size: held back when the target is smaller, in order with what comes after it", async () => {
+  const log = [], told = [];
+  let hit = null;
+  const program = { asked: [], ask: async (q, ms) => { program.asked.push([q, ms]); await settle(5); return hit; } };
+  const display = { index: 0, x: -2000, y: 100, w: 2000, h: 1000 };
+  const client = {
+    monitorManager: { getActive: () => display },
+    assist: new DesktopAssist({ program, monitors: { getActive: () => display, list: () => [] }, config: { hitTimeoutMs: 7, unknownControlSize: 30 }, emit() {} }),
+  };
+  const mouse = new MouseHandler(mkRobot(log), { getClient: () => client, updateClientActivity() {} }, new InputPipeline());
+  const s = mkSocket("A", "phone");
+  mouse.setupMouseHandlers(s, passthrough, { emit: (ev, data) => told.push([ev, data]) });
+  const click = async (data, answer) => { log.length = told.length = 0; hit = answer; s.fire("mouse-click", { x: 25, y: 50, ...data }); await settle(25); return [kinds(log, "mouseClick").length, told.length]; };
+  const smallest = { w: 1, h: 2 };                                          // 20 x 20 points
+  eq(await click({ smallest }, { kind: "control", rect: [-1505, 590, 10, 40] }), [0, 1], "narrow");
+  eq(told[0], ["click-withheld", { x: 25, y: 50, rect: { x: 24.75, y: 49, w: 0.5, h: 4 } }]);
+  eq(program.asked[0], [{ op: "hit", x: -1500, y: 600 }, 7], "asked for the point of the whole desktop");
+  eq(await click({ smallest }, { kind: "control", rect: [-1600, 590, 200, 19] }), [0, 1], "low");
+  eq(await click({ smallest }, { kind: "control", rect: [-1600, 590, 20, 20] }), [1, 0], "large enough");
+  eq(await click({ smallest }, { kind: "background" }), [1, 0]);
+  eq(await click({ smallest }, { kind: "control", rect: [1, 2, "3", 4] }), [1, 0], "an answer that makes no sense");
+  eq(await click({ smallest }, null), [1, 0], "no answer");
+  eq(await click({ smallest }, { kind: "unknown" }), [1, 0], "near enough for an app that does not say what it shows");
+  eq(await click({ smallest: { w: 2, h: 4 } }, { kind: "unknown" }), [0, 1], "too far away for it");
+  eq(told[0][1], { x: 25, y: 50 });
+  program.asked.length = 0;
+  for (const bad of [undefined, null, 5, {}, { w: 1 }, { w: "1", h: 1 }, { w: 0, h: 1 }, { w: NaN, h: 1 }, [1, 1]]) eq(await click({ smallest: bad }, { kind: "unknown" }), [1, 0], JSON.stringify(bad));
+  eq(program.asked, [], "a click without it asks nothing");
+  log.length = 0; hit = null;
+  s.fire("mouse-click", { x: 10, y: 10, smallest });
+  s.fire("mouse-click", { x: 10, y: 10, double: true });
+  s.fire("mouse-move", { x: 90, y: 90 });
+  await settle(40);
+  eq(log.map((e) => e[0] === "mouseClick" ? `click ${e[2]}` : e[0]), ["moveMouse", "click false", "moveMouse", "click true", "moveMouse"]);
+});
+
+await test("a click is not made on another display than the one it was aimed at", async () => {
+  const log = [], told = [];
+  let display = { index: 0, x: 0, y: 0, w: 1000, h: 500 };
+  const other = { index: 1, x: 1000, y: 0, w: 1000, h: 500 };
+  // The person switches display while the capture program is still looking.
+  const program = { ask: async () => { display = other; await settle(5); return { kind: "control", rect: [1, 1, 400, 400] }; } };
+  const client = { monitorManager: { getActive: () => display }, assist: new DesktopAssist({ program, monitors: { getActive: () => display, list: () => [] }, config: { hitTimeoutMs: 7, unknownControlSize: 30 }, emit() {} }) };
+  const mouse = new MouseHandler(mkRobot(log), { getClient: () => client, updateClientActivity() {} }, new InputPipeline());
+  const s = mkSocket("A", "phone");
+  mouse.setupMouseHandlers(s, passthrough, { emit: (ev, data) => told.push([ev, data]) });
+  s.fire("mouse-click", { x: 25, y: 50, smallest: { w: 1, h: 1 } });
+  await settle(25);
+  eq([kinds(log, "mouseClick").length, told.length], [0, 0], "neither clicked nor shown larger");
+});
+
+await test("bringing a window to the front waits behind the input sent before it; one window list at a time", async () => {
+  const log = [];
+  const pipeline = new InputPipeline();
+  const robot = mkRobot(log, 30);
+  let listings = 0;
+  const program = {
+    ask: async (q) => {
+      log.push(["ask", q.op]);
+      if (q.op === "windows") { listings += 1; await settle(10); return { windows: [{ id: 3, app: "Code", bundle: "b", title: "x", minimized: false, extra: 1 }] }; }
+      if (q.op === "hit") { await settle(15); return { kind: "background" }; }
+      return { rect: [0, 0, 500, 250] };
+    },
+  };
+  const display = { index: 0, x: 0, y: 0, w: 1000, h: 500 };
+  const monitors = { getActive: () => display, list: () => [{ index: 0, x: 0, y: 0, width: 1000, height: 500 }] };
+  const client = { assist: new DesktopAssist({ program, monitors, config: { hitTimeoutMs: 50, windowsTimeoutMs: 50, showTimeoutMs: 50, unknownControlSize: 30 }, emit() {} }), monitorManager: monitors };
+  const resources = { getClient: () => client, updateClientActivity() {} };
+  const keys = new KeyboardHandler(robot, resources, pipeline);
+  const mouse = new MouseHandler(robot, resources, pipeline);
+  const screen = new ScreenHandler(resources, robot, { pipeline });
+  const s = mkSocket("A", "phone");
+  keys.setupKeyboardHandlers(s, passthrough);
+  mouse.setupMouseHandlers(s, passthrough, { emit() {} });
+  screen.setupScreenHandlers(s, passthrough, { emit() {}, sendTiles() { return []; } });
+  const answers = [];
+  // The click waits for the capture program's answer: the window must not come to the front before it, nor the key before that.
+  s.fire("mouse-click", { x: 50, y: 50, smallest: { w: 1, h: 1 } });
+  s.fire("desktop-show", { id: 3 }, (a) => answers.push(a));
+  s.fire("key-press", { key: "enter" });
+  await settle(120);
+  eq(log.map((e) => e[0] === "ask" ? `ask ${e[1]}` : e[0]), ["ask hit", "moveMouse", "mouseClick", "ask show", "keyTap"], "in the order sent");
+  eq(answers, [{ shown: { monitorIndex: 0, rect: { x: 0, y: 0, w: 50, h: 50 } } }]);
+  for (const bad of [undefined, null, {}, { id: "3" }, { id: 1.5 }]) s.fire("desktop-show", bad, (a) => answers.push(a));
+  eq(answers.slice(1), Array(5).fill({ shown: null }), "an id that is not a whole number is answered at once");
+  const lists = [];
+  for (let i = 0; i < 3; i++) s.fire("desktop-windows", {}, (a) => lists.push(a));
+  await settle(40);
+  eq(listings, 1, "three questions, one walk through the apps");
+  eq(lists.length, 3);
+  eq(lists[0], { windows: [{ id: 3, app: "Code", bundle: "b", title: "x", minimized: false }] });
 });
 
 await test("a scroll amount is bounded, a button name must be known", async () => {

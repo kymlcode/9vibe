@@ -32,6 +32,7 @@
 		4C1C7602E9F130285A357CE8 /* HostProfile.swift in Sources */ = {isa = PBXBuildFile; fileRef = DD57C2F5FC5C8D21890320DA /* HostProfile.swift */; };
 		4C2948ADE5B29C09B80CFA3F /* AccountViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = C68F0A7F4F52E892B780859F /* AccountViews.swift */; };
 		4DED7010F4BD65DE0CF99155 /* HeroScore.swift in Sources */ = {isa = PBXBuildFile; fileRef = E7CEE9C0FEE391E29C9D5661 /* HeroScore.swift */; };
+		4F9CC1D5AA2BD4DD665B0777 /* RemoteDesktopAssist.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4EB5B38591473341E4C4FFBF /* RemoteDesktopAssist.swift */; };
 		52A70670EF8C682F5530B73D /* VibeDirect in Frameworks */ = {isa = PBXBuildFile; productRef = 7ABAAAE882C552C29CB336EC /* VibeDirect */; };
 		539C1DDD6873E68D2F0119AD /* VibeConversation in Frameworks */ = {isa = PBXBuildFile; productRef = 5995E68BBEDE57A58B64054C /* VibeConversation */; };
 		57B1A80974FDA8D9AE3F6D7E /* HeroTypewriter.swift in Sources */ = {isa = PBXBuildFile; fileRef = D8C079283297864046877B49 /* HeroTypewriter.swift */; };
@@ -140,6 +141,7 @@
 		4B45600DD73C0E300EA0FD0D /* DevLaunch.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DevLaunch.swift; sourceTree = "<group>"; };
 		4BE8104438FBCB88DB1B56F1 /* RemoteDesktopModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RemoteDesktopModel.swift; sourceTree = "<group>"; };
 		4CB19080B0412EC80290EC60 /* FilesView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FilesView.swift; sourceTree = "<group>"; };
+		4EB5B38591473341E4C4FFBF /* RemoteDesktopAssist.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RemoteDesktopAssist.swift; sourceTree = "<group>"; };
 		52D10A93D14FDACB3E3F9283 /* LandscapeDesktopKeyboardView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LandscapeDesktopKeyboardView.swift; sourceTree = "<group>"; };
 		56D172A6B0BFC8DF28E2FD8F /* WorkingFoldersSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkingFoldersSheet.swift; sourceTree = "<group>"; };
 		57CB6C808103108CB44EB4AC /* WorkspaceStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkspaceStore.swift; sourceTree = "<group>"; };
@@ -198,7 +200,7 @@
 		F231A68FF513B632B8D29B96 /* VibeWorkspace */ = {isa = PBXFileReference; lastKnownFileType = folder; name = VibeWorkspace; path = ../VibeWorkspace; sourceTree = SOURCE_ROOT; };
 		F53274D9E267E5EF20522A3A /* PatientLoadingView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PatientLoadingView.swift; sourceTree = "<group>"; };
 		FE0D887FBC5F7E5C5D382881 /* WorkspaceView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkspaceView.swift; sourceTree = "<group>"; };
-		"TEMP_4CD3D410-09D8-4D8A-AA6E-4B01CDA3E0F0" /* VibeTransport */ = {isa = PBXFileReference; lastKnownFileType = folder; name = VibeTransport; path = ../VibeTransport; sourceTree = SOURCE_ROOT; };
+		"TEMP_7C3D317B-AC96-4DAC-AD18-3327321D4047" /* VibeTransport */ = {isa = PBXFileReference; lastKnownFileType = folder; name = VibeTransport; path = ../VibeTransport; sourceTree = SOURCE_ROOT; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -359,6 +361,7 @@
 				EFE910B94B06DDFE6B813F5D /* PhoneConversation.swift */,
 				025EC499712B0A801BDC8460 /* PinyinIMEEngine.swift */,
 				D38A525C48CAE41E28D7A4C7 /* ProfileStore.swift */,
+				4EB5B38591473341E4C4FFBF /* RemoteDesktopAssist.swift */,
 				4BE8104438FBCB88DB1B56F1 /* RemoteDesktopModel.swift */,
 				9F66959AA6A7944B393F4DE0 /* SecretStore.swift */,
 				04378DFBE60978C90BE624E1 /* TerminalSettings.swift */,
@@ -582,6 +585,7 @@
 				DE72D9C472279C9AB34553A7 /* ProfileStore.swift in Sources */,
 				9D33FD403B583D888C7B9471 /* QRScannerView.swift in Sources */,
 				DEFE76A5FDC6E97DC5F1FCD9 /* QuotaDashboardSheet.swift in Sources */,
+				4F9CC1D5AA2BD4DD665B0777 /* RemoteDesktopAssist.swift in Sources */,
 				E854C681E458A5E67C763A88 /* RemoteDesktopModel.swift in Sources */,
 				A92D1460D845AADB3888B104 /* RemoteDesktopView.swift in Sources */,
 				2769077F63D2F6F86555DC99 /* SecretStore.swift in Sources */,

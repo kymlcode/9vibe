@@ -365,3 +365,19 @@ Seventh round, 18:58 to 19:05 UTC: the macOS capture service stopped calling fiv
 **Verified:** `videoStream.test.mjs`, 30 tests, one new with the three cases above.
 
 **Not verified:** the real case. Why the service fell silent is not known; the display had just been off and on, and three simulators had played an animation for three hours (WindowServer at 94 % of a core).
+
+## 2026-12-05 — Help for a small screen: what is under a click, where one types, which windows there are
+
+Roadmap 1.6; wire in `shared/protocol.md` 11a-3.
+
+- The capture program (`host/native/desktop-stream`) answers four new commands through macOS Accessibility: `hit` (the control at a point and its frame, or `unknown`), `typing` (watch the focused text field and its insertion point; one event per change), `windows` (front to back, TAO's own included and marked by bundle) and `show` (unminimise, raise, activate). New: `Sources/DesktopStreamCore/Assist.swift` (the pure parts: which element of a chain counts as the target, whether a caret frame is believable, window order), `Sources/desktop-stream/Assist.swift`.
+- `video/CaptureProgram.js`: `ask(question, timeoutMs)` gives null when no program runs, it is late, or the process goes; `watchTyping(onPlace)` is repeated for a new process.
+- `assist/DesktopAssist.js` turns the program's points of the whole desktop into percent of the shown display, and back. `ScreenHandler.js` adds `clickAtOnce` and `assist` to `screen-dimensions` (assist only while this viewer gets video and with the Accessibility permission) and answers `typing-watch`, `desktop-windows` and `desktop-show`. `MouseHandler.js` holds a click back as `click-withheld` when `smallest` says the control is too small (150 ms at most for the answer; none means click). `REMOTE_CONFIG.assist` has the times and the 30-point rule for apps that say nothing.
+- Found on the way: `remoteSocket.js` told viewers about a changed Accessibility permission through `resourceManager.clients`, which does not exist, so nobody was ever told. It uses `activeClients` and the same `screen-dimensions` as everywhere now.
+- `videoStream.test.mjs` had a test that failed now and then ("nobody loses a still screen"), already at the previous commit: the second fake capture process now shows a picture, 16 runs in a row passed.
+
+- After the review (`ios-app.md`, same day): `desktop-show` goes through the input pipeline (`ScreenHandler` takes `options.pipeline`), `DesktopAssist.windows()` shares one listing under way, `smallTarget` answers `{ moved: true }` when the display changed meanwhile (the click is dropped), and the capture program refuses non-finite or absurd Accessibility frames (`CGRect.isUsable`) and gives each app 1 s for its window list.
+
+**Verified:** `desktop-stream` release build without warnings, 14 tests (10 new in `AssistTests`); `remoteInputHandlers` (3 new tests: held-back clicks, a display changed while waiting, `desktop-show` in order behind a click that waits and `{shown: null}` for bad ids, one window listing for three questions; the ordering test fails when `desktop-show` is handled at once), `videoStream` (32 tests, 2 new), `remoteSocketCleanup`, `stage6` and all 6 files matching "remote" pass; eslint clean.
+
+**Not verified:** the Accessibility answers of real apps (this terminal is not trusted for Accessibility), raising a window on a real Mac, and the host change on the running Mac (it takes effect at its next start).

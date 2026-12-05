@@ -368,6 +368,20 @@ final class AppModel {
         _ = session(for: profile.id, connect: connect)
     }
 
+    /// From a session to its window on the computer: the Remote Desktop tab of that computer, showing the window of its project.
+    func showOnComputer(_ hostSession: HostSession, terminalID: String) {
+        let summary = hostSession.summary(for: terminalID)
+        // The most exact folder first: where the agent works, its checkout, the project it belongs to.
+        var folders: [String] = []
+        for folder in [summary?.cwd, summary?.git?.worktree?.path, summary?.git?.worktree?.main, summary?.workspacePath] {
+            if let folder, !folder.isEmpty, !folders.contains(folder) { folders.append(folder) }
+        }
+        selectDesktopComputer(hostSession.profile, connect: true)
+        showCanvas = false
+        activeTab = .desktop
+        hostSession.tabDesktopModel.goToWindow(of: folders)
+    }
+
     /// The live `HostSession` currently targeted by the Remote Desktop tab.
     var desktopSession: HostSession? {
         if let id = desktopComputerID, let s = sessions[id] { return s }

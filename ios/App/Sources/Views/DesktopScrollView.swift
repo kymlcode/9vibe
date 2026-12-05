@@ -127,9 +127,16 @@ final class DesktopScrollView: UIScrollView {
     private var lastOriginInWindow: CGPoint?
     private var contentPoints = CGSize.zero
     private(set) var autoZoomMode: AutoZoomMode = .fit
-    private var isAutoZoomed = true
+    private var isAutoZoomed = true {
+        didSet { if isAutoZoomed != oldValue { onShowsWhole?(isAutoZoomed) } }
+    }
+    /// The picture was moved away from the whole screen, or is back.
+    var onShowsWhole: ((Bool) -> Void)?
     private var fillFocusPercent = CGPoint(x: 50, y: 50)
     private var isUpdatingZoom = false
+    /// The picture is on its way to a place it was sent to: a tap now would hit something else than what was aimed at.
+    private(set) var isMoving = false
+    private var movement = 0
     private var lastReportedRelativeZoom: Double = 1.0
 
     override init(frame: CGRect) {
@@ -331,13 +338,84 @@ final class DesktopScrollView: UIScrollView {
             }
         }
         updateCursorScale()
-        if fit > 0 {
-            let relative = Double(zoomScale / fit)
-            if abs(relative - lastReportedRelativeZoom) > 0.02 {
-                lastReportedRelativeZoom = relative
-                onZoomChange?(relative)
-            }
+        reportZoom()
+    }
+
+    private func reportZoom() {
+        guard fitScale > 0 else { return }
+        let relative = Double(zoomScale / fitScale)
+        guard abs(relative - lastReportedRelativeZoom) > 0.02 else { return }
+        lastReportedRelativeZoom = relative
+        onZoomChange?(relative)
+    }
+
+    // MARK: showing a place larger
+
+    /// Points here per point of the computer's screen.
+    func scale(of computer: DesktopZoom.Size) -> Double { Double(contentView.frame.width) / computer.width }
+
+    /// The corner of the picture at the corner of the view, and the view itself, as `DesktopZoom` counts them.
+    var corner: DesktopZoom.Point { .init(x: Double(contentOffset.x), y: Double(contentOffset.y)) }
+    var viewSize: DesktopZoom.Size { .init(width: Double(bounds.width), height: Double(bounds.height)) }
+    /// The whole screen, or as much as fills the view: nobody moved the picture away from that.
+    var showsWhole: Bool { isAutoZoomed }
+
+    /// Moves the picture there. `scale` as in `scale(of:)`, `corner` for that scale.
+    func move(to corner: DesktopZoom.Point, scale: Double, of computer: DesktopZoom.Size, animated: Bool = true) {
+        guard contentPoints.width > 0, bounds.width > 0, scale.isFinite, scale > 0 else { return }
+        let zoom = min(max(scale * computer.width / Double(contentPoints.width), Double(minimumZoomScale)), Double(maximumZoomScale))
+        animate(animated) { [self] in
+            isAutoZoomed = false
+            if abs(Double(zoomScale) - zoom) > 0.0005 { zoomScale = CGFloat(zoom) }
+            centerContent()
+            contentOffset = CGPoint(x: corner.x, y: corner.y)
+            updateCursorScale()
         }
+        reportZoom()
+    }
+
+    /// Back to the whole screen, or to the filled view when that was what it showed.
+    func showWhole(animated: Bool = true) {
+        isAutoZoomed = true
+        animate(animated) { [self] in updateZoomLimits() }
+    }
+
+    private func animate(_ animated: Bool, _ change: @escaping () -> Void) {
+        let body = { [self] in
+            isUpdatingZoom = true
+            change()
+            isUpdatingZoom = false
+        }
+        guard animated, window != nil else { return body() }
+        movement += 1
+        let mine = movement
+        isMoving = true
+        UIView.animate(withDuration: 0.26, delay: 0, options: [.curveEaseOut, .beginFromCurrentState, .allowUserInteraction], animations: body) { [weak self] _ in
+            if self?.movement == mine { self?.isMoving = false }
+        }
+    }
+
+    /// Draws a frame around the thing that was too small, so that one sees where to tap.
+    func showTarget(_ rect: DesktopRect) {
+        let size = contentView.bounds.size
+        let z = max(zoomScale, 0.01)
+        let frame = CGRect(x: rect.x / 100 * size.width, y: rect.y / 100 * size.height, width: rect.width / 100 * size.width, height: rect.height / 100 * size.height)
+            .insetBy(dx: -3 / z, dy: -3 / z)
+        let mark = CAShapeLayer()
+        mark.path = UIBezierPath(roundedRect: frame, cornerRadius: min(6 / z, frame.height / 2)).cgPath
+        mark.fillColor = UIColor.clear.cgColor
+        mark.strokeColor = UIColor.systemBlue.cgColor
+        mark.lineWidth = 2 / z
+        contentView.layer.addSublayer(mark)
+        let fade = CABasicAnimation(keyPath: "opacity")
+        fade.fromValue = 1
+        fade.toValue = 0
+        fade.beginTime = CACurrentMediaTime() + 0.9
+        fade.duration = 0.4
+        fade.isRemovedOnCompletion = false
+        fade.fillMode = .forwards
+        mark.add(fade, forKey: "fade")
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.35) { mark.removeFromSuperlayer() }
     }
 
     private func scrollToCenter(aroundPercent percent: CGPoint) {

@@ -30,20 +30,42 @@ import { remoteLog } from "../utils/remoteLog.js";
 import { REMOTE_CONFIG } from "../REMOTE_CONFIG.js";
 import { pushUiLog, getPermissions, refreshPermissionsAsync, triggerFastPermissionPoll } from "../../../api/ui.js";
 import { requestAccessibilityPrompt } from "../../../cli/utils/permissions.js";
-import { boundsOf, startVideo } from "../video/startVideo.js";
+import { boundsOf, findCaptureProgram, startVideo } from "../video/startVideo.js";
+import { captureProgram } from "../video/CaptureProgram.js";
+import { DesktopAssist } from "../assist/DesktopAssist.js";
+import { inputPipeline, isPlainObject } from "./InputPipeline.js";
 
 export class ScreenHandler {
   constructor(resourceManager, robot, options = {}) {
     this.resourceManager = resourceManager;
     this.robot = robot;
     this.onMonitorSelected = typeof options.onMonitorSelected === "function" ? options.onMonitorSelected : null;
+    this.pipeline = options.pipeline ?? inputPipeline;
   }
 
   _enrichDimensions(clientData, dims) {
     const perms = getPermissions();
     const inputControlAllowed = process.platform !== "darwin" || Boolean(perms?.accessibility);
     // Video never has the pointer in it, whatever the last tile capture had.
-    return { ...dims, cursorCaptured: Boolean(dims.cursorCaptured) && !clientData.video, inputControlAllowed };
+    return {
+      ...dims, cursorCaptured: Boolean(dims.cursorCaptured) && !clientData.video, inputControlAllowed,
+      // macOS counts the clicks of a double click by what they say, so the first one need not wait for the second.
+      clickAtOnce: process.platform === "darwin",
+      assist: inputControlAllowed ? clientData.assist?.describe() : undefined
+    };
+  }
+
+  // The capture program, which knows what is where, runs only while a viewer gets video.
+  _followVideo(clientData, protocol) {
+    if (!clientData.video) {
+      clientData.assist?.stop();
+      clientData.assist = null;
+      return;
+    }
+    clientData.assist ??= new DesktopAssist({
+      program: captureProgram(findCaptureProgram()), monitors: clientData.monitorManager, config: REMOTE_CONFIG.assist,
+      emit: (event, data) => protocol.emit(event, data)
+    });
   }
 
   _applyRequestedMonitor(socket, clientData, requestedIndex) {
@@ -274,6 +296,7 @@ export class ScreenHandler {
       const onVideoFail = (failure) => {
         const reason = failure.split(":")[0];
         clientData.video = null;
+        this._followVideo(clientData, protocol);
         protocol.emit("video-stopped", { reason });
         // Somebody at the computer ended the sharing: showing the screen another way is not for us to decide.
         if (reason === "user-stopped") { clientData.isStreaming = false; return; }
@@ -295,6 +318,7 @@ export class ScreenHandler {
           onMonitorCheck: () => { if (this._followMonitors(clientData)) this._sendDimensions(clientData, protocol); },
           onFail: onVideoFail
         });
+        this._followVideo(clientData, protocol);
         // Reset tile hashes so server sends a full frame on restart
         clientData.tileManager.lastTileChecksums.clear();
         refreshPermissionsAsync().catch(() => {});
@@ -315,6 +339,7 @@ export class ScreenHandler {
       clientData.isStreaming = false;
       clientData.video?.stop();
       clientData.video = null;
+      this._followVideo(clientData, protocol);
       clientData.fastStartActive = false;
       clientData.fastStartDelivered = false;
       clientData.fastStartFrameTs = null;
@@ -359,6 +384,27 @@ export class ScreenHandler {
 
     socket.on("video-key", requireAuth(() => {
       this.resourceManager.getClient(socket.id)?.video?.requestKey();
+    }));
+
+    socket.on("typing-watch", requireAuth((data) => {
+      this.resourceManager.getClient(socket.id)?.assist?.watchTyping(data?.on === true);
+    }));
+
+    socket.on("desktop-windows", requireAuth(async (data, callback) => {
+      if (typeof callback !== "function") return;
+      callback({ windows: (await this.resourceManager.getClient(socket.id)?.assist?.windows()) ?? null });
+    }));
+
+    socket.on("desktop-show", requireAuth((data, callback) => {
+      if (typeof callback !== "function") return;
+      if (!isPlainObject(data) || !Number.isSafeInteger(data.id)) return callback({ shown: null });
+      const id = data.id;
+      // A window brought to the front decides where the next keys go: it waits behind the input sent before it.
+      const accepted = this.pipeline.submit(socket, {
+        run: async () => callback({ shown: (await this.resourceManager.getClient(socket.id)?.assist?.show(id)) ?? null }),
+        onRefuse: (epoch) => { try { socket.emit("input:rejected", { reason: "queue-full", epoch }); } catch { /* the link is gone */ } }
+      });
+      if (!accepted) callback({ shown: null });
     }));
 
     socket.on("get-screen-dimensions", requireAuth(async (data) => {

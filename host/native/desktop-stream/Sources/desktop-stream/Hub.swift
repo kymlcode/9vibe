@@ -31,6 +31,7 @@ enum StreamError: Error, CustomStringConvertible {
 /// Who watches what. Everything in this process that changes lives on `queue`.
 final class Hub {
     private let output: OutputPipe
+    private let assist: Assist
     private let queue = DispatchQueue(label: "desktop-stream", qos: .userInteractive, autoreleaseFrequency: .workItem)
     private var viewers: [UInt32: Viewer] = [:]
     private var captures: [Capture] = []
@@ -39,7 +40,10 @@ final class Hub {
     /// The capture service takes 2 to 4 s to end a capture, and one after the other.
     private static let stopLimit = 8.0
 
-    init(output: OutputPipe) { self.output = output }
+    init(output: OutputPipe) {
+        self.output = output
+        assist = Assist(output: output)
+    }
 
     func handle(_ command: Command, for id: UInt32) {
         queue.async {
@@ -48,6 +52,10 @@ final class Hub {
             case .open(let request): self.open(id, request)
             case .close: self.viewers.removeValue(forKey: id)?.leave()
             case .ping: self.output.event(["event": "pong"], to: id)
+            case .hit(let point): self.assist.hit(point, for: id)
+            case .typing(let on): self.assist.watchTyping(on, for: id)
+            case .windows: self.assist.windows(for: id)
+            case .show(let window): self.assist.show(window, for: id)
             default: self.viewers[id]?.handle(command)
             }
         }

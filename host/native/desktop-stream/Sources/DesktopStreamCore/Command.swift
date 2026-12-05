@@ -18,6 +18,7 @@ public struct Request: Equatable, Sendable {
 }
 
 /// What the host says on stdin, one JSON object per line, each with the number of the `viewer` it is about.
+/// A question has a number of its own in its place, and the answer comes back with it.
 public enum Command: Equatable, Sendable {
     /// A new viewer. Everything about it comes back with its number.
     case open(Request)
@@ -30,6 +31,14 @@ public enum Command: Equatable, Sendable {
     case close
     /// Is the program still there? Answered with the event `pong`.
     case ping
+    /// What is at this place of the desktop? Answered with `hit`.
+    case hit(CGPoint)
+    /// Say where the person types (`typing`), now and whenever it changes, until told otherwise.
+    case typing(Bool)
+    /// Which windows are there? Answered with `windows`.
+    case windows
+    /// Bring this window of the list to the front. Answered with `shown`.
+    case show(Int)
 
     public static let bitrateRange = 200_000...120_000_000
     public static let scaleRange = 0.2...1.0
@@ -60,6 +69,12 @@ public enum Command: Equatable, Sendable {
         case "key": return .key
         case "close": return .close
         case "ping": return .ping
+        case "windows": return .windows
+        case "show": return (object["window"] as? Int).map(Command.show)
+        case "typing": return (object["on"] as? Bool).map(Command.typing)
+        case "hit":
+            guard let x = object["x"] as? Double, let y = object["y"] as? Double, abs(x) < 100_000, abs(y) < 100_000 else { return nil }
+            return .hit(CGPoint(x: x, y: y))
         case "tune": return .tune(bitrate: bitrate, scale: scale, fps: fps)
         default: return nil
         }

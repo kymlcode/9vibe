@@ -880,3 +880,7 @@ A phone that shows the desktop directly has two connections to the host. The men
 `ConversationModel`, `AgentCatalog`, `ActivityFeedModel`, `ConversationRewind`, `ChatCitation` and the detection of `@`, `#` and `/` moved from `mac/WorkbenchCore` to `ios/VibeConversation` (older sections still name the old place). `WorkbenchCore` re-exports the package; `ComputerSession+Conversation.swift` is the connection between the two. What was found and fixed on the way, and what was verified, is in `ios-app.md`, section 2026-12-05 of the same topic.
 
 **Not verified:** the Mac app by hand.
+
+## 2026-12-05 — The capture program gets a new file
+
+The Mac app builds `host/native/desktop-stream` into its bundle. Roadmap 1.6 added `Sources/desktop-stream/Assist.swift` and `Sources/DesktopStreamCore/Assist.swift` (what is under a click, where one types, the windows: `host-real.md`), so `mac/App/9VibeMac.xcodeproj` was regenerated with XcodeGen 2.46.0. **Verified:** the app builds (Release). **Not verified:** the new commands inside the installed app; the running Mac still has the previous app.

@@ -188,6 +188,15 @@ export const REMOTE_CONFIG = {
     // to cross a slow link, or the window opens again while the data is still on the way.
     ackTimeoutMs: 8000
   },
+  // What the capture program knows about the desktop (macOS only; shared/protocol.md 11a-3).
+  assist: {
+    // A click waits at most this long for the answer what it would hit.
+    hitTimeoutMs: 150,
+    windowsTimeoutMs: 3000,
+    showTimeoutMs: 3000,
+    // Points: how small a control may be in an app that does not say what is in its window.
+    unknownControlSize: 30
+  },
   // Hardware-encoded video for viewers that can decode it (macOS only; shared/protocol.md 11a-2). Everything else gets tiles.
   video: {
     // The capture program: this environment variable, else the build output in the checkout. "off" turns video off.
