@@ -56,7 +56,7 @@ describe("companion sessions (the shell under a conversation)", () => {
     const shell = await create({ companionOf: parent.sessionId });
     const before = sessions.size;
     for (const bad of [{ companionOf: "session-0" }, { companionOf: shell.sessionId }, { companionOf: "" }, { companionOf: 7 },
-      { companionOf: parent.sessionId, agent: "claude" }]) {
+      { companionOf: parent.sessionId, agent: "claude" }, { companionOf: parent.sessionId, replaces: parent.sessionId }]) {
       const r = await create(bad);
       assert.equal(r.success, false, JSON.stringify(bad));
     }
@@ -80,5 +80,17 @@ describe("companion sessions (the shell under a conversation)", () => {
     assert.equal(next.replaced, parent.sessionId);
     assert.equal(sessions.has(shell.sessionId), true, "the companion survives the swap");
     assert.equal(sessions.get(shell.sessionId).companionOf, next.sessionId);
+  });
+
+  it("is closed when its session ended some other way (its shell exited)", async () => {
+    const parent = await create({});
+    const shell = await create({ companionOf: parent.sessionId });
+    // The parent's shell exits: the PTY exit handler drops it from the map, nothing else.
+    sessions.get(parent.sessionId).pty.kill();
+    for (let i = 0; i < 200 && sessions.has(parent.sessionId); i++) await tick();
+    assert.equal(sessions.has(parent.sessionId), false, "the exit handler removed the parent");
+    const list = await socket.invoke("getSessions");
+    assert.equal(list.some((s) => s.id === shell.sessionId), false);
+    assert.equal(sessions.has(shell.sessionId), false, "an orphaned companion is closed, not kept hidden");
   });
 });

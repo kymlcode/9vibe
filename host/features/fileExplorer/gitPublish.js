@@ -50,6 +50,12 @@ export function makeGhRunner(bin = resolveGhBin()) {
 
 const text = (r) => (r.stdout + r.stderr).trim();
 
+// Nobody can answer a prompt the host's git would show, so it fails at once instead of hanging the request.
+const pushEnv = () => ({
+  GIT_TERMINAL_PROMPT: "0",
+  ...(process.env.GIT_SSH_COMMAND ? {} : { GIT_SSH_COMMAND: "ssh -o BatchMode=yes" })
+});
+
 async function currentBranch(repoPath, runGit) {
   const r = await runGit(["branch", "--show-current"], repoPath);
   return r.code === 0 ? r.stdout.trim() : "";
@@ -77,21 +83,22 @@ export async function pushBranch(repoPath, { runGit }) {
   if (!branch) return { success: false, code: PUBLISH_CODE.detached, error: "Not on a branch" };
   const upstream = await upstreamOf(repoPath, runGit);
   if (upstream) {
-    const r = await runGit(["push"], repoPath);
+    const r = await runGit(["push"], repoPath, pushEnv());
     if (r.code !== 0) return { success: false, code: PUBLISH_CODE.pushFailed, output: text(r), error: r.stderr.trim() };
     return { success: true, output: text(r), setUpstream: false };
   }
   const remote = await pushRemote(repoPath, runGit);
-  if (!remote) return { success: false, code: PUBLISH_CODE.noRemote, error: "No remote to push to" };
-  const r = await runGit(["push", "--set-upstream", remote, `HEAD:refs/heads/${branch}`], repoPath);
+  if (!remote) return { success: false, code: PUBLISH_CODE.noRemote, error: "No remote to push to (none, or several and none is origin)" };
+  const r = await runGit(["push", "--set-upstream", remote, `HEAD:refs/heads/${branch}`], repoPath, pushEnv());
   if (r.code !== 0) return { success: false, code: PUBLISH_CODE.pushFailed, output: text(r), error: r.stderr.trim() };
   return { success: true, output: text(r), setUpstream: true, remote };
 }
 
 function parsePr(stdout) {
   try {
-    const pr = JSON.parse(stdout);
-    if (!pr || typeof pr.url !== "string") return null;
+    const rows = JSON.parse(stdout);
+    const pr = Array.isArray(rows) ? rows[0] : null;
+    if (!pr || typeof pr.url !== "string" || !/^https?:\/\//.test(pr.url)) return null;
     return { number: Number(pr.number) || null, url: pr.url, state: String(pr.state || ""), title: String(pr.title || "") };
   } catch { return null; }
 }
@@ -106,10 +113,10 @@ export async function prStatus(repoPath, { runGit, runGh }) {
   if (auth.code !== 0) return { success: true, gh: "loggedOut", detail: text(auth) };
   const branch = await currentBranch(repoPath, runGit);
   if (!branch) return { success: true, gh: "ready", branch: null, pr: null };
-  const view = await runGh(["pr", "view", `--json=number,url,state,title`, "--", branch], repoPath);
-  if (view.code === 0) return { success: true, gh: "ready", branch, pr: parsePr(view.stdout) };
-  const none = /no (open )?pull requests? found/i.test(text(view));
-  return { success: true, gh: "ready", branch, pr: null, ...(none ? {} : { prError: text(view) }) };
+  // `pr list --head` and not `pr view <branch>`: view reads a branch called "42" as pull request number 42.
+  const list = await runGh(["pr", "list", `--head=${branch}`, "--state=open", "--limit=1", "--json=number,url,state,title"], repoPath);
+  if (list.code === 0) return { success: true, gh: "ready", branch, pr: parsePr(list.stdout) };
+  return { success: true, gh: "ready", branch, pr: null, prError: text(list) };
 }
 
 /**
@@ -125,7 +132,7 @@ export async function createPr(repoPath, { title, body, base, draft } = {}, { ru
   if (status.gh === "missing") return { success: false, code: PUBLISH_CODE.ghMissing, error: "GitHub CLI (gh) is not installed" };
   if (status.gh === "loggedOut") return { success: false, code: PUBLISH_CODE.ghLoggedOut, error: "GitHub CLI is not signed in", output: status.detail };
   if (!status.branch) return { success: false, code: PUBLISH_CODE.detached, error: "Not on a branch" };
-  if (status.pr && status.pr.state.toUpperCase() === "OPEN") return { success: true, existing: true, url: status.pr.url, pr: status.pr };
+  if (status.pr) return { success: true, existing: true, url: status.pr.url, pr: status.pr };
 
   const pushed = await pushBranch(repoPath, { runGit });
   if (!pushed.success) return pushed;

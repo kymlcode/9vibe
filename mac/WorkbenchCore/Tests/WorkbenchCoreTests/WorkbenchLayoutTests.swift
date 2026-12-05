@@ -1,4 +1,5 @@
 import XCTest
+import VibeTransport
 @testable import WorkbenchCore
 
 final class WorkbenchLayoutTests: XCTestCase {
@@ -74,5 +75,36 @@ final class WorkbenchLayoutTests: XCTestCase {
         layout.inspectorTabs = ["diff", "review"]
         layout.activeInspectorTab = "review"
         XCTAssertEqual(layout.sanitized(knownTabs: tabs).activeInspectorTab, "review")
+    }
+}
+
+final class CompanionMergeTests: XCTestCase {
+    private func row(_ id: String, of parent: String? = nil) -> TerminalSession.Summary {
+        TerminalSession.Summary(id: id, name: id, companionOf: parent)
+    }
+
+    func testAListAskedBeforeTheCompanionExistedKeepsIt() {
+        // The drawer just made "c1" for "p"; a list from before has neither.
+        let (pairs, recent) = ComputerSession.mergeCompanions(list: [row("p")], recent: ["p": "c1"])
+        XCTAssertEqual(pairs, ["p": "c1"], "the drawer must not think its shell is gone and make another")
+        XCTAssertEqual(recent, ["p": "c1"])
+    }
+
+    func testRecentIsDroppedOnceAListHasIt() {
+        let (pairs, recent) = ComputerSession.mergeCompanions(list: [row("p"), row("c1", of: "p")], recent: ["p": "c1"])
+        XCTAssertEqual(pairs, ["p": "c1"])
+        XCTAssertEqual(recent, [:])
+    }
+
+    func testAnOldHostListsItAsAnOrdinaryTerminal() {
+        // A host without companions: the made terminal comes back with no companionOf.
+        let (pairs, recent) = ComputerSession.mergeCompanions(list: [row("p"), row("c1")], recent: ["p": "c1"])
+        XCTAssertEqual(pairs, [:], "it is not kept as the companion; ComputerSession then reports hostTooOld")
+        XCTAssertEqual(recent, [:])
+    }
+
+    func testAShellThatEndedIsGone() {
+        let (pairs, _) = ComputerSession.mergeCompanions(list: [row("p")], recent: [:])
+        XCTAssertEqual(pairs, [:])
     }
 }

@@ -114,26 +114,31 @@ describe("prStatus", () => {
     assert.equal((await prStatus(work, { runGit, runGh: out })).gh, "loggedOut");
   });
 
-  it("finds the open pull request of the branch, and tells none apart from an error", async () => {
+  it("finds the open pull request of the branch by head, and tells none apart from an error", async () => {
     const { work } = repoWithRemote();
+    git(work, "checkout", "-q", "-b", "42");
     const pr = { number: 7, url: "https://github.com/o/r/pull/7", state: "OPEN", title: "T" };
-    const found = fakeGh({ "pr view": { code: 0, stdout: JSON.stringify(pr), stderr: "" } });
+    const found = fakeGh({ "pr list": { code: 0, stdout: JSON.stringify([pr]), stderr: "" } });
     const s = await prStatus(work, { runGit, runGh: found });
     assert.deepEqual(s.pr, pr);
-    assert.deepEqual(found.calls[1].slice(-2), ["--", "main"]);
+    // A branch called "42" must be looked up as a branch, not as pull request number 42.
+    assert.deepEqual(found.calls[1], ["pr", "list", "--head=42", "--state=open", "--limit=1", "--json=number,url,state,title"]);
 
-    const none = fakeGh({ "pr view": { code: 1, stdout: "", stderr: "no pull requests found for branch \"main\"" } });
+    const none = fakeGh({ "pr list": { code: 0, stdout: "[]", stderr: "" } });
     const n = await prStatus(work, { runGit, runGh: none });
     assert.equal(n.pr, null);
     assert.equal(n.prError, undefined);
 
-    const bad = fakeGh({ "pr view": { code: 1, stdout: "", stderr: "none of the git remotes configured for this repository point to a known GitHub host" } });
+    const notWeb = fakeGh({ "pr list": { code: 0, stdout: JSON.stringify([{ ...pr, url: "file:///etc/passwd" }]), stderr: "" } });
+    assert.equal((await prStatus(work, { runGit, runGh: notWeb })).pr, null, "only a web link counts as a pull request");
+
+    const bad = fakeGh({ "pr list": { code: 1, stdout: "", stderr: "none of the git remotes configured for this repository point to a known GitHub host" } });
     assert.match((await prStatus(work, { runGit, runGh: bad })).prError, /known GitHub host/);
   });
 });
 
 describe("createPr", () => {
-  const noPr = { "pr view": { code: 1, stdout: "", stderr: "no pull requests found" } };
+  const noPr = { "pr list": { code: 0, stdout: "[]", stderr: "" } };
 
   it("pushes a new branch, then opens the pull request with gh filling from the commits", async () => {
     const { work, bare } = repoWithRemote();
@@ -163,7 +168,7 @@ describe("createPr", () => {
   it("returns the open pull request instead of making a second one", async () => {
     const { work } = repoWithRemote();
     const pr = { number: 9, url: "https://github.com/o/r/pull/9", state: "OPEN", title: "T" };
-    const gh = fakeGh({ "pr view": { code: 0, stdout: JSON.stringify(pr), stderr: "" } });
+    const gh = fakeGh({ "pr list": { code: 0, stdout: JSON.stringify([pr]), stderr: "" } });
     const r = await createPr(work, {}, { runGit, runGh: gh });
     assert.equal(r.existing, true);
     assert.equal(r.url, pr.url);

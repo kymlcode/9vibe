@@ -826,7 +826,7 @@ struct ReviewPanel: View {
             }
         }
         .task { await load() }
-        .task(id: repoPath) { await refreshPullRequest() }
+        .task(id: "\(repoPath ?? "")|\(branch?.name ?? "")") { await refreshPullRequest() }
     }
 
     private var toolbar: some View {
@@ -1056,6 +1056,7 @@ struct ReviewPanel: View {
 
     private func refreshPullRequest() async {
         guard let path = repoPath else { return }
+        prStatus = nil
         prStatus = try? await git.pullRequestStatus(repoPath: path)
     }
 
@@ -1332,6 +1333,9 @@ private struct PullRequestForm: View {
             case .loggedOut?:
                 Text("The GitHub CLI on that computer is not signed in. Run gh auth login there once.")
                     .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                if let problem = status?.problem {
+                    Text(problem).font(.caption.monospaced()).foregroundStyle(.secondary).lineLimit(6)
+                }
             default:
                 if let problem = status?.problem {
                     Text(problem).font(.caption).foregroundStyle(.orange).lineLimit(4)

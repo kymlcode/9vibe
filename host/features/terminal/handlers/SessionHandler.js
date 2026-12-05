@@ -528,9 +528,18 @@ export function setupSessionHandlers(socket, io, sessions, workspaces, sessionWo
   };
   sessionDestroyer = destroySession;
 
+  // A session can also end without destroySession (its shell exits, its workspace is deleted, it was deleted while its
+  // companion was being made). Its companions then belong to nothing and no list shows them, so they are closed here.
+  const closeOrphanCompanions = async () => {
+    for (const [id, s] of [...sessions.entries()]) {
+      if (s.companionOf && !sessions.has(s.companionOf) && await destroySession(id)) broadcast(io, "sessionClosed", id);
+    }
+  };
+
   socket.on("getSessions", async (callback) => {
     capsLogger.info("[diag] getSessions arrived (socket ready to answer)");
     try {
+      await closeOrphanCompanions();
       // Refresh live daemon cwds in ONE batched listSessions IPC call instead of N per-session round-trips.
       const useDaemon = PERSISTENCE_MODE === "daemon" && daemonClient.isConnected();
       const liveCwdById = new Map();
@@ -863,7 +872,7 @@ export function setupSessionHandlers(socket, io, sessions, workspaces, sessionWo
     // A companion is a plain shell that belongs to another session (the terminal under a conversation): lists hide it,
     // and it is closed with that session. Only a top-level session can have one.
     const companionOf = typeof companionRequest === "string" && companionRequest ? companionRequest : null;
-    if (companionRequest != null && (!companionOf || !sessions.has(companionOf) || sessions.get(companionOf).companionOf || agent)) {
+    if (companionRequest != null && (!companionOf || !sessions.has(companionOf) || sessions.get(companionOf).companionOf || agent || replaces)) {
       return callback({ success: false, error: "Invalid companion session" });
     }
     const sessionId = `session-${Date.now()}`;

@@ -10962,17 +10962,6 @@
         }
       }
     },
-    "The repository has no remote called origin to push to.": {
-      "extractionState": "manual",
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "这个仓库没有可以推送的远程仓库 origin。"
-          }
-        }
-      }
-    },
     "Hide terminal": {
       "extractionState": "manual",
       "localizations": {
@@ -10991,6 +10980,28 @@
           "stringUnit": {
             "state": "translated",
             "value": "显示终端"
+          }
+        }
+      }
+    },
+    "There is no remote to push to: the repository has none, or several and none is called origin.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "没有可以推送的远程仓库：这个仓库没有远程仓库，或者有好几个但都不叫 origin。"
+          }
+        }
+      }
+    },
+    "TAO on that computer is too old for the terminal under the conversation. Update it, then open the terminal again.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "那台电脑上的 TAO 版本太旧，不支持对话下面的终端。更新后再打开终端。"
           }
         }
       }

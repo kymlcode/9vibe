@@ -229,7 +229,7 @@ public struct RemoteGit {
     /// Pushes the branch (setting its upstream the first time) and opens a pull request. Without a title the GitHub CLI
     /// takes title and body from the commits. Returns the branch's open pull request when it already has one.
     public func createPullRequest(repoPath: String, title: String? = nil, body: String? = nil, base: String? = nil,
-                                  draft: Bool = false, timeout: TimeInterval = 90) async throws -> (url: URL, existing: Bool) {
+                                  draft: Bool = false, timeout: TimeInterval = 180) async throws -> (url: URL, existing: Bool) {
         var payload: [String: Any] = ["repoPath": repoPath, "draft": draft]
         if let title = title?.trimmingCharacters(in: .whitespacesAndNewlines), !title.isEmpty { payload["title"] = title }
         if let body { payload["body"] = body }
@@ -248,11 +248,13 @@ public struct RemoteGit {
         default: .missing
         }
         var pr: PullRequest?
-        if let row = dict["pr"] as? [String: Any], let text = row["url"] as? String, let url = URL(string: text) {
+        if let row = dict["pr"] as? [String: Any], let text = row["url"] as? String, let url = URL(string: text),
+           url.scheme == "https" || url.scheme == "http" {
             pr = PullRequest(number: int(row["number"]), url: url, state: row["state"] as? String ?? "", title: row["title"] as? String ?? "")
         }
         let branch = (dict["branch"] as? String).flatMap { $0.isEmpty ? nil : $0 }
-        let problem = (dict["prError"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+        // For "not signed in" the CLI's own words: it also says so when it is offline or another account has a problem.
+        let problem = ((dict["prError"] as? String) ?? (dict["detail"] as? String)).flatMap { $0.isEmpty ? nil : $0 }
         return PullRequestStatus(cli: cli, branch: branch, pullRequest: pr, problem: problem)
     }
 

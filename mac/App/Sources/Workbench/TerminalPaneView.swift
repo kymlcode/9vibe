@@ -347,9 +347,10 @@ struct CompanionTerminalDrawer: View {
                     .overlay { TaoGeometricLoader(size: .mini) }
             }
         }
-        // Asks again whenever the session's companion is gone (first open, or its shell was ended).
-        .task(id: "\(parentID)|\(terminalID ?? "-")") {
-            guard terminalID == nil else { return }
+        // Asks again whenever the session's companion is gone (first open, or its shell was ended), and when the computer
+        // connects (a drawer restored at launch opens before that).
+        .task(id: "\(parentID)|\(terminalID ?? "-")|\(session.isConnected)") {
+            guard terminalID == nil, session.isConnected else { return }
             do {
                 error = nil
                 _ = try await session.companionTerminal(for: parentID)

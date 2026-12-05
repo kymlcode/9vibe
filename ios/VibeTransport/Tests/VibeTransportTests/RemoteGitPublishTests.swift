@@ -35,7 +35,9 @@ final class RemoteGitPublishTests: XCTestCase {
 
     func testStatusParsingCoversMissingSignedOutAndAProblem() {
         XCTAssertEqual(RemoteGit.parsePullRequestStatus(["success": true, "gh": "missing"]).cli, .missing)
-        XCTAssertEqual(RemoteGit.parsePullRequestStatus(["success": true, "gh": "loggedOut"]).cli, .loggedOut)
+        let out = RemoteGit.parsePullRequestStatus(["success": true, "gh": "loggedOut", "detail": "error connecting to api.github.com"])
+        XCTAssertEqual(out.cli, .loggedOut)
+        XCTAssertEqual(out.problem, "error connecting to api.github.com")
         let s = RemoteGit.parsePullRequestStatus(["success": true, "gh": "ready", "branch": "main", "pr": NSNull(),
                                                   "prError": "no known GitHub host"])
         XCTAssertNil(s.pullRequest)
@@ -94,6 +96,12 @@ final class RemoteGitPublishTests: XCTestCase {
         do {
             _ = try await git.createPullRequest(repoPath: "/repo")
             XCTFail("a non-web link must not come back as a pull request")
-        } catch {}
+        } catch HostError.badReply {
+        } catch {
+            XCTFail("expected badReply, got \(error)")
+        }
+        let status = RemoteGit.parsePullRequestStatus(["success": true, "gh": "ready", "branch": "b",
+                                                       "pr": ["number": 1, "url": "file:///Applications/X.app", "state": "OPEN"]])
+        XCTAssertNil(status.pullRequest, "the status must not hand a non-web link to the browser button either")
     }
 }

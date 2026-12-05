@@ -994,6 +994,8 @@ final class WorkbenchModel {
             case .unreachable: return String(localized: "Could not reach the pairing server.")
             case .badReply(let text): return text
             }
+        case ComputerSession.CompanionTerminalError.hostTooOld:
+            return String(localized: "TAO on that computer is too old for the terminal under the conversation. Update it, then open the terminal again.")
         case let e as RemoteGit.GitError:
             switch e {
             case .notConnected: return String(localized: "That computer is not online.")
@@ -1004,7 +1006,7 @@ final class WorkbenchModel {
             case .ghMissing: return String(localized: "The GitHub CLI (gh) is not installed on that computer. Install it (brew install gh), then sign in with gh auth login.")
             case .ghLoggedOut: return String(localized: "The GitHub CLI on that computer is not signed in. Run gh auth login there once.")
             case .detached: return String(localized: "The folder is on no branch. Switch to a branch first.")
-            case .noRemote: return String(localized: "The repository has no remote called origin to push to.")
+            case .noRemote: return String(localized: "There is no remote to push to: the repository has none, or several and none is called origin.")
             case .host(let text): return text
             }
         default:

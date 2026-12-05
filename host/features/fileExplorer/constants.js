@@ -34,7 +34,8 @@ export const GIT_PUBLISH = {
   defaultRemote: "origin",
   ghCandidates: ["/opt/homebrew/bin/gh", "/usr/local/bin/gh", "/usr/bin/gh"],
   extraPath: ["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin"],
-  ghTimeoutMs: 60000,
+  ghTimeoutMs: 45000,
+  ghMissingRecheckMs: 30000,
   maxTitle: 256,
   maxBody: 65536
 };

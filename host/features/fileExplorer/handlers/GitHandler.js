@@ -1,7 +1,7 @@
 import fs from "fs";
 import path from "path";
 import { spawn, spawnSync, execSync } from "child_process";
-import { BINARY_EXTENSIONS, TASK_WORKTREE, MAX_FILE_SIZE, DEFAULT_GIT_LOG_LIMIT, MAX_GIT_OUTPUT_SIZE, MAX_GIT_DIFF_SIZE, MIME_BY_EXT, MAX_IMAGE_RAW_SIZE } from "../constants.js";
+import { GIT_PUBLISH, BINARY_EXTENSIONS, TASK_WORKTREE, MAX_FILE_SIZE, DEFAULT_GIT_LOG_LIMIT, MAX_GIT_OUTPUT_SIZE, MAX_GIT_DIFF_SIZE, MIME_BY_EXT, MAX_IMAGE_RAW_SIZE } from "../constants.js";
 import { isSensitivePath } from "../pathGuard.js";
 import { scaleImageBuffer } from "./FileHandler.js";
 import {
@@ -60,10 +60,11 @@ function resolveGitBin() {
 }
 const GIT_BIN = resolveGitBin();
 
-export function runGit(args, cwd) {
+// `env` adds variables for this one call (a push must not wait on a password prompt nobody sees).
+export function runGit(args, cwd, env = null) {
   return new Promise((resolve) => {
     if (!GIT_BIN) return resolve({ code: -1, stdout: "", stderr: GIT_BIN_NOT_FOUND });
-    const child = spawn(GIT_BIN, args, { cwd, windowsHide: true });
+    const child = spawn(GIT_BIN, args, { cwd, windowsHide: true, ...(env ? { env: { ...process.env, ...env } } : {}) });
     let stdout = "", stderr = "";
     child.stdout.on("data", (d) => { stdout += d.toString(); });
     child.stderr.on("data", (d) => { stderr += d.toString(); });
@@ -122,10 +123,14 @@ function capDiff(diff) {
   return `${diff.slice(0, MAX_GIT_DIFF_SIZE)}\n\n... diff truncated (over ${Math.round(MAX_GIT_DIFF_SIZE / 1024 / 1024)}MB)`;
 }
 
-// Looked up again while gh is missing, so installing it works without restarting the host.
+// Looked up again (at most every ghMissingRecheckMs) while gh is missing, so installing it works without restarting the host.
 let ghRunnerCache = null;
+let ghLookedUpAt = 0;
 function ghRunner() {
-  if (!ghRunnerCache?.available) ghRunnerCache = makeGhRunner();
+  if (!ghRunnerCache || (!ghRunnerCache.available && Date.now() - ghLookedUpAt > GIT_PUBLISH.ghMissingRecheckMs)) {
+    ghRunnerCache = makeGhRunner();
+    ghLookedUpAt = Date.now();
+  }
   return ghRunnerCache;
 }
 

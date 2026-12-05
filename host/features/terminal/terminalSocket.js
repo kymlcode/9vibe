@@ -142,6 +142,7 @@ export function reconcileDaemonSessions({ daemonSessions, metadataResult, previo
       cols: s.cols ?? prev?.lastCols ?? prev?.cols ?? null,
       rows: s.rows ?? prev?.lastRows ?? prev?.rows ?? null,
       agent: prev?.agent || getSessionAgent(s.id) || null,
+      ...(prev?.companionOf ? { companionOf: prev.companionOf } : {}),
     };
   }
 

@@ -41,6 +41,9 @@ public final class ComputerSession {
     /// Session id to the id of its companion shell (the terminal under its conversation). Kept out of `terminals`.
     public private(set) var companions: [String: String] = [:]
     @ObservationIgnored private var companionRequests: [String: Task<String, Error>] = [:]
+    /// Companions this window just made, kept until a session list has them: a list asked for before the companion
+    /// existed must not make the drawer think it is gone (and make another).
+    @ObservationIgnored private var recentCompanions: [String: String] = [:]
     public private(set) var workspaces: [TerminalSession.HostWorkspace] = []
     public private(set) var statuses: [String: TerminalSession.AgentStatus] = [:]
     public private(set) var historyByWorkspace: [String: [TerminalSession.AgentHistoryItem]] = [:]
@@ -236,6 +239,7 @@ public final class ComputerSession {
         phase = .idle
         terminals = []
         companions = [:]
+        recentCompanions = [:]
         workspaces = []
         statuses = [:]
         hydrated = false
@@ -488,7 +492,8 @@ public final class ComputerSession {
         if let list {
             let shown = list.withoutCompanions
             if shown != terminals { terminals = shown }
-            let pairs = list.companionIDs
+            let (pairs, pending) = Self.mergeCompanions(list: list, recent: recentCompanions)
+            recentCompanions = pending
             if pairs != companions { companions = pairs }
         }
         if let ws, ws != workspaces { workspaces = ws }
@@ -606,9 +611,36 @@ public final class ComputerSession {
         companionRequests[terminalID] = request
         defer { companionRequests[terminalID] = nil }
         let id = try await request.value
+        recentCompanions[terminalID] = id
         companions[terminalID] = id
         await refreshTerminals()
+        // A host older than companions makes an ordinary terminal and lists it as one: take it away again and say so,
+        // instead of making a new one each time the list comes back without it.
+        if terminals.contains(where: { $0.id == id }) {
+            companions[terminalID] = nil
+            recentCompanions[terminalID] = nil
+            try? await closeTerminal(id)
+            throw CompanionTerminalError.hostTooOld
+        }
         return id
+    }
+
+    public enum CompanionTerminalError: Error, Equatable {
+        /// That computer's host does not know companion terminals yet.
+        case hostTooOld
+    }
+
+    /// The companions a fresh list shows, plus the ones just made that the list does not have yet (it may have been
+    /// asked for before they existed). A recent one leaves `recent` once a list has its id, as companion or not.
+    nonisolated static func mergeCompanions(list: [TerminalSession.Summary], recent: [String: String])
+        -> (companions: [String: String], recent: [String: String]) {
+        var pairs = list.companionIDs
+        var pending = recent
+        let ids = Set(list.map(\.id))
+        for (parent, id) in recent {
+            if ids.contains(id) { pending[parent] = nil } else if pairs[parent] == nil { pairs[parent] = id }
+        }
+        return (pairs, pending)
     }
 
     public func makeTerminalSession(_ terminalID: String) -> TerminalSession? {
