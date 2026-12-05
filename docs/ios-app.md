@@ -1411,3 +1411,4 @@ The one review (Opus) found 2 must-fix and 2 should-fix, all fixed in the same s
 - Mac app builds (Debug, separate DerivedData) with the changed capture program and transport.
 
 **Not verified:** any real capture (sharpness, bitrate, GPU cost of capturing at full resolution while zoomed), the picture on a phone (placement, backdrop, flashes), the placement logic in `RemoteDesktopModel` has no automated test, iPad and iPhone Duo runs, a host with several viewers where one is zoomed.
+- Whole host suite after both changes (`node shared/tools/run-tests.mjs . host`): 121 of 144 files pass; the 23 red are the 21 of the known list, `browserHostFeature` (known flaky) and `aiSocket`, which passed when run alone afterwards (66 s; it likely ran out of time under the load of the full run).
