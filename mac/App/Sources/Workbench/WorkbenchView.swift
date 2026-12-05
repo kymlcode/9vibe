@@ -13,16 +13,22 @@ struct WorkbenchView: View {
     @Bindable var model: WorkbenchModel
     let host: HostModel
     @Environment(\.colorScheme) private var scheme
-    @State private var sidebarWidth: CGFloat = 286
-    @State private var inspectorWidth: CGFloat = 560
     @State private var dragStartSidebarWidth: CGFloat?
     @State private var dragStartInspectorWidth: CGFloat?
     @State private var dismissedPermissionBanner = false
 
-    private let minSidebarWidth: CGFloat = 230
-    private let maxSidebarWidth: CGFloat = 420
-    private let minInspectorWidth: CGFloat = 360
-    private let maxInspectorWidth: CGFloat = 1100
+    private let minSidebarWidth = CGFloat(WorkbenchLayout.sidebarWidthRange.lowerBound)
+    private let maxSidebarWidth = CGFloat(WorkbenchLayout.sidebarWidthRange.upperBound)
+    private let minInspectorWidth = CGFloat(WorkbenchLayout.inspectorWidthRange.lowerBound)
+    private let maxInspectorWidth = CGFloat(WorkbenchLayout.inspectorWidthRange.upperBound)
+    private var sidebarWidth: CGFloat {
+        get { model.sidebarWidth }
+        nonmutating set { model.sidebarWidth = newValue }
+    }
+    private var inspectorWidth: CGFloat {
+        get { model.inspectorWidth }
+        nonmutating set { model.inspectorWidth = newValue }
+    }
 
     private var needsMacPermissionBanner: Bool {
         !dismissedPermissionBanner && (!host.accessibilityGranted || !host.screenRecordingGranted)

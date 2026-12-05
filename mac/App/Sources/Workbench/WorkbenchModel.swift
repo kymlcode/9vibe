@@ -113,15 +113,24 @@ final class WorkbenchModel {
         }
     }
     /// Whether the left sidebar is visible.
-    var showSidebar = true
+    var showSidebar = true { didSet { saveLayout() } }
     /// Right sidebar (T3 Code interaction): closed by default; opening it lets the user choose which surface panel(s) to open.
-    var showInspector = false
+    var showInspector = false { didSet { saveLayout() } }
     /// T3-style maximize toggle for the right panel.
-    var inspectorMaximized = false
+    var inspectorMaximized = false { didSet { saveLayout() } }
     /// Open surface tabs inside the right panel; empty shows T3's "Open a surface" launcher.
-    var openInspectorTabs: [InspectorTab] = []
+    var openInspectorTabs: [InspectorTab] = [] { didSet { saveLayout() } }
     /// Active surface tab inside the right panel, or nil when showing the surface launcher.
-    var activeInspectorTab: InspectorTab? = nil
+    var activeInspectorTab: InspectorTab? = nil { didSet { saveLayout() } }
+    var sidebarWidth = CGFloat(WorkbenchLayout().sidebarWidth) { didSet { saveLayout() } }
+    var inspectorWidth = CGFloat(WorkbenchLayout().inspectorWidth) { didSet { saveLayout() } }
+    /// Share of the right panel the first of two side-by-side Files panels takes.
+    var dualSplitRatio = CGFloat(WorkbenchLayout().dualSplitRatio) { didSet { saveLayout() } }
+    /// The terminal under the conversation (a shell in the session's folder) and its share of the column's height.
+    var terminalOpen = false { didSet { saveLayout() } }
+    var terminalShare = CGFloat(WorkbenchLayout().terminalShare) { didSet { saveLayout() } }
+    @ObservationIgnored private var restoringLayout = false
+    @ObservationIgnored private let layoutStore = WorkbenchLayoutStore()
     /// Legacy alias kept in sync for callers expecting a single tab value.
     var inspector: InspectorTab {
         get { activeInspectorTab ?? openInspectorTabs.first ?? .diff }
@@ -132,7 +141,7 @@ final class WorkbenchModel {
     /// Optional path (folder or file) to reveal in the secondary (`Files 2`) panel.
     var files2TargetPath: String?
     /// When true and both `.files` and `.files2` are open, displays both Files panels side-by-side simultaneously!
-    var dualFilesSplit = false
+    var dualFilesSplit = false { didSet { saveLayout() } }
     /// Optional preset when clicking `+` on a specific workspace in the sidebar.
     var newAgentPreset: NewAgentPreset?
 
@@ -244,6 +253,7 @@ final class WorkbenchModel {
     func start() {
         guard !started else { return }
         started = true
+        let savedLayout = restoreLayout()
         for profile in computers { makeSession(for: profile) }
         for session in sessions.values where session.profile.kind == .remote { Task { await session.connect() } }
         if HostModel.shared.isRunning { connectThisMac() }              // else `onHostBecameHealthy` does it, the moment the host answers
@@ -253,8 +263,53 @@ final class WorkbenchModel {
         }
         Task {
             await auth.bootstrap()
+            // The right panel is for signed-in use only, so it comes back open only once sign-in is known.
+            if auth.isSignedIn && savedLayout.inspectorVisible && !showInspector {
+                showInspector = true
+                inspectorMaximized = savedLayout.inspectorMaximized
+            }
             await syncThisMacHostWithAccount()
         }
+    }
+
+    // MARK: window layout, kept across launches
+
+    private var currentLayout: WorkbenchLayout {
+        var layout = WorkbenchLayout()
+        layout.sidebarVisible = showSidebar
+        layout.sidebarWidth = Double(sidebarWidth)
+        layout.inspectorVisible = showInspector
+        layout.inspectorWidth = Double(inspectorWidth)
+        layout.inspectorMaximized = inspectorMaximized
+        layout.inspectorTabs = openInspectorTabs.map(\.rawValue)
+        layout.activeInspectorTab = activeInspectorTab?.rawValue
+        layout.dualFilesSplit = dualFilesSplit
+        layout.dualSplitRatio = Double(dualSplitRatio)
+        layout.terminalOpen = terminalOpen
+        layout.terminalShare = Double(terminalShare)
+        return layout
+    }
+
+    private func saveLayout() {
+        guard !restoringLayout, started else { return }
+        layoutStore.save(currentLayout)
+    }
+
+    /// Puts the saved layout back, all but the right panel's visibility (see `start`), and returns it.
+    private func restoreLayout() -> WorkbenchLayout {
+        let layout = layoutStore.load(knownTabs: Set(InspectorTab.allCases.map(\.rawValue)))
+        restoringLayout = true
+        defer { restoringLayout = false }
+        showSidebar = layout.sidebarVisible
+        sidebarWidth = CGFloat(layout.sidebarWidth)
+        inspectorWidth = CGFloat(layout.inspectorWidth)
+        openInspectorTabs = layout.inspectorTabs.compactMap(InspectorTab.init(rawValue:))
+        activeInspectorTab = layout.activeInspectorTab.flatMap(InspectorTab.init(rawValue:))
+        dualFilesSplit = layout.dualFilesSplit
+        dualSplitRatio = CGFloat(layout.dualSplitRatio)
+        terminalOpen = layout.terminalOpen
+        terminalShare = CGFloat(layout.terminalShare)
+        return layout
     }
 
     // MARK: welcome sign-in, skip browsing, feature auth gating & post-login QR pairing

@@ -1,0 +1,78 @@
+import XCTest
+@testable import WorkbenchCore
+
+final class WorkbenchLayoutTests: XCTestCase {
+    private let tabs: Set<String> = ["diff", "files", "files2", "review", "desktop", "quota"]
+
+    private func freshStore() -> (WorkbenchLayoutStore, UserDefaults, String) {
+        let suite = "WorkbenchLayoutTests.\(UUID().uuidString)"
+        return (WorkbenchLayoutStore(suiteName: suite), UserDefaults(suiteName: suite)!, suite)
+    }
+
+    func testRoundTripKeepsEveryField() {
+        let (store, _, suite) = freshStore()
+        defer { UserDefaults().removePersistentDomain(forName: suite) }
+        var layout = WorkbenchLayout()
+        layout.sidebarVisible = false
+        layout.sidebarWidth = 300
+        layout.inspectorVisible = true
+        layout.inspectorWidth = 700
+        layout.inspectorMaximized = true
+        layout.inspectorTabs = ["review", "files", "files2"]
+        layout.activeInspectorTab = "files"
+        layout.dualFilesSplit = true
+        layout.dualSplitRatio = 0.6
+        layout.terminalOpen = true
+        layout.terminalShare = 0.5
+        store.save(layout)
+        XCTAssertEqual(store.load(knownTabs: tabs), layout)
+    }
+
+    func testNothingSavedGivesDefaults() {
+        let (store, _, suite) = freshStore()
+        defer { UserDefaults().removePersistentDomain(forName: suite) }
+        XCTAssertEqual(store.load(knownTabs: tabs), WorkbenchLayout())
+    }
+
+    func testDamagedOrPartialDataFallsBackPerField() throws {
+        let (store, defaults, suite) = freshStore()
+        defer { UserDefaults().removePersistentDomain(forName: suite) }
+        defaults.set(Data("not json".utf8), forKey: WorkbenchLayoutStore.defaultKey)
+        XCTAssertEqual(store.load(knownTabs: tabs), WorkbenchLayout())
+
+        // An older copy with only some keys, one of them the wrong type.
+        defaults.set(Data(#"{"sidebarWidth":"wide","terminalOpen":true,"inspectorWidth":800}"#.utf8),
+                     forKey: WorkbenchLayoutStore.defaultKey)
+        let loaded = store.load(knownTabs: tabs)
+        XCTAssertEqual(loaded.sidebarWidth, WorkbenchLayout().sidebarWidth)
+        XCTAssertTrue(loaded.terminalOpen)
+        XCTAssertEqual(loaded.inspectorWidth, 800)
+    }
+
+    func testSanitizedClampsSizesAndDropsUnknownOrRepeatedTabs() {
+        var layout = WorkbenchLayout()
+        layout.sidebarWidth = 5000
+        layout.inspectorWidth = -3
+        layout.dualSplitRatio = .nan
+        layout.terminalShare = 0.01
+        layout.inspectorTabs = ["review", "gone", "review", "diff"]
+        layout.activeInspectorTab = "gone"
+        layout.inspectorVisible = false
+        layout.inspectorMaximized = true
+        let out = layout.sanitized(knownTabs: tabs)
+        XCTAssertEqual(out.sidebarWidth, WorkbenchLayout.sidebarWidthRange.upperBound)
+        XCTAssertEqual(out.inspectorWidth, WorkbenchLayout.inspectorWidthRange.lowerBound)
+        XCTAssertEqual(out.dualSplitRatio, WorkbenchLayout().dualSplitRatio)
+        XCTAssertEqual(out.terminalShare, WorkbenchLayout.terminalShareRange.lowerBound)
+        XCTAssertEqual(out.inspectorTabs, ["review", "diff"])
+        XCTAssertNil(out.activeInspectorTab)
+        XCTAssertFalse(out.inspectorMaximized)
+    }
+
+    func testActiveTabKeptWhenOpen() {
+        var layout = WorkbenchLayout()
+        layout.inspectorTabs = ["diff", "review"]
+        layout.activeInspectorTab = "review"
+        XCTAssertEqual(layout.sanitized(knownTabs: tabs).activeInspectorTab, "review")
+    }
+}

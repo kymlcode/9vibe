@@ -10,7 +10,10 @@ import WorkbenchCore
 struct InspectorView: View {
     @Bindable var model: WorkbenchModel
     @State private var showingAddPanel = false
-    @State private var dualSplitRatio: CGFloat = 0.5
+    private var dualSplitRatio: CGFloat {
+        get { model.dualSplitRatio }
+        nonmutating set { model.dualSplitRatio = newValue }
+    }
     @State private var dragStartDualRatio: CGFloat?
 
     private var addMenuChoices: [InspectorTab] {
