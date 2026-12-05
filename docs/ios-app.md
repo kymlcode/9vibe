@@ -1351,3 +1351,13 @@ After the fixes: `VibeTransport` 458 (17 skipped), `VibeAppTests` 207 (1 skipped
 - Everything that needs the real Accessibility answers: what a real app reports at a point, its insertion point, the window list, and raising a window. This terminal is not trusted for Accessibility, so the capture program's `hit`, `typing`, `windows` and `show` were only compiled and their pure parts unit tested.
 - Real fingers on a real iPhone: whether 14 points is the right size, how the enlargement feels, typing with the system keyboard and the side keyboard. The drawing of the frame, the zoom animation and the new controls were not looked at in a simulator yet either (that needs a host that shows its screen; it is part of the check before the next TestFlight).
 - Electron apps and browsers: they probably say nothing, so only the 30-point rule and the last-click fallback apply there.
+
+## 2026-12-05 — TestFlight build 0.1.55 (1)
+
+Contains 2.2 (one conversation model) and 1.6 (the sections above). Before the upload the owner's Mac was moved to the same code: TAO.app rebuilt and restarted, the host up again after about 3 s with 8 of 8 sessions kept, way to the relay past the proxy program (90 ms). The code is pushed (`003ae3a`).
+
+**Verified**
+- `VibeAppTests` on the three iOS 27 simulators (207, 1 skipped, 0 failures each, see above); the 0.1.55 build installed and started on all three, the login screen looked at in light and dark.
+- Archive with real signing: `cc.9vibe.ios`, 0.1.55 (1), `com.apple.developer.applesignin` = `Default`. `Upload succeeded` at 13:07 JST, processed by Apple (`VALID`) by 13:09; it waits for the export compliance answer, which is the owner's to give. The same warning as before: no dSYM for `WebRTC.framework`.
+
+**Not verified:** a real iPhone; 1.6 on the owner's Mac (the Accessibility answers of real apps).

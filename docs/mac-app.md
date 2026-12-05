@@ -884,3 +884,7 @@ A phone that shows the desktop directly has two connections to the host. The men
 ## 2026-12-05 — The capture program gets a new file
 
 The Mac app builds `host/native/desktop-stream` into its bundle. Roadmap 1.6 added `Sources/desktop-stream/Assist.swift` and `Sources/DesktopStreamCore/Assist.swift` (what is under a click, where one types, the windows: `host-real.md`), so `mac/App/9VibeMac.xcodeproj` was regenerated with XcodeGen 2.46.0. **Verified:** the app builds (Release). **Not verified:** the new commands inside the installed app; the running Mac still has the previous app.
+
+## 2026-12-05 — The running Mac moved to the 2.2 + 1.6 state
+
+TAO.app rebuilt from `003ae3a` and restarted (quit, start with a clean environment). Host up after about 3 s, the same 8 sessions, relay leg up past the proxy program. **Not verified:** the Mac's conversation (2.2) by hand, and the capture program's new Accessibility commands on this Mac.
