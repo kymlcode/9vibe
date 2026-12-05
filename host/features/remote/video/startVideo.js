@@ -32,10 +32,11 @@ export const boundsOf = (entry) => `${entry.x},${entry.y},${entry.w},${entry.h}`
 
 /**
  * Starts the stream for this viewer, or goes on with `previous`, the one it has. `onFail(reason)` is called at most once, when the viewer has to get
- * tiles after all, and never during this call. `onMonitorCheck()` is called every few seconds while the stream runs.
+ * tiles after all, and never during this call. `onShowing()` once, when its first picture went out. `onMonitorCheck()` is called every few
+ * seconds while the stream runs.
  * @returns {VideoStreamer|null} null when this viewer, connection or computer cannot do it
  */
-export function startVideo({ clientData, protocol, offer, previous, onFail, onMonitorCheck, binary = findCaptureProgram() }) {
+export function startVideo({ clientData, protocol, offer, previous, onFail, onShowing, onMonitorCheck, binary = findCaptureProgram() }) {
   const wanted = readVideoOffer(offer);
   const monitors = clientData.monitorManager;
   const entry = monitors?.getActive();
@@ -48,7 +49,7 @@ export function startVideo({ clientData, protocol, offer, previous, onFail, onMo
     send: (packet) => protocol.sendVideo(packet),
     isOpen: () => protocol.canSendVideo(),
     onQuality: (quality) => protocol.emit("stream-quality", quality),
-    onFail, onMonitorCheck
+    onFail, onShowing, onMonitorCheck
   };
   if (previous?.resume(request)) return previous;
   previous?.stop();

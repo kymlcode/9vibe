@@ -520,6 +520,26 @@ if (process.platform === "darwin") {
     const command = ({ op, viewer }) => { if (op === "open") tell(viewer, { event: "error", code: "${code}", message: "no" }); };`);
 
   const denied = refused("permission"), stoppedByUser = refused("user-stopped");
+  // Refuses to capture as often as the file `fails` says, counting every open in `opens`, then shows pictures.
+  const flaky = script("flaky.cjs", `${common}
+    const fs = require("node:fs"), path = require("node:path");
+    const file = (name) => path.join(${JSON.stringify(dir)}, name);
+    const pic = (viewer, key) => { const b = Buffer.alloc(24 + 50); b[0] = 1; b[1] = 2; b[2] = key ? 1 : 0; write(2, viewer, b); };
+    const timers = {};
+    const command = ({ op, viewer }) => {
+      if (op === "close") clearInterval(timers[viewer]);
+      if (op === "key") pic(viewer, true);
+      if (op !== "open") return;
+      const opens = Number(fs.readFileSync(file("opens"), "utf8")) + 1;
+      fs.writeFileSync(file("opens"), String(opens));
+      if (opens <= Number(fs.readFileSync(file("fails"), "utf8"))) return tell(viewer, { event: "error", code: "capture", message: "silent" });
+      tell(viewer, { event: "started" }); pic(viewer, true); timers[viewer] = setInterval(() => pic(viewer, false), 10);
+    };`);
+  const flakyRun = (fails) => {
+    fs.writeFileSync(path.join(dir, "fails"), String(fails));
+    fs.writeFileSync(path.join(dir, "opens"), "0");
+  };
+  const opensSoFar = () => Number(fs.readFileSync(path.join(dir, "opens"), "utf8"));
 
   REMOTE_CONFIG.video.programIdleMs = 50;
   const shared = captureProgram(pictures);
@@ -686,6 +706,84 @@ if (process.platform === "darwin") {
     await sleep(300);
     eq([client.tileFrames, out.filter((e) => e[0] === "video-stopped").length], [0, 0]);
     s.fire("disconnect", "x");
+  });
+  // Video that fell back to tiles is tried again; tiles go on until it shows, and two tile loops never run at once.
+  const withRetries = async (name, fn, retryAfterTilesMs = [100, 200]) => {
+    const saved = { ...REMOTE_CONFIG.video };
+    Object.assign(REMOTE_CONFIG.video, { restartPausesMs: [10, 20], retryAfterTilesMs });
+    process.env.VIBE9_DESKTOP_STREAM = flaky;
+    try { await test(name, fn); } finally { Object.assign(REMOTE_CONFIG.video, saved); }
+  };
+  const countTiles = (client) => {
+    const loops = { inside: 0, most: 0 };
+    client.tileManager.detectChangedTilesWithHashes = async () => {
+      loops.inside++; loops.most = Math.max(loops.most, loops.inside);
+      await sleep(5);
+      loops.inside--; client.tileFrames++;
+      return { tiles: [], currentHashes: [] };
+    };
+    return loops;
+  };
+  const stops = (out) => out.filter((e) => e[0] === "video-stopped").map((e) => e[1]);
+
+  await withRetries("video that fell back to tiles comes back by itself, and the tiles stop when it shows", async () => {
+    flakyRun(3);                                                  // the first start and its two restarts fail
+    const { s, out, video, client } = await connect("retry1");
+    const loops = countTiles(client);
+    await s.fire("start-streaming", { video: { codecs: ["hevc"] } });
+    await until(() => stops(out).length === 1 && client.tileFrames > 2, "tiles first");
+    eq(stops(out), [{ reason: "capture", retryInMs: 100 }]);
+    eq(video.length, 0);
+    const dimensionsBefore = out.filter((e) => e[0] === "screen-dimensions").length;
+    await until(() => video.length >= 3, "video again");
+    eq(video[0].isKey, true, "starting with a key frame");
+    assert(client.video?.isShowing, "it is the stream now");
+    await until(() => out.filter((e) => e[0] === "screen-dimensions").length > dimensionsBefore, "dimensions with the desktop help");
+    await sleep(100);
+    const tiles = client.tileFrames;
+    await sleep(150);
+    eq([client.tileFrames, loops.most], [tiles, 1], "no tiles while video shows, never two loops");
+    s.fire("disconnect", "x");
+  });
+
+  await withRetries("a retry that fails costs nothing: tiles go on, the next pause is longer, and one comes back after it", async () => {
+    flakyRun(6);                                                  // the first start fails, and so does the first retry
+    const { s, out, video, client } = await connect("retry2");
+    const loops = countTiles(client);
+    await s.fire("start-streaming", { video: { codecs: ["hevc"] } });
+    await until(() => stops(out).length === 2, "the retry failed", 6000);
+    eq(stops(out), [{ reason: "capture", retryInMs: 100 }, { reason: "capture", retryInMs: 1200 }]);
+    const tiles = client.tileFrames;
+    await until(() => client.tileFrames > tiles, "tiles went on", 1000);
+    eq(video.length, 0);
+    await until(() => video.length >= 1, "the second retry shows", 3000);
+    eq(loops.most, 1, "one tile loop");
+    s.fire("disconnect", "x");
+  }, [100, 1200]);
+
+  await withRetries("stop-streaming, a new start or a disconnect ends the waiting retry; a refused capture is never retried", async () => {
+    flakyRun(1000);
+    const { s, out, client } = await connect("retry3");
+    countTiles(client);
+    await s.fire("start-streaming", { video: { codecs: ["hevc"] } });
+    await until(() => stops(out).length === 1, "fell back");
+    s.fire("stop-streaming");
+    const opens = opensSoFar();
+    await sleep(250);
+    eq([opensSoFar(), client.videoRetryTimer], [opens, null], "nothing tried after stop-streaming");
+    await s.fire("start-streaming", { video: { codecs: ["hevc"] } });
+    await until(() => stops(out).length === 2, "fell back again");
+    s.fire("disconnect", "x");
+    const after = opensSoFar();
+    await sleep(250);
+    eq(opensSoFar(), after, "nothing tried after a disconnect");
+    process.env.VIBE9_DESKTOP_STREAM = denied;
+    const second = await connect("retry4");
+    countTiles(second.client);
+    await second.s.fire("start-streaming", { video: { codecs: ["hevc"] } });
+    await until(() => stops(second.out).length === 1, "refused");
+    eq([stops(second.out), second.client.videoRetryTimer ?? null], [[{ reason: "permission" }], null]);
+    second.s.fire("disconnect", "x");
   });
   fs.rmSync(dir, { recursive: true, force: true });
 }

@@ -214,6 +214,11 @@ export const REMOTE_CONFIG = {
     restartWindowMs: 60000,
     // A capture that went on showing pictures for this long does not count as one of those restarts.
     goodRunMs: 2000,
+    // After the viewer got tiles instead, video is tried again after these pauses (the last one repeats). Tiles go on until
+    // a picture comes, so a try that fails costs the viewer nothing.
+    retryAfterTilesMs: [15000, 30000, 60000, 120000, 300000],
+    // Video that ran this long before it stopped starts that list from the beginning again.
+    retryResetMs: 60000,
     // Choosing displays quickly starts one stream per this time, not one per choice.
     minStartIntervalMs: 400,
     // At most one key frame per this time, however often the viewer asks.

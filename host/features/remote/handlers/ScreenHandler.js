@@ -35,6 +35,9 @@ import { captureProgram } from "../video/CaptureProgram.js";
 import { DesktopAssist } from "../assist/DesktopAssist.js";
 import { inputPipeline, isPlainObject } from "./InputPipeline.js";
 
+// Video that stopped for one of these is not tried again before the viewer asks: it would stop the same way, or a person decided it.
+const NO_VIDEO_RETRY = /^(permission|user-stopped|spawn|protocol|connection|exit 2$)/;
+
 export class ScreenHandler {
   constructor(resourceManager, robot, options = {}) {
     this.resourceManager = resourceManager;
@@ -180,6 +183,9 @@ export class ScreenHandler {
       }
       const previousVideo = clientData.video;
       clientData.video = null;
+      clearTimeout(clientData.videoRetryTimer);
+      clientData.videoRetryTimer = null;
+      clientData.videoRetries = 0;
 
       remoteLog.lifecycle("🚀 Remote streaming started");
       // Surface active tile codec in /logs to verify WebP is live (once per stream start)
@@ -211,9 +217,17 @@ export class ScreenHandler {
         clientData.fastStartFrameTs = null;
       }
 
+      // At most one tile loop. It also runs while video is tried again after a fallback, until that shows a picture.
+      let tilesRunning = false;
+      const runTiles = () => {
+        if (tilesRunning) return;
+        tilesRunning = true;
+        streamLoop();
+      };
       const streamLoop = async () => {
-        if (!socket.connected || !clientData.isStreaming || clientData.streamGen !== myGen) {
+        if (!socket.connected || !clientData.isStreaming || clientData.streamGen !== myGen || clientData.video?.isShowing) {
           clientData.streamingTimeout = null;
+          tilesRunning = false;
           return;
         }
         // App-level flow control (window=N): if N frames are already in flight,
@@ -232,6 +246,8 @@ export class ScreenHandler {
           const frameStart = performance.now();
           const frameTs = Date.now();
           const result = await clientData.tileManager.detectChangedTilesWithHashes();
+          // Video came back meanwhile: these would only send the viewer back to its tile canvas.
+          if (clientData.video?.isShowing) return streamLoop();
 
             if (result.dimensionsChanged && socket.connected) {
               const tm = clientData.tileManager;
@@ -293,31 +309,55 @@ export class ScreenHandler {
 
       // The video stream can give up at any time, also before the viewer has its dimensions; tiles come after those.
       let hasDimensions = false;
+      const onMonitorCheck = () => { if (this._followMonitors(clientData)) this._sendDimensions(clientData, protocol); };
+      // What made video stop may pass (the capture service fell silent for a while), so it is tried again now and then.
+      const retryVideoLater = () => {
+        const pauses = REMOTE_CONFIG.video.retryAfterTilesMs;
+        const ms = pauses[Math.min(clientData.videoRetries, pauses.length - 1)];
+        clientData.videoRetries++;
+        clientData.videoRetryTimer = setTimeout(retryVideo, ms);
+        return ms;
+      };
+      const retryVideo = () => {
+        clientData.videoRetryTimer = null;
+        if (!socket.connected || !clientData.isStreaming || clientData.streamGen !== myGen || clientData.video) return;
+        remoteLog.lifecycle("video: trying again after tiles");
+        clientData.video = startVideo({
+          clientData, protocol, offer: data?.video, previous: null, onMonitorCheck, onFail: onVideoFail,
+          // The viewer learns that it has the desktop help again.
+          onShowing: () => this._sendDimensions(clientData, protocol)
+        });
+        if (!clientData.video) return retryVideoLater();
+        this._followVideo(clientData, protocol);
+      };
       const onVideoFail = (failure) => {
         const reason = failure.split(":")[0];
+        const showed = Boolean(clientData.video?.isShowing);
+        // One that ran for a good while counts as working: the next fallback starts with the short pause again.
+        if ((clientData.video?.shownForMs() ?? 0) >= REMOTE_CONFIG.video.retryResetMs) clientData.videoRetries = 0;
         clientData.video = null;
         this._followVideo(clientData, protocol);
-        protocol.emit("video-stopped", { reason });
+        // These are the same again later, or a person decided them.
+        const retryInMs = NO_VIDEO_RETRY.test(failure) ? null : retryVideoLater();
+        protocol.emit("video-stopped", retryInMs === null ? { reason } : { reason, retryInMs });
         // Somebody at the computer ended the sharing: showing the screen another way is not for us to decide.
         if (reason === "user-stopped") { clientData.isStreaming = false; return; }
-        clientData.tileManager.lastTileChecksums.clear();
+        // The tiles' quality is news again: the viewer was told the video's.
         clientData._lastQualityKey = null;
         this._applyLinkLevel(clientData);
         this._followMonitors(clientData);
-        if (!hasDimensions) return;
+        // A retry that never showed anything: the tiles went on all the time and the viewer has them.
+        if (!hasDimensions || (tilesRunning && !showed)) return;
+        clientData.tileManager.lastTileChecksums.clear();
         this._sendDimensions(clientData, protocol);
-        streamLoop();
+        runTiles();
       };
 
       try {
         if (typeof data?.monitorIndex === "number" && Number.isInteger(data.monitorIndex)) {
           this._applyRequestedMonitor(socket, clientData, data.monitorIndex);
         }
-        clientData.video = startVideo({
-          clientData, protocol, offer: data?.video, previous: previousVideo,
-          onMonitorCheck: () => { if (this._followMonitors(clientData)) this._sendDimensions(clientData, protocol); },
-          onFail: onVideoFail
-        });
+        clientData.video = startVideo({ clientData, protocol, offer: data?.video, previous: previousVideo, onMonitorCheck, onFail: onVideoFail });
         this._followVideo(clientData, protocol);
         // Reset tile hashes so server sends a full frame on restart
         clientData.tileManager.lastTileChecksums.clear();
@@ -330,13 +370,15 @@ export class ScreenHandler {
       }
 
       hasDimensions = true;
-      if (!clientData.video) streamLoop();
+      if (!clientData.video) runTiles();
     }));
 
     socket.on("stop-streaming", () => {
       const clientData = this.resourceManager.getClient(socket.id);
       if (!clientData) return;
       clientData.isStreaming = false;
+      clearTimeout(clientData.videoRetryTimer);
+      clientData.videoRetryTimer = null;
       clientData.video?.stop();
       clientData.video = null;
       this._followVideo(clientData, protocol);

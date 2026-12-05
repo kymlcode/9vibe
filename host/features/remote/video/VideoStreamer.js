@@ -21,11 +21,12 @@ export class VideoStreamer {
    * @param {(learned: {bitrate: number}|null) => void} [options.onLearned]
    * @param {(quality: object) => void} options.onQuality
    * @param {(reason: string) => void} options.onFail
+   * @param {() => void} [options.onShowing] once, when the first picture went out
    * @param {() => void} [options.onMonitorCheck] look whether the display changed (then call setBounds): every
    *   config.monitorCheckMs, and at once when the display was lost
    * @param {object} options.config REMOTE_CONFIG.video
    */
-  constructor({ program, bounds, codec, maxFps, mode, send, isOpen, learned, onLearned, onQuality, onFail, onMonitorCheck, config, now = () => performance.now() }) {
+  constructor({ program, bounds, codec, maxFps, mode, send, isOpen, learned, onLearned, onQuality, onFail, onShowing, onMonitorCheck, config, now = () => performance.now() }) {
     this.program = program;
     this.bounds = bounds;
     this.codec = codec;
@@ -35,6 +36,7 @@ export class VideoStreamer {
     this.onMonitorCheck = onMonitorCheck;
     this.onQuality = onQuality;
     this.onFail = onFail;
+    this.onShowing = onShowing;
     this.config = config;
     this.now = now;
     this.rate = new VideoRateController(config.rate, { mode, maxFps, learned, now });
@@ -50,7 +52,14 @@ export class VideoStreamer {
     this.lastQuality = "";
     this.lastQualityAt = -Infinity;
     this.stats = null;                  // { at, seq, bytes } at the last line in the log
+    this.shownAt = null;                // when the first picture went out
   }
+
+  /** The viewer has been sent a picture of this stream. */
+  get isShowing() { return this.seq > 0; }
+
+  /** How long ago the first picture went out, 0 before. */
+  shownForMs() { return this.shownAt === null ? 0 : this.now() - this.shownAt; }
 
   /** Also called again by itself, after a failure or for another display. */
   start() {
@@ -168,6 +177,9 @@ export class VideoStreamer {
     this.needKey = false;
     this.rate.sent(seq, packet.length, head.isKey);
     this._grant();
+    if (this.shownAt !== null) return;
+    this.shownAt = at;
+    this.onShowing?.();
   }
 
   _ended(reason) {
