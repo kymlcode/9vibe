@@ -1412,3 +1412,14 @@ The one review (Opus) found 2 must-fix and 2 should-fix, all fixed in the same s
 
 **Not verified:** any real capture (sharpness, bitrate, GPU cost of capturing at full resolution while zoomed), the picture on a phone (placement, backdrop, flashes), the placement logic in `RemoteDesktopModel` has no automated test, iPad and iPhone Duo runs, a host with several viewers where one is zoomed.
 - Whole host suite after both changes (`node shared/tools/run-tests.mjs . host`): 121 of 144 files pass; the 23 red are the 21 of the known list, `browserHostFeature` (known flaky) and `aiSocket`, which passed when run alone afterwards (66 s; it likely ran out of time under the load of the full run).
+
+## 2026-12-06 — TestFlight build 0.1.57 (1)
+
+Contains the 1.6 fix (video comes back after a fall back to pictures, "图片方式" hint) and 1.7 (only the enlarged part is captured and sent); the sections above. Before the upload the owner's Mac was moved to the same code, with 2.5 (`mac-app.md`). The code is pushed (`02f2266`).
+
+**Verified**
+- `VibeAppTests` on the three iOS 27.2 simulators: iPhone 18 Pro and iPad Pro 13-inch (M5) 208 passed, 1 skipped, 0 failures each. iPhone Duo first did not start the app at all (twice, "Simulator device failed to launch", no crash report of the app but crashes of the simulator's own services during its start); booted by itself and waited for, the same run gave 208 passed, 1 skipped, 0 failures.
+- The 0.1.57 build installed and started on all three; the login screen and, after "跳过", the workspace screen looked at.
+- Archive with real signing: `cc.9vibe.ios`, 0.1.57 (1), valid signature, `com.apple.developer.applesignin` = `Default`. `Upload succeeded` at 11:07 JST. The same warning as before: no dSYM for `WebRTC.framework`. Apple's processing and the export compliance answer not checked here.
+
+**Not verified:** a real iPhone (the owner's test of 1.6 fix, the hint and 1.7 is next).
