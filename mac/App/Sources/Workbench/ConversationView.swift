@@ -156,6 +156,10 @@ struct ConversationView: View {
         model.citations[selection] ?? []
     }
 
+    private var sessionElementNotes: [ElementNote] {
+        model.elementNotes[selection] ?? []
+    }
+
     private var inlineMentions: [ComposerInlineMention] {
         ComposerInlineMention.extract(from: draft)
     }
@@ -640,7 +644,7 @@ struct ConversationView: View {
             if !isComposing { updateTriggerState() }
         }
         .onChange(of: model.composerInsert[selection]) { _, _ in takeInsertedContent() }
-        .onChange(of: model.composerImages[selection]) { _, _ in takeInsertedContent() }
+        .onChange(of: model.elementNotes[selection]?.count ?? 0) { old, new in if new > old { editorController.focusAtEnd() } }
     }
 
     // MARK: slim T3-style context subheader
@@ -944,7 +948,7 @@ struct ConversationView: View {
     // MARK: 1:1 T3 Code Floating Composer Surface + Citations + Interactive Chips + @/#// Drawer
 
     private var hasComposerContextRow: Bool {
-        !sessionCitations.isEmpty || !inlineMentions.isEmpty
+        !sessionCitations.isEmpty || !sessionElementNotes.isEmpty || !inlineMentions.isEmpty
     }
 
     /// Shows the floating Task Progress Panel ONLY while a turn is actively running with incomplete tasks
@@ -1132,6 +1136,19 @@ struct ConversationView: View {
                         },
                         onRemove: {
                             model.citations[selection]?.removeAll { $0.id == citation.id }
+                        }
+                    )
+                }
+
+                ForEach(sessionElementNotes) { item in
+                    ComposerElementChip(
+                        item: item,
+                        onUpdateNote: { updated in
+                            guard let i = model.elementNotes[selection]?.firstIndex(where: { $0.id == item.id }) else { return }
+                            model.elementNotes[selection]?[i].note = updated
+                        },
+                        onRemove: {
+                            model.elementNotes[selection]?.removeAll { $0.id == item.id }
                         }
                     )
                 }
@@ -1740,6 +1757,7 @@ struct ConversationView: View {
         !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             || !pendingAttachments.isEmpty
             || !sessionCitations.isEmpty
+            || !sessionElementNotes.isEmpty
     }
 
     private var attachmentMediaRow: some View {
@@ -1963,21 +1981,13 @@ struct ConversationView: View {
         return accepted
     }
 
-    /// Text and pictures other panels put into this conversation's message (a file reference, a picked page element).
+    /// Text other panels put into this conversation's message (a review action, a file reference).
     private func takeInsertedContent() {
-        var took = false
-        if let text = model.composerInsert[selection] {
-            model.composerInsert[selection] = nil
-            if !text.isEmpty { draft = draft.isEmpty ? text : draft + "\n\n" + text; took = true }
-        }
-        if let images = model.composerImages[selection] {
-            model.composerImages[selection] = nil
-            for data in images {
-                appendImageData(data, filename: "element-\(Int(Date().timeIntervalSince1970)).png", mimeType: "image/png")
-                took = true
-            }
-        }
-        if took { editorController.focus() }
+        guard let text = model.composerInsert[selection] else { return }
+        model.composerInsert[selection] = nil
+        guard !text.isEmpty else { return }
+        draft = draft.isEmpty ? text : draft + "\n\n" + text
+        editorController.focus()
     }
 
     private func appendFileURL(_ url: URL) {
@@ -2005,7 +2015,7 @@ struct ConversationView: View {
 
     /// Expands `#skill-name` mentions with their `SKILL.md` instructions path so every CLI engine
     /// (Claude, Codex, Antigravity, OpenCode) actually executes the referenced skill cleanly.
-    private func prepareOutgoingPrompt(rawBody: String, citations: [ChatCitation]) -> String {
+    private func prepareOutgoingPrompt(rawBody: String, citations: [ChatCitation], elements: [ElementNote]) -> String {
         var body = rawBody.trimmingCharacters(in: .whitespacesAndNewlines)
         let mentions = ComposerInlineMention.extract(from: body)
         var skillNotes: [String] = []
@@ -2020,14 +2030,15 @@ struct ConversationView: View {
         if !skillNotes.isEmpty {
             body += "\n\n" + skillNotes.joined(separator: "\n")
         }
-        return ChatCitation.composePrompt(citations: citations, body: body)
+        return ChatCitation.composePrompt(citations: citations, body: ElementNote.composePrompt(notes: elements, body: body))
     }
 
     private func sendTextAndAttachments(_ text: String) {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         let filesToSend = pendingAttachments
         let citationsToSend = sessionCitations
-        guard !trimmed.isEmpty || !filesToSend.isEmpty || !citationsToSend.isEmpty else { return }
+        let elementsToSend = sessionElementNotes
+        guard !trimmed.isEmpty || !filesToSend.isEmpty || !citationsToSend.isEmpty || !elementsToSend.isEmpty else { return }
 
         if !model.auth.isSignedIn {
             model.requireSignIn(reason: String(localized: "Sign in to send instructions to AI agents.")) {}
@@ -2035,7 +2046,7 @@ struct ConversationView: View {
         }
 
         // Bare `/model` opens model picker rather than sending an empty chat message.
-        if trimmed.lowercased() == "/model" && filesToSend.isEmpty && citationsToSend.isEmpty {
+        if trimmed.lowercased() == "/model" && filesToSend.isEmpty && citationsToSend.isEmpty && elementsToSend.isEmpty {
             if text == draft { draft = "" }
             activeTrigger = nil
             showingModelPicker = true
@@ -2046,15 +2057,20 @@ struct ConversationView: View {
         stoppingPending = false
         sendError = nil
 
-        let outgoing = prepareOutgoingPrompt(rawBody: trimmed, citations: citationsToSend)
+        let outgoing = prepareOutgoingPrompt(rawBody: trimmed, citations: citationsToSend, elements: elementsToSend)
+        // The elements are cut from what the conversation shows (`UserBubble`), the same way as when the host repeats the message.
+        let shown = ElementNote.composePrompt(notes: elementsToSend, body: trimmed)
         scrollToBottomNonce += 1
         let wireAttachments = filesToSend.map {
             RemoteAI.Attachment(filename: $0.filename, mimeType: $0.mimeType, data: $0.data)
+        } + elementsToSend.enumerated().compactMap { index, item in
+            item.image.map { RemoteAI.Attachment(filename: "element-\(index + 1).png", mimeType: "image/png", data: $0) }
         }
 
         if text == draft { draft = "" }
         pendingAttachments = []
         model.citations[selection] = nil
+        model.elementNotes[selection] = nil
 
         let isMetaLocal = trimmed.lowercased() == "/status"
             || trimmed.lowercased() == "/doctor"
@@ -2073,7 +2089,7 @@ struct ConversationView: View {
         Task {
             defer { uploadingAttachments = false }
             do {
-                try await conversation.sendPrompt(outgoing, displayText: trimmed, attachments: wireAttachments)
+                try await conversation.sendPrompt(outgoing, displayText: shown, attachments: wireAttachments)
                 if isMetaLocal {
                     optimisticWorking = false
                 }
@@ -2084,6 +2100,7 @@ struct ConversationView: View {
                 if !trimmed.isEmpty && draft.isEmpty { draft = trimmed }
                 if !filesToSend.isEmpty { pendingAttachments = filesToSend }
                 if !citationsToSend.isEmpty { model.citations[selection] = citationsToSend }
+                if !elementsToSend.isEmpty { model.elementNotes[selection] = elementsToSend }
             }
         }
     }

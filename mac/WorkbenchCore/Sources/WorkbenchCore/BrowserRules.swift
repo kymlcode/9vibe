@@ -153,11 +153,10 @@ public struct PickedElement: Equatable, Sendable {
         return Rect(x: values[0], y: values[1], width: values[2], height: values[3])
     }
 
-    /// What goes into the message to the assistant.
-    public var composerText: String {
+    /// What the assistant is told about the element: where it is, what it is, and its markup.
+    public var details: String {
         func n(_ v: Double) -> String { String(Int(v.rounded())) }
-        var lines = ["Element picked in the browser:"]
-        lines.append("- Page: " + (pageTitle.isEmpty ? pageURL : "\(pageTitle) (\(pageURL))"))
+        var lines = ["- Page: " + (pageTitle.isEmpty ? pageURL : "\(pageTitle) (\(pageURL))")]
         lines.append("- Element: <\(tag)> " + Self.code(selector))
         if !text.isEmpty { lines.append("- Text: \"\(text)\"") }
         if !attributes.isEmpty { lines.append("- Attributes: " + attributes.map { "\($0.0)=\"\($0.1)\"" }.joined(separator: " ")) }
@@ -173,6 +172,12 @@ public struct PickedElement: Equatable, Sendable {
             lines.append(fence)
         }
         return lines.joined(separator: "\n")
+    }
+
+    /// A few words that name the element for the person: its tag and its text, else the end of its selector.
+    public var shortLabel: String {
+        let name = text.isEmpty ? String(selector.split(separator: " ").last ?? Substring(tag)) : "“\(text)”"
+        return "<\(tag)> " + ElementNote.short(name, 32)
     }
 
     /// Inline code that the text cannot end early.
@@ -198,6 +203,10 @@ public enum BrowserPicker {
     /// Returns true when picking started (false before the script is on the page, while it is still loading).
     public static let startCall = "return !!(window.__taoPicker && window.__taoPicker.start())"
     public static let stopCall = "window.__taoPicker && window.__taoPicker.stop()"
+    /// Takes away the outline the picker leaves on the picked element while the person writes a note about it.
+    public static let clearCall = "window.__taoPicker && window.__taoPicker.clear()"
+    /// Shows that outline; it stays hidden after the pick until the picture of the element has been taken.
+    public static let revealCall = "window.__taoPicker && window.__taoPicker.reveal()"
 
     public static let script = #"""
     (() => {
@@ -205,7 +214,7 @@ public enum BrowserPicker {
       const post = (m) => window.webkit.messageHandlers.taoPick.postMessage(m);
       const ATTRS = ["id", "class", "name", "type", "role", "href", "src", "alt", "title", "placeholder", "aria-label", "data-testid"];
       const STYLES = ["display", "position", "width", "height", "margin", "padding", "color", "background-color", "font-size", "font-weight", "border-radius"];
-      let on = false, box = null, label = null, current = null, cursor = "";
+      let on = false, box = null, label = null, current = null, held = null, cursor = "";
 
       const unique = (sel) => { try { return document.querySelectorAll(sel).length === 1; } catch (e) { return false; } };
       function selectorOf(el) {
@@ -257,12 +266,13 @@ public enum BrowserPicker {
         const el = target(e) || current;
         if (!el) return;
         const element = describe(el);
-        stop();
+        hold(el);
         post({ kind: "picked", element });
       }
       function key(e) { if (on && e.isTrusted && e.key === "Escape") { swallow(e); stop(); post({ kind: "cancelled" }); } }
       function start() {
         if (on) return true;
+        clear();
         on = true;
         box = document.createElement("div");
         label = document.createElement("div");
@@ -275,21 +285,128 @@ public enum BrowserPicker {
         document.documentElement.style.cursor = "crosshair";
         return true;
       }
-      function stop() {
+      // Picking ends; the picked element keeps its outline until the app clears it, hidden until the app has its picture.
+      function hold(el) {
+        document.documentElement.style.cursor = cursor;
         on = false;
+        place(el);
+        box.style.visibility = label.style.visibility = "hidden";
         current = null;
-        if (box) document.documentElement.style.cursor = cursor;
+        held = el;
+      }
+      function reveal() { if (held && box) box.style.visibility = label.style.visibility = ""; }
+      function clear() {
+        held = null;
         box && box.remove();
         label && label.remove();
         box = label = null;
       }
+      function stop() {
+        if (on) document.documentElement.style.cursor = cursor;
+        on = false;
+        current = null;
+        clear();
+      }
+      const follow = () => { if (held && box) { place(held); current = null; } };
+      addEventListener("scroll", follow, true);
+      addEventListener("resize", follow);
       addEventListener("mousemove", move, true);
       for (const t of ["pointerdown", "mousedown", "pointerup", "mouseup", "dblclick", "contextmenu"]) addEventListener(t, swallow, true);
       addEventListener("click", click, true);
       addEventListener("keydown", key, true);
       // A page kept for Back and Forward comes back as it was left, so it must not come back still picking.
       addEventListener("pagehide", stop, true);
-      window.__taoPicker = { start, stop };
+      window.__taoPicker = { start, stop, clear, reveal };
     })();
     """#
+}
+
+/// A picked element and the person's note about it, waiting in the message as a chip. The chip shows a few words; the
+/// details and the markup go to the assistant only when the message is sent, so they never fill the text being written.
+public struct ElementNote: Identifiable, Equatable, Sendable {
+    public let id: UUID
+    public var element: PickedElement
+    /// A picture of the element as the page showed it (PNG), sent with the message.
+    public var image: Data?
+    public var note: String
+
+    public init(id: UUID = UUID(), element: PickedElement, image: Data? = nil, note: String = "") {
+        self.id = id
+        self.element = element
+        self.image = image
+        self.note = note
+    }
+
+    /// The chip's text: the note first, then the element.
+    public func chipLabel(noteLimit: Int = 40) -> String {
+        let note = Self.short(self.note, noteLimit)
+        return note.isEmpty ? element.shortLabel : "\(note) · \(element.shortLabel)"
+    }
+
+    /// The composer's text, then the elements, as one prompt. The elements come last so that a message shown in the
+    /// conversation can be cut where they begin (`displayParts`).
+    public static func composePrompt(notes: [ElementNote], body: String) -> String {
+        let trimmed = body.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !notes.isEmpty else { return trimmed }
+        var sections = trimmed.isEmpty ? [] : [trimmed]
+        sections += notes.enumerated().map { index, item in
+            var lines = [notes.count > 1 ? "[Browser element \(index + 1)]" : "[Browser element]"]
+            let note = item.note.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !note.isEmpty { lines.append("Note: " + note) }
+            lines.append(item.element.details)
+            return lines.joined(separator: "\n")
+        }
+        return sections.joined(separator: "\n\n")
+    }
+
+    /// A sent message as the conversation shows it: the text the person wrote, and for each element its note (else its
+    /// tag) instead of its details. Text with no elements comes back as it is. Markup inside the fenced block is skipped,
+    /// so a page cannot add elements to what is shown.
+    public static func displayParts(of text: String) -> (body: String, elements: [String]) {
+        let lines = text.components(separatedBy: "\n")
+        func isHeader(_ i: Int) -> Bool {
+            guard i == 0 || lines[i - 1].isEmpty else { return false }
+            let l = lines[i]
+            if l == "[Browser element]" { return true }
+            guard l.hasPrefix("[Browser element "), l.hasSuffix("]") else { return false }
+            return Int(l.dropFirst("[Browser element ".count).dropLast()) != nil
+        }
+        guard let start = lines.indices.first(where: isHeader) else { return (text, []) }
+        var elements: [String] = []
+        var note: [String]? = nil, tag = "", fence: String? = nil, inNote = false
+        func flush() {
+            guard let current = note else { return }
+            let words = PickedElement.oneLine(current.joined(separator: " "), Int.max)
+            elements.append(words.isEmpty ? (tag.isEmpty ? "<element>" : "<\(tag)>") : short(words, 60))
+        }
+        for i in start..<lines.count {
+            let l = lines[i]
+            if let f = fence {
+                if l == f { fence = nil }
+                continue
+            }
+            if isHeader(i) {
+                flush()
+                (note, tag, inNote) = ([], "", true)
+            } else if inNote && l.hasPrefix("- Page: ") {
+                inNote = false
+            } else if inNote {
+                let first = note?.isEmpty == true
+                note?.append(first && l.hasPrefix("Note: ") ? String(l.dropFirst(6)) : l)
+                continue
+            }
+            if !inNote, l.hasPrefix("- Element: <"), let close = l.firstIndex(of: ">") {
+                tag = String(l[l.index(l.startIndex, offsetBy: 12)..<close])
+            } else if l.hasSuffix("html"), l.count >= 7, l.dropLast(4).allSatisfy({ $0 == "`" }) {
+                fence = String(l.dropLast(4))
+            }
+        }
+        flush()
+        return (lines[..<start].joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines), elements)
+    }
+
+    static func short(_ text: String, _ limit: Int) -> String {
+        let flat = PickedElement.oneLine(text, Int.max)
+        return flat.count > limit ? flat.prefix(limit) + "…" : flat
+    }
 }

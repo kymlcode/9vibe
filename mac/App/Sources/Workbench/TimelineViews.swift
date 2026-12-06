@@ -35,7 +35,8 @@ struct TimelineEntryView: View, Equatable {
                     canEdit: canEditUserMessage,
                     onSelectionChanged: onSelectionChanged,
                     onEdit: showEditUserMessage
-                        ? onEditUserMessage.map { handler in { handler(entry.id, item.text) } }
+                        // Elements picked in the browser cannot be put back as chips; editing starts from the written text.
+                        ? onEditUserMessage.map { handler in { handler(entry.id, ElementNote.displayParts(of: item.text).body) } }
                         : nil
                 )
             case .assistant:
@@ -121,7 +122,43 @@ struct UserBubble: View {
         }
     }
 
+    /// The written text and the browser elements' notes; the elements' details went to the agent and are not shown.
+    private var parts: (body: String, elements: [String]) { ElementNote.displayParts(of: text) }
+
     private var bubble: some View {
+        let parts = parts
+        return VStack(alignment: .trailing, spacing: 6) {
+            if !parts.body.isEmpty || parts.elements.isEmpty {
+                bubbleText(parts.body)
+            }
+            if !parts.elements.isEmpty {
+                VStack(alignment: .trailing, spacing: 4) {
+                    ForEach(Array(parts.elements.enumerated()), id: \.offset) { _, label in
+                        Label {
+                            Text(verbatim: label).lineLimit(2)
+                        } icon: {
+                            Image(systemName: "cursorarrow.rays")
+                        }
+                        .font(.system(size: 12, weight: .medium))
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3)
+                        .background(Color.primary.opacity(0.07), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                        .t3Tooltip("Element picked in the browser")
+                    }
+                }
+            }
+        }
+        .padding(.horizontal, 13)
+        .padding(.vertical, 9)
+        .background(
+            WorkbenchTheme.userBubble(for: colorScheme).opacity(pending ? 0.55 : 1.0),
+            in: RoundedRectangle(cornerRadius: 16, style: .continuous)
+        )
+        .foregroundStyle(pending ? .secondary : .primary)
+    }
+
+    @ViewBuilder
+    private func bubbleText(_ text: String) -> some View {
         Group {
             if entryID.isEmpty || pending {
                 Text(text)
@@ -143,13 +180,6 @@ struct UserBubble: View {
                 .fixedSize(horizontal: false, vertical: true)
             }
         }
-        .padding(.horizontal, 13)
-        .padding(.vertical, 9)
-        .background(
-            WorkbenchTheme.userBubble(for: colorScheme).opacity(pending ? 0.55 : 1.0),
-            in: RoundedRectangle(cornerRadius: 16, style: .continuous)
-        )
-        .foregroundStyle(pending ? .secondary : .primary)
     }
 
     /// `flex items-center justify-end gap-x-2` → timestamp, then `flex items-center gap-0.5` → Edit, Copy.

@@ -1,6 +1,83 @@
 {
   "sourceLanguage": "en",
   "strings": {
+    "Element picked in the browser": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在浏览器里点选的元素"
+          }
+        }
+      }
+    },
+    "What should change here? (optional)": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "这里要怎么改？（可选）"
+          }
+        }
+      }
+    },
+    "⏎ Add · ⇧⏎ New line": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "⏎ 添加 · ⇧⏎ 换行"
+          }
+        }
+      }
+    },
+    "Add the element and the note to the message": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "把元素和批注加入消息"
+          }
+        }
+      }
+    },
+    "Save the note": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "保存批注"
+          }
+        }
+      }
+    },
+    "Edit note": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "编辑批注"
+          }
+        }
+      }
+    },
+    "Remove element": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "移除元素"
+          }
+        }
+      }
+    },
     "Added to the message": {
       "extractionState": "manual",
       "localizations": {
@@ -89,24 +166,24 @@
         }
       }
     },
-    "Opens pages on this Mac, like localhost:3000, and addresses you type. Press the pick button, then click an element to send it to the assistant.": {
+    "Opens pages on this Mac, like localhost:3000, and addresses you type. Press the pick button, click an element, and write a note for the assistant.": {
       "extractionState": "manual",
       "localizations": {
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "打开本机的网页（比如 localhost:3000）和你输入的地址。按下点选按钮，再点页面上的元素，就会发给助手。"
+            "value": "打开本机的网页（比如 localhost:3000）和你输入的地址。按下点选按钮，点页面上的元素，再写一句批注给助手。"
           }
         }
       }
     },
-    "Pick an element and send it to the assistant": {
+    "Pick an element and add a note for the assistant": {
       "extractionState": "manual",
       "localizations": {
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "点选一个元素发给助手"
+            "value": "点选一个元素，写批注给助手"
           }
         }
       }
@@ -122,13 +199,13 @@
         }
       }
     },
-    "Select a conversation, then send the element": {
+    "Select a conversation first": {
       "extractionState": "manual",
       "localizations": {
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "先选一个对话，再发送这个元素"
+            "value": "请先选择一个对话"
           }
         }
       }

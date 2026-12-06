@@ -71,6 +71,8 @@ final class WorkbenchTerminalView: TerminalView {
     }
 
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        // Only while the terminal has focus; key equivalents reach every view of the window.
+        guard window?.firstResponder === self else { return super.performKeyEquivalent(with: event) }
         if handleControlCopyPasteShortcut(event) {
             return true
         }

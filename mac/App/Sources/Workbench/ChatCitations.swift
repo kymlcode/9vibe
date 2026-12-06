@@ -1046,6 +1046,9 @@ final class AutoSizingMessageNSTextView: NSTextView {
     }
 
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        // Only while a message's text has focus; key equivalents reach every view of the window, and ⌘C in another field
+        // must copy from that field.
+        guard window?.firstResponder is AutoSizingMessageNSTextView else { return super.performKeyEquivalent(with: event) }
         let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
         if flags == .command, event.charactersIgnoringModifiers?.lowercased() == "c" {
             if let selCoord = selectionCoordinator, selCoord.hasMultiViewSelection,

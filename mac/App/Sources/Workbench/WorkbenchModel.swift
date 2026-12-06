@@ -205,8 +205,8 @@ final class WorkbenchModel {
     var citations: [SessionSelection: [ChatCitation]] = [:]
     /// Text inserted into a composer from elsewhere (a review action, a file reference), consumed by the composer.
     var composerInsert: [SessionSelection: String] = [:]
-    /// PNG pictures added to a composer's attachments from elsewhere (an element picked in the browser), consumed by it.
-    var composerImages: [SessionSelection: [Data]] = [:]
+    /// Elements picked in the browser, with the person's notes, waiting in the composer as chips per session.
+    var elementNotes: [SessionSelection: [ElementNote]] = [:]
 
     let deviceId: String
     @ObservationIgnored private let store: ComputerStore

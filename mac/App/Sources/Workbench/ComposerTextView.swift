@@ -74,6 +74,15 @@ final class ComposerEditorController {
         tv.window?.makeFirstResponder(tv)
     }
 
+    /// Whether the editor is where typing goes now.
+    var hasFocus: Bool {
+        guard let tv = textView else { return false }
+        return tv.window?.isKeyWindow == true && tv.window?.firstResponder === tv
+    }
+
+    /// True while an input method (Chinese, Japanese) is composing: its Esc belongs to the input method.
+    var isComposingText: Bool { textView?.hasMarkedText() ?? false }
+
     /// Focuses the composer and places the caret at the very end of the draft (1:1 T3 Code `focusAtEnd()`).
     func focusAtEnd() {
         guard let tv = textView else { return }
@@ -682,6 +691,9 @@ final class ComposerNSTextView: NSTextView {
     /// Explicitly handles standard macOS edit shortcuts (`⌘C`, `⌘V`, `⌘X`, `⌘A`, `⌘Z`, `⇧⌘Z`)
     /// plus T3 Code Markdown inline formatting shortcuts (`⌘B` bold, `⌘I` italic, `⌘E` code, `⇧⌘X` strike).
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        // Key equivalents go to every view of the window, not just the focused one: without this the composer would take
+        // ⌘V/⌘C/⌘A from any other field (the browser's address bar).
+        guard window?.firstResponder === self else { return super.performKeyEquivalent(with: event) }
         if hasMarkedText() {
             return super.performKeyEquivalent(with: event)
         }

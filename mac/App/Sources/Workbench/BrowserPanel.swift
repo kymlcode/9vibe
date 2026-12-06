@@ -1,11 +1,13 @@
 import AppKit
 import SwiftUI
+import VibeTransport
 import WebKit
 import WorkbenchCore
 
 /// The workbench's built-in browser (roadmap 2.5): pages served by this Mac (a dev server on localhost) and addresses the
-/// person typed. In pick mode a click on the page does not reach the page; it describes the element under the pointer and
-/// puts that, with a picture of it, into the message being written to the selected conversation.
+/// person typed. In pick mode a click on the page does not reach the page; it describes the element under the pointer, asks
+/// the person for a note about it, and puts both, with a picture of the element, into the message being written to the
+/// selected conversation as a chip (the element's markup goes to the assistant, not into the text).
 ///
 /// One web view for the app, kept here, so switching panels does not reload the page.
 @MainActor
@@ -15,8 +17,17 @@ final class BrowserModel: NSObject {
 
     enum Notice: Equatable {
         case added
-        case needsConversation
         case notAnAddress(String)
+    }
+
+    /// An element just picked, waiting for the person's note.
+    struct Pending {
+        let element: PickedElement
+        var image: Data?
+        /// The page it was picked on; when the page changes (a reload or a route of a single-page app) it is dropped.
+        let url: URL?
+        /// What the person has typed so far, kept here so that switching panels does not lose it.
+        var note = ""
     }
 
     /// What the address bar shows; the page's address after each navigation.
@@ -30,8 +41,8 @@ final class BrowserModel: NSObject {
     /// A page the browser did not open, offered for the person's own browser.
     private(set) var blocked: URL?
     private(set) var notice: Notice?
-    /// The last pick, kept so it can still be sent once a conversation is selected.
-    private(set) var lastPick: (element: PickedElement, image: Data?)?
+    /// The pick the note popup is about; it stays outlined on the page until it is added or dropped.
+    private(set) var pending: Pending?
 
     @ObservationIgnored let webView: WKWebView
     @ObservationIgnored private var gate = BrowserGate()
@@ -58,6 +69,7 @@ final class BrowserModel: NSObject {
             webView.observe(\.canGoForward, options: [.initial, .new]) { [weak self] v, _ in Task { @MainActor in self?.canGoForward = v.canGoForward } },
             webView.observe(\.isLoading, options: [.initial, .new]) { [weak self] v, _ in Task { @MainActor in self?.isLoading = v.isLoading } },
             webView.observe(\.title, options: [.initial, .new]) { [weak self] v, _ in Task { @MainActor in self?.title = v.title ?? "" } },
+            webView.observe(\.url, options: [.new]) { [weak self] v, _ in Task { @MainActor in self?.pageMoved(to: v.url) } },
         ]
         address = UserDefaults.standard.string(forKey: Self.lastAddressKey) ?? ""
     }
@@ -92,6 +104,7 @@ final class BrowserModel: NSObject {
 
     func startPicking() {
         guard pageURL != nil else { return }
+        pending = nil
         picking = true
         notice = nil
         webView.callAsyncJavaScript(BrowserPicker.startCall, arguments: [:], in: nil, in: world) { [weak self] result in
@@ -116,26 +129,30 @@ final class BrowserModel: NSObject {
 
     func dismissBlocked() { blocked = nil }
 
-    /// Puts the last pick into the selected conversation's message.
-    func sendLastPick(to model: WorkbenchModel) {
-        guard let lastPick else { return }
-        guard let selection = model.selection else {
-            show(.needsConversation)
-            return
-        }
-        let text = lastPick.element.composerText
-        let existing = model.composerInsert[selection] ?? ""
-        model.composerInsert[selection] = existing.isEmpty ? text : existing + "\n\n" + text
-        if let image = lastPick.image { model.composerImages[selection, default: []].append(image) }
+    /// Puts the pick and the note into the selected conversation's message, as a chip.
+    func addPending(note: String, to model: WorkbenchModel) {
+        guard let pending, let selection = model.selection, model.selectedRow != nil else { return }
+        let item = ElementNote(element: pending.element, image: pending.image, note: note.trimmingCharacters(in: .whitespacesAndNewlines))
+        model.elementNotes[selection, default: []].append(item)
         model.centerMode = .conversation
-        self.lastPick = nil
+        dropPending()
         show(.added)
+    }
+
+    func setPendingNote(_ note: String) { pending?.note = note }
+
+    private func pageMoved(to url: URL?) {
+        if let pending, pending.url != url { dropPending() }
+    }
+
+    func dropPending() {
+        pending = nil
+        webView.callAsyncJavaScript(BrowserPicker.clearCall, arguments: [:], in: nil, in: world) { _ in }
     }
 
     private func show(_ notice: Notice) {
         self.notice = notice
         noticeTask?.cancel()
-        guard notice != .needsConversation else { return }
         noticeTask = Task { [weak self] in
             try? await Task.sleep(nanoseconds: 3_000_000_000)
             if !Task.isCancelled { self?.notice = nil }
@@ -146,21 +163,28 @@ final class BrowserModel: NSObject {
         picking = false
         let r = element.rect
         let shown = CGRect(x: r.x, y: r.y, width: r.width, height: r.height).intersection(webView.bounds)
-        guard shown.width >= 2, shown.height >= 2 else {
-            deliver(element, image: nil)
-            return
-        }
+        pending = Pending(element: element, image: nil, url: webView.url)
+        guard shown.width >= 2, shown.height >= 2 else { return reveal() }
         let config = WKSnapshotConfiguration()
         config.rect = shown
+        // Large enough to read, small enough to send: at most 1600 pixels wide on a Retina screen.
+        config.snapshotWidth = NSNumber(value: Double(min(shown.width, 800)))
         config.afterScreenUpdates = true
         webView.takeSnapshot(with: config) { [weak self] image, _ in
-            MainActor.assumeIsolated { self?.deliver(element, image: image.flatMap(Self.png)) }
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.reveal()
+                // Only for the pick it was taken for: a new pick or a dropped one does not get this picture.
+                guard self.pending?.element == element else { return }
+                let png = image.flatMap(Self.png)
+                self.pending?.image = png.flatMap { $0.count <= TerminalSession.maxAttachmentBytes ? $0 : nil }
+            }
         }
     }
 
-    private func deliver(_ element: PickedElement, image: Data?) {
-        lastPick = (element, image)
-        sendLastPick(to: WorkbenchModel.shared)
+    /// The picker hides the outline until the picture is taken, so that the picture shows the element as the page does.
+    private func reveal() {
+        webView.callAsyncJavaScript(BrowserPicker.revealCall, arguments: [:], in: nil, in: world) { _ in }
     }
 
     private static func png(_ image: NSImage) -> Data? {
@@ -201,6 +225,7 @@ extension BrowserModel: WKNavigationDelegate, WKUIDelegate {
 
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
         picking = false
+        pending = nil
         pageURL = webView.url
         if let url = webView.url { address = url.absoluteString }
     }
@@ -225,17 +250,42 @@ struct BrowserPanel: View {
                     .opacity(browser.pageURL == nil ? 0 : 1)
                 if browser.pageURL == nil {
                     EmptyStateView(symbol: "globe", title: "Browser",
-                                   detail: "Opens pages on this Mac, like localhost:3000, and addresses you type. Press the pick button, then click an element to send it to the assistant.") {
+                                   detail: "Opens pages on this Mac, like localhost:3000, and addresses you type. Press the pick button, click an element, and write a note for the assistant.") {
                         EmptyView()
                     }
                 }
                 noticeBar
+            }
+            .overlay(alignment: pendingAlignment) {
+                if let pending = browser.pending {
+                    ElementNoteEditor(
+                        element: pending.element,
+                        image: pending.image,
+                        initialNote: pending.note,
+                        isEditing: false,
+                        canSave: model.selectedRow != nil,
+                        onSave: { browser.addPending(note: $0, to: model) },
+                        onCancel: { browser.dropPending() },
+                        onNoteChange: { browser.setPendingNote($0) }
+                    )
+                    .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Color.primary.opacity(0.12)))
+                    .shadow(color: .black.opacity(0.18), radius: 14, y: 4)
+                    .padding(12)
+                    .id(pending.element.selector + pending.element.pageURL)
+                }
             }
         }
         .onAppear {
             browser.openLastIfIdle()
             if browser.pageURL == nil && browser.address.isEmpty { addressFocused = true }
         }
+    }
+
+    /// The note popup sits away from the picked element, so the element stays in sight while the note is written.
+    private var pendingAlignment: Alignment {
+        guard let element = browser.pending?.element, element.viewport.height > 0 else { return .bottom }
+        return element.rect.y + element.rect.height / 2 < element.viewport.height / 2 ? .bottom : .top
     }
 
     private var toolbar: some View {
@@ -258,7 +308,7 @@ struct BrowserPanel: View {
                     .foregroundStyle(browser.picking ? Color.accentColor : Color.primary)
             }
             .disabled(browser.pageURL == nil)
-            .t3Tooltip(browser.picking ? "Stop picking (Esc)" : "Pick an element and send it to the assistant")
+            .t3Tooltip(browser.picking ? "Stop picking (Esc)" : "Pick an element and add a note for the assistant")
             Button {
                 if let url = browser.pageURL { NSWorkspace.shared.open(url) }
             } label: { Image(systemName: "arrow.up.forward.app") }
@@ -303,13 +353,6 @@ struct BrowserPanel: View {
                 switch notice {
                 case .added:
                     Label("Added to the message", systemImage: "checkmark.circle")
-                case .needsConversation:
-                    HStack(spacing: 8) {
-                        Text("Select a conversation, then send the element")
-                        Button("Send") { browser.sendLastPick(to: model) }
-                            .controlSize(.small)
-                            .disabled(model.selection == nil)
-                    }
                 case .notAnAddress(let typed):
                     Text("“\(typed)” is not an address")
                 }
@@ -348,5 +391,191 @@ private struct BrowserWebView: NSViewRepresentable {
         webView.frame = holder.bounds
         webView.autoresizingMask = [.width, .height]
         holder.addSubview(webView)
+    }
+}
+
+/// The note about a picked element: in the browser right after the pick (“Add”), and from the element's chip in the
+/// composer (“Save”). Enter saves, Shift-Enter starts a new line, Esc cancels; typing in Chinese is safe (the composer's editor).
+struct ElementNoteEditor: View {
+    let element: PickedElement
+    let image: Data?
+    let isEditing: Bool
+    /// False while no conversation is selected: there is nowhere to add the element yet.
+    let canSave: Bool
+    let onSave: (String) -> Void
+    let onCancel: () -> Void
+    var onNoteChange: ((String) -> Void)? = nil
+    @State private var note: String
+    @State private var escapeMonitor: Any?
+    @State private var cursorUTF16 = 0
+    @State private var editorHeight: CGFloat = 58
+    @State private var isComposing = false
+    @State private var editorController = ComposerEditorController()
+
+    init(element: PickedElement, image: Data?, initialNote: String, isEditing: Bool, canSave: Bool = true,
+         onSave: @escaping (String) -> Void, onCancel: @escaping () -> Void, onNoteChange: ((String) -> Void)? = nil) {
+        self.element = element
+        self.image = image
+        self.isEditing = isEditing
+        self.canSave = canSave
+        self.onSave = onSave
+        self.onCancel = onCancel
+        self.onNoteChange = onNoteChange
+        _note = State(initialValue: initialNote)
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 8) {
+                ElementThumbnail(image: image, size: 34)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(verbatim: element.shortLabel)
+                        .font(.system(size: 12, weight: .medium))
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                    Text(verbatim: element.pageTitle.isEmpty ? element.pageURL : element.pageTitle)
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                }
+                Spacer(minLength: 0)
+            }
+
+            ZStack(alignment: .topLeading) {
+                if note.isEmpty && !isComposing {
+                    Text("What should change here? (optional)")
+                        .font(.system(size: 13))
+                        .foregroundStyle(.tertiary)
+                        .padding(.leading, 5)
+                        .padding(.top, 5)
+                        .allowsHitTesting(false)
+                }
+                ComposerTextView(
+                    text: $note,
+                    cursorUTF16: $cursorUTF16,
+                    measuredHeight: $editorHeight,
+                    isComposing: $isComposing,
+                    controller: editorController,
+                    isCommandMenuOpen: false,
+                    onSubmit: { if canSave { onSave(note) } },
+                    onMenuMove: { _ in },
+                    onMenuSelect: {},
+                    onMenuDismiss: { onCancel() },
+                    onPasteImage: { false },
+                    onTapMention: { _ in }
+                )
+                .frame(minHeight: 58, maxHeight: 140)
+            }
+            .padding(6)
+            .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(Color.primary.opacity(0.10), lineWidth: 0.8))
+
+            HStack(spacing: 8) {
+                if canSave {
+                    Text("⏎ Add · ⇧⏎ New line")
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(.tertiary)
+                } else {
+                    Text("Select a conversation first")
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(.orange)
+                }
+                Spacer()
+                Button("Cancel") { onCancel() }
+                    .controlSize(.small)
+                Button(isEditing ? "Save" : "Add") { onSave(note) }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.small)
+                    .disabled(!canSave)
+                    .t3Tooltip(isEditing ? "Save the note" : "Add the element and the note to the message", shortcut: "⏎")
+            }
+        }
+        .padding(12)
+        .frame(width: 340)
+        .onChange(of: note) { _, value in onNoteChange?(value) }
+        .onAppear {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { editorController.focus() }
+            // Esc cancels only while the note has focus: the popup stays in the panel, and Esc elsewhere (a terminal) is not its.
+            escapeMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [editorController, onCancel] event in
+                MainActor.assumeIsolated {
+                    guard event.keyCode == 53, editorController.hasFocus, !editorController.isComposingText else { return event }
+                    onCancel()
+                    return nil
+                }
+            }
+        }
+        .onDisappear {
+            if let escapeMonitor { NSEvent.removeMonitor(escapeMonitor) }
+            escapeMonitor = nil
+        }
+    }
+}
+
+/// A picked element waiting in the composer: its note and a few words about it. The element's details are not in the text;
+/// they go to the assistant with the message.
+struct ComposerElementChip: View {
+    let item: ElementNote
+    let onUpdateNote: (String) -> Void
+    let onRemove: () -> Void
+    @Environment(\.colorScheme) private var colorScheme
+    @State private var showingEditor = false
+
+    private var accent: Color { colorScheme == .dark ? Color(hex: 0x93C5FD) : Color(hex: 0x1D4ED8) }
+
+    var body: some View {
+        HStack(spacing: 4) {
+            Button { showingEditor = true } label: {
+                HStack(spacing: 5) {
+                    ElementThumbnail(image: item.image, size: 16)
+                    Text(verbatim: item.chipLabel())
+                        .font(.system(size: 12, weight: .medium))
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                }
+                .foregroundStyle(accent)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .t3Tooltip("Edit note")
+            .popover(isPresented: $showingEditor, arrowEdge: .top) {
+                ElementNoteEditor(element: item.element, image: item.image, initialNote: item.note, isEditing: true,
+                                  onSave: { onUpdateNote($0.trimmingCharacters(in: .whitespacesAndNewlines)); showingEditor = false },
+                                  onCancel: { showingEditor = false })
+            }
+
+            Button(action: onRemove) {
+                Image(systemName: "xmark")
+                    .font(.system(size: 9, weight: .bold))
+                    .foregroundStyle(.secondary)
+                    .frame(width: 16, height: 16)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .t3Tooltip("Remove element")
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 4)
+        .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(accent.opacity(colorScheme == .dark ? 0.13 : 0.10)))
+        .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).strokeBorder(accent.opacity(0.25), lineWidth: 0.7))
+    }
+}
+
+private struct ElementThumbnail: View {
+    let image: Data?
+    let size: CGFloat
+
+    var body: some View {
+        if let image, let picture = NSImage(data: image) {
+            Image(nsImage: picture)
+                .resizable()
+                .aspectRatio(contentMode: .fill)
+                .frame(width: size, height: size)
+                .clipShape(RoundedRectangle(cornerRadius: size > 20 ? 6 : 3, style: .continuous))
+        } else {
+            Image(systemName: "cursorarrow.rays")
+                .font(.system(size: size * 0.6))
+                .frame(width: size, height: size)
+        }
     }
 }
