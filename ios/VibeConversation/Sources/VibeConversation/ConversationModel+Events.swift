@@ -8,6 +8,7 @@ extension ConversationModel {
     func rebuildFromStructuredEvents(keepingVisibleIfEmpty: Bool = false) {
         let visible = (items, toolItemIndexByCallID)
         items.removeAll(keepingCapacity: true)
+        itemsRevision &+= 1
         toolItemIndexByCallID.removeAll(keepingCapacity: true)
         nextItemID = Self.firstUnnumberedID
         for event in structuredEvents { applyStructuredEvent(event, isReplay: true) }
@@ -53,6 +54,7 @@ extension ConversationModel {
         case "conversation_reset":
             guard !isReplay else { break }
             items.removeAll()
+            itemsRevision &+= 1
             structuredEvents.removeAll()
             toolItemIndexByCallID.removeAll()
             taskSteps.removeAll()
@@ -200,6 +202,7 @@ extension ConversationModel {
             let initialStatus = isHistory ? "done" : "running"
             if let existingIdx = toolItemIndexByCallID[callId], existingIdx < items.count {
                 let prev = items[existingIdx]
+                noteChange(at: existingIdx)
                 items[existingIdx] = TerminalSession.TranscriptItem(
                     id: prev.id,
                     role: .tool,
@@ -237,6 +240,7 @@ extension ConversationModel {
             }()
             if !callId.isEmpty, let idx = toolItemIndexByCallID[callId], idx < items.count {
                 let prev = items[idx]
+                noteChange(at: idx)
                 let mergedDetail: String? = output.isEmpty ? prev.detail : output
                 items[idx] = TerminalSession.TranscriptItem(
                     id: prev.id,
@@ -390,6 +394,11 @@ extension ConversationModel {
         }
     }
 
+    /// An item is changed in place: the settled part of the timeline is looked at again when it is before the last question.
+    private func noteChange(at index: Int) {
+        if let question = items.lastIndex(where: { $0.role == .user }), index < question { itemsRevision &+= 1 }
+    }
+
     private func noteActivity() {
         isTurnAssumed = false
         isTurnRunning = true
@@ -452,6 +461,7 @@ extension ConversationModel {
     func settleRunningToolItems() {
         for idx in items.indices where items[idx].role == .tool && items[idx].status == "running" {
             let prev = items[idx]
+            noteChange(at: idx)
             items[idx] = TerminalSession.TranscriptItem(
                 id: prev.id,
                 role: .tool,

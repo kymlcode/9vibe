@@ -200,6 +200,7 @@ extension ConversationModel {
 
     private func applyLocalItemsCut(_ remainingItems: [TerminalSession.TranscriptItem]) {
         items = remainingItems
+        itemsRevision &+= 1
         localItems.removeAll()
         let count = items.count
         toolItemIndexByCallID = toolItemIndexByCallID.filter { $0.value < count }

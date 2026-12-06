@@ -29,6 +29,7 @@ public final class ConversationModel {
 
     // MARK: What is shown
 
+    /// Code here that changes `items` anywhere but at the end (adding, or changing the last item) bumps `itemsRevision`.
     public internal(set) var items: [TerminalSession.TranscriptItem] = []
     public internal(set) var timelineEntries: [TimelineEntry] = []
     /// The agent's current task list (only with the activity feed).
@@ -122,6 +123,12 @@ public final class ConversationModel {
     /// Answers to commands handled here, such as `/status`.
     @ObservationIgnored var localItems: [TerminalSession.TranscriptItem] = []
     @ObservationIgnored var structuredEvents: [RemoteAI.WireEvent] = []
+    /// What `settledEntries` built last, from which items (up to the question), and at which `itemsRevision`.
+    @ObservationIgnored private var settled: (items: [TerminalSession.TranscriptItem], entries: [TimelineEntry], revision: Int)?
+    /// Bumped by every change of `items` that is not at their end; until it changes, the settled entries are not compared.
+    @ObservationIgnored var itemsRevision = 0
+    /// `timelineEntries` begin with `settled.entries` (no code but `rebuildTimelineEntries` sets them).
+    @ObservationIgnored private var timelineEntriesHaveSettledHead = false
 
     public nonisolated static let baseItemLimit = 600
     public nonisolated static let maxItemLimit = 20_000
@@ -169,13 +176,50 @@ public final class ConversationModel {
     var isTurnEffectivelyActive: Bool { isTurnRunning || (!isStructuredAI && status?.state == .working) }
 
     func rebuildTimelineEntries() {
-        switch style.timeline {
-        case .activityFeed:
-            timelineEntries = TimelineEntry.buildActivityFeed(allItems, isTurnRunning: isTurnEffectivelyActive)
-            taskSteps = ActivityFeedParser.extractCurrentTurnTaskProgress(from: items, isTurnActive: isTurnEffectivelyActive)
-        case .toolGroups:
-            timelineEntries = TimelineEntry.build(allItems)
+        let all = allItems
+        let (head, reused) = settledEntries(of: all)
+        let tail = build(all[(all.lastIndex { $0.role == .user } ?? 0)...], isTurnRunning: isTurnEffectivelyActive)
+        // The same settled part as last time: only the turn's entries are exchanged, without copying all the others.
+        if reused, timelineEntriesHaveSettledHead, timelineEntries.count >= head.count {
+            timelineEntries.replaceSubrange(head.count..., with: tail)
+        } else {
+            timelineEntries = head + tail
         }
+        timelineEntriesHaveSettledHead = true
+        if case .activityFeed = style.timeline {
+            taskSteps = ActivityFeedParser.extractCurrentTurnTaskProgress(from: items, isTurnActive: isTurnEffectivelyActive)
+        }
+    }
+
+    private func build(_ items: ArraySlice<TerminalSession.TranscriptItem>, isTurnRunning: Bool) -> [TimelineEntry] {
+        switch style.timeline {
+        case .activityFeed: TimelineEntry.buildActivityFeed(Array(items), isTurnRunning: isTurnRunning)
+        case .toolGroups: TimelineEntry.build(Array(items))
+        }
+    }
+
+    /// The entries of everything before the last question. A question ends what came before it, so these do not change while
+    /// the agent answers: they are built once and kept, and only the turn being answered is built again on every event
+    /// (building all of it made each streamed piece cost more the longer the conversation was). They are built again when
+    /// anything before the question is different (earlier messages loaded, a rewind, a tool result for an older call).
+    /// @returns also whether they are the ones of the last time
+    private func settledEntries(of all: [TerminalSession.TranscriptItem]) -> (entries: [TimelineEntry], reused: Bool) {
+        guard let split = all.lastIndex(where: { $0.role == .user }), split > 0 else {
+            let reused = settled == nil
+            settled = nil
+            return ([], reused)
+        }
+        // With the question: it ends the work log before it, at its time.
+        if let settled, settled.items.count == split + 1,
+           settled.revision == itemsRevision || settled.items.elementsEqual(all[...split]) {
+            self.settled?.revision = itemsRevision
+            return (settled.entries, true)
+        }
+        // Built with the question itself, which closes the last work log with its time; the question is in the turn instead.
+        var entries = build(all[...split], isTurnRunning: false)
+        entries.removeLast()
+        settled = (Array(all[...split]), entries, itemsRevision)
+        return (entries, false)
     }
 
     // MARK: - While it is on screen
@@ -379,6 +423,7 @@ public final class ConversationModel {
         let showsWork = if case .workLog(let group) = timelineEntries.last { group.isRunning } else { false }
         if next != items || showsWork != isTurnEffectivelyActive {
             items = next
+            itemsRevision &+= 1
             rebuildTimelineEntries()
         }
         if !hasExplicitModelSelection {
@@ -440,6 +485,7 @@ public final class ConversationModel {
         let older = page.items.filter { $0.id < first }
         guard !isStructuredAI, page.startIndex < start, !older.isEmpty else { return false }
         items.insert(contentsOf: older, at: 0)
+        itemsRevision &+= 1
         hasPaginatedTranscript = true
         transcriptStartIndex = page.startIndex
         totalCount = max(totalCount, page.totalCount)

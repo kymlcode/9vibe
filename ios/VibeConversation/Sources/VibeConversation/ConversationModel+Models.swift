@@ -261,6 +261,7 @@ extension ConversationModel {
             let hasWork = items.contains { $0.role != .terminal }
             if !hasWork, previousItems.contains(where: { $0.role != .terminal }) || items.isEmpty {
                 items = previousItems
+                itemsRevision &+= 1
                 totalCount = previousTotalCount
                 truncated = previousTruncated
                 rebuildTimelineEntries()
