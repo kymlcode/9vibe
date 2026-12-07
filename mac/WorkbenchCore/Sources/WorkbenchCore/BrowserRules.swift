@@ -146,7 +146,7 @@ public struct PickedElement: Equatable, Sendable {
         return String(flat.split(separator: " ", omittingEmptySubsequences: true).joined(separator: " ").prefix(limit))
     }
 
-    private static func rect(_ raw: Any?) -> Rect? {
+    static func rect(_ raw: Any?) -> Rect? {
         guard let d = raw as? [String: Any] else { return nil }
         let values = ["x", "y", "width", "height"].compactMap { (d[$0] as? NSNumber)?.doubleValue }
         guard values.count == 4, values.allSatisfy(\.isFinite) else { return nil }
@@ -208,13 +208,19 @@ public enum BrowserPicker {
     /// Shows that outline; it stays hidden after the pick until the picture of the element has been taken.
     public static let revealCall = "window.__taoPicker && window.__taoPicker.reveal()"
 
+    /// Where the picked element is now, from the script's message after the page scrolled or changed size.
+    public static func movedRect(_ body: Any) -> PickedElement.Rect? {
+        guard let dict = body as? [String: Any], dict["kind"] as? String == "moved" else { return nil }
+        return PickedElement.rect(dict["rect"])
+    }
+
     public static let script = #"""
     (() => {
       if (window.__taoPicker) return;
       const post = (m) => window.webkit.messageHandlers.taoPick.postMessage(m);
       const ATTRS = ["id", "class", "name", "type", "role", "href", "src", "alt", "title", "placeholder", "aria-label", "data-testid"];
       const STYLES = ["display", "position", "width", "height", "margin", "padding", "color", "background-color", "font-size", "font-weight", "border-radius"];
-      let on = false, box = null, label = null, current = null, held = null, cursor = "";
+      let on = false, box = null, label = null, current = null, held = null, cursor = "", lastRect = "";
 
       const unique = (sel) => { try { return document.querySelectorAll(sel).length === 1; } catch (e) { return false; } };
       function selectorOf(el) {
@@ -292,6 +298,8 @@ public enum BrowserPicker {
         place(el);
         box.style.visibility = label.style.visibility = "hidden";
         current = null;
+        const r = el.getBoundingClientRect();
+        lastRect = JSON.stringify({ x: r.x, y: r.y, width: r.width, height: r.height });
         held = el;
       }
       function reveal() { if (held && box) box.style.visibility = label.style.visibility = ""; }
@@ -307,9 +315,28 @@ public enum BrowserPicker {
         current = null;
         clear();
       }
-      const follow = () => { if (held && box) { place(held); current = null; } };
+      // The outline follows the element, and the app is told where it is now, so the note popup can stay beside it.
+      // An element the page took away keeps its last place (its box would read as the top-left corner).
+      function report() {
+        if (!held || !box || !held.isConnected) return;
+        place(held);
+        current = null;
+        const r = held.getBoundingClientRect();
+        const rect = { x: r.x, y: r.y, width: r.width, height: r.height };
+        const key = JSON.stringify(rect);
+        if (key === lastRect) return;
+        lastRect = key;
+        post({ kind: "moved", rect });
+      }
+      let following = null;
+      const follow = () => {
+        if (!held || following) return;
+        following = setTimeout(() => { following = null; report(); }, 30);
+      };
       addEventListener("scroll", follow, true);
       addEventListener("resize", follow);
+      // It can also move with no scroll: content above it grows, or the page draws itself again.
+      setInterval(() => { if (held) report(); }, 250);
       addEventListener("mousemove", move, true);
       for (const t of ["pointerdown", "mousedown", "pointerup", "mouseup", "dblclick", "contextmenu"]) addEventListener(t, swallow, true);
       addEventListener("click", click, true);
@@ -409,4 +436,25 @@ public struct ElementNote: Identifiable, Equatable, Sendable {
         let flat = PickedElement.oneLine(text, Int.max)
         return flat.count > limit ? flat.prefix(limit) + "…" : flat
     }
+}
+
+/// Where the note popup goes: right below the picked element, or right above it when there is no room below, lined up
+/// with its left edge, and always whole inside the page area (an element half scrolled away still gets a popup in view).
+public enum NotePlacement {
+    public static func frame(element: PickedElement.Rect, popupWidth: Double, popupHeight: Double,
+                             areaWidth: Double, areaHeight: Double, gap: Double = 8, margin: Double = 8) -> PickedElement.Rect {
+        let width = max(0, min(popupWidth, areaWidth - 2 * margin))
+        let x = clamp(element.x, margin, areaWidth - width - margin)
+        let below = element.y + element.height + gap
+        let above = element.y - gap - popupHeight
+        let bottom = areaHeight - margin
+        let y: Double
+        if below + popupHeight <= bottom { y = below }
+        else if above >= margin { y = above }
+        // Neither fits (a tall element): the side with more room, then kept inside.
+        else { y = bottom - below >= element.y - gap - margin ? below : above }
+        return PickedElement.Rect(x: x, y: clamp(y, margin, areaHeight - popupHeight - margin), width: width, height: popupHeight)
+    }
+
+    private static func clamp(_ v: Double, _ low: Double, _ high: Double) -> Double { max(low, min(v, max(low, high))) }
 }

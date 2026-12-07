@@ -28,6 +28,8 @@ final class BrowserModel: NSObject {
         let url: URL?
         /// What the person has typed so far, kept here so that switching panels does not lose it.
         var note = ""
+        /// Where the element is in the page's visible area now; the note popup sits beside it.
+        var rect: PickedElement.Rect
     }
 
     /// What the address bar shows; the page's address after each navigation.
@@ -163,7 +165,7 @@ final class BrowserModel: NSObject {
         picking = false
         let r = element.rect
         let shown = CGRect(x: r.x, y: r.y, width: r.width, height: r.height).intersection(webView.bounds)
-        pending = Pending(element: element, image: nil, url: webView.url)
+        pending = Pending(element: element, image: nil, url: webView.url, rect: element.rect)
         guard shown.width >= 2, shown.height >= 2 else { return reveal() }
         let config = WKSnapshotConfiguration()
         config.rect = shown
@@ -198,6 +200,8 @@ extension BrowserModel: WKScriptMessageHandler {
         guard message.frameInfo.isMainFrame, message.world.name == BrowserPicker.worldName else { return }
         if let element = PickedElement(message: message.body) {
             picked(element)
+        } else if let rect = BrowserPicker.movedRect(message.body) {
+            pending?.rect = rect
         } else if (message.body as? [String: Any])?["kind"] as? String == "cancelled" {
             picking = false
         }
@@ -239,6 +243,8 @@ struct BrowserPanel: View {
     let model: WorkbenchModel
     @Bindable private var browser = BrowserModel.shared
     @FocusState private var addressFocused: Bool
+    /// The note popup's height as last laid out, for placing it above an element when there is no room below.
+    @State private var notePopupHeight: CGFloat = 190
 
     var body: some View {
         VStack(spacing: 0) {
@@ -256,23 +262,14 @@ struct BrowserPanel: View {
                 }
                 noticeBar
             }
-            .overlay(alignment: pendingAlignment) {
+            .overlay {
                 if let pending = browser.pending {
-                    ElementNoteEditor(
-                        element: pending.element,
-                        image: pending.image,
-                        initialNote: pending.note,
-                        isEditing: false,
-                        canSave: model.selectedRow != nil,
-                        onSave: { browser.addPending(note: $0, to: model) },
-                        onCancel: { browser.dropPending() },
-                        onNoteChange: { browser.setPendingNote($0) }
-                    )
-                    .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                    .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Color.primary.opacity(0.12)))
-                    .shadow(color: .black.opacity(0.18), radius: 14, y: 4)
-                    .padding(12)
-                    .id(pending.element.selector + pending.element.pageURL)
+                    GeometryReader { area in
+                        let frame = NotePlacement.frame(element: pending.rect, popupWidth: 340, popupHeight: Double(notePopupHeight),
+                                                        areaWidth: area.size.width, areaHeight: area.size.height)
+                        notePopup(pending, width: CGFloat(frame.width))
+                            .offset(x: CGFloat(frame.x), y: CGFloat(frame.y))
+                    }
                 }
             }
         }
@@ -282,10 +279,29 @@ struct BrowserPanel: View {
         }
     }
 
-    /// The note popup sits away from the picked element, so the element stays in sight while the note is written.
-    private var pendingAlignment: Alignment {
-        guard let element = browser.pending?.element, element.viewport.height > 0 else { return .bottom }
-        return element.rect.y + element.rect.height / 2 < element.viewport.height / 2 ? .bottom : .top
+    /// The note popup, right beside the picked element (`NotePlacement`); it follows the element when the page scrolls.
+    private func notePopup(_ pending: BrowserModel.Pending, width: CGFloat) -> some View {
+        ElementNoteEditor(
+            element: pending.element,
+            image: pending.image,
+            initialNote: pending.note,
+            isEditing: false,
+            canSave: model.selectedRow != nil,
+            onSave: { browser.addPending(note: $0, to: model) },
+            onCancel: { browser.dropPending() },
+            onNoteChange: { browser.setPendingNote($0) },
+            width: width
+        )
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Color.primary.opacity(0.12)))
+        .shadow(color: .black.opacity(0.18), radius: 14, y: 4)
+        .fixedSize(horizontal: false, vertical: true)
+        .background(GeometryReader { size in
+            Color.clear
+                .onAppear { notePopupHeight = size.size.height }
+                .onChange(of: size.size.height) { _, height in notePopupHeight = height }
+        })
+        .id(pending.element.selector + pending.element.pageURL)
     }
 
     private var toolbar: some View {
@@ -405,6 +421,7 @@ struct ElementNoteEditor: View {
     let onSave: (String) -> Void
     let onCancel: () -> Void
     var onNoteChange: ((String) -> Void)? = nil
+    var width: CGFloat = 340
     @State private var note: String
     @State private var escapeMonitor: Any?
     @State private var cursorUTF16 = 0
@@ -413,7 +430,8 @@ struct ElementNoteEditor: View {
     @State private var editorController = ComposerEditorController()
 
     init(element: PickedElement, image: Data?, initialNote: String, isEditing: Bool, canSave: Bool = true,
-         onSave: @escaping (String) -> Void, onCancel: @escaping () -> Void, onNoteChange: ((String) -> Void)? = nil) {
+         onSave: @escaping (String) -> Void, onCancel: @escaping () -> Void, onNoteChange: ((String) -> Void)? = nil,
+         width: CGFloat = 340) {
         self.element = element
         self.image = image
         self.isEditing = isEditing
@@ -421,6 +439,7 @@ struct ElementNoteEditor: View {
         self.onSave = onSave
         self.onCancel = onCancel
         self.onNoteChange = onNoteChange
+        self.width = width
         _note = State(initialValue: initialNote)
     }
 
@@ -465,7 +484,7 @@ struct ElementNoteEditor: View {
                     onPasteImage: { false },
                     onTapMention: { _ in }
                 )
-                .frame(minHeight: 58, maxHeight: 140)
+                .frame(height: min(max(editorHeight, 58), 140))
             }
             .padding(6)
             .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
@@ -492,7 +511,7 @@ struct ElementNoteEditor: View {
             }
         }
         .padding(12)
-        .frame(width: 340)
+        .frame(width: width)
         .onChange(of: note) { _, value in onNoteChange?(value) }
         .onAppear {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { editorController.focus() }

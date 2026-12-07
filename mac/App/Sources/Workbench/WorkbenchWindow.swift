@@ -127,10 +127,61 @@ enum AppMenu {
     static func installIfNeeded() { ensureInstalled() }
 
     static func ensureInstalled() {
+        installEditKeys()
         if let existing = menu, NSApp.mainMenu === existing { return }
         let main = menu ?? buildMenu()
         menu = main
         NSApp.mainMenu = main
+    }
+
+    private static var editKeys: Any?
+
+    /// ⌘X ⌘C ⌘V ⌘A ⌘Z ⇧⌘Z for every focused text field and text view of the app. They are meant to come from the Edit menu,
+    /// but SwiftUI's menu bar app can take that menu away again (above it is only put back when a window becomes key), and
+    /// then a plain field such as the browser's address bar could type but not paste. Only a text view that has focus (a
+    /// field's editor is one) gets them, and not while an input method is composing; the remote screen, the terminal and
+    /// web pages keep their own keys.
+    static func installEditKeys() {
+        guard editKeys == nil else { return }
+        editKeys = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+            MainActor.assumeIsolated { handleEditKey(event) ? nil : event }
+        }
+    }
+
+    static func handleEditKey(_ event: NSEvent) -> Bool {
+        guard let text = event.window?.firstResponder as? NSTextView, !text.hasMarkedText() else { return false }
+        let flags = event.modifierFlags.intersection([.command, .shift, .option, .control])
+        switch (flags, editLetter(event)) {
+        case (.command, "x"): return send(#selector(NSText.cut(_:)), to: text)
+        case (.command, "c"): return send(#selector(NSText.copy(_:)), to: text)
+        case (.command, "v"): return send(#selector(NSText.paste(_:)), to: text)
+        case (.command, "a"): return send(#selector(NSText.selectAll(_:)), to: text)
+        case (.command, "z"):
+            guard let undo = text.undoManager, undo.canUndo else { return false }
+            undo.undo()
+            return true
+        case ([.command, .shift], "z"):
+            guard let undo = text.undoManager, undo.canRedo else { return false }
+            undo.redo()
+            return true
+        default: return false
+        }
+    }
+
+    /// Only what the Edit menu would allow: Copy and Cut with nothing selected would empty the clipboard, Cut and Paste in a
+    /// read-only message would copy or do nothing. Otherwise the key goes on to the view's own handling.
+    private static func send(_ action: Selector, to text: NSTextView) -> Bool {
+        guard text.validateUserInterfaceItem(NSMenuItem(title: "", action: action, keyEquivalent: "")) else { return false }
+        return text.tryToPerform(action, with: nil)
+    }
+
+    /// The letter of the key, read as on a Latin layout when the active one types other letters (Russian, Greek), as the
+    /// menu does for its shortcuts.
+    private static func editLetter(_ event: NSEvent) -> String? {
+        if let typed = event.charactersIgnoringModifiers?.lowercased(), typed.count == 1, typed.unicodeScalars.allSatisfy(\.isASCII) {
+            return typed
+        }
+        return [7: "x", 8: "c", 9: "v", 0: "a", 6: "z"][event.keyCode]
     }
 
     private static func buildMenu() -> NSMenu {

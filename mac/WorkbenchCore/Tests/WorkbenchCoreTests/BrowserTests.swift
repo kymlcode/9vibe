@@ -146,6 +146,28 @@ final class BrowserTests: XCTestCase {
         XCTAssertEqual(trickyShown.elements, ["real"])
     }
 
+    func testTheNotePopupSitsBesideTheElement() {
+        func place(_ x: Double, _ y: Double, _ w: Double, _ h: Double, area: (Double, Double) = (400, 600)) -> [Double] {
+            let f = NotePlacement.frame(element: .init(x: x, y: y, width: w, height: h), popupWidth: 340, popupHeight: 180,
+                                        areaWidth: area.0, areaHeight: area.1)
+            return [f.x, f.y, f.width]
+        }
+        XCTAssertEqual(place(20, 100, 120, 30), [20, 138, 340], "below, lined up with the element")
+        XCTAssertEqual(place(30, 480, 120, 30), [30, 292, 340], "above when there is no room below")
+        XCTAssertEqual(place(300, 100, 80, 30), [52, 138, 340], "pulled in from the right edge")
+        XCTAssertEqual(place(-50, 100, 80, 30), [8, 138, 340], "and from the left")
+        XCTAssertEqual(place(20, 100, 120, 30, area: (300, 600)), [8, 138, 284], "narrower than the panel")
+        XCTAssertEqual(place(20, -400, 120, 30), [20, 8, 340], "scrolled away above: at the top")
+        XCTAssertEqual(place(20, 900, 120, 30), [20, 412, 340], "scrolled away below: at the bottom")
+        XCTAssertEqual(place(20, 40, 300, 500), [20, 412, 340], "a tall element: on the side with more room, kept inside")
+        XCTAssertEqual(place(20, 100, 120, 30, area: (400, 150)), [20, 8, 340], "a panel too low for it: at the top")
+
+        XCTAssertEqual(BrowserPicker.movedRect(["kind": "moved", "rect": ["x": 1, "y": -20, "width": 30, "height": 40]]),
+                       PickedElement.Rect(x: 1, y: -20, width: 30, height: 40))
+        XCTAssertNil(BrowserPicker.movedRect(["kind": "picked", "rect": ["x": 1, "y": 2, "width": 3, "height": 4]]))
+        XCTAssertNil(BrowserPicker.movedRect(["kind": "moved", "rect": ["x": "1"]]))
+    }
+
     // MARK: the picker script in a real web view, on a page made in memory
 
     @MainActor
@@ -218,6 +240,35 @@ final class BrowserTests: XCTestCase {
         try await Task.sleep(nanoseconds: 300_000_000)
         XCTAssertTrue(inbox.isEmpty, "the outline alone does not pick")
         _ = try await view.evaluateJavaScript("window.pageClicked = false")
+        _ = try await view.callAsyncJavaScript(BrowserPicker.clearCall, contentWorld: world)
+        // Scrolling moves the element: the outline follows and the app is told where it is now.
+        _ = try await view.evaluateJavaScript("window.pageClicked = false; document.body.style.height = '3000px'; window.scrollTo(0, 25)")
+        _ = try await view.callAsyncJavaScript(BrowserPicker.startCall, contentWorld: world)
+        try await click(view, at: buttonCenter(view, index: 0))
+        let againBody = try await inbox.next()
+        let pickedAgain = try XCTUnwrap(PickedElement(message: againBody))
+        _ = try await view.evaluateJavaScript("window.scrollBy(0, 30)")
+        let movedBody = try await inbox.next()
+        let moved = try XCTUnwrap(BrowserPicker.movedRect(movedBody))
+        XCTAssertEqual(moved.y, pickedAgain.rect.y - 30, accuracy: 1)
+        let boxTop = try await view.callAsyncJavaScript("return parseFloat(document.querySelector('div[style*=\"2147483647\"]').style.top)", contentWorld: world)
+        XCTAssertEqual((boxTop as? NSNumber)?.doubleValue ?? -1, moved.y, accuracy: 1)
+        _ = try await view.evaluateJavaScript("window.scrollTo(0, 0)")
+        let backBody = try await inbox.next()
+        let back = try XCTUnwrap(BrowserPicker.movedRect(backBody))
+        // It moves with no scroll too: content above it grows.
+        _ = try await view.evaluateJavaScript("const s = document.createElement('div'); s.id = 'spacer'; s.style.height = '50px'; document.body.prepend(s)")
+        let grownBody = try await inbox.next()
+        let grown = try XCTUnwrap(BrowserPicker.movedRect(grownBody))
+        XCTAssertEqual(grown.y, back.y + 50, accuracy: 1)
+        // An element the page took away is not reported (its box would be the top-left corner); back on the page, it is.
+        _ = try await view.evaluateJavaScript("window.saved = document.querySelector('button'); window.saved.remove(); document.getElementById('spacer').remove()")
+        try await Task.sleep(nanoseconds: 2_500_000_000)  // the window is never shown, so WebKit runs the page timers slowly
+        XCTAssertTrue(inbox.isEmpty, "nothing about a removed element")
+        _ = try await view.evaluateJavaScript("document.querySelector('form').prepend(window.saved)")
+        let returnedBody = try await inbox.next()
+        let returned = try XCTUnwrap(BrowserPicker.movedRect(returnedBody))
+        XCTAssertEqual(returned.y, back.y, accuracy: 1)
         _ = try await view.callAsyncJavaScript(BrowserPicker.clearCall, contentWorld: world)
         let left = try await view.callAsyncJavaScript("return document.querySelectorAll('div[style*=\"2147483647\"]').length", contentWorld: world)
         XCTAssertEqual(left as? Int, 0, "the outline is gone")
