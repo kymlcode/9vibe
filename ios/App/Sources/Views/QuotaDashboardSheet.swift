@@ -17,7 +17,7 @@ struct QuotaDashboardSheet: View {
             case .day1: "24h"
             case .days7: "7d"
             case .days30: "30d"
-            case .all: "All"
+            case .all: String(appLocalized: "All")
             }
         }
     }

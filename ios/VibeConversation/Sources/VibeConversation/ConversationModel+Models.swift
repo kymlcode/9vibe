@@ -138,11 +138,11 @@ extension ConversationModel {
         effort: String? = nil
     ) async throws {
         guard let normalized = RemoteAI.normalizedEngine(from: targetEngine) else {
-            throw RemoteAI.AIError.hostRefused("Unsupported provider: \(targetEngine)")
+            throw RemoteAI.AIError.hostRefused(AppText.string("Unsupported provider: \(targetEngine)"))
         }
         if let targetProv = availableProviders.first(where: { $0.engine.caseInsensitiveCompare(normalized) == .orderedSame }),
            !targetProv.available {
-            let reason = targetProv.unavailableReason ?? "\(targetProv.label) is currently unavailable."
+            let reason = targetProv.unavailableReason ?? AppText.string("\(targetProv.label) is currently unavailable.")
             lastError = reason
             throw RemoteAI.AIError.hostRefused(reason)
         }
@@ -151,7 +151,7 @@ extension ConversationModel {
             return
         }
         if isTurnRunning {
-            throw RemoteAI.AIError.hostRefused("Stop the current turn before switching providers.")
+            throw RemoteAI.AIError.hostRefused(AppText.string("Stop the current turn before switching providers."))
         }
         guard let session, session.isConnected else {
             throw RemoteAI.AIError.notConnected

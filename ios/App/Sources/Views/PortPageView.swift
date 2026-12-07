@@ -166,7 +166,7 @@ struct PortPageView: View {
                 HStack(spacing: 4) {
                     Image(systemName: "network")
                         .font(.system(size: 11, weight: .semibold))
-                    Text(verbatim: activePort.map { ":\($0)" } ?? "Port")
+                    Text(verbatim: activePort.map { ":\($0)" } ?? String(appLocalized: "Port"))
                         .font(.system(size: 12.5, weight: .semibold, design: .monospaced))
                     Image(systemName: "chevron.down")
                         .font(.system(size: 9, weight: .semibold))

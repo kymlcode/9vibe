@@ -572,7 +572,7 @@ final class HostModel {
                     Task { @MainActor in self?.hostExited(status) }
                 }
             } catch {
-                phase = .problem("Could not start the host: \(error)")
+                phase = .problem(String(appLocalized: "Could not start the host: \(String(describing: error))"))
                 scheduleAutoRestart(exitStatus: nil)
             }
         }
@@ -591,7 +591,7 @@ final class HostModel {
             return
         }
         if case .stopped = phase { return }
-        if status != 0 && status != 15 { phase = .problem("The host stopped (exit code \(status)). See the log.") } else { phase = .stopped }
+        if status != 0 && status != 15 { phase = .problem(String(appLocalized: "The host stopped (exit code \(Int(status))). See the log.")) } else { phase = .stopped }
     }
 
     func stop() {

@@ -198,7 +198,7 @@ final class MacAuthCoordinator: NSObject, ASAuthorizationControllerDelegate,
             guard let cred = authorization.credential as? ASAuthorizationAppleIDCredential,
                   let tokenData = cred.identityToken,
                   let token = String(data: tokenData, encoding: .utf8), !token.isEmpty else {
-                continuation.resume(throwing: AuthError.unauthorized("Apple did not return an identity token"))
+                continuation.resume(throwing: AuthError.unauthorized(String(appLocalized: "Apple did not return an identity token")))
                 return
             }
             var name: String?
@@ -296,15 +296,15 @@ private final class LoopbackOAuthServer: @unchecked Sendable {
                                 if port >= 1024 {
                                     cont.resume(returning: port)
                                 } else {
-                                    cont.resume(throwing: AuthError.unauthorized("Failed to bind local OAuth callback port"))
+                                    cont.resume(throwing: AuthError.unauthorized(String(appLocalized: "Failed to bind local OAuth callback port")))
                                 }
                             }
                         case .failed(let err):
                             if let cont = self.startContinuation {
                                 self.startContinuation = nil
-                                cont.resume(throwing: AuthError.unauthorized("Local OAuth callback listener failed: \(err.localizedDescription)"))
+                                cont.resume(throwing: AuthError.unauthorized(String(appLocalized: "Local OAuth callback listener failed: \(err.localizedDescription)")))
                             }
-                            self.finishCallback(.failure(AuthError.unauthorized("Local OAuth callback listener failed")))
+                            self.finishCallback(.failure(AuthError.unauthorized(String(appLocalized: "Local OAuth callback listener failed"))))
                         case .cancelled:
                             if let cont = self.startContinuation {
                                 self.startContinuation = nil
@@ -320,7 +320,7 @@ private final class LoopbackOAuthServer: @unchecked Sendable {
                     }
                     listener.start(queue: self.queue)
                 } catch {
-                    continuation.resume(throwing: AuthError.unauthorized("Failed to start local OAuth callback server: \(error.localizedDescription)"))
+                    continuation.resume(throwing: AuthError.unauthorized(String(appLocalized: "Failed to start local OAuth callback server: \(error.localizedDescription)")))
                 }
             }
         }

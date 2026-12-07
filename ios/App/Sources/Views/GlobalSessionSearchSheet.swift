@@ -138,25 +138,25 @@ struct GlobalSessionSearchSheet: View {
             emptyPlaceholder(
                 symbol: "desktopcomputer",
                 title: "No connected computer",
-                detail: "Connect to a computer first to search sessions across projects."
+                detail: String(appLocalized: "Connect to a computer first to search sessions across projects.")
             )
         } else if trimmedQuery.isEmpty {
             emptyPlaceholder(
                 symbol: "text.magnifyingglass",
                 title: "Search across all projects",
-                detail: "Find live terminals and past Claude, Codex, Antigravity or OpenCode conversations by topic, prompt, or folder."
+                detail: String(appLocalized: "Find live terminals and past Claude, Codex, Antigravity or OpenCode conversations by topic, prompt, or folder.")
             )
         } else if trimmedQuery.count < 2 && liveMatches.isEmpty {
             emptyPlaceholder(
                 symbol: "character.cursor.ibeam",
                 title: "Type at least 2 characters",
-                detail: "Keep typing to search transcripts across every project directory."
+                detail: String(appLocalized: "Keep typing to search transcripts across every project directory.")
             )
         } else if !searching && liveMatches.isEmpty && remoteHits.isEmpty {
             emptyPlaceholder(
                 symbol: "magnifyingglass",
                 title: "No matching sessions",
-                detail: searchError ?? "Try another keyword from the conversation or folder name."
+                detail: searchError ?? String(appLocalized: "Try another keyword from the conversation or folder name.")
             )
         } else {
             List {

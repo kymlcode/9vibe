@@ -561,7 +561,7 @@ struct ThemeGalleryView: View {
                         .font(.system(size: 12.5, weight: isEditingSlotMatch ? .semibold : .medium))
                         .foregroundStyle(theme.swiftUIForeground)
                         .lineLimit(1)
-                    Text(verbatim: candidate.isLight ? "Light" : "Dark")
+                    Text(verbatim: candidate.isLight ? String(appLocalized: "Light") : String(appLocalized: "Dark"))
                         .font(.system(size: 10))
                         .foregroundStyle(theme.swiftUIMuted)
                         .lineLimit(1)

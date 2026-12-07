@@ -336,7 +336,7 @@ struct DashboardWindowView: View {
                     }
                     if let lan = model.state?.localIp, !lan.isEmpty {
                         HStack(spacing: 6) {
-                            Text(verbatim: "LAN: \(lan)")
+                            Text(verbatim: String(appLocalized: "LAN: \(lan)"))
                                 .font(.caption.monospaced())
                                 .foregroundStyle(.secondary)
                             Button(copiedLan ? "Copied" : "Copy") {
@@ -508,7 +508,7 @@ struct DashboardWindowView: View {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(verbatim: String(req.deviceId.prefix(12)))
                             .font(.callout.monospaced().weight(.semibold))
-                        Text(verbatim: req.ip ?? "Unknown IP")
+                        Text(verbatim: req.ip ?? String(appLocalized: "Unknown IP"))
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }
@@ -549,7 +549,7 @@ struct DashboardWindowView: View {
                     Text(verbatim: device.label?.isEmpty == false ? device.label! : String(device.deviceId.prefix(12)))
                         .font(.callout.weight(.semibold))
                     if isOnline {
-                        Text(verbatim: carrier != nil ? "Online · \(carrier!)" : "Online")
+                        Text(verbatim: carrier != nil ? String(appLocalized: "Online · \(carrier!)") : String(appLocalized: "Online"))
                             .font(.caption2.weight(.semibold))
                             .foregroundStyle(.green)
                             .padding(.horizontal, 6)
@@ -804,7 +804,7 @@ struct DashboardWindowView: View {
                     HStack {
                         VStack(alignment: .leading, spacing: 2) {
                             Text("Host checkout folder").font(.callout.weight(.medium))
-                            Text(verbatim: model.hostRoot ?? "Not configured")
+                            Text(verbatim: model.hostRoot ?? String(appLocalized: "Not configured"))
                                 .font(.caption2.monospaced())
                                 .foregroundStyle(.secondary)
                                 .lineLimit(1)

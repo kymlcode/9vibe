@@ -659,7 +659,7 @@ struct WorkLogGroupView: View {
             return group.thinkingCount > 1 ? String(appLocalized: "\(group.thinkingCount) thoughts") : ""
         }
         if tools.count == 1, let only = tools.first {
-            let name = only.title ?? "Tool"
+            let name = only.title ?? String(appLocalized: "Tool")
             let snippet = only.text.trimmingCharacters(in: .whitespacesAndNewlines)
             return snippet.isEmpty ? name : "\(name): \(snippet.prefix(64))"
         }

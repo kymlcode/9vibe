@@ -110,45 +110,45 @@ struct IOSSlashCommand: Identifiable, Equatable, Sendable {
         switch agent {
         case .claude:
             return [
-                .init(id: "model", command: "/model", description: "Switch active model"),
-                .init(id: "compact", command: "/compact", description: "Compact conversation context"),
-                .init(id: "clear", command: "/clear", description: "Clear conversation history"),
-                .init(id: "plan", command: "/plan", description: "Switch to plan mode"),
-                .init(id: "review", command: "/review", description: "Review recent code changes"),
-                .init(id: "cost", command: "/cost", description: "Show session token usage & cost"),
-                .init(id: "status", command: "/status", description: "Show CLI session status"),
-                .init(id: "doctor", command: "/doctor", description: "Check CLI installation & health"),
+                .init(id: "model", command: "/model", description: String(appLocalized: "Switch active model")),
+                .init(id: "compact", command: "/compact", description: String(appLocalized: "Compact conversation context")),
+                .init(id: "clear", command: "/clear", description: String(appLocalized: "Clear conversation history")),
+                .init(id: "plan", command: "/plan", description: String(appLocalized: "Switch to plan mode")),
+                .init(id: "review", command: "/review", description: String(appLocalized: "Review recent code changes")),
+                .init(id: "cost", command: "/cost", description: String(appLocalized: "Show session token usage & cost")),
+                .init(id: "status", command: "/status", description: String(appLocalized: "Show CLI session status")),
+                .init(id: "doctor", command: "/doctor", description: String(appLocalized: "Check CLI installation & health")),
             ]
         case .codex:
             return [
-                .init(id: "model", command: "/model", description: "Switch Codex model & reasoning effort"),
-                .init(id: "compact", command: "/compact", description: "Compact conversation context"),
-                .init(id: "clear", command: "/clear", description: "Start a fresh conversation"),
-                .init(id: "review", command: "/review", description: "Review working tree diff"),
-                .init(id: "plan", command: "/plan", description: "Toggle planning mode"),
-                .init(id: "status", command: "/status", description: "Show active session status"),
-                .init(id: "doctor", command: "/doctor", description: "Check Codex environment"),
+                .init(id: "model", command: "/model", description: String(appLocalized: "Switch Codex model & reasoning effort")),
+                .init(id: "compact", command: "/compact", description: String(appLocalized: "Compact conversation context")),
+                .init(id: "clear", command: "/clear", description: String(appLocalized: "Start a fresh conversation")),
+                .init(id: "review", command: "/review", description: String(appLocalized: "Review working tree diff")),
+                .init(id: "plan", command: "/plan", description: String(appLocalized: "Toggle planning mode")),
+                .init(id: "status", command: "/status", description: String(appLocalized: "Show active session status")),
+                .init(id: "doctor", command: "/doctor", description: String(appLocalized: "Check Codex environment")),
             ]
         case .antigravity:
             return [
-                .init(id: "model", command: "/model", description: "Switch Antigravity model"),
-                .init(id: "plan", command: "/plan", description: "Plan changes before executing"),
-                .init(id: "compact", command: "/compact", description: "Compact conversation context"),
-                .init(id: "clear", command: "/clear", description: "Start a fresh conversation"),
-                .init(id: "status", command: "/status", description: "Show active session status"),
-                .init(id: "doctor", command: "/doctor", description: "Check Antigravity CLI health"),
+                .init(id: "model", command: "/model", description: String(appLocalized: "Switch Antigravity model")),
+                .init(id: "plan", command: "/plan", description: String(appLocalized: "Plan changes before executing")),
+                .init(id: "compact", command: "/compact", description: String(appLocalized: "Compact conversation context")),
+                .init(id: "clear", command: "/clear", description: String(appLocalized: "Start a fresh conversation")),
+                .init(id: "status", command: "/status", description: String(appLocalized: "Show active session status")),
+                .init(id: "doctor", command: "/doctor", description: String(appLocalized: "Check Antigravity CLI health")),
             ]
         case .opencode, .omp, .pi, .devin, .hermes, .cursor, .grok, .gemini, .kimi:
             return [
-                .init(id: "model", command: "/model", description: "Switch active model"),
-                .init(id: "compact", command: "/compact", description: "Compact conversation context"),
-                .init(id: "clear", command: "/clear", description: "Start a fresh conversation"),
-                .init(id: "status", command: "/status", description: "Show active session status"),
+                .init(id: "model", command: "/model", description: String(appLocalized: "Switch active model")),
+                .init(id: "compact", command: "/compact", description: String(appLocalized: "Compact conversation context")),
+                .init(id: "clear", command: "/clear", description: String(appLocalized: "Start a fresh conversation")),
+                .init(id: "status", command: "/status", description: String(appLocalized: "Show active session status")),
             ]
         case .terminal:
             return [
-                .init(id: "clear", command: "/clear", description: "Clear conversation output"),
-                .init(id: "status", command: "/status", description: "Show session status"),
+                .init(id: "clear", command: "/clear", description: String(appLocalized: "Clear conversation output")),
+                .init(id: "status", command: "/status", description: String(appLocalized: "Show session status")),
             ]
         }
     }

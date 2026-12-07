@@ -102,10 +102,13 @@ public struct WorkLogGroup: Identifiable, Equatable, Sendable {
     public static func formatLocalizedElapsed(
         seconds rawSeconds: TimeInterval,
         settled: Bool = false,
-        locale: Locale = .autoupdatingCurrent
+        locale: Locale = AppText.locale
     ) -> String {
-        let isZh = (locale.language.languageCode?.identifier ?? locale.identifier).lowercased().hasPrefix("zh")
+        let language = locale.language.languageCode?.identifier ?? locale.identifier
+        let isZh = language == "zh" && locale.language.script?.identifier != "Hant"
         let clamped = max(0, rawSeconds)
+        // Chinese and English are written out by hand; every other language is formatted by the system in its own locale.
+        if !isZh && language != "en" { return formatElapsed(seconds: clamped, settled: settled, locale: locale) }
         if settled && clamped > 0.05 && clamped < 10.0 {
             let oneDec = String(format: "%.1f", clamped)
             return isZh ? "\(oneDec)秒" : "\(oneDec)s"
@@ -127,6 +130,16 @@ public struct WorkLogGroup: Identifiable, Equatable, Sendable {
             return seconds > 0 ? "\(minutes)分\(seconds)秒" : "\(minutes)分"
         }
         return seconds > 0 ? "\(minutes)m \(seconds)s" : "\(minutes)m"
+    }
+
+    private static func formatElapsed(seconds clamped: TimeInterval, settled: Bool, locale: Locale) -> String {
+        if settled && clamped > 0.05 && clamped < 10.0 {
+            return Duration.seconds(clamped).formatted(
+                Duration.UnitsFormatStyle(allowedUnits: [.seconds], width: .narrow, fractionalPart: .show(length: 1)).locale(locale))
+        }
+        let total = max(0, Int(clamped.rounded(.down)))
+        let units: Set<Duration.UnitsFormatStyle.Unit> = total < 60 ? [.seconds] : total < 3600 ? [.minutes, .seconds] : [.hours, .minutes]
+        return Duration.seconds(total).formatted(Duration.UnitsFormatStyle(allowedUnits: units, width: .narrow).locale(locale))
     }
 
     /// Computes completed elapsed duration in seconds when both start and end timestamps exist.
@@ -325,7 +338,7 @@ public enum ActivityFeedParser {
                 if !cleaned.isEmpty { return cleaned }
             }
         }
-        return "Implementation Plan"
+        return AppText.string("Implementation Plan")
     }
 
     /// Extracts a live-evolving preview of an actively streaming `thinking` trace (modeled on T3 Code's

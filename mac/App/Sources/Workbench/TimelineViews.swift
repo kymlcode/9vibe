@@ -817,7 +817,7 @@ struct CodeCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack {
-                Text(language ?? "code")
+                Text(verbatim: language ?? String(appLocalized: "code"))
                     .font(.system(size: 11, weight: .medium, design: .monospaced))
                     .foregroundStyle(.secondary)
                 Spacer()
@@ -988,7 +988,7 @@ struct ToolStep: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             HStack(alignment: .firstTextBaseline, spacing: 6) {
-                Text(item.title ?? "tool")
+                Text(verbatim: item.title ?? String(appLocalized: "tool"))
                     .font(.system(size: 11.5, weight: .semibold, design: .monospaced))
                     .foregroundStyle(.primary.opacity(0.85))
                 Text(item.text)

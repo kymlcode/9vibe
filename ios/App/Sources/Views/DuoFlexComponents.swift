@@ -208,7 +208,7 @@ struct DuoFlexTrackpadDeck: View {
                     HStack(spacing: 4) {
                         Image(systemName: dragLocked ? "hand.pinch.fill" : "hand.draw")
                             .font(.system(size: 12, weight: .semibold))
-                        Text(dragLocked ? "Drop" : "Drag")
+                        Text(dragLocked ? String(appLocalized: "Drop") : String(appLocalized: "Drag"))
                             .font(.system(size: 12, weight: .semibold))
                     }
                     .foregroundStyle(dragLocked ? .white : theme.swiftUIForeground)

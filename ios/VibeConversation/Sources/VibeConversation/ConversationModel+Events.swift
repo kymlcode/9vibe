@@ -290,8 +290,8 @@ extension ConversationModel {
                     items.append(TerminalSession.TranscriptItem(
                         id: itemID,
                         role: .tool,
-                        title: "Diff",
-                        text: file.isEmpty ? "File change" : file,
+                        title: AppText.string("Diff"),
+                        text: file.isEmpty ? AppText.string("File change") : file,
                         detail: String(diffBody.prefix(4000)),
                         timestamp: eventTs,
                         status: "done"
@@ -310,11 +310,11 @@ extension ConversationModel {
             let chunk = (data["chunk"] as? String) ?? ""
             let cleaned = Self.stripAnsi(chunk).trimmingCharacters(in: .whitespacesAndNewlines)
             if !cleaned.isEmpty {
-                if let last = items.last, last.role == .terminal, last.title == "Output" {
+                if let last = items.last, last.role == .terminal, last.title == AppText.string("Output") {
                     items[items.count - 1] = TerminalSession.TranscriptItem(
                         id: last.id,
                         role: .terminal,
-                        title: "Output",
+                        title: AppText.string("Output"),
                         text: last.text + "\n" + cleaned,
                         timestamp: last.timestamp ?? eventTs
                     )
@@ -323,7 +323,7 @@ extension ConversationModel {
                     items.append(TerminalSession.TranscriptItem(
                         id: itemID,
                         role: .terminal,
-                        title: "Output",
+                        title: AppText.string("Output"),
                         text: cleaned,
                         timestamp: eventTs
                     ))
@@ -346,10 +346,10 @@ extension ConversationModel {
             }
 
         case "error", "prompt_refused":
-            let msg = (data["message"] as? String) ?? (data["reason"] as? String) ?? "An error occurred."
+            let msg = (data["message"] as? String) ?? (data["reason"] as? String) ?? AppText.string("An error occurred.")
             if !msg.isEmpty {
                 items.append(TerminalSession.TranscriptItem(
-                    id: allocateStructuredItemID(for: wire), role: .terminal, title: "Error", text: msg, timestamp: eventTs
+                    id: allocateStructuredItemID(for: wire), role: .terminal, title: AppText.string("Error"), text: msg, timestamp: eventTs
                 ))
                 itemsChanged = true
             }

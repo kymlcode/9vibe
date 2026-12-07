@@ -21,7 +21,7 @@ struct DesktopPanel: View {
                 Picker("Computer", selection: $computerID) {
                     Text("Choose a computer").tag(UUID?.none)
                     ForEach(connected) { p in
-                        Text(p.kind == .thisMac ? "\(p.name) (this Mac)" : p.name).tag(Optional(p.id))
+                        Text(verbatim: p.kind == .thisMac ? String(appLocalized: "\(p.name) (this Mac)") : p.name).tag(Optional(p.id))
                     }
                 }
                 .labelsHidden()

@@ -628,7 +628,7 @@ struct IOSConversationView: View {
                         let ready = conversation.availableProviders.filter(\.available).count
                         return String(appLocalized: "\(ready)/\(total) local providers ready")
                     }
-                    return conversation.modelOptions.isEmpty ? "Default" : "Live CLI"
+                    return conversation.modelOptions.isEmpty ? String(appLocalized: "Default") : String(appLocalized: "Live CLI")
                 }(),
                 supportedEfforts: supportedEffortsForCurrentModel,
                 selectedEffort: effectiveEffort,
@@ -3345,7 +3345,7 @@ private struct IOSModelPickerSheet: View {
                     Image(systemName: "magnifyingglass")
                         .font(.system(size: 14))
                         .foregroundStyle(theme.swiftUIMuted.opacity(0.7))
-                    TextField(String(appLocalized: "搜索模型..."), text: $query)
+                    TextField(String(appLocalized: "Search models..."), text: $query)
                         .font(.system(size: 15))
                         .foregroundStyle(theme.swiftUIForeground)
                         .textInputAutocapitalization(.never)
@@ -3379,7 +3379,7 @@ private struct IOSModelPickerSheet: View {
                 HStack(spacing: 5) {
                     Image(systemName: "info.circle")
                         .font(.caption2)
-                    Text(String(appLocalized: "当前有回复正在生成，停止后再切换其他厂商"))
+                    Text(String(appLocalized: "A reply is being generated. Stop it before switching provider."))
                         .font(.caption2)
                         .lineLimit(1)
                 }
@@ -3394,7 +3394,7 @@ private struct IOSModelPickerSheet: View {
                         .font(.caption)
                         .foregroundStyle(.orange)
                         .padding(.top, 2)
-                    Text(verbatim: "\(sec.short): 不可用。\(sec.unavailableReason ?? "\(sec.label) is not authenticated.")")
+                    Text(verbatim: String(appLocalized: "\(sec.short): Unavailable. \(sec.unavailableReason ?? String(appLocalized: "\(sec.label) is not authenticated."))"))
                         .font(.caption)
                         .foregroundStyle(theme.swiftUIMuted)
                         .fixedSize(horizontal: false, vertical: true)
@@ -3415,12 +3415,12 @@ private struct IOSModelPickerSheet: View {
                                 .font(.system(size: 22))
                                 .foregroundStyle(theme.swiftUIMuted.opacity(0.6))
                             Text(selectedTab == .favorites && !isSearching
-                                 ? String(appLocalized: "暂无收藏模型")
-                                 : String(appLocalized: "未找到匹配的模型"))
+                                 ? String(appLocalized: "No favorite models yet")
+                                 : String(appLocalized: "No matching models found"))
                                 .font(.subheadline.weight(.medium))
                                 .foregroundStyle(theme.swiftUIMuted)
                             if selectedTab == .favorites && !isSearching {
-                                Text(String(appLocalized: "在左侧厂商列表中点亮星标即可收藏"))
+                                Text(String(appLocalized: "Star a model in the provider list on the left to favorite it"))
                                     .font(.caption)
                                     .foregroundStyle(theme.swiftUIMuted.opacity(0.75))
                                     .multilineTextAlignment(.center)
@@ -3508,7 +3508,7 @@ private struct IOSModelPickerSheet: View {
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .accessibilityLabel(row.isFavorite ? "Unfavorite model" : "Favorite model")
+            .accessibilityLabel(row.isFavorite ? String(appLocalized: "Unfavorite model") : String(appLocalized: "Favorite model"))
         }
         .padding(.horizontal, 8)
         .background(

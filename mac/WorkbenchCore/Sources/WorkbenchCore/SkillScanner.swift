@@ -1,5 +1,6 @@
 import Foundation
 import VibeConversation
+import VibeTransport
 
 /// Scans local project and personal `SKILL.md` directories for the composer `#` skills picker,
 /// detects active `@` (file), `#` (skill), and `/` (slash command) composer triggers at the caret,
@@ -129,53 +130,53 @@ public struct ComposerSlashCommand: Identifiable, Hashable, Sendable {
 
     public static func catalog(for agent: AgentKind?) -> [ComposerSlashCommand] {
         var common: [ComposerSlashCommand] = [
-            ComposerSlashCommand(command: "/model", description: "Switch active model for this session", insertsTrailingSpace: true),
-            ComposerSlashCommand(command: "/compact", description: "Compact conversation context to free token budget"),
-            ComposerSlashCommand(command: "/clear", description: "Clear conversation history and start fresh"),
-            ComposerSlashCommand(command: "/status", description: "Show session status, active model and usage"),
-            ComposerSlashCommand(command: "/help", description: "Show available CLI slash commands"),
+            ComposerSlashCommand(command: "/model", description: AppText.string("Switch active model for this session"), insertsTrailingSpace: true),
+            ComposerSlashCommand(command: "/compact", description: AppText.string("Compact conversation context to free token budget")),
+            ComposerSlashCommand(command: "/clear", description: AppText.string("Clear conversation history and start fresh")),
+            ComposerSlashCommand(command: "/status", description: AppText.string("Show session status, active model and usage")),
+            ComposerSlashCommand(command: "/help", description: AppText.string("Show available CLI slash commands")),
         ]
         switch agent?.id {
         case "claude":
             common.append(contentsOf: [
-                ComposerSlashCommand(command: "/cost", description: "Show token usage and estimated cost"),
-                ComposerSlashCommand(command: "/context", description: "Inspect current context window usage"),
-                ComposerSlashCommand(command: "/review", description: "Review code changes or pull request"),
-                ComposerSlashCommand(command: "/plan", description: "Switch into planning mode before editing"),
-                ComposerSlashCommand(command: "/memory", description: "Edit CLAUDE.md project memory"),
-                ComposerSlashCommand(command: "/init", description: "Initialize project CLAUDE.md instructions"),
-                ComposerSlashCommand(command: "/diff", description: "Inspect git changes in this repository"),
-                ComposerSlashCommand(command: "/resume", description: "Resume a previous Claude Code session"),
-                ComposerSlashCommand(command: "/doctor", description: "Run Claude Code environment diagnostics"),
+                ComposerSlashCommand(command: "/cost", description: AppText.string("Show token usage and estimated cost")),
+                ComposerSlashCommand(command: "/context", description: AppText.string("Inspect current context window usage")),
+                ComposerSlashCommand(command: "/review", description: AppText.string("Review code changes or pull request")),
+                ComposerSlashCommand(command: "/plan", description: AppText.string("Switch into planning mode before editing")),
+                ComposerSlashCommand(command: "/memory", description: AppText.string("Edit CLAUDE.md project memory")),
+                ComposerSlashCommand(command: "/init", description: AppText.string("Initialize project CLAUDE.md instructions")),
+                ComposerSlashCommand(command: "/diff", description: AppText.string("Inspect git changes in this repository")),
+                ComposerSlashCommand(command: "/resume", description: AppText.string("Resume a previous Claude Code session")),
+                ComposerSlashCommand(command: "/doctor", description: AppText.string("Run Claude Code environment diagnostics")),
             ])
         case "codex":
             common.append(contentsOf: [
-                ComposerSlashCommand(command: "/review", description: "Review uncommitted changes or a commit"),
-                ComposerSlashCommand(command: "/diff", description: "Show git diff of workspace changes"),
-                ComposerSlashCommand(command: "/approvals", description: "Configure approval policy"),
-                ComposerSlashCommand(command: "/new", description: "Start a new Codex conversation"),
-                ComposerSlashCommand(command: "/init", description: "Create AGENTS.md in this workspace"),
+                ComposerSlashCommand(command: "/review", description: AppText.string("Review uncommitted changes or a commit")),
+                ComposerSlashCommand(command: "/diff", description: AppText.string("Show git diff of workspace changes")),
+                ComposerSlashCommand(command: "/approvals", description: AppText.string("Configure approval policy")),
+                ComposerSlashCommand(command: "/new", description: AppText.string("Start a new Codex conversation")),
+                ComposerSlashCommand(command: "/init", description: AppText.string("Create AGENTS.md in this workspace")),
             ])
         case "antigravity":
             common.append(contentsOf: [
-                ComposerSlashCommand(command: "/plan", description: "Step-by-step planning before execution"),
-                ComposerSlashCommand(command: "/grill-me", description: "Interactive interview to align on design"),
-                ComposerSlashCommand(command: "/boost", description: "Deep thinking & rigorous verification mode"),
-                ComposerSlashCommand(command: "/teamwork", description: "Coordinate autonomous agents in parallel"),
-                ComposerSlashCommand(command: "/learn", description: "Persist a correction or setup rule"),
-                ComposerSlashCommand(command: "/goal", description: "Run thoroughly until the goal is complete"),
+                ComposerSlashCommand(command: "/plan", description: AppText.string("Step-by-step planning before execution")),
+                ComposerSlashCommand(command: "/grill-me", description: AppText.string("Interactive interview to align on design")),
+                ComposerSlashCommand(command: "/boost", description: AppText.string("Deep thinking & rigorous verification mode")),
+                ComposerSlashCommand(command: "/teamwork", description: AppText.string("Coordinate autonomous agents in parallel")),
+                ComposerSlashCommand(command: "/learn", description: AppText.string("Persist a correction or setup rule")),
+                ComposerSlashCommand(command: "/goal", description: AppText.string("Run thoroughly until the goal is complete")),
             ])
         case "opencode":
             common.append(contentsOf: [
-                ComposerSlashCommand(command: "/models", description: "Browse available OpenCode models"),
-                ComposerSlashCommand(command: "/sessions", description: "Switch between OpenCode sessions"),
-                ComposerSlashCommand(command: "/undo", description: "Revert the last assistant edit"),
-                ComposerSlashCommand(command: "/redo", description: "Restore a reverted edit"),
+                ComposerSlashCommand(command: "/models", description: AppText.string("Browse available OpenCode models")),
+                ComposerSlashCommand(command: "/sessions", description: AppText.string("Switch between OpenCode sessions")),
+                ComposerSlashCommand(command: "/undo", description: AppText.string("Revert the last assistant edit")),
+                ComposerSlashCommand(command: "/redo", description: AppText.string("Restore a reverted edit")),
             ])
         default:
             common.append(contentsOf: [
-                ComposerSlashCommand(command: "/diff", description: "Show current repository diff"),
-                ComposerSlashCommand(command: "/review", description: "Review code changes"),
+                ComposerSlashCommand(command: "/diff", description: AppText.string("Show current repository diff")),
+                ComposerSlashCommand(command: "/review", description: AppText.string("Review code changes")),
             ])
         }
         return common

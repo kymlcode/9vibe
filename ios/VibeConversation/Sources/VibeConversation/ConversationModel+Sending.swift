@@ -36,25 +36,25 @@ extension ConversationModel {
         let command = text.lowercased()
         if command == "/status" {
             appendLocalItem(title: "/status", text: [
-                "Engine: \(engineId ?? agent?.displayName ?? "shell")",
-                "Model: \(activeModel.isEmpty ? "default" : activeModel)",
-                "Effort: \(activeEffort.isEmpty ? "default" : activeEffort)",
-                "Mode: \(isStructuredAI ? "Structured AI" : "Terminal PTY")",
-                "Working directory: \(workingDirectory ?? "-")",
-                "Session ID: \(terminalID)",
+                AppText.string("Engine: \(engineId ?? agent?.displayName ?? "shell")"),
+                AppText.string("Model: \(activeModel.isEmpty ? AppText.string("default") : activeModel)"),
+                AppText.string("Effort: \(activeEffort.isEmpty ? AppText.string("default") : activeEffort)"),
+                AppText.string("Mode: \(isStructuredAI ? AppText.string("Structured AI") : "Terminal PTY")"),
+                AppText.string("Working directory: \(workingDirectory ?? "-")"),
+                AppText.string("Session ID: \(terminalID)"),
             ].joined(separator: "\n"))
             return true
         }
         if command == "/doctor", let engine = engineId {
-            let running = appendLocalItem(title: "/doctor", text: "Running \(engine) diagnostics…")
+            let running = appendLocalItem(title: "/doctor", text: AppText.string("Running \(engine) diagnostics…"))
             defer { removeLocalItem(running) }
             let output = try await session.ai.doctor(engine: engine, cwd: workingDirectory)
-            appendLocalItem(title: "/doctor", text: output.isEmpty ? "Environment OK." : output)
+            appendLocalItem(title: "/doctor", text: output.isEmpty ? AppText.string("Environment OK.") : output)
             return true
         }
         if command == "/plan", engineId != nil {
             try await switchModel(mode: "plan")
-            appendLocalItem(title: "/plan", text: "Switched session to Plan mode.")
+            appendLocalItem(title: "/plan", text: AppText.string("Switched session to Plan mode."))
             return true
         }
         if command.hasPrefix("/model ") {
@@ -72,7 +72,7 @@ extension ConversationModel {
     ) async throws -> Bool {
         let isClear = text == "/clear"
         if !isClear, let provider = availableProviders.first(where: { $0.engine.caseInsensitiveCompare(engine) == .orderedSame }), !provider.available {
-            let reason = provider.unavailableReason ?? "\(provider.label) is currently unavailable."
+            let reason = provider.unavailableReason ?? AppText.string("\(provider.label) is currently unavailable.")
             lastError = reason
             throw RemoteAI.AIError.hostRefused(reason)
         }

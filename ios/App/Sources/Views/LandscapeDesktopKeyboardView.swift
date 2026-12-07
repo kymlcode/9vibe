@@ -229,7 +229,7 @@ struct LandscapeDesktopKeyboardView: View {
             modeChip(.pinyin, title: "中·拼音", accent: theme.swiftUIAccent)
             modeChip(.english, title: "English", accent: Color.secondary)
             modeChip(.japanese, title: "日·かな", accent: Color.purple)
-            modeChip(.hostIME, title: "电脑输入法", accent: Color(red: 0.14, green: 0.64, blue: 0.42))
+            modeChip(.hostIME, title: String(appLocalized: "Computer's input method"), accent: Color(red: 0.14, green: 0.64, blue: 0.42))
         }
         .padding(.horizontal, 8)
         .padding(.vertical, 6)
@@ -628,7 +628,7 @@ struct LandscapeDesktopKeyboardView: View {
                             .shadow(color: keyShadowColor, radius: 0.5, y: 1)
                     }
                     .buttonStyle(.plain)
-                    .accessibilityLabel("Shift")
+                    .accessibilityLabel(Text(verbatim: "Shift"))
                 } else {
                     Button {
                         haptic.impactOccurred()

@@ -6,7 +6,8 @@
 //
 //   node shared/tools/xcstrings.mjs stats   <catalog>
 //   node shared/tools/xcstrings.mjs missing <catalog> <lang> [--with zh-Hans]   prints {"key": ""} (or the other language's text) for what <lang> lacks
-//   node shared/tools/xcstrings.mjs apply   <catalog> <lang> <file.json>        adds or replaces those translations; rejects bad ones
+//   node shared/tools/xcstrings.mjs apply   <catalog> <lang> <file.json> [--add] adds or replaces those translations; rejects bad ones
+//                                                                               (--add: a key the catalog lacks is added, for new texts)
 //   node shared/tools/xcstrings.mjs check   <catalog>                           every translation's specifiers against its key; exit 1 on a problem
 //
 // The catalog is written back in Xcode's layout (`"key" : value`, two spaces), keys in their existing order and the
@@ -110,7 +111,10 @@ function main(argv) {
     let added = 0;
     const rejected = [];
     for (const [k, value] of Object.entries(incoming)) {
-      if (!(k in catalog.strings)) { rejected.push([k, "not a key of this catalog"]); continue; }
+      if (!(k in catalog.strings)) {
+        if (!argv.includes("--add")) { rejected.push([k, "not a key of this catalog (--add adds it)"]); continue; }
+        catalog.strings[k] = { extractionState: "manual", localizations: {} };
+      }
       if (typeof value !== "string" || !value.trim()) { rejected.push([k, "empty"]); continue; }
       const problem = specifierProblem(k, value);
       if (problem) { rejected.push([k, problem]); continue; }

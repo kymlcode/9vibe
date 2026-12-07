@@ -1295,10 +1295,10 @@ final class TerminalAccessoryBar: UIInputView, UIInputViewAudioFeedback {
 
         let items: [UIView] = [
             makeTextKey("Esc", action: #selector(sendEsc)),
-            makeSymbolKey("arrow.up", label: "Up", action: #selector(sendUp)),
-            makeSymbolKey("arrow.down", label: "Down", action: #selector(sendDown)),
-            makeSymbolKey("arrow.left", label: "Left", action: #selector(sendLeft)),
-            makeSymbolKey("arrow.right", label: "Right", action: #selector(sendRight)),
+            makeSymbolKey("arrow.up", label: String(appLocalized: "Up"), action: #selector(sendUp)),
+            makeSymbolKey("arrow.down", label: String(appLocalized: "Down"), action: #selector(sendDown)),
+            makeSymbolKey("arrow.left", label: String(appLocalized: "Left"), action: #selector(sendLeft)),
+            makeSymbolKey("arrow.right", label: String(appLocalized: "Right"), action: #selector(sendRight)),
             makeTextKey(String(appLocalized: "Select All"), action: #selector(selectAllText)),
             makeTextKey(String(appLocalized: "Copy"), action: #selector(copyText)),
             makeTextKey(String(appLocalized: "Paste"), action: #selector(pasteText)),
@@ -1321,7 +1321,7 @@ final class TerminalAccessoryBar: UIInputView, UIInputViewAudioFeedback {
         scroll.addSubview(stack)
 
         configureKey(hideButton, symbol: "keyboard.chevron.compact.down")
-        hideButton.accessibilityLabel = "Hide keyboard"
+        hideButton.accessibilityLabel = String(appLocalized: "Hide keyboard")
         hideButton.accessibilityIdentifier = "terminal-hide-keyboard"
         hideButton.addTarget(self, action: #selector(hideKeyboard), for: .touchUpInside)
 

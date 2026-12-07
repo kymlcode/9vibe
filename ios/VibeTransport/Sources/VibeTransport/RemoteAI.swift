@@ -295,7 +295,7 @@ public final class RemoteAI {
 
         public var errorDescription: String? {
             switch self {
-            case .notConnected: "Not connected to the computer."
+            case .notConnected: AppText.string("Not connected to the computer.")
             case .hostRefused(let msg): msg
             }
         }
@@ -763,7 +763,7 @@ public final class RemoteAI {
             let authLabel = (row["authLabel"] as? String) ?? ""
             let available = (row["available"] as? Bool) ?? (installed && status != "error" && authStatus != "unauthenticated")
             let message = (row["message"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
-            let unavailableReason: String? = available ? nil : (message?.isEmpty == false ? message : "\(label) is currently unavailable.")
+            let unavailableReason: String? = available ? nil : (message?.isEmpty == false ? message : AppText.string("\(label) is currently unavailable."))
             let version = (row["version"] as? String).flatMap { $0.isEmpty ? nil : $0 }
             let checkedAt = (row["checkedAt"] as? NSNumber)?.doubleValue
             let defaultModel = (row["defaultModel"] as? String) ?? ""

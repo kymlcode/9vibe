@@ -172,7 +172,7 @@ final class IOSAuthCoordinator: NSObject, ASAuthorizationControllerDelegate,
                         } else if let authErr = error as? ASWebAuthenticationSessionError, authErr.code == .canceledLogin {
                             continuation.resume(throwing: AuthError.cancelled)
                         } else {
-                            continuation.resume(throwing: AuthError.unauthorized(error?.localizedDescription ?? "OAuth sign-in failed"))
+                            continuation.resume(throwing: AuthError.unauthorized(error?.localizedDescription ?? String(appLocalized: "OAuth sign-in failed")))
                         }
                     }
                 }
@@ -181,7 +181,7 @@ final class IOSAuthCoordinator: NSObject, ASAuthorizationControllerDelegate,
                 self.activeWebSession = session
                 if !session.start() {
                     self.activeWebSession = nil
-                    continuation.resume(throwing: AuthError.unauthorized("Could not start system browser session"))
+                    continuation.resume(throwing: AuthError.unauthorized(String(appLocalized: "Could not start system browser session")))
                 }
             }
         } onCancel: {
@@ -224,7 +224,7 @@ final class IOSAuthCoordinator: NSObject, ASAuthorizationControllerDelegate,
             guard let cred = authorization.credential as? ASAuthorizationAppleIDCredential,
                   let tokenData = cred.identityToken,
                   let token = String(data: tokenData, encoding: .utf8), !token.isEmpty else {
-                continuation.resume(throwing: AuthError.unauthorized("Apple did not return an identity token"))
+                continuation.resume(throwing: AuthError.unauthorized(String(appLocalized: "Apple did not return an identity token")))
                 return
             }
             var name: String?

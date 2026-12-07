@@ -914,7 +914,7 @@ struct FilesPanel: View {
             if let headStr = decodeText(headData), !looksMostlyBinary(headStr) {
                 let tailStr = decodeText(tailData) ?? ""
                 let sizeLabel = ByteCountFormatter.string(fromByteCount: attrSize, countStyle: .file)
-                let combined = "\(headStr)\n\n… [\(sizeLabel) file — middle omitted for instant preview] …\n\n\(tailStr)"
+                let combined = "\(headStr)\n\n" + String(appLocalized: "… [\(sizeLabel) file — middle omitted for instant preview] …") + "\n\n\(tailStr)"
                 let note = String(appLocalized: "Read-only preview (\(sizeLabel)). Click the Open in Default App icon above to edit the full file.")
                 return .largeTextPreview(combined, note)
             }

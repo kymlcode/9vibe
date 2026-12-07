@@ -893,11 +893,11 @@ struct ConversationView: View {
     private var noTranscript: some View {
         VStack(spacing: 12) {
             AgentIconView(agent: conversation.agent, size: 36)
-            Text(conversation.agent == nil ? "Plain terminal session" : "Waiting for the first message")
+            Text(conversation.agent == nil ? String(appLocalized: "Plain terminal session") : String(appLocalized: "Waiting for the first message"))
                 .font(.headline)
             Text(conversation.agent == nil
-                 ? "Type a shell command below, or switch to Terminal to interact directly."
-                 : "Send a prompt below to start talking to the agent, or type @ for files, # for skills, / for commands.")
+                 ? String(appLocalized: "Type a shell command below, or switch to Terminal to interact directly.")
+                 : String(appLocalized: "Send a prompt below to start talking to the agent, or type @ for files, # for skills, / for commands."))
                 .font(.callout)
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
@@ -1339,7 +1339,7 @@ struct ConversationView: View {
                         let ready = conversation.availableProviders.filter(\.available).count
                         return String(appLocalized: "\(ready)/\(total) local providers ready")
                     }
-                    return conversation.modelOptions.isEmpty ? (fallbackCatalog?.sourceSummary ?? "CLI") : "Live CLI"
+                    return conversation.modelOptions.isEmpty ? (fallbackCatalog?.sourceSummary ?? "CLI") : String(appLocalized: "Live CLI")
                 }(),
                 supportedEfforts: supportedEffortsForCurrentModel,
                 selectedEffort: effectiveEffort,
@@ -2495,7 +2495,7 @@ private struct SyncedModelPickerPopover: View {
                 railButton(
                     tab: .favorites,
                     available: true,
-                    tooltip: String(appLocalized: "收藏的模型")
+                    tooltip: String(appLocalized: "Favorite models")
                 ) {
                     Image(systemName: "star.fill")
                         .font(.system(size: 16, weight: .semibold))
@@ -2511,7 +2511,7 @@ private struct SyncedModelPickerPopover: View {
                 ForEach(providerSections) { section in
                     let tip: String = section.available
                         ? section.label
-                        : String(appLocalized: "\(section.short): 不可用。\(section.unavailableReason ?? "\(section.label) is not authenticated.")")
+                        : String(appLocalized: "\(section.short): Unavailable. \(section.unavailableReason ?? String(appLocalized: "\(section.label) is not authenticated."))")
                     railButton(
                         tab: .provider(section.engine),
                         available: section.available,
@@ -2569,7 +2569,7 @@ private struct SyncedModelPickerPopover: View {
                     Image(systemName: "magnifyingglass")
                         .font(.system(size: 13))
                         .foregroundStyle(.secondary.opacity(0.65))
-                    TextField(String(appLocalized: "搜索模型..."), text: $query)
+                    TextField(String(appLocalized: "Search models..."), text: $query)
                         .textFieldStyle(.plain)
                         .font(.system(size: 13.5))
                         .focused($searchFocused)
@@ -2602,7 +2602,7 @@ private struct SyncedModelPickerPopover: View {
                 HStack(spacing: 5) {
                     Image(systemName: "info.circle")
                         .font(.caption2)
-                    Text(String(appLocalized: "当前有回复正在生成，停止后再切换其他厂商"))
+                    Text(String(appLocalized: "A reply is being generated. Stop it before switching provider."))
                         .font(.caption2)
                         .lineLimit(1)
                 }
@@ -2617,7 +2617,7 @@ private struct SyncedModelPickerPopover: View {
                         .font(.system(size: 11))
                         .foregroundStyle(.orange)
                         .padding(.top, 1)
-                    Text(sec.unavailableReason ?? "\(sec.label) is currently unavailable.")
+                    Text(verbatim: sec.unavailableReason ?? String(appLocalized: "\(sec.label) is currently unavailable."))
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
@@ -2683,12 +2683,12 @@ private struct SyncedModelPickerPopover: View {
                 .font(.system(size: 20))
                 .foregroundStyle(.tertiary)
             Text(selectedTab == .favorites && !isSearching
-                 ? String(appLocalized: "暂无收藏模型")
-                 : String(appLocalized: "未找到匹配的模型"))
+                 ? String(appLocalized: "No favorite models yet")
+                 : String(appLocalized: "No matching models found"))
                 .font(.system(size: 13, weight: .medium))
                 .foregroundStyle(.secondary)
             if selectedTab == .favorites && !isSearching {
-                Text(String(appLocalized: "点击左侧厂商并在模型右侧点亮星标即可收藏"))
+                Text(String(appLocalized: "Click a provider on the left, then star a model on its right to favorite it"))
                     .font(.caption2)
                     .foregroundStyle(.tertiary)
                     .multilineTextAlignment(.center)
@@ -2744,7 +2744,7 @@ private struct SyncedModelPickerPopover: View {
             }
             .buttonStyle(.plain)
             .opacity(showStar ? 1 : 0)
-            .t3Tooltip(verbatim: row.isFavorite ? String(appLocalized: "取消收藏") : String(appLocalized: "收藏模型"), side: .top)
+            .t3Tooltip(verbatim: row.isFavorite ? String(appLocalized: "Unfavorite model") : String(appLocalized: "Favorite model"), side: .top)
 
             if let num = shortcutNum {
                 Text("⌘\(num)")

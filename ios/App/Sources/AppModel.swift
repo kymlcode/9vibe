@@ -296,7 +296,7 @@ final class AppModel {
             let head = profile.apiKeyHead
             opened.requestCloudBootstrap = { [weak self] in
                 guard let self, self.auth.isSignedIn else {
-                    throw AuthError.unauthorized("Not signed in")
+                    throw AuthError.unauthorized(String(appLocalized: "Not signed in"))
                 }
                 let (mint, bootstrap) = try await self.auth.connectCloudHost(apiKeyHead: head)
                 return (URL(string: mint.tunnelUrl), bootstrap)

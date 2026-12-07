@@ -74,7 +74,7 @@ struct MenuContent: View {
                             .foregroundStyle(.secondary)
                     }
                 }
-                Text(statusText)
+                Text(verbatim: statusText)
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .lineLimit(2)
@@ -336,16 +336,16 @@ struct MenuContent: View {
         }
     }
 
-    private var statusText: LocalizedStringKey {
+    private var statusText: String {
         switch model.phase {
-        case .checking: "Checking…"
-        case .starting: "Starting the host…"
-        case .stopped: "The host is not running"
-        case .problem(let text): LocalizedStringKey(text)
+        case .checking: String(appLocalized: "Checking…")
+        case .starting: String(appLocalized: "Starting the host…")
+        case .stopped: String(appLocalized: "The host is not running")
+        case .problem(let text): text
         case .running(let attached):
-            if model.state?.isOnline != true { "Running, not reachable from your phone yet" }
-            else if attached { "Running (started in a terminal). Phones can connect." }
-            else { "Running. Phones can connect." }
+            if model.state?.isOnline != true { String(appLocalized: "Running, not reachable from your phone yet") }
+            else if attached { String(appLocalized: "Running (started in a terminal). Phones can connect.") }
+            else { String(appLocalized: "Running. Phones can connect.") }
         }
     }
 }

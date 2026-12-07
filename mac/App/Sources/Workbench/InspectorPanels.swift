@@ -525,7 +525,7 @@ struct DiffChangesPanel: View {
                     } label: {
                         HStack(spacing: 4) {
                             Image(systemName: "shippingbox").font(.caption2)
-                            Text((repoPath as NSString?)?.lastPathComponent ?? "Repo")
+                            Text((repoPath as NSString?)?.lastPathComponent ?? String(appLocalized: "Repo"))
                                 .font(.caption.weight(.semibold))
                                 .lineLimit(1)
                             Image(systemName: "chevron.down").font(.system(size: 8.5, weight: .bold))
@@ -848,7 +848,7 @@ struct ReviewPanel: View {
                 } label: {
                     HStack(spacing: 4) {
                         Image(systemName: "shippingbox").font(.caption2)
-                        Text((repoPath as NSString?)?.lastPathComponent ?? "Repo")
+                        Text((repoPath as NSString?)?.lastPathComponent ?? String(appLocalized: "Repo"))
                             .font(.caption.weight(.semibold))
                             .lineLimit(1)
                         Image(systemName: "chevron.down").font(.system(size: 8.5, weight: .bold))

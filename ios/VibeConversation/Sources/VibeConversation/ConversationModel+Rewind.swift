@@ -61,7 +61,7 @@ extension ConversationModel {
                 canRevertConversation: false,
                 canRevertFiles: false,
                 resolvedReverseIndex: reverseIndex,
-                reason: "Not connected to the computer."
+                reason: AppText.string("Not connected to the computer.")
             )
         }
         guard let eng = engineId, Self.rewindableEngines.contains(eng) else {
@@ -69,7 +69,7 @@ extension ConversationModel {
                 canRevertConversation: false,
                 canRevertFiles: false,
                 resolvedReverseIndex: reverseIndex,
-                reason: "This agent does not support rewinding conversation turns yet."
+                reason: AppText.string("This agent does not support rewinding conversation turns yet.")
             )
         }
         do {
@@ -80,7 +80,7 @@ extension ConversationModel {
                     canRevertConversation: false,
                     canRevertFiles: false,
                     resolvedReverseIndex: reverseIndex,
-                    reason: support.how.isEmpty ? "Conversation rewind is not supported." : support.how
+                    reason: support.how.isEmpty ? AppText.string("Conversation rewind is not supported.") : support.how
                 )
             }
             if let matched = ConversationRewind.matchRewindPoint(
@@ -131,7 +131,7 @@ extension ConversationModel {
         if !isStructuredAI && engineId != nil {
             let attached = await attachStructuredAI(forceModeSwitch: true)
             if !attached {
-                throw RemoteAI.AIError.hostRefused("Could not attach structured AI session to rewind.")
+                throw RemoteAI.AIError.hostRefused(AppText.string("Could not attach structured AI session to rewind."))
             }
         }
         if isTurnRunning {
