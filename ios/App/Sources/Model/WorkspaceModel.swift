@@ -59,6 +59,7 @@ final class WorkspaceModel {
     @ObservationIgnored private(set) var syncState: WorkspaceSyncState
     @ObservationIgnored private var lastRecordedWorkspace: Workspace
     @ObservationIgnored private var pushTask: Task<Void, Never>?
+    @ObservationIgnored private var syncTask: Task<Void, Never>?
     @ObservationIgnored private var isApplyingRemoteSync = false
     /// Debounce delay before pushing local edits to the host (smoothly batches note typing without per-keystroke chatter).
     @ObservationIgnored var syncDebounceNanoseconds: UInt64 = 350_000_000
@@ -381,7 +382,23 @@ final class WorkspaceModel {
     }
 
     /// Pulls the latest layout & notes from the primary host, merges per-block LWW, and pushes back if local changes won.
+    /// A call while one is running waits for it instead of starting a second: connecting starts one by itself, and two at
+    /// once both found no document and both pushed, ending one revision later than either meant.
     func syncNow() async {
+        if let running = syncTask {
+            await running.value
+            return
+        }
+        // Both run on the main actor, so the task cannot end before it is stored.
+        let task = Task { [weak self] in
+            await self?.syncOnce()
+            self?.syncTask = nil
+        }
+        syncTask = task
+        await task.value
+    }
+
+    private func syncOnce() async {
         guard session.phase == .connected else {
             syncStatus = .localOnly
             return

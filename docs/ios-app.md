@@ -1442,3 +1442,9 @@ Shared package `ios/VibeConversation`, so the iPhone, iPad and Mac apps all have
 - The 0.1.58 build installed and started on all three; the login screen and, after "跳过", the workspace screen looked at.
 
 **Not done:** archive and upload: the Issuer ID was asked for and not answered in time.
+
+## 2026-12-07 — Two workspace syncs at once
+
+The iPad failure above: connecting starts a sync by itself (`HostSession.onConnectedForSync`), and the test (like any caller) then started a second one. Both could ask the host before either pushed, find no document, and both push, ending one revision later (`synced(revision: 2)`). `WorkspaceModel.syncNow` now waits for a running sync instead of starting a second one; the work itself moved to `syncOnce`.
+
+**Verified:** `WorkspaceModelTests` (36) 8 times on the iPad Pro 13-inch (M5) simulator: 0 failures. **Not shown:** that this was the cause: with the old code the same 8 runs also passed (the race did not come up here), so the change rests on reading the code. 0.1.58 was built before this change and not uploaded; the gate has to run again before an upload.
