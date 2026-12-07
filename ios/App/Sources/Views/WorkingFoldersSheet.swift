@@ -88,7 +88,7 @@ struct WorkingFoldersSheet: View {
         let names = target.session.terminals.filter { $0.git?.worktree?.path == entry.path }.map(\.name)
         return HStack(spacing: 12) {
             VStack(alignment: .leading, spacing: 3) {
-                Text(verbatim: entry.branch ?? String(localized: "No branch")).font(.body).lineLimit(1).truncationMode(.middle)
+                Text(verbatim: entry.branch ?? String(appLocalized: "No branch")).font(.body).lineLimit(1).truncationMode(.middle)
                 Text(verbatim: names.isEmpty ? entry.path : names.formatted())
                     .font(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
             }

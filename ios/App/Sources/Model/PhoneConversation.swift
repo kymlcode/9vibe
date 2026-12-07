@@ -162,8 +162,8 @@ struct IOSRemoteSkill: Identifiable, Equatable, Hashable, Sendable {
 
         var label: String {
             switch self {
-            case .project: String(localized: "Project")
-            case .personal: String(localized: "Personal")
+            case .project: String(appLocalized: "Project")
+            case .personal: String(appLocalized: "Personal")
             }
         }
     }

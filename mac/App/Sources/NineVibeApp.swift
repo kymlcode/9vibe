@@ -7,7 +7,10 @@ struct NineVibeApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
     private let model = HostModel.shared
 
-    init() { Self.dropOnDiskWebCache() }
+    init() {
+        AppLanguage.handToPackages()
+        Self.dropOnDiskWebCache()
+    }
 
     /// Versions up to 2026-12-04 let the system keep the local host's answers, the connection key among them, in `Cache.db`.
     private static func dropOnDiskWebCache() {
@@ -23,6 +26,7 @@ struct NineVibeApp: App {
     var body: some Scene {
         MenuBarExtra {
             MenuContent(model: model)
+                .appLanguage()
         } label: {
             menuBarLabel
         }
@@ -137,7 +141,7 @@ enum MainWindow {
             DashboardNavigation.shared.selectedSection = section
         }
         if window == nil {
-            let root = DashboardWindowView(model: HostModel.shared, nav: DashboardNavigation.shared)
+            let root = DashboardWindowView(model: HostModel.shared, nav: DashboardNavigation.shared).appLanguage()
             let controller = NSHostingController(rootView: root)
             let w = NSWindow(contentViewController: controller)
             w.title = "TAO"

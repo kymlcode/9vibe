@@ -1186,7 +1186,7 @@ final class HostSession {
         } else if !cleanHost.isEmpty {
             chosen = cleanHost
         } else {
-            chosen = String(localized: "Terminal")
+            chosen = String(appLocalized: "Terminal")
         }
         let kind = AgentKind.from(agent: agent, title: chosen)
         return AgentKind.cleanTitle(chosen, kind: kind)

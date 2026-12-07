@@ -77,7 +77,7 @@ struct AlertsSettingsPane: View {
                         } else {
                             Task {
                                 let ok = await notifications.requestAuthorization()
-                                showFeedback(ok ? String(localized: "Notifications enabled") : String(localized: "Notification permission not granted"))
+                                showFeedback(ok ? String(appLocalized: "Notifications enabled") : String(appLocalized: "Notification permission not granted"))
                             }
                         }
                     } label: {
@@ -102,7 +102,7 @@ struct AlertsSettingsPane: View {
                 Button {
                     Task {
                         let sent = await notifications.sendTestNotification()
-                        showFeedback(sent ? String(localized: "Test notification sent") : String(localized: "Enable notifications in iOS Settings first"))
+                        showFeedback(sent ? String(appLocalized: "Test notification sent") : String(appLocalized: "Enable notifications in iOS Settings first"))
                     }
                 } label: {
                     HStack(spacing: 5) {
@@ -211,7 +211,7 @@ struct AlertsSettingsPane: View {
                             T3SettingsDivider(leadingInset: 44)
                         }
                         Button {
-                            app.requireSignIn(reason: String(localized: "Sign in first to open your computer session.")) {
+                            app.requireSignIn(reason: String(appLocalized: "Sign in first to open your computer session.")) {
                                 if let profile = app.profiles.first(where: { $0.id == item.computerID }) {
                                     app.openTerminal(item.terminalID, on: profile)
                                     app.sessions[item.computerID]?.clearDoneStatus(for: item.terminalID)
@@ -274,7 +274,7 @@ struct AlertsSettingsPane: View {
 
     private static func relativeTime(_ date: Date) -> String {
         let seconds = max(0, Int(Date().timeIntervalSince(date)))
-        if seconds < 60 { return String(localized: "Just now") }
+        if seconds < 60 { return String(appLocalized: "Just now") }
         if seconds < 3600 { return "\(seconds / 60)m" }
         if seconds < 86400 { return "\(seconds / 3600)h" }
         let fmt = DateFormatter()

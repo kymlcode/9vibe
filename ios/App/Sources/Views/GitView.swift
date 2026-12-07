@@ -158,7 +158,7 @@ struct GitView: View {
             VibeMenuSheet(spec: spec)
         }
         .confirmationDialog(
-            discardingFile.map { String(localized: "Discard changes in \"\($0.path)\"?") } ?? "",
+            discardingFile.map { String(appLocalized: "Discard changes in \"\($0.path)\"?") } ?? "",
             isPresented: Binding(get: { discardingFile != nil }, set: { if !$0 { discardingFile = nil } }),
             titleVisibility: .visible
         ) {
@@ -194,7 +194,7 @@ struct GitView: View {
                         }
                     }
                     activeMenuSheet = VibeMenuSpec(
-                        title: String(localized: "Switch repository"),
+                        title: String(appLocalized: "Switch repository"),
                         symbol: "arrow.triangle.branch",
                         accessibilityID: "git-repo-picker-sheet",
                         sections: [VibeMenuSection(items: repoItems)]
@@ -496,7 +496,7 @@ struct GitView: View {
                         Button {
                             UIPasteboard.general.string = commit.hash
                             UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                            model.bannerMessage = String(localized: "Copied \(commit.hash)")
+                            model.bannerMessage = String(appLocalized: "Copied \(commit.hash)")
                         } label: {
                             HStack(alignment: .top, spacing: 10) {
                                 Text(verbatim: String(commit.hash.prefix(7)))
@@ -698,12 +698,12 @@ private struct GitDiffSheet: View {
                             accessibilityID: "git-diff-actions-sheet",
                             sections: [
                                 VibeMenuSection(items: [
-                                    VibeMenuItem(title: String(localized: "Stage"), symbol: "plus.circle") {
+                                    VibeMenuItem(title: String(appLocalized: "Stage"), symbol: "plus.circle") {
                                         onStage()
                                         dismiss()
                                     },
                                     VibeMenuItem(
-                                        title: String(localized: "Discard"),
+                                        title: String(appLocalized: "Discard"),
                                         symbol: "arrow.uturn.backward",
                                         isDestructive: true,
                                         deferAction: true

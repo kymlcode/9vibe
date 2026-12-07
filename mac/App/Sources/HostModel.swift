@@ -128,7 +128,7 @@ final class HostModel {
         let text = (try? String(contentsOf: logURL, encoding: .utf8)) ?? ""
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(String(text.suffix(20_000)), forType: .string)
-        flashAction(String(localized: "Copied the host log"))
+        flashAction(String(appLocalized: "Copied the host log"))
     }
 
     func retryAfterRecovery() {
@@ -474,7 +474,7 @@ final class HostModel {
         Task {
             try? await api.clearLogs()
             await refreshLogs()
-            flashAction(String(localized: "Logs cleared"))
+            flashAction(String(appLocalized: "Logs cleared"))
         }
     }
 
@@ -486,12 +486,12 @@ final class HostModel {
             let snap = try await api.quota()
             quotaSnapshot = snap
             if !snap.success {
-                quotaError = snap.error ?? String(localized: "Could not read AI quota.")
+                quotaError = snap.error ?? String(appLocalized: "Could not read AI quota.")
             }
         } catch HostAPIError.badStatus(404) {
-            quotaError = String(localized: "Restart the host to enable live AI quota tracking.")
+            quotaError = String(appLocalized: "Restart the host to enable live AI quota tracking.")
         } catch {
-            quotaError = String(localized: "Could not reach the host for AI quota.")
+            quotaError = String(appLocalized: "Could not reach the host for AI quota.")
         }
     }
 
@@ -507,7 +507,7 @@ final class HostModel {
 
     func restartOwnedHost() {
         if case .running(let attached) = phase, attached {
-            flashAction(String(localized: "Host was started in a terminal — restart it from that terminal."))
+            flashAction(String(appLocalized: "Host was started in a terminal — restart it from that terminal."))
             return
         }
         Task {
@@ -612,7 +612,7 @@ final class HostModel {
         let panel = NSOpenPanel()
         panel.canChooseDirectories = true
         panel.canChooseFiles = false
-        panel.message = String(localized: "Choose the TAO folder (the one that contains \"host\")")
+        panel.message = String(appLocalized: "Choose the TAO folder (the one that contains \"host\")")
         NSApp.activate(ignoringOtherApps: true)
         guard panel.runModal() == .OK, let url = panel.url else { return }
         guard HostLocator.isHostRoot(url.path) else {
@@ -631,7 +631,7 @@ final class HostModel {
         codeError = nil
         Task {
             defer { busyNewCode = false }
-            do { _ = try await api.newOneTimeKey(); await refreshHostData() } catch { codeError = String(localized: "Could not make a new code. Is the computer online?") }
+            do { _ = try await api.newOneTimeKey(); await refreshHostData() } catch { codeError = String(appLocalized: "Could not make a new code. Is the computer online?") }
         }
     }
 
@@ -643,7 +643,7 @@ final class HostModel {
         Task {
             try? await api.disconnect(deviceId: device.deviceId)
             await refreshHostData(includeSlow: true)
-            flashAction(String(localized: "Disconnected device"))
+            flashAction(String(appLocalized: "Disconnected device"))
         }
     }
 
@@ -730,13 +730,13 @@ final class HostModel {
         approvalOpen = true
         defer { approvalOpen = false }
         let alert = NSAlert()
-        alert.messageText = String(localized: "Let this device control your Mac?")
+        alert.messageText = String(appLocalized: "Let this device control your Mac?")
         let code = String(first.deviceId.prefix(12))
-        let ip = first.ip ?? String(localized: "unknown address")
-        alert.informativeText = String(localized: "Device \(code) at \(ip) is asking to connect. It will be able to use your terminal, files and screen. Allow it only if you just added this Mac on your own phone, and the code matches what the phone shows.")
+        let ip = first.ip ?? String(appLocalized: "unknown address")
+        alert.informativeText = String(appLocalized: "Device \(code) at \(ip) is asking to connect. It will be able to use your terminal, files and screen. Allow it only if you just added this Mac on your own phone, and the code matches what the phone shows.")
         alert.alertStyle = .warning
-        alert.addButton(withTitle: String(localized: "Deny"))
-        alert.addButton(withTitle: String(localized: "Allow"))
+        alert.addButton(withTitle: String(appLocalized: "Deny"))
+        alert.addButton(withTitle: String(appLocalized: "Allow"))
         NSApp.activate(ignoringOtherApps: true)
         let allow = alert.runModal() == .alertSecondButtonReturn
         if allow { try? await api.approve(socketId: first.socketId) } else { try? await api.reject(socketId: first.socketId) }

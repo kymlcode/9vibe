@@ -438,7 +438,7 @@ struct MacAuthSheet: View {
             resendCountdown = max(15, res.resendAfterSeconds)
             if let devCode = res.devCode {
                 code = devCode
-                infoMessage = String(localized: "Code sent to \(res.email)")
+                infoMessage = String(appLocalized: "Code sent to \(res.email)")
             }
             DispatchQueue.main.async { otpFocused = true }
         } catch {
@@ -506,7 +506,7 @@ struct MacAuthSheet: View {
 
     private func providerDisplayTitle(_ provider: AuthProviderKind) -> String {
         switch provider {
-        case .emailOTP: String(localized: "Email")
+        case .emailOTP: String(appLocalized: "Email")
         case .apple: "Apple"
         case .google: "Google"
         case .github: "GitHub"
@@ -631,7 +631,7 @@ struct MacAccountPane: View {
         .sheet(isPresented: $linkingEmail) {
             MacAuthSheet(model: model, linkEmailOnly: true) {
                 statusError = nil
-                statusSuccess = String(localized: "Email linked successfully.")
+                statusSuccess = String(appLocalized: "Email linked successfully.")
             }
         }
         .alert("Edit display name", isPresented: $editingName) {
@@ -643,7 +643,7 @@ struct MacAccountPane: View {
                     statusError = nil
                     do {
                         try await model.auth.updateDisplayName(next)
-                        statusSuccess = String(localized: "Display name updated.")
+                        statusSuccess = String(appLocalized: "Display name updated.")
                     } catch {
                         statusError = error.localizedDescription
                     }
@@ -666,7 +666,7 @@ struct MacAccountPane: View {
             TextField("Type DELETE to confirm", text: $deleteConfirmInput)
             Button("Delete Account", role: .destructive) {
                 guard deleteConfirmInput.trimmingCharacters(in: .whitespacesAndNewlines).uppercased() == "DELETE" else {
-                    statusError = String(localized: "Type DELETE to confirm account deletion.")
+                    statusError = String(appLocalized: "Type DELETE to confirm account deletion.")
                     return
                 }
                 Task {
@@ -915,7 +915,7 @@ struct MacAccountPane: View {
                                         .background(palette.successSurface, in: Capsule())
                                 }
                             }
-                            Text(verbatim: identity?.email ?? identity?.displayName ?? (identity != nil ? String(localized: "Linked") : String(localized: "Not linked")))
+                            Text(verbatim: identity?.email ?? identity?.displayName ?? (identity != nil ? String(appLocalized: "Linked") : String(appLocalized: "Not linked")))
                                 .font(.system(size: 12))
                                 .foregroundStyle(palette.mutedForeground)
                                 .lineLimit(1)
@@ -1020,7 +1020,7 @@ struct MacAccountPane: View {
                             statusError = nil
                             do {
                                 try await model.auth.logoutAll(keepCurrent: true)
-                                statusSuccess = String(localized: "Signed out all other devices.")
+                                statusSuccess = String(appLocalized: "Signed out all other devices.")
                             } catch {
                                 statusError = error.localizedDescription
                             }
@@ -1119,7 +1119,7 @@ struct MacAccountPane: View {
                     T3OutlineButton(title: "Sync This Mac", palette: palette) {
                         Task {
                             await model.syncThisMacHostWithAccount()
-                            statusSuccess = String(localized: "This Mac synced with your account.")
+                            statusSuccess = String(appLocalized: "This Mac synced with your account.")
                         }
                     }
                 } : nil
@@ -1372,7 +1372,7 @@ struct MacAccountPane: View {
                 try await model.auth.completeOAuthCallback(url: cb, pkce: pkce, linkToCurrentAccount: true)
             }
             try? await model.auth.refreshProfile()
-            statusSuccess = String(localized: "\(providerPlainName(provider)) linked successfully.")
+            statusSuccess = String(appLocalized: "\(providerPlainName(provider)) linked successfully.")
         } catch AuthError.cancelled {
             // Cancelled cleanly.
         } catch {
@@ -1387,7 +1387,7 @@ struct MacAccountPane: View {
         defer { busyProvider = nil }
         do {
             try await model.auth.unlinkIdentity(provider)
-            statusSuccess = String(localized: "\(providerPlainName(provider)) unlinked.")
+            statusSuccess = String(appLocalized: "\(providerPlainName(provider)) unlinked.")
         } catch {
             statusError = error.localizedDescription
         }
@@ -1404,7 +1404,7 @@ struct MacAccountPane: View {
 
     private func providerPlainName(_ provider: AuthProviderKind) -> String {
         switch provider {
-        case .emailOTP: String(localized: "Email")
+        case .emailOTP: String(appLocalized: "Email")
         case .apple: "Apple"
         case .google: "Google"
         case .github: "GitHub"

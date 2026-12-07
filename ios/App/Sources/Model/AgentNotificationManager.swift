@@ -199,8 +199,8 @@ final class AgentNotificationManager: NSObject, UNUserNotificationCenterDelegate
             if !isAuthorized && scheduleSystemNotification == nil { return false }
         }
         let content = UNMutableNotificationContent()
-        content.title = String(localized: "TAO Task Alerts")
-        content.body = String(localized: "Local task completion and attention alerts are active on this device.")
+        content.title = String(appLocalized: "TAO Task Alerts")
+        content.body = String(appLocalized: "Local task completion and attention alerts are active on this device.")
         if settings.notifySoundEnabled {
             content.sound = .default
         }
@@ -240,16 +240,16 @@ final class AgentNotificationManager: NSObject, UNUserNotificationCenterDelegate
         let content = UNMutableNotificationContent()
         let agentLabel = Self.agentDisplayName(record.agent)
         if record.state == .blocked {
-            content.title = String(localized: "Needs input · \(record.terminalTitle)")
+            content.title = String(appLocalized: "Needs input · \(record.terminalTitle)")
             content.body = record.message?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
                 ? record.message!
-                : String(localized: "\(agentLabel) on \(record.computerName) is waiting for your confirmation.")
+                : String(appLocalized: "\(agentLabel) on \(record.computerName) is waiting for your confirmation.")
             content.interruptionLevel = .timeSensitive
         } else {
-            content.title = String(localized: "Task completed · \(record.terminalTitle)")
+            content.title = String(appLocalized: "Task completed · \(record.terminalTitle)")
             content.body = record.message?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
                 ? record.message!
-                : String(localized: "\(agentLabel) on \(record.computerName) finished its turn.")
+                : String(appLocalized: "\(agentLabel) on \(record.computerName) finished its turn.")
             content.interruptionLevel = .active
         }
         content.subtitle = record.computerName
@@ -271,13 +271,13 @@ final class AgentNotificationManager: NSObject, UNUserNotificationCenterDelegate
 
     private static func agentDisplayName(_ raw: String?) -> String {
         guard let lower = raw?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(), !lower.isEmpty else {
-            return String(localized: "Agent")
+            return String(appLocalized: "Agent")
         }
         if lower.hasPrefix("claude") { return "Claude Code" }
         if lower.hasPrefix("codex") || lower.hasPrefix("openai") { return "Codex" }
         if lower.hasPrefix("antigravity") || lower == "agy" { return "Antigravity" }
         if lower.hasPrefix("opencode") { return "OpenCode" }
-        return raw ?? String(localized: "Agent")
+        return raw ?? String(appLocalized: "Agent")
     }
 
     // MARK: UNUserNotificationCenterDelegate

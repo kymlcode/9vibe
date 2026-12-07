@@ -245,7 +245,7 @@ final class WorkspaceModel {
     /// Display name of the currently active workspace folder (`nil` when showing `.all`).
     var activeFolderName: String? {
         guard case .folder(let id) = folderScope else { return nil }
-        guard let id else { return String(localized: "Other terminals") }
+        guard let id else { return String(appLocalized: "Other terminals") }
         let list = session.workspaces.isEmpty ? session.cachedWorkspaces : session.workspaces
         return list.first(where: { $0.id == id })?.name ?? id
     }

@@ -38,10 +38,10 @@ enum LandscapeInputMode: String, CaseIterable, Identifiable, Sendable {
     /// Placeholder hint shown inside the top input box.
     var inputPlaceholder: String {
         switch self {
-        case .pinyin: String(localized: "Chinese Pinyin active — type pinyin below or paste…")
-        case .english: String(localized: "English active — tap here to edit/paste, or type directly…")
-        case .japanese: String(localized: "Japanese Romaji active — type romaji (e.g. konnichiwa)…")
-        case .hostIME: String(localized: "Computer IME active — keys go straight to Mac's active language…")
+        case .pinyin: String(appLocalized: "Chinese Pinyin active — type pinyin below or paste…")
+        case .english: String(appLocalized: "English active — tap here to edit/paste, or type directly…")
+        case .japanese: String(appLocalized: "Japanese Romaji active — type romaji (e.g. konnichiwa)…")
+        case .hostIME: String(appLocalized: "Computer IME active — keys go straight to Mac's active language…")
         }
     }
 

@@ -175,7 +175,7 @@ final class RemoteDesktopModel {
         case .unavailable(.noFrames): return .nothingArrived
         case .unavailable(.hostUnavailable): return .computerRefused(nil)
         case .unavailable(.captureFailed(let text)): return .computerRefused(text)
-        case .unavailable(.stoppedAtComputer): return .computerRefused(String(localized: "Screen sharing was stopped on the computer."))
+        case .unavailable(.stoppedAtComputer): return .computerRefused(String(appLocalized: "Screen sharing was stopped on the computer."))
         }
     }
 
@@ -245,7 +245,7 @@ final class RemoteDesktopModel {
         desktop.onClickWithheld = { [weak self] click in self?.clickWithheld(click) }
         desktop.onTypingPlace = { [weak self] place in self?.typingPlaceChanged(place) }
         desktop.watchesTyping = isTyping && autoZoom
-        desktop.onInputRejected = { [weak self] in self?.showNotice(String(localized: "The computer is still busy typing. Some input was dropped.")) }
+        desktop.onInputRejected = { [weak self] in self?.showNotice(String(appLocalized: "The computer is still busy typing. Some input was dropped.")) }
         desktop.onScreen = { [weak self] info in self?.screenChanged(info) }
         desktop.onReset = { [weak self] in
             guard let self, let screen = self.screen else { return }
@@ -837,7 +837,7 @@ final class RemoteDesktopModel {
         switch resolution {
         case .blocked: break
         case .send(let chord): try? desktop.press(key: chord.key, modifiers: chord.modifiers)
-        case .refused(let label): showNotice(String(localized: "Not sent: \(label)"))
+        case .refused(let label): showNotice(String(appLocalized: "Not sent: \(label)"))
         }
     }
 
@@ -873,7 +873,7 @@ final class RemoteDesktopModel {
             case .text(let string): try? desktop.typeText(string)
             case .key(let name): try? desktop.press(key: name)
             case .chord(let chord): try? desktop.press(key: chord.key, modifiers: chord.modifiers)
-            case .refused(let label): showNotice(String(localized: "Not sent: \(label)"))
+            case .refused(let label): showNotice(String(appLocalized: "Not sent: \(label)"))
             }
         }
     }

@@ -482,7 +482,7 @@ struct ConversationView: View {
                             HStack(spacing: 10) {
                                 Spacer(minLength: 0)
                                 ScrollToEndButton(
-                                    summary: isRunningOrPending ? String(localized: "Working") : nil,
+                                    summary: isRunningOrPending ? String(appLocalized: "Working") : nil,
                                     onScrollToEnd: {
                                         isNearBottom = true
                                         scrollController.scrollToEnd()
@@ -914,7 +914,7 @@ struct ConversationView: View {
     private var approvalBanner: some View {
         let promptMsg = conversation.activePermission?.summary
             ?? status?.message
-            ?? String(localized: "The agent is waiting for your answer.")
+            ?? String(appLocalized: "The agent is waiting for your answer.")
         return VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 8) {
                 Image(systemName: "hand.raised.fill").foregroundStyle(.orange)
@@ -967,7 +967,7 @@ struct ConversationView: View {
                 ReviewCommentChips(comments: comments, onRemove: { id in
                     model.reviewComments[selection]?.removeAll { $0.id == id }
                 }, onSend: {
-                    let prompt = ReviewComment.prompt(for: comments, preface: String(localized: "Please address these review comments:"))
+                    let prompt = ReviewComment.prompt(for: comments, preface: String(appLocalized: "Please address these review comments:"))
                     sendTextAndAttachments(prompt)
                     model.reviewComments[selection] = nil
                 })
@@ -1337,7 +1337,7 @@ struct ConversationView: View {
                     let total = conversation.availableProviders.count
                     if total > 1 {
                         let ready = conversation.availableProviders.filter(\.available).count
-                        return String(localized: "\(ready)/\(total) local providers ready")
+                        return String(appLocalized: "\(ready)/\(total) local providers ready")
                     }
                     return conversation.modelOptions.isEmpty ? (fallbackCatalog?.sourceSummary ?? "CLI") : "Live CLI"
                 }(),
@@ -1417,10 +1417,10 @@ struct ConversationView: View {
         Task {
             do {
                 try await conversation.stopTurn()
-                flashNotice(String(localized: "Stopped"))
+                flashNotice(String(appLocalized: "Stopped"))
                 sendError = nil
             } catch {
-                sendError = String(localized: "Could not interrupt the agent.")
+                sendError = String(appLocalized: "Could not interrupt the agent.")
             }
             stoppingPending = false
         }
@@ -1797,7 +1797,7 @@ struct ConversationView: View {
                             )
                         }
                         .buttonStyle(.plain)
-                        .t3Tooltip(verbatim: item.thumbnail != nil ? String(localized: "Click to enlarge image") : item.filename)
+                        .t3Tooltip(verbatim: item.thumbnail != nil ? String(appLocalized: "Click to enlarge image") : item.filename)
 
                         Button {
                             pendingAttachments.removeAll { $0.id == item.id }
@@ -1874,10 +1874,10 @@ struct ConversationView: View {
                 if isCrossProvider {
                     try await conversation.switchProvider(option.engine, model: option.id, effort: targetEffort)
                     let providerLabel = AgentKind.resolve(option.engine)?.displayName ?? option.engine.capitalized
-                    flashNotice(String(localized: "\(providerLabel) · \(option.displayName)"))
+                    flashNotice(String(appLocalized: "\(providerLabel) · \(option.displayName)"))
                 } else {
                     try await conversation.switchModel(option.id, effort: targetEffort)
-                    flashNotice(String(localized: "Model → \(option.displayName)"))
+                    flashNotice(String(appLocalized: "Model → \(option.displayName)"))
                 }
             } catch {
                 sendError = error.localizedDescription
@@ -1892,7 +1892,7 @@ struct ConversationView: View {
             defer { switchingModel = false }
             do {
                 try await conversation.switchModel(nil, effort: effort)
-                flashNotice(String(localized: "Effort → \(RemoteAI.effortDisplayLabel(effort, for: activeAgent.id))"))
+                flashNotice(String(appLocalized: "Effort → \(RemoteAI.effortDisplayLabel(effort, for: activeAgent.id))"))
             } catch {
                 sendError = error.localizedDescription
             }
@@ -1912,10 +1912,10 @@ struct ConversationView: View {
                 if isCrossProvider {
                     try await conversation.switchProvider(target, model: trimmed)
                     let providerLabel = AgentKind.resolve(target)?.displayName ?? target.capitalized
-                    flashNotice(String(localized: "\(providerLabel) · \(CLIModelDiscovery.prettyModelName(trimmed))"))
+                    flashNotice(String(appLocalized: "\(providerLabel) · \(CLIModelDiscovery.prettyModelName(trimmed))"))
                 } else {
                     try await conversation.switchModel(trimmed)
-                    flashNotice(String(localized: "Model → \(CLIModelDiscovery.prettyModelName(trimmed))"))
+                    flashNotice(String(appLocalized: "Model → \(CLIModelDiscovery.prettyModelName(trimmed))"))
                 }
             } catch {
                 sendError = error.localizedDescription
@@ -1931,7 +1931,7 @@ struct ConversationView: View {
         panel.canChooseDirectories = false
         panel.allowsMultipleSelection = true
         panel.allowedContentTypes = [.image, .png, .jpeg, .gif, .webP, .heic, .pdf, .plainText, .data]
-        panel.message = String(localized: "Choose images or files to attach")
+        panel.message = String(appLocalized: "Choose images or files to attach")
         guard panel.runModal() == .OK else { return }
         for url in panel.urls { appendFileURL(url) }
     }
@@ -1954,7 +1954,7 @@ struct ConversationView: View {
             return true
         }
         if !silentIfEmpty {
-            flashNotice(String(localized: "No image found in clipboard"))
+            flashNotice(String(appLocalized: "No image found in clipboard"))
         }
         return false
     }
@@ -1993,7 +1993,7 @@ struct ConversationView: View {
     private func appendFileURL(_ url: URL) {
         guard let data = try? Data(contentsOf: url), !data.isEmpty else { return }
         guard data.count <= TerminalSession.maxAttachmentBytes else {
-            sendError = String(localized: "Attachment exceeds the 10 MB limit.")
+            sendError = String(appLocalized: "Attachment exceeds the 10 MB limit.")
             return
         }
         let type = UTType(filenameExtension: url.pathExtension)
@@ -2006,7 +2006,7 @@ struct ConversationView: View {
     private func appendImageData(_ data: Data, filename: String, mimeType: String) {
         guard !data.isEmpty else { return }
         guard data.count <= TerminalSession.maxAttachmentBytes else {
-            sendError = String(localized: "Attachment exceeds the 10 MB limit.")
+            sendError = String(appLocalized: "Attachment exceeds the 10 MB limit.")
             return
         }
         pendingAttachments.append(PendingAttachment(filename: filename, mimeType: mimeType, data: data, thumbnail: NSImage(data: data)))
@@ -2041,7 +2041,7 @@ struct ConversationView: View {
         guard !trimmed.isEmpty || !filesToSend.isEmpty || !citationsToSend.isEmpty || !elementsToSend.isEmpty else { return }
 
         if !model.auth.isSignedIn {
-            model.requireSignIn(reason: String(localized: "Sign in to send instructions to AI agents.")) {}
+            model.requireSignIn(reason: String(appLocalized: "Sign in to send instructions to AI agents.")) {}
             return
         }
 
@@ -2138,16 +2138,16 @@ struct ConversationView: View {
         guard !conversation.isReverting else { return }
         guard let reverseIdx = conversation.reverseUserIndex(forEntryID: entryID) else { return }
         guard conversation.supportsConversationRewind else {
-            sendError = String(localized: "This provider does not support reverting conversation history. Start a new thread instead.")
+            sendError = String(appLocalized: "This provider does not support reverting conversation history. Start a new thread instead.")
             return
         }
         guard conversation.isConnected else {
-            let name = conversation.computerName.isEmpty ? String(localized: "this computer") : conversation.computerName
-            sendError = String(localized: "Reconnect \(name) before reverting checkpoints.")
+            let name = conversation.computerName.isEmpty ? String(appLocalized: "this computer") : conversation.computerName
+            sendError = String(appLocalized: "Reconnect \(name) before reverting checkpoints.")
             return
         }
         guard !isRunningOrPending else {
-            sendError = String(localized: "Interrupt the current turn before reverting checkpoints.")
+            sendError = String(appLocalized: "Interrupt the current turn before reverting checkpoints.")
             return
         }
         let initial = PendingRewindRequest(
@@ -2183,7 +2183,7 @@ struct ConversationView: View {
         activeCitationHighlight = nil
         guard !conversation.isReverting else { return }
         guard !isRunningOrPending else {
-            sendError = String(localized: "Interrupt the current turn before reverting checkpoints.")
+            sendError = String(appLocalized: "Interrupt the current turn before reverting checkpoints.")
             return
         }
         sendError = nil
@@ -2206,7 +2206,7 @@ struct ConversationView: View {
                 }
             } catch {
                 let message = error.localizedDescription
-                sendError = message.isEmpty ? String(localized: "Failed to revert thread state.") : message
+                sendError = message.isEmpty ? String(appLocalized: "Failed to revert thread state.") : message
             }
         }
     }
@@ -2495,7 +2495,7 @@ private struct SyncedModelPickerPopover: View {
                 railButton(
                     tab: .favorites,
                     available: true,
-                    tooltip: String(localized: "收藏的模型")
+                    tooltip: String(appLocalized: "收藏的模型")
                 ) {
                     Image(systemName: "star.fill")
                         .font(.system(size: 16, weight: .semibold))
@@ -2511,7 +2511,7 @@ private struct SyncedModelPickerPopover: View {
                 ForEach(providerSections) { section in
                     let tip: String = section.available
                         ? section.label
-                        : String(localized: "\(section.short): 不可用。\(section.unavailableReason ?? "\(section.label) is not authenticated.")")
+                        : String(appLocalized: "\(section.short): 不可用。\(section.unavailableReason ?? "\(section.label) is not authenticated.")")
                     railButton(
                         tab: .provider(section.engine),
                         available: section.available,
@@ -2569,7 +2569,7 @@ private struct SyncedModelPickerPopover: View {
                     Image(systemName: "magnifyingglass")
                         .font(.system(size: 13))
                         .foregroundStyle(.secondary.opacity(0.65))
-                    TextField(String(localized: "搜索模型..."), text: $query)
+                    TextField(String(appLocalized: "搜索模型..."), text: $query)
                         .textFieldStyle(.plain)
                         .font(.system(size: 13.5))
                         .focused($searchFocused)
@@ -2602,7 +2602,7 @@ private struct SyncedModelPickerPopover: View {
                 HStack(spacing: 5) {
                     Image(systemName: "info.circle")
                         .font(.caption2)
-                    Text(String(localized: "当前有回复正在生成，停止后再切换其他厂商"))
+                    Text(String(appLocalized: "当前有回复正在生成，停止后再切换其他厂商"))
                         .font(.caption2)
                         .lineLimit(1)
                 }
@@ -2683,12 +2683,12 @@ private struct SyncedModelPickerPopover: View {
                 .font(.system(size: 20))
                 .foregroundStyle(.tertiary)
             Text(selectedTab == .favorites && !isSearching
-                 ? String(localized: "暂无收藏模型")
-                 : String(localized: "未找到匹配的模型"))
+                 ? String(appLocalized: "暂无收藏模型")
+                 : String(appLocalized: "未找到匹配的模型"))
                 .font(.system(size: 13, weight: .medium))
                 .foregroundStyle(.secondary)
             if selectedTab == .favorites && !isSearching {
-                Text(String(localized: "点击左侧厂商并在模型右侧点亮星标即可收藏"))
+                Text(String(appLocalized: "点击左侧厂商并在模型右侧点亮星标即可收藏"))
                     .font(.caption2)
                     .foregroundStyle(.tertiary)
                     .multilineTextAlignment(.center)
@@ -2744,7 +2744,7 @@ private struct SyncedModelPickerPopover: View {
             }
             .buttonStyle(.plain)
             .opacity(showStar ? 1 : 0)
-            .t3Tooltip(verbatim: row.isFavorite ? String(localized: "取消收藏") : String(localized: "收藏模型"), side: .top)
+            .t3Tooltip(verbatim: row.isFavorite ? String(appLocalized: "取消收藏") : String(appLocalized: "收藏模型"), side: .top)
 
             if let num = shortcutNum {
                 Text("⌘\(num)")
@@ -2803,7 +2803,7 @@ private struct SyncedModelPickerPopover: View {
             ScrollView(.vertical, showsIndicators: false) {
                 VStack(alignment: .leading, spacing: 2) {
                     if supportedEfforts.isEmpty {
-                        Text(String(localized: "No effort levels"))
+                        Text(String(appLocalized: "No effort levels"))
                             .font(.system(size: 13))
                             .foregroundStyle(.secondary)
                             .padding(.horizontal, 8)
@@ -2828,7 +2828,7 @@ private struct SyncedModelPickerPopover: View {
                                             .font(.system(size: 12, weight: .semibold))
                                             .foregroundStyle(.primary.opacity(0.85))
                                     } else if isDefault {
-                                        Text(String(localized: "Default"))
+                                        Text(String(appLocalized: "Default"))
                                             .font(.system(size: 11))
                                             .foregroundStyle(.secondary.opacity(0.7))
                                     }
@@ -2862,7 +2862,7 @@ private struct SyncedModelPickerPopover: View {
             Button {
                 showQuickKeys.toggle()
             } label: {
-                Label(String(localized: "Quick Keys"), systemImage: "keyboard")
+                Label(String(appLocalized: "Quick Keys"), systemImage: "keyboard")
                     .font(.system(size: 11.5))
                     .foregroundStyle(showQuickKeys ? Color.primary : Color.secondary)
                     .padding(.horizontal, 6)
@@ -2934,7 +2934,7 @@ struct WorkingRow: View {
     var body: some View {
         HStack(spacing: 8) {
             TaoGeometricLoader(size: .small)
-            Text(message ?? String(localized: "Working…")).foregroundStyle(.secondary).lineLimit(1)
+            Text(message ?? String(appLocalized: "Working…")).foregroundStyle(.secondary).lineLimit(1)
             if let since, since > 0 {
                 Text(Date(timeIntervalSince1970: since > 1e11 ? since / 1000 : since), style: .timer)
                     .font(.caption.monospacedDigit())

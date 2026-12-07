@@ -970,3 +970,7 @@ The owner tested `d74d344` on the running Mac: the address bar still took typing
 ## 2026-12-07 — 2.6 (second part): a long conversation takes less memory
 
 In the shared conversation package, so the Mac has it too: the streamed pieces of an answer are put together once a turn ended (400 synthetic turns: 23.4 → 8.5 MB, 61,600 → 6,400 kept events), and a piece the computer tells twice is no longer shown twice. Details and what was verified: `docs/ios-app.md`, same date. The Mac keeps one conversation model per session that was opened, so this counts once per session. **Not verified:** the memory of the running TAO with a real long conversation (its footprint was being sampled every 5 minutes from 15:57: 104–105 MB in the first ten minutes).
+
+## 2026-12-07 — Language picked in the app (multi-language, first part)
+
+Appearance panel, first row: "System" or a language the app has (today English and 简体中文); applies at once to every window, the menu bar extra, tooltips and the main menu (rebuilt on `AppLanguage.didChange`), and after a restart to the system's parts. Shared with iOS; details, what was measured and verified in `ios-app.md` (same date). Here: the Mac app builds; the setting was not clicked in the app.

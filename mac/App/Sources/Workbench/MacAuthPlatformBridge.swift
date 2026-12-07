@@ -77,7 +77,7 @@ final class MacAuthCoordinator: NSObject, ASAuthorizationControllerDelegate,
 
             let opened = NSWorkspace.shared.open(authorizeURL)
             guard opened else {
-                throw AuthError.unauthorized(String(localized: "Could not open your default browser to complete sign-in."))
+                throw AuthError.unauthorized(String(appLocalized: "Could not open your default browser to complete sign-in."))
             }
 
             let callbackURL = try await withThrowingTaskGroup(of: URL.self) { group in
@@ -346,7 +346,7 @@ private final class LoopbackOAuthServer: @unchecked Sendable {
                     }
                     self.callbackContinuation = continuation
                     let timeout = DispatchWorkItem { [weak self] in
-                        self?.finishCallback(.failure(AuthError.unauthorized(String(localized: "Browser sign-in timed out. Please try again."))))
+                        self?.finishCallback(.failure(AuthError.unauthorized(String(appLocalized: "Browser sign-in timed out. Please try again."))))
                     }
                     self.timeoutWorkItem = timeout
                     self.queue.asyncAfter(deadline: .now() + timeoutSeconds, execute: timeout)

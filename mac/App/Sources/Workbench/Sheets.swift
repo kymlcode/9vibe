@@ -325,16 +325,16 @@ struct CommandPalette: View {
             })
         }
         let actions: [Item] = [
-            Item(id: "a.new", title: String(localized: "New Agent…"), subtitle: nil, symbol: "plus.bubble") { model.presentNewAgent() },
-            Item(id: "a.conv", title: String(localized: "Show as Conversation"), subtitle: "⌘1", symbol: "bubble.left.and.text.bubble.right") { model.centerMode = .conversation },
-            Item(id: "a.term", title: String(localized: "Show as Terminal"), subtitle: "⌘2", symbol: "terminal") { model.centerMode = .terminal },
-            Item(id: "a.diff", title: String(localized: "Code Diff"), subtitle: "D", symbol: "doc.badge.plus") { model.openInspectorPanel(.diff) },
-            Item(id: "a.files", title: String(localized: "Browse Files"), subtitle: "F", symbol: "folder") { model.openInspectorPanel(.files) },
-            Item(id: "a.review", title: String(localized: "Git & Review"), subtitle: "G", symbol: "arrow.triangle.branch") { model.openInspectorPanel(.review) },
-            Item(id: "a.desktop", title: String(localized: "Remote Desktop"), subtitle: "R", symbol: "display") { model.openInspectorPanel(.desktop) },
-            Item(id: "a.quota", title: String(localized: "Usage"), subtitle: "Q", symbol: "chart.xyaxis.line") { model.openInspectorPanel(.quota) },
-            Item(id: "a.add", title: String(localized: "Add a Computer…"), subtitle: nil, symbol: "plus") { model.showingAddComputer = true },
-            Item(id: "a.host", title: String(localized: "Settings & Host Dashboard"), subtitle: "⌘,", symbol: "gearshape") { MainWindow.show() },
+            Item(id: "a.new", title: String(appLocalized: "New Agent…"), subtitle: nil, symbol: "plus.bubble") { model.presentNewAgent() },
+            Item(id: "a.conv", title: String(appLocalized: "Show as Conversation"), subtitle: "⌘1", symbol: "bubble.left.and.text.bubble.right") { model.centerMode = .conversation },
+            Item(id: "a.term", title: String(appLocalized: "Show as Terminal"), subtitle: "⌘2", symbol: "terminal") { model.centerMode = .terminal },
+            Item(id: "a.diff", title: String(appLocalized: "Code Diff"), subtitle: "D", symbol: "doc.badge.plus") { model.openInspectorPanel(.diff) },
+            Item(id: "a.files", title: String(appLocalized: "Browse Files"), subtitle: "F", symbol: "folder") { model.openInspectorPanel(.files) },
+            Item(id: "a.review", title: String(appLocalized: "Git & Review"), subtitle: "G", symbol: "arrow.triangle.branch") { model.openInspectorPanel(.review) },
+            Item(id: "a.desktop", title: String(appLocalized: "Remote Desktop"), subtitle: "R", symbol: "display") { model.openInspectorPanel(.desktop) },
+            Item(id: "a.quota", title: String(appLocalized: "Usage"), subtitle: "Q", symbol: "chart.xyaxis.line") { model.openInspectorPanel(.quota) },
+            Item(id: "a.add", title: String(appLocalized: "Add a Computer…"), subtitle: nil, symbol: "plus") { model.showingAddComputer = true },
+            Item(id: "a.host", title: String(appLocalized: "Settings & Host Dashboard"), subtitle: "⌘,", symbol: "gearshape") { MainWindow.show() },
         ]
         let q = query.trimmingCharacters(in: .whitespaces)
         out += q.isEmpty ? actions : actions.filter { $0.title.localizedCaseInsensitiveContains(q) }

@@ -79,13 +79,13 @@ struct TerminalCommandBar: View {
                     if isConnected {
                         Button {
                             activeMenuSheet = VibeMenuSpec(
-                                title: String(localized: "Attach photo or file"),
+                                title: String(appLocalized: "Attach photo or file"),
                                 symbol: "paperclip",
                                 accessibilityID: "command-bar-attach-sheet",
                                 sections: [
                                     VibeMenuSection(items: [
                                         VibeMenuItem(
-                                            title: String(localized: "Attach photo or screenshot"),
+                                            title: String(appLocalized: "Attach photo or screenshot"),
                                             symbol: "photo",
                                             deferAction: true,
                                             accessibilityID: "command-bar-attach-photo"
@@ -93,7 +93,7 @@ struct TerminalCommandBar: View {
                                             showingPhotoPicker = true
                                         },
                                         VibeMenuItem(
-                                            title: String(localized: "Attach file…"),
+                                            title: String(appLocalized: "Attach file…"),
                                             symbol: "doc",
                                             deferAction: true,
                                             accessibilityID: "command-bar-attach-file"
@@ -144,7 +144,7 @@ struct TerminalCommandBar: View {
                                 }
                             }
                             activeMenuSheet = VibeMenuSpec(
-                                title: String(localized: "Command history"),
+                                title: String(appLocalized: "Command history"),
                                 symbol: "clock.arrow.circlepath",
                                 accessibilityID: "command-bar-history-sheet",
                                 sections: [VibeMenuSection(items: items)]
@@ -360,7 +360,7 @@ struct TerminalCommandBar: View {
         defer { uploadingAttachment = false }
         do {
             guard let raw = try await item.loadTransferable(type: Data.self), !raw.isEmpty else {
-                showAttachmentBanner(String(localized: "Could not read selected photo."), isError: true)
+                showAttachmentBanner(String(appLocalized: "Could not read selected photo."), isError: true)
                 return
             }
             var payload = raw
@@ -379,7 +379,7 @@ struct TerminalCommandBar: View {
             }
             try await pane.attachFile(filename: filename, mimeType: mime, data: payload)
             UIImpactFeedbackGenerator(style: .light).impactOccurred()
-            showAttachmentBanner(String(localized: "Photo attached to terminal"), isError: false)
+            showAttachmentBanner(String(appLocalized: "Photo attached to terminal"), isError: false)
         } catch {
             showAttachmentBanner(error.localizedDescription, isError: true)
         }
@@ -405,7 +405,7 @@ struct TerminalCommandBar: View {
                 let mime = UTType(filenameExtension: url.pathExtension)?.preferredMIMEType ?? "application/octet-stream"
                 try await pane.attachFile(filename: filename, mimeType: mime, data: data)
                 UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                showAttachmentBanner(String(localized: "Attached \(filename)"), isError: false)
+                showAttachmentBanner(String(appLocalized: "Attached \(filename)"), isError: false)
             } catch {
                 showAttachmentBanner(error.localizedDescription, isError: true)
             }

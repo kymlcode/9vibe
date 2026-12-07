@@ -35,7 +35,7 @@ final class TerminalContainerView: UIView {
         config.image = UIImage(systemName: "arrow.down.to.line", withConfiguration: sym)
         let b = UIButton(configuration: config)
         b.translatesAutoresizingMaskIntoConstraints = false
-        b.accessibilityLabel = String(localized: "Jump to bottom")
+        b.accessibilityLabel = String(appLocalized: "Jump to bottom")
         b.accessibilityIdentifier = "terminal-scroll-to-bottom"
         b.alpha = 0
         b.isHidden = true
@@ -60,7 +60,7 @@ final class TerminalContainerView: UIView {
         config.imagePadding = 5
         let sym = UIImage.SymbolConfiguration(pointSize: 11.5, weight: .semibold)
         config.image = UIImage(systemName: "clock.arrow.circlepath", withConfiguration: sym)
-        config.title = String(localized: "Load earlier output")
+        config.title = String(appLocalized: "Load earlier output")
         config.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { incoming in
             var out = incoming
             out.font = .systemFont(ofSize: 12, weight: .semibold)
@@ -151,7 +151,15 @@ final class TerminalContainerView: UIView {
                 self?.handleKeyboardNotification(note, hiding: true)
             }
         }
-        keyboardObservers = [willChange, willHide]
+        // The two buttons' texts are set once; a language picked in the app sets them again.
+        let language = NotificationCenter.default.addObserver(forName: AppLanguage.didChange, object: nil, queue: .main) { _ in
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                scrollToBottomButton.accessibilityLabel = String(appLocalized: "Jump to bottom")
+                setHasMoreHistory(hasMoreHistory, loading: isLoadingEarlier)
+            }
+        }
+        keyboardObservers = [willChange, willHide, language]
     }
 
     private func handleKeyboardNotification(_ note: Notification, hiding: Bool) {
@@ -219,7 +227,7 @@ final class TerminalContainerView: UIView {
         terminalView.canPullToLoadOlderHistory = more && !loading
         var cfg = loadEarlierButton.configuration ?? .filled()
         cfg.showsActivityIndicator = loading
-        cfg.title = loading ? String(localized: "Loading earlier…") : String(localized: "Load earlier output")
+        cfg.title = loading ? String(appLocalized: "Loading earlier…") : String(appLocalized: "Load earlier output")
         loadEarlierButton.configuration = cfg
         loadEarlierButton.isEnabled = !loading
         if loading || !more {
@@ -1291,9 +1299,9 @@ final class TerminalAccessoryBar: UIInputView, UIInputViewAudioFeedback {
             makeSymbolKey("arrow.down", label: "Down", action: #selector(sendDown)),
             makeSymbolKey("arrow.left", label: "Left", action: #selector(sendLeft)),
             makeSymbolKey("arrow.right", label: "Right", action: #selector(sendRight)),
-            makeTextKey(String(localized: "Select All"), action: #selector(selectAllText)),
-            makeTextKey(String(localized: "Copy"), action: #selector(copyText)),
-            makeTextKey(String(localized: "Paste"), action: #selector(pasteText)),
+            makeTextKey(String(appLocalized: "Select All"), action: #selector(selectAllText)),
+            makeTextKey(String(appLocalized: "Copy"), action: #selector(copyText)),
+            makeTextKey(String(appLocalized: "Paste"), action: #selector(pasteText)),
             makeTextKey("^C", action: #selector(sendCtrlC)),
             ctrlButton,
             makeTextKey("Tab", action: #selector(sendTab)),

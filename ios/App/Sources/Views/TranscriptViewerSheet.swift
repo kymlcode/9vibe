@@ -425,7 +425,7 @@ struct TranscriptViewerSheet: View {
         do {
             transcript = try await pane.fetchTranscript(maxItems: 500)
         } catch {
-            errorMessage = String(localized: "Couldn't load transcript.")
+            errorMessage = String(appLocalized: "Couldn't load transcript.")
         }
         loading = false
     }

@@ -163,7 +163,7 @@ Upstream-derived code (`host/`, `web/`, `desktop/`):
 - Constants live in each module's `constants.js` / `config.js`, not inline.
 - Double-quoted strings; early return over nesting; no error-swallowing try/catch; validate input only at trust boundaries (API and socket handlers).
 - Comments in English, one line, only where the code is not obvious.
-- i18n: do not hand-edit locale files (`web/shared/i18n/locales/`, `host/ui/src/i18n/locales/`, 23 locales). Add keys with `node web/shared/i18n/insertKeys.mjs <data.json>` where the JSON is `{anchor, translations:{<locale>:{key:val}}}`. The iOS app has its own `Localizable.xcstrings` (en, zh-Hans).
+- i18n: do not hand-edit locale files (`web/shared/i18n/locales/`, `host/ui/src/i18n/locales/`, 23 locales). Add keys with `node web/shared/i18n/insertKeys.mjs <data.json>` where the JSON is `{anchor, translations:{<locale>:{key:val}}}`. The iOS and Mac apps have their own `Localizable.xcstrings` (keys are the English text), and a language picked in the app applies at once (`ios/App/Sources/Model/AppLanguage.swift`, shared by both). In app code write `String(appLocalized: "...")`, never `String(localized:)` (that one keeps the language the app started in); SwiftUI string-literal keys (`Text("...")`, `Button("...")`) are fine. A new hosting root (window, panel, `NSHostingView`, `UIHostingController`) needs `.appLanguage()`. Add every new key to the catalog in all its languages: `node shared/tools/xcstrings.mjs missing|apply|check` (it rejects a translation whose `%@`/`%lld` differ from the key's).
 
 Derivative-work rules:
 

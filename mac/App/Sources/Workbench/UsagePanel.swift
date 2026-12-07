@@ -55,11 +55,11 @@ struct UsagePanel: View {
     private var providerFilterLabel: String {
         let visible = UsageEngine.ProviderKind.allCases.filter { !hiddenProviders.contains($0) }
         if visible.count == UsageEngine.ProviderKind.allCases.count {
-            return String(localized: "All providers")
+            return String(appLocalized: "All providers")
         }
-        if visible.isEmpty { return String(localized: "No providers") }
+        if visible.isEmpty { return String(appLocalized: "No providers") }
         if visible.count == 1 { return visible[0].label }
-        return String(localized: "\(visible.count) providers")
+        return String(appLocalized: "\(visible.count) providers")
     }
 
     var body: some View {
@@ -249,7 +249,7 @@ struct UsagePanel: View {
                                     in: RoundedRectangle(cornerRadius: 6, style: .continuous))
                 }
                 .buttonStyle(.plain)
-                .t3Tooltip(verbatim: String(localized: "Time window: \(preset.shortLabel)"), side: .bottom)
+                .t3Tooltip(verbatim: String(appLocalized: "Time window: \(preset.shortLabel)"), side: .bottom)
             }
         }
         .padding(2)
@@ -344,10 +344,10 @@ struct UsagePanel: View {
                 T3UsageShareBar(
                     title: "Tokens by type",
                     segments: [
-                        .init(label: String(localized: "Input"), value: Double(summary.tokens.uncachedInputTokens), shade: 0.60),
-                        .init(label: String(localized: "Cache read"), value: Double(summary.tokens.cachedInputTokens), shade: 0.30),
-                        .init(label: String(localized: "Cache write"), value: Double(summary.tokens.cacheCreationTokens), shade: 0.72),
-                        .init(label: String(localized: "Output"), value: Double(summary.tokens.outputTokens), shade: 1.00),
+                        .init(label: String(appLocalized: "Input"), value: Double(summary.tokens.uncachedInputTokens), shade: 0.60),
+                        .init(label: String(appLocalized: "Cache read"), value: Double(summary.tokens.cachedInputTokens), shade: 0.30),
+                        .init(label: String(appLocalized: "Cache write"), value: Double(summary.tokens.cacheCreationTokens), shade: 0.72),
+                        .init(label: String(appLocalized: "Output"), value: Double(summary.tokens.outputTokens), shade: 1.00),
                     ],
                     format: { UsageEngine.formatTokens(Int64($0.rounded())) }
                 )
@@ -355,11 +355,11 @@ struct UsagePanel: View {
                 T3UsageShareBar(
                     title: "Cost by type",
                     segments: [
-                        .init(label: String(localized: "Input"), value: summary.categoryCost.input, shade: 0.60),
-                        .init(label: String(localized: "Cache read"), value: summary.categoryCost.cacheRead, shade: 0.30),
-                        .init(label: String(localized: "Cache write"), value: summary.categoryCost.cacheWrite, shade: 0.72),
-                        .init(label: String(localized: "Output"), value: summary.categoryCost.output, shade: 1.00),
-                        .init(label: String(localized: "Other"), value: summary.categoryCost.unsplit >= 0.005 ? summary.categoryCost.unsplit : 0, shade: 0.44),
+                        .init(label: String(appLocalized: "Input"), value: summary.categoryCost.input, shade: 0.60),
+                        .init(label: String(appLocalized: "Cache read"), value: summary.categoryCost.cacheRead, shade: 0.30),
+                        .init(label: String(appLocalized: "Cache write"), value: summary.categoryCost.cacheWrite, shade: 0.72),
+                        .init(label: String(appLocalized: "Output"), value: summary.categoryCost.output, shade: 1.00),
+                        .init(label: String(appLocalized: "Other"), value: summary.categoryCost.unsplit >= 0.005 ? summary.categoryCost.unsplit : 0, shade: 0.44),
                     ],
                     format: { UsageEngine.formatUsd($0) }
                 )
@@ -382,14 +382,14 @@ struct UsagePanel: View {
                     .monospacedDigit()
                     .foregroundStyle(.primary)
                 HStack(spacing: 4) {
-                    Text(String(localized: "\(summary.sessions) sessions") + (isTokens ? "" : " · " + String(localized: "API estimate")))
+                    Text(String(appLocalized: "\(summary.sessions) sessions") + (isTokens ? "" : " · " + String(appLocalized: "API estimate")))
                         .font(.caption)
                         .foregroundStyle(.secondary)
                     if !isTokens && summary.unpricedShare > 0.005 {
                         Image(systemName: "info.circle")
                             .font(.caption2)
                             .foregroundStyle(.secondary)
-                            .t3Tooltip(verbatim: String(localized: "API estimate excludes \(UsageEngine.formatPercent(summary.unpricedShare)) unpriced records."))
+                            .t3Tooltip(verbatim: String(appLocalized: "API estimate excludes \(UsageEngine.formatPercent(summary.unpricedShare)) unpriced records."))
                     }
                 }
             }
@@ -412,7 +412,7 @@ struct UsagePanel: View {
                                     .font(.system(size: 13))
                                     .foregroundStyle(.primary)
                                     .lineLimit(1)
-                                Text(String(localized: "\(p.sessions) sessions"))
+                                Text(String(appLocalized: "\(p.sessions) sessions"))
                                     .font(.system(size: 10.5))
                                     .foregroundStyle(.secondary)
                                     .monospacedDigit()
@@ -424,8 +424,8 @@ struct UsagePanel: View {
                                     .monospacedDigit()
                             }
                             Text(isTokens
-                                 ? String(localized: "\(UsageEngine.formatPercent(share)) of tokens · \(UsageEngine.formatUsd(p.costUsd))")
-                                 : String(localized: "\(UsageEngine.formatPercent(share)) of cost · \(UsageEngine.formatTokens(p.totalTokens)) tokens"))
+                                 ? String(appLocalized: "\(UsageEngine.formatPercent(share)) of tokens · \(UsageEngine.formatUsd(p.costUsd))")
+                                 : String(appLocalized: "\(UsageEngine.formatPercent(share)) of cost · \(UsageEngine.formatTokens(p.totalTokens)) tokens"))
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                                 .monospacedDigit()
@@ -1078,7 +1078,7 @@ private struct UsageModelDetailSheet: View {
             }
 
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 110), spacing: 12)], alignment: .leading, spacing: 10) {
-                stat("Cost", model.isCostUnknown ? String(localized: "Unpriced") : UsageEngine.formatUsd(model.costUsd))
+                stat("Cost", model.isCostUnknown ? String(appLocalized: "Unpriced") : UsageEngine.formatUsd(model.costUsd))
                 stat("Processed tokens", UsageEngine.formatTokens(model.totalTokens))
                 stat("Cache savings", UsageEngine.formatUsd(model.cacheSavingsUsd))
                 if let hit = model.cacheHitRate {
@@ -1099,10 +1099,10 @@ private struct UsageModelDetailSheet: View {
             T3UsageShareBar(
                 title: "Tokens by type",
                 segments: [
-                    .init(label: String(localized: "Input"), value: Double(model.tokens.uncachedInputTokens), shade: 0.60),
-                    .init(label: String(localized: "Cache read"), value: Double(model.tokens.cachedInputTokens), shade: 0.30),
-                    .init(label: String(localized: "Cache write"), value: Double(model.tokens.cacheCreationTokens), shade: 0.72),
-                    .init(label: String(localized: "Output"), value: Double(model.tokens.outputTokens), shade: 1.00),
+                    .init(label: String(appLocalized: "Input"), value: Double(model.tokens.uncachedInputTokens), shade: 0.60),
+                    .init(label: String(appLocalized: "Cache read"), value: Double(model.tokens.cachedInputTokens), shade: 0.30),
+                    .init(label: String(appLocalized: "Cache write"), value: Double(model.tokens.cacheCreationTokens), shade: 0.72),
+                    .init(label: String(appLocalized: "Output"), value: Double(model.tokens.outputTokens), shade: 1.00),
                 ],
                 format: { UsageEngine.formatTokens(Int64($0.rounded())) }
             )

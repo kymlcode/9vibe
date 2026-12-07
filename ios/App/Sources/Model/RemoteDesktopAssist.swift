@@ -49,7 +49,7 @@ extension RemoteDesktopModel {
         let said = UserDefaults.standard.integer(forKey: Self.zoomHintKey)
         guard said < Self.zoomHints else { return }
         UserDefaults.standard.set(said + 1, forKey: Self.zoomHintKey)
-        showNotice(String(localized: "Too small to hit. Zoomed in, tap again."))
+        showNotice(String(appLocalized: "Too small to hit. Zoomed in, tap again."))
     }
 
     // MARK: typing
@@ -104,7 +104,7 @@ extension RemoteDesktopModel {
         let windows = try? await desktop.windows()
         guard !Task.isCancelled else { return }
         if let windows, !windows.isEmpty { windowList = WindowList(windows: windows, missing: missing) } else {
-            showNotice(String(localized: "The computer did not say which windows are open."))
+            showNotice(String(appLocalized: "The computer did not say which windows are open."))
         }
     }
 
@@ -116,7 +116,7 @@ extension RemoteDesktopModel {
     private func bring(_ window: DesktopWindow) async {
         let shown = try? await desktop.show(window)
         guard !Task.isCancelled else { return }
-        guard let shown else { return showNotice(String(localized: "The window did not come to the front.")) }
+        guard let shown else { return showNotice(String(appLocalized: "The window did not come to the front.")) }
         guard shown.monitor != activeMonitor, monitors.contains(where: { $0.index == shown.monitor }) else { return zoom(to: .window(shown.rect)) }
         selectMonitor(shown.monitor)
         awaitedWindow = shown
@@ -140,7 +140,7 @@ extension RemoteDesktopModel {
                 if self.isStreaming {
                     if self.screen?.assist != nil { break }
                     patience -= 1
-                    if patience == 0 { return self.showNotice(String(localized: "This computer cannot look for windows.")) }
+                    if patience == 0 { return self.showNotice(String(appLocalized: "This computer cannot look for windows.")) }
                 }
                 try? await Task.sleep(nanoseconds: 200_000_000)
             }

@@ -977,7 +977,7 @@ struct ToolGroup: View {
         let label = unique.prefix(4).joined(separator: ", ")
         return items.count == 1
             ? "\(label.isEmpty ? "Tool" : label): \(items[0].text.prefix(80))"
-            : String(localized: "\(items.count) steps · \(label)")
+            : String(appLocalized: "\(items.count) steps · \(label)")
     }
 }
 

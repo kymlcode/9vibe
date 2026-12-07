@@ -7,6 +7,8 @@ struct VibeApp: App {
     @State private var duoPosture = DuoPostureManager.shared
     @Environment(\.scenePhase) private var scenePhase
 
+    init() { AppLanguage.handToPackages() }
+
     var body: some Scene {
         WindowGroup {
             RootView()
@@ -59,7 +61,8 @@ struct RootView: View {
                         .environment(app)
                         .environment(duoPosture)
                         .tint(appTheme.swiftUIAccent)
-                        .environment(\.colorScheme, scheme),
+                        .environment(\.colorScheme, scheme)
+                        .appLanguage(),
                     secondary: Group {
                         if let session = activeSession, let workspace = activeWorkspace {
                             SessionView(session: session, workspace: workspace, isCanvasVisible: showingCanvas)
@@ -71,6 +74,7 @@ struct RootView: View {
                     .environment(duoPosture)
                     .tint(appTheme.swiftUIAccent)
                     .environment(\.colorScheme, scheme)
+                    .appLanguage()
                 )
                 .ignoresSafeArea()
                 .transition(.opacity)
@@ -82,6 +86,7 @@ struct RootView: View {
         .background(appTheme.swiftUIBackground.ignoresSafeArea())
         .tint(appTheme.swiftUIAccent)
         .environment(\.colorScheme, scheme)
+        .appLanguage()
         .preferredColorScheme(settings.appearanceMode == .system ? nil : scheme)
         .onAppear {
             syncSystemAppearance(fallback: systemColorScheme)

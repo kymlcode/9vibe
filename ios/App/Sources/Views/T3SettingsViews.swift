@@ -296,7 +296,7 @@ struct T3SettingsRootView<CloudSyncContent: View>: View {
         if let user = app.auth.user {
             return user.email ?? user.primaryLabel
         }
-        return String(localized: "Sign in")
+        return String(appLocalized: "Sign in")
     }
 
     private var activePresetName: String {
@@ -329,7 +329,7 @@ struct T3SettingsRootView<CloudSyncContent: View>: View {
                         icon: "bell.badge",
                         labelKey: "Notifications",
                         searchTerms: ["notifications", "alerts", "sound", "agent", "push", "通知", "提醒", "声音", "推送"],
-                        detail: notifications.isAuthorized ? String(localized: "On") : String(localized: "Off")
+                        detail: notifications.isAuthorized ? String(appLocalized: "On") : String(appLocalized: "Off")
                     ),
                 ]
             ),
@@ -345,6 +345,13 @@ struct T3SettingsRootView<CloudSyncContent: View>: View {
                         detail: activePresetName
                     ),
                     IndexRowItem(
+                        id: .language,
+                        icon: "globe",
+                        labelKey: "Language",
+                        searchTerms: ["language", "languages", "translation", "english", "chinese", "语言", "中文", "英文", "翻译"],
+                        detail: AppLanguage.shared.choiceName ?? String(appLocalized: "System")
+                    ),
+                    IndexRowItem(
                         id: .font,
                         icon: "textformat.size",
                         labelKey: "Terminal font",
@@ -356,7 +363,7 @@ struct T3SettingsRootView<CloudSyncContent: View>: View {
                         icon: "icloud.and.arrow.up",
                         labelKey: "Cloud Sync",
                         searchTerms: ["cloud", "sync", "vault", "backup", "qr", "9vsync", "encrypt", "云同步", "同步", "加密", "备份"],
-                        detail: app.isCloudSyncEnabled ? String(localized: "On") : String(localized: "Off")
+                        detail: app.isCloudSyncEnabled ? String(appLocalized: "On") : String(appLocalized: "Off")
                     ),
                 ]
             ),
@@ -532,6 +539,9 @@ struct T3SettingsRootView<CloudSyncContent: View>: View {
         case .themes:
             ThemeGalleryView(embedded: true)
                 .t3SettingsSubpageChrome(title: "Appearance", theme: theme)
+        case .language:
+            T3SettingsLanguagePane()
+                .t3SettingsSubpageChrome(title: "Language", theme: theme)
         case .font:
             T3SettingsFontPane()
                 .t3SettingsSubpageChrome(title: "Terminal font", theme: theme)
@@ -674,7 +684,7 @@ struct T3SettingsComputersPane: View {
 
             Menu {
                 Button {
-                    app.requireSignIn(reason: String(localized: "Sign in first to connect to your computer.")) {
+                    app.requireSignIn(reason: String(appLocalized: "Sign in first to connect to your computer.")) {
                         app.activate(profile, connect: true)
                         app.settingsPath = []
                         app.activeTab = .sessions
@@ -705,7 +715,7 @@ struct T3SettingsComputersPane: View {
         .frame(minHeight: 62)
         .contentShape(Rectangle())
         .onTapGesture {
-            app.requireSignIn(reason: String(localized: "Sign in first to connect to your computer.")) {
+            app.requireSignIn(reason: String(appLocalized: "Sign in first to connect to your computer.")) {
                 app.activate(profile, connect: true)
                 app.settingsPath = []
                 app.activeTab = .sessions
@@ -848,6 +858,65 @@ struct T3SettingsFontPane: View {
 }
 
 // MARK: - Settings -> About Sub-page (1:1 T3 Code `SettingsAboutRouteScreen.tsx`)
+
+// MARK: - Settings -> Language Sub-page
+
+/// "System" follows the phone's language; a pick applies at once (`AppLanguage`). Each language is named in itself, so it is
+/// found whatever the app is shown in.
+struct T3SettingsLanguagePane: View {
+    private var theme: AppTheme { TerminalSettings.shared.appTheme }
+
+    var body: some View {
+        let language = AppLanguage.shared
+        ScrollView(showsIndicators: false) {
+            T3SettingsSection {
+                option(id: "system", selected: language.choice == nil, action: { language.pick(nil) }) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("System")
+                        if let name = AppLanguage.name(of: AppLanguage.resolve(nil)) {
+                            Text(verbatim: name)
+                                .font(.footnote)
+                                .foregroundStyle(theme.swiftUIMuted)
+                        }
+                    }
+                }
+                ForEach(language.offered) { item in
+                    T3SettingsDivider(leadingInset: 16)
+                    option(id: item.id, selected: language.choice == item.id, action: { language.pick(item.id) }) {
+                        Text(verbatim: item.name)
+                    }
+                }
+            }
+            .padding(.horizontal, 20)
+            .padding(.top, 16)
+            .padding(.bottom, 44)
+        }
+        .background(theme.swiftUIBackground.ignoresSafeArea())
+    }
+
+    private func option(id: String, selected: Bool, action: @escaping () -> Void,
+                        @ViewBuilder label: () -> some View) -> some View {
+        Button(action: action) {
+            HStack(spacing: 12) {
+                label()
+                    .font(.body)
+                    .foregroundStyle(theme.swiftUIForeground)
+                Spacer(minLength: 8)
+                if selected {
+                    Image(systemName: "checkmark")
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(theme.swiftUIAccent)
+                }
+            }
+            .padding(.horizontal, 16)
+            .frame(minHeight: 52)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(T3SettingsRowButtonStyle(theme: theme))
+        .accessibilityAddTraits(selected ? .isSelected : [])
+        .accessibilityIdentifier("settings-language-\(id)")
+    }
+}
 
 struct T3SettingsAboutPane: View {
     @State private var legalDocument: LegalDocumentKind?

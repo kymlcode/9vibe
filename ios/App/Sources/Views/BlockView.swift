@@ -104,11 +104,11 @@ struct BlockView: View {
     private var noteSyncFooterText: String {
         switch model.syncStatus {
         case .synced(let rev):
-            String(localized: "Synced with \(model.session.profile.name) · v\(rev)")
+            String(appLocalized: "Synced with \(model.session.profile.name) · v\(rev)")
         case .syncing:
-            String(localized: "Syncing with \(model.session.profile.name)…")
+            String(appLocalized: "Syncing with \(model.session.profile.name)…")
         case .localOnly, .error:
-            String(localized: "Saved locally with workspace")
+            String(appLocalized: "Saved locally with workspace")
         }
     }
 
@@ -351,7 +351,7 @@ struct BlockView: View {
         let dotColor = CalmStatusColor.color(for: blockSession, theme: terminalSettings.appTheme)
         return Button {
             activeMenuSheet = VibeMenuSpec(
-                title: String(localized: "Switch computer"),
+                title: String(appLocalized: "Switch computer"),
                 subtitle: blockSession?.profile.name,
                 symbol: "desktopcomputer",
                 accessibilityID: "block-computer-picker-sheet",
@@ -415,14 +415,14 @@ struct BlockView: View {
             let pane = model.pane(for: block.id)
             let summary = blockSession?.summary(for: pane?.terminalID)
             return HostSession.displayTitle(hostName: summary?.name, oscTitle: pane?.title, agent: summary?.agent)
-        case .files: return String(localized: "Files")
-        case .desktop: return String(localized: "Remote desktop")
+        case .files: return String(appLocalized: "Files")
+        case .desktop: return String(appLocalized: "Remote desktop")
         case .port(let number, _):
             if let number { return ":\(number)" }
-            return String(localized: "Port page")
+            return String(appLocalized: "Port page")
         case .note(let noteTitle, _):
             let trimmed = noteTitle.trimmingCharacters(in: .whitespacesAndNewlines)
-            return trimmed.isEmpty ? String(localized: "Note") : trimmed
+            return trimmed.isEmpty ? String(appLocalized: "Note") : trimmed
         }
     }
 
@@ -564,14 +564,14 @@ struct TerminalMenu: View {
             if !visibleTerminals.isEmpty {
                 sections.append(VibeMenuSection(
                     id: "terminals",
-                    title: String(localized: "Terminals"),
+                    title: String(appLocalized: "Terminals"),
                     items: visibleTerminals.map { terminal in
                         let elsewhere = session.panes.contains { $0 !== pane && $0.terminalID == terminal.id }
                         let name = HostSession.displayTitle(hostName: terminal.name, oscTitle: nil, agent: terminal.agent)
                         return VibeMenuItem(
                             id: "term-\(terminal.id)",
                             title: name,
-                            subtitle: elsewhere ? String(localized: "Open in another block") : nil,
+                            subtitle: elsewhere ? String(appLocalized: "Open in another block") : nil,
                             symbol: elsewhere ? "rectangle.split.2x1" : "terminal",
                             isSelected: terminal.id == pane.terminalID,
                             action: {
@@ -587,7 +587,7 @@ struct TerminalMenu: View {
             if let onShowTranscript, pane.terminalID != nil {
                 toolItems.append(VibeMenuItem(
                     id: "transcript",
-                    title: String(localized: "Full transcript"),
+                    title: String(appLocalized: "Full transcript"),
                     symbol: "doc.text.magnifyingglass",
                     deferAction: true,
                     accessibilityID: "terminal-menu-transcript",
@@ -597,7 +597,7 @@ struct TerminalMenu: View {
             if pane.hasMoreHistory {
                 toolItems.append(VibeMenuItem(
                     id: "load-history",
-                    title: String(localized: "Load earlier output"),
+                    title: String(appLocalized: "Load earlier output"),
                     symbol: "clock.arrow.circlepath",
                     accessibilityID: "terminal-menu-load-history",
                     action: { Task { await pane.loadOlderHistory() } }
@@ -606,7 +606,7 @@ struct TerminalMenu: View {
             if pane.terminalID != nil {
                 toolItems.append(VibeMenuItem(
                     id: "refit-tui",
-                    title: String(localized: "Re-fit agent TUI"),
+                    title: String(appLocalized: "Re-fit agent TUI"),
                     symbol: "arrow.up.left.and.down.right.magnifyingglass",
                     accessibilityID: "terminal-menu-refit-tui",
                     action: { _ = pane.resumeTUI() }
@@ -615,7 +615,7 @@ struct TerminalMenu: View {
             if let onShowQuota {
                 toolItems.append(VibeMenuItem(
                     id: "quota",
-                    title: String(localized: "Usage & Host"),
+                    title: String(appLocalized: "Usage & Host"),
                     symbol: "chart.xyaxis.line",
                     deferAction: true,
                     accessibilityID: "terminal-menu-quota",
@@ -623,13 +623,13 @@ struct TerminalMenu: View {
                 ))
             }
             if !toolItems.isEmpty {
-                sections.append(VibeMenuSection(id: "tools", title: String(localized: "Session tools"), items: toolItems))
+                sections.append(VibeMenuSection(id: "tools", title: String(appLocalized: "Session tools"), items: toolItems))
             }
 
             var clipItems: [VibeMenuItem] = [
                 VibeMenuItem(
                     id: "push-clip",
-                    title: String(localized: "Push iPhone clipboard to Mac"),
+                    title: String(appLocalized: "Push iPhone clipboard to Mac"),
                     symbol: "arrow.up.doc.on.clipboard",
                     accessibilityID: "terminal-menu-push-clipboard",
                     action: {
@@ -642,20 +642,20 @@ struct TerminalMenu: View {
             if let remoteText = session.lastRemoteClipboardText, !remoteText.isEmpty {
                 clipItems.append(VibeMenuItem(
                     id: "pull-clip",
-                    title: String(localized: "Copy Mac clipboard"),
+                    title: String(appLocalized: "Copy Mac clipboard"),
                     symbol: "arrow.down.doc.on.clipboard",
                     accessibilityID: "terminal-menu-pull-clipboard",
                     action: { UIPasteboard.general.string = remoteText }
                 ))
             }
-            sections.append(VibeMenuSection(id: "clipboard", title: String(localized: "Clipboard sync"), items: clipItems))
+            sections.append(VibeMenuSection(id: "clipboard", title: String(appLocalized: "Clipboard sync"), items: clipItems))
 
             sections.append(VibeMenuSection(
                 id: "manage",
                 items: [
                     VibeMenuItem(
                         id: "new-terminal",
-                        title: String(localized: "New terminal"),
+                        title: String(appLocalized: "New terminal"),
                         symbol: "plus",
                         deferAction: onNewTerminal != nil,
                         action: {
@@ -674,7 +674,7 @@ struct TerminalMenu: View {
                     ),
                     VibeMenuItem(
                         id: "close-terminal",
-                        title: String(localized: "Close this terminal"),
+                        title: String(appLocalized: "Close this terminal"),
                         symbol: "xmark",
                         isDestructive: true,
                         action: { Task { await session.closeTerminal(in: pane) } }
@@ -683,7 +683,7 @@ struct TerminalMenu: View {
             ))
 
             menuSpec = VibeMenuSpec(
-                title: String(localized: "Terminals"),
+                title: String(appLocalized: "Terminals"),
                 subtitle: session.profile.name,
                 symbol: "terminal",
                 accessibilityID: "terminal-menu-sheet",

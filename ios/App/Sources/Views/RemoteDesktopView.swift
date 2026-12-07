@@ -436,21 +436,21 @@ struct RemoteDesktopView: View {
     private func presentWindowList(_ list: RemoteDesktopModel.WindowList) {
         let items = list.windows.map { window -> VibeMenuItem in
             let named = !window.title.isEmpty
-            let app = window.isMinimized ? String(localized: "\(window.app) · minimised") : window.app
+            let app = window.isMinimized ? String(appLocalized: "\(window.app) · minimised") : window.app
             return VibeMenuItem(
                 id: "desktop-window-\(window.id)",
                 title: named ? window.title : window.app,
-                subtitle: named ? app : (window.isMinimized ? String(localized: "Minimised") : nil),
+                subtitle: named ? app : (window.isMinimized ? String(appLocalized: "Minimised") : nil),
                 symbol: window.isMinimized ? "menubar.dock.rectangle" : "macwindow"
             ) {
                 model.show(window)
             }
         }
         activeMenuSheet = VibeMenuSpec(
-            title: String(localized: "Windows"),
+            title: String(appLocalized: "Windows"),
             symbol: "macwindow.on.rectangle",
             accessibilityID: "desktop-windows-sheet",
-            sections: [VibeMenuSection(title: list.missing.map { String(localized: "No window shows “\($0)”") }, items: items)]
+            sections: [VibeMenuSection(title: list.missing.map { String(appLocalized: "No window shows “\($0)”") }, items: items)]
         )
     }
 
@@ -668,7 +668,7 @@ struct RemoteDesktopView: View {
 
     /// The computer's video stopped and image tiles show instead: slower, and without the help for small targets and windows.
     private func imageModeHint(_ pause: RemoteDesktopSession.VideoPause) -> some View {
-        Label(pause.retryIn == nil ? String(localized: "Image mode") : String(localized: "Image mode · video comes back by itself"),
+        Label(pause.retryIn == nil ? String(appLocalized: "Image mode") : String(appLocalized: "Image mode · video comes back by itself"),
               systemImage: "photo")
             .font(.caption.weight(.medium))
             .padding(.horizontal, 10).padding(.vertical, 5)
@@ -707,19 +707,19 @@ struct RemoteDesktopView: View {
 
     private func tierShortTitle(_ tier: RemoteDesktopSession.QualityTier) -> String {
         switch tier {
-        case .ultra: String(localized: "Ultra HD")
-        case .high: String(localized: "HD")
-        case .standard: String(localized: "Standard")
-        case .smooth: String(localized: "Smooth")
+        case .ultra: String(appLocalized: "Ultra HD")
+        case .high: String(appLocalized: "HD")
+        case .standard: String(appLocalized: "Standard")
+        case .smooth: String(appLocalized: "Smooth")
         }
     }
 
     private func tierCompactBadge(_ tier: RemoteDesktopSession.QualityTier) -> String {
         switch tier {
-        case .ultra: String(localized: "UHD")
-        case .high: String(localized: "HD")
-        case .standard: String(localized: "SD")
-        case .smooth: String(localized: "Low")
+        case .ultra: String(appLocalized: "UHD")
+        case .high: String(appLocalized: "HD")
+        case .standard: String(appLocalized: "SD")
+        case .smooth: String(appLocalized: "Low")
         }
     }
 
@@ -737,7 +737,7 @@ struct RemoteDesktopView: View {
             }
         }
         activeMenuSheet = VibeMenuSpec(
-            title: String(localized: "Switch computer"),
+            title: String(appLocalized: "Switch computer"),
             symbol: "desktopcomputer",
             accessibilityID: "desktop-computer-picker-sheet",
             sections: [VibeMenuSection(items: items)]
@@ -747,24 +747,24 @@ struct RemoteDesktopView: View {
     private func qualityMenu(compact: Bool) -> some View {
         let activeName = tierShortTitle(model.activeQualityTier)
         let compactBadge = tierCompactBadge(model.activeQualityTier)
-        let autoLabel = String(localized: "Auto (\(activeName))")
+        let autoLabel = String(appLocalized: "Auto (\(activeName))")
         return Button {
             activeMenuSheet = VibeMenuSpec(
-                title: String(localized: "Clarity"),
+                title: String(appLocalized: "Clarity"),
                 symbol: "sparkles.tv",
                 accessibilityID: "desktop-quality-sheet",
                 sections: [
                     VibeMenuSection(items: [
                         qualityMenuItem(.auto, title: autoLabel, symbol: "wand.and.stars"),
-                        qualityMenuItem(.ultra, title: String(localized: "Ultra HD"), symbol: "4k.tv"),
-                        qualityMenuItem(.high, title: String(localized: "HD"), symbol: "tv"),
-                        qualityMenuItem(.standard, title: String(localized: "Standard"), symbol: "rectangle.on.rectangle"),
-                        qualityMenuItem(.smooth, title: String(localized: "Smooth"), symbol: "bolt")
+                        qualityMenuItem(.ultra, title: String(appLocalized: "Ultra HD"), symbol: "4k.tv"),
+                        qualityMenuItem(.high, title: String(appLocalized: "HD"), symbol: "tv"),
+                        qualityMenuItem(.standard, title: String(appLocalized: "Standard"), symbol: "rectangle.on.rectangle"),
+                        qualityMenuItem(.smooth, title: String(appLocalized: "Smooth"), symbol: "bolt")
                     ]),
                     VibeMenuSection(items: [
                         VibeMenuItem(
                             id: "desktop-stats",
-                            title: String(localized: "Show frame rate and delay"),
+                            title: String(appLocalized: "Show frame rate and delay"),
                             symbol: "gauge.with.dots.needle.67percent",
                             isSelected: model.showsStats,
                             accessibilityID: "desktop-stats"
@@ -795,7 +795,7 @@ struct RemoteDesktopView: View {
                 .overlay(Circle().strokeBorder(theme.swiftUIBorder, lineWidth: 0.8))
             } else {
                 HStack(spacing: 3) {
-                    Text(verbatim: model.qualityMode == .auto ? "\(String(localized: "Auto"))·\(activeName)" : activeName)
+                    Text(verbatim: model.qualityMode == .auto ? "\(String(appLocalized: "Auto"))·\(activeName)" : activeName)
                         .font(.system(size: 11, weight: .semibold))
                         .lineLimit(1)
                         .minimumScaleFactor(0.8)
@@ -845,17 +845,17 @@ struct RemoteDesktopView: View {
                         model.selectMonitor(monitor.index)
                     }
                 }
-                sections.append(VibeMenuSection(title: String(localized: "Monitors"), items: monitorItems))
+                sections.append(VibeMenuSection(title: String(appLocalized: "Monitors"), items: monitorItems))
             }
             sections.append(VibeMenuSection(items: [
-                VibeMenuItem(title: String(localized: "Fit to window"), symbol: "viewfinder") {
+                VibeMenuItem(title: String(appLocalized: "Fit to window"), symbol: "viewfinder") {
                     model.fit()
                 },
             ]))
             var view: [VibeMenuItem] = []
             if model.screen?.assist != nil {
                 view.append(VibeMenuItem(
-                    title: String(localized: "Windows…"),
+                    title: String(appLocalized: "Windows…"),
                     symbol: "macwindow.on.rectangle",
                     deferAction: true,
                     accessibilityID: "desktop-windows"
@@ -864,7 +864,7 @@ struct RemoteDesktopView: View {
                 })
             }
             view.append(VibeMenuItem(
-                title: String(localized: "Enlarge small targets and typing"),
+                title: String(appLocalized: "Enlarge small targets and typing"),
                 symbol: "plus.magnifyingglass",
                 isSelected: model.autoZoom,
                 accessibilityID: "desktop-auto-zoom"
@@ -874,7 +874,7 @@ struct RemoteDesktopView: View {
             sections.append(VibeMenuSection(items: view))
             sections.append(VibeMenuSection(items: [
                 VibeMenuItem(
-                    title: String(localized: "Select all & copy"),
+                    title: String(appLocalized: "Select all & copy"),
                     symbol: "doc.on.doc",
                     accessibilityID: "desktop-select-all-copy"
                 ) {
@@ -882,7 +882,7 @@ struct RemoteDesktopView: View {
                 }
             ]))
             activeMenuSheet = VibeMenuSpec(
-                title: String(localized: "More actions"),
+                title: String(appLocalized: "More actions"),
                 symbol: model.monitors.count > 1 ? "display.2" : "ellipsis.circle",
                 accessibilityID: "desktop-more-sheet",
                 sections: sections

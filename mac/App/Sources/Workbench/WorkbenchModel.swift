@@ -584,7 +584,7 @@ final class WorkbenchModel {
 
     func toggleInspector() {
         if !showInspector && !auth.isSignedIn {
-            requireSignIn(reason: String(localized: "Sign in to open workspace tools and Remote Desktop.")) { [weak self] in
+            requireSignIn(reason: String(appLocalized: "Sign in to open workspace tools and Remote Desktop.")) { [weak self] in
                 self?.toggleInspector()
             }
             return
@@ -595,7 +595,7 @@ final class WorkbenchModel {
 
     func openInspectorPanel(_ tab: InspectorTab, focusPath: String? = nil) {
         if !auth.isSignedIn {
-            requireSignIn(reason: String(localized: "Sign in to open workspace tools and Remote Desktop.")) { [weak self] in
+            requireSignIn(reason: String(appLocalized: "Sign in to open workspace tools and Remote Desktop.")) { [weak self] in
                 self?.openInspectorPanel(tab, focusPath: focusPath)
             }
             return
@@ -673,7 +673,7 @@ final class WorkbenchModel {
     }
 
     func presentNewAgent(preset: NewAgentPreset? = nil) {
-        requireSignIn(reason: String(localized: "Sign in to start an AI agent session.")) { [weak self] in
+        requireSignIn(reason: String(appLocalized: "Sign in to start an AI agent session.")) { [weak self] in
             guard let self else { return }
             self.newAgentPreset = preset
             self.showingNewAgent = true
@@ -682,7 +682,7 @@ final class WorkbenchModel {
 
     func toggleCommandPalette() {
         if !showingPalette && !auth.isSignedIn {
-            requireSignIn(reason: String(localized: "Sign in to use the Command Palette.")) { [weak self] in
+            requireSignIn(reason: String(appLocalized: "Sign in to use the Command Palette.")) { [weak self] in
                 self?.showingPalette = true
             }
             return
@@ -691,13 +691,13 @@ final class WorkbenchModel {
     }
 
     func requestAddComputer() {
-        requireSignIn(reason: String(localized: "Sign in to add or pair a computer.")) { [weak self] in
+        requireSignIn(reason: String(appLocalized: "Sign in to add or pair a computer.")) { [weak self] in
             self?.showingAddComputer = true
         }
     }
 
     func requestPairThisMac() {
-        requireSignIn(reason: String(localized: "Sign in to connect this Mac.")) { [weak self] in
+        requireSignIn(reason: String(appLocalized: "Sign in to connect this Mac.")) { [weak self] in
             guard let self else { return }
             Task { await self.pairThisMac() }
         }
@@ -757,7 +757,7 @@ final class WorkbenchModel {
         defer { pairingThisMac = false }
         do {
             let key = try await localHostKey()
-            let profile = key.profile(name: Host.current().localizedName ?? String(localized: "This Mac"))
+            let profile = key.profile(name: Host.current().localizedName ?? String(appLocalized: "This Mac"))
             try secrets.set(key.tail, for: profile.secretAccount)
             if let old = thisMac { removeComputer(old) }
             computers.insert(profile, at: 0)
@@ -766,8 +766,8 @@ final class WorkbenchModel {
             await session.connect()
         } catch let e as HostAPIError {
             pairingError = switch e {
-            case .unreachable: String(localized: "The host on this Mac is not running. Start it from the menu bar first.")
-            default: String(localized: "The host on this Mac did not give its key. Restart it from the menu bar.")
+            case .unreachable: String(appLocalized: "The host on this Mac is not running. Start it from the menu bar first.")
+            default: String(appLocalized: "The host on this Mac did not give its key. Restart it from the menu bar.")
             }
         } catch {
             pairingError = Self.describe(error)
@@ -845,7 +845,7 @@ final class WorkbenchModel {
             for _ in 0..<20 {
                 if let mine = try? await self.hostAPI.pending().first(where: { $0.deviceId == myDevice }) {
                     try? await self.hostAPI.approve(socketId: mine.socketId)
-                    try? await self.hostAPI.setDeviceLabel(deviceId: myDevice, label: String(localized: "TAO Workbench (this Mac)"))
+                    try? await self.hostAPI.setDeviceLabel(deviceId: myDevice, label: String(appLocalized: "TAO Workbench (this Mac)"))
                     return
                 }
                 try? await Task.sleep(nanoseconds: 300_000_000)
@@ -996,36 +996,36 @@ final class WorkbenchModel {
         switch error {
         case let e as PairingError:
             switch e {
-            case .notACode: return String(localized: "That is not a TAO pairing code.")
-            case .missingFingerprint: return String(localized: "This code has no fingerprint, so the computer's keys cannot be checked. Update TAO on it and make a new code.")
+            case .notACode: return String(appLocalized: "That is not a TAO pairing code.")
+            case .missingFingerprint: return String(appLocalized: "This code has no fingerprint, so the computer's keys cannot be checked. Update TAO on it and make a new code.")
             case .backend(let b): return describe(b)
-            case .hostKeysMissing: return String(localized: "The server returned no keys for that computer.")
-            case .fingerprintMismatch: return String(localized: "The computer's keys do not match the code. Nothing was sent.")
-            case .wrongComputer: return String(localized: "The server answered for a different computer.")
+            case .hostKeysMissing: return String(appLocalized: "The server returned no keys for that computer.")
+            case .fingerprintMismatch: return String(appLocalized: "The computer's keys do not match the code. Nothing was sent.")
+            case .wrongComputer: return String(appLocalized: "The server answered for a different computer.")
             }
         case let e as BackendError:
             switch e {
-            case .invalidCode: return String(localized: "The code is wrong or was already used.")
-            case .expiredCode: return String(localized: "The code expired. Make a new one.")
-            case .noSession: return String(localized: "The server does not know that computer.")
-            case .notReady, .hostOffline: return String(localized: "That computer is not online.")
-            case .tooManyAttempts: return String(localized: "Too many attempts. Wait a minute and try again.")
-            case .unreachable: return String(localized: "Could not reach the pairing server.")
+            case .invalidCode: return String(appLocalized: "The code is wrong or was already used.")
+            case .expiredCode: return String(appLocalized: "The code expired. Make a new one.")
+            case .noSession: return String(appLocalized: "The server does not know that computer.")
+            case .notReady, .hostOffline: return String(appLocalized: "That computer is not online.")
+            case .tooManyAttempts: return String(appLocalized: "Too many attempts. Wait a minute and try again.")
+            case .unreachable: return String(appLocalized: "Could not reach the pairing server.")
             case .badReply(let text): return text
             }
         case ComputerSession.CompanionTerminalError.hostTooOld:
-            return String(localized: "TAO on that computer is too old for the terminal under the conversation. Update it, then open the terminal again.")
+            return String(appLocalized: "TAO on that computer is too old for the terminal under the conversation. Update it, then open the terminal again.")
         case let e as RemoteGit.GitError:
             switch e {
-            case .notConnected: return String(localized: "That computer is not online.")
-            case .notARepo: return String(localized: "This folder is in no git repository.")
-            case .accessDenied: return String(localized: "The computer does not allow access to this folder.")
-            case .emptyMessage: return String(localized: "A name is missing.")
-            case .folderHasChanges: return String(localized: "The folder has changes you have not seen yet. Look at it again before deleting it.")
-            case .ghMissing: return String(localized: "The GitHub CLI (gh) is not installed on that computer. Install it (brew install gh), then sign in with gh auth login.")
-            case .ghLoggedOut: return String(localized: "The GitHub CLI on that computer is not signed in. Run gh auth login there once.")
-            case .detached: return String(localized: "The folder is on no branch. Switch to a branch first.")
-            case .noRemote: return String(localized: "There is no remote to push to: the repository has none, or several and none is called origin.")
+            case .notConnected: return String(appLocalized: "That computer is not online.")
+            case .notARepo: return String(appLocalized: "This folder is in no git repository.")
+            case .accessDenied: return String(appLocalized: "The computer does not allow access to this folder.")
+            case .emptyMessage: return String(appLocalized: "A name is missing.")
+            case .folderHasChanges: return String(appLocalized: "The folder has changes you have not seen yet. Look at it again before deleting it.")
+            case .ghMissing: return String(appLocalized: "The GitHub CLI (gh) is not installed on that computer. Install it (brew install gh), then sign in with gh auth login.")
+            case .ghLoggedOut: return String(appLocalized: "The GitHub CLI on that computer is not signed in. Run gh auth login there once.")
+            case .detached: return String(appLocalized: "The folder is on no branch. Switch to a branch first.")
+            case .noRemote: return String(appLocalized: "There is no remote to push to: the repository has none, or several and none is called origin.")
             case .host(let text): return text
             }
         default:
@@ -1035,15 +1035,15 @@ final class WorkbenchModel {
 
     static func describe(_ failure: ComputerSession.Failure) -> String {
         switch failure {
-        case .noKey: String(localized: "No key is saved for this computer. Remove it and pair again.")
-        case .codeRefused: String(localized: "The computer refused the code. Pair again with a new code.")
-        case .rejected: String(localized: "The computer refused this Mac.")
-        case .hostKeyChanged: String(localized: "The computer's keys changed. Remove it and pair again.")
-        case .hostOffline: String(localized: "The computer is offline.")
-        case .computerGone: String(localized: "The server no longer knows this computer. Pair again.")
-        case .unreachable: String(localized: "Could not reach the computer.")
-        case .timedOut: String(localized: "Nobody allowed this Mac in time.")
-        case .lost: String(localized: "The connection was lost.")
+        case .noKey: String(appLocalized: "No key is saved for this computer. Remove it and pair again.")
+        case .codeRefused: String(appLocalized: "The computer refused the code. Pair again with a new code.")
+        case .rejected: String(appLocalized: "The computer refused this Mac.")
+        case .hostKeyChanged: String(appLocalized: "The computer's keys changed. Remove it and pair again.")
+        case .hostOffline: String(appLocalized: "The computer is offline.")
+        case .computerGone: String(appLocalized: "The server no longer knows this computer. Pair again.")
+        case .unreachable: String(appLocalized: "Could not reach the computer.")
+        case .timedOut: String(appLocalized: "Nobody allowed this Mac in time.")
+        case .lost: String(appLocalized: "The connection was lost.")
         case .other(let text): text
         }
     }

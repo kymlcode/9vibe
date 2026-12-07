@@ -34,7 +34,7 @@ final class GitModel {
         if let active = activeRepoPath, !active.isEmpty {
             return (active as NSString).lastPathComponent
         }
-        return String(localized: "Repository")
+        return String(appLocalized: "Repository")
     }
 
     /// Resolves `initialPath` (falling back to home folder if nil), discovers repos, and loads status/branch/log.
@@ -51,7 +51,7 @@ final class GitModel {
             }
         }
         guard let resolvedRoot = target, !resolvedRoot.isEmpty else {
-            errorMessage = String(localized: "Not connected to the computer.")
+            errorMessage = String(appLocalized: "Not connected to the computer.")
             return
         }
         rootPath = resolvedRoot
@@ -154,7 +154,7 @@ final class GitModel {
         guard let repo = activeRepoPath else { return }
         await runBusy("Staging…") {
             try await git.stage(repoPath: repo, files: nil)
-            bannerMessage = String(localized: "Staged all changes")
+            bannerMessage = String(appLocalized: "Staged all changes")
             await refreshRepoContents(repoPath: repo)
         }
     }
@@ -180,7 +180,7 @@ final class GitModel {
         guard let repo = activeRepoPath else { return false }
         let trimmed = message.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else {
-            errorMessage = String(localized: "Enter a commit message.")
+            errorMessage = String(appLocalized: "Enter a commit message.")
             return false
         }
         var succeeded = false
@@ -189,7 +189,7 @@ final class GitModel {
                 try await git.stage(repoPath: repo, files: nil)
             }
             _ = try await git.commit(repoPath: repo, message: trimmed)
-            bannerMessage = String(localized: "Committed changes")
+            bannerMessage = String(appLocalized: "Committed changes")
             succeeded = true
             await refreshRepoContents(repoPath: repo)
         }
@@ -201,7 +201,7 @@ final class GitModel {
         await runBusy("Pulling…") {
             let out = try await git.pull(repoPath: repo)
             bannerMessage = out.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                ? String(localized: "Pulled latest changes")
+                ? String(appLocalized: "Pulled latest changes")
                 : String(out.trimmingCharacters(in: .whitespacesAndNewlines).prefix(120))
             await refreshRepoContents(repoPath: repo)
         }
@@ -211,7 +211,7 @@ final class GitModel {
         guard let repo = activeRepoPath else { return }
         await runBusy("Pushing…") {
             _ = try await git.push(repoPath: repo)
-            bannerMessage = String(localized: "Pushed to remote")
+            bannerMessage = String(appLocalized: "Pushed to remote")
             await refreshRepoContents(repoPath: repo)
         }
     }
@@ -220,7 +220,7 @@ final class GitModel {
         guard let repo = activeRepoPath else { return }
         await runBusy("Discarding…") {
             try await git.discard(repoPath: repo, file: file.path, status: file.status)
-            bannerMessage = String(localized: "Discarded changes")
+            bannerMessage = String(appLocalized: "Discarded changes")
             await refreshRepoContents(repoPath: repo)
         }
     }
@@ -231,7 +231,7 @@ final class GitModel {
         var ok = false
         await runBusy("Switching branch…") {
             try await git.checkout(repoPath: repo, branch: branchName, create: create)
-            bannerMessage = String(localized: "Switched to \(branchName)")
+            bannerMessage = String(appLocalized: "Switched to \(branchName)")
             ok = true
             await refreshRepoContents(repoPath: repo)
             await loadBranches()
@@ -253,19 +253,19 @@ final class GitModel {
     static func describe(_ error: Error) -> String {
         switch error {
         case RemoteGit.GitError.notConnected:
-            return String(localized: "Not connected to the computer.")
+            return String(appLocalized: "Not connected to the computer.")
         case RemoteGit.GitError.notARepo:
-            return String(localized: "This folder is not a Git repository.")
+            return String(appLocalized: "This folder is not a Git repository.")
         case RemoteGit.GitError.accessDenied:
-            return String(localized: "The computer refused access to this repository.")
+            return String(appLocalized: "The computer refused access to this repository.")
         case RemoteGit.GitError.emptyMessage:
-            return String(localized: "Enter a commit message.")
+            return String(appLocalized: "Enter a commit message.")
         case RemoteGit.GitError.folderHasChanges:
-            return String(localized: "The folder has changes you have not seen yet. Look at it again before deleting it.")
+            return String(appLocalized: "The folder has changes you have not seen yet. Look at it again before deleting it.")
         case RemoteGit.GitError.host(let msg):
             return msg
         default:
-            return String(localized: "Git operation failed.")
+            return String(appLocalized: "Git operation failed.")
         }
     }
 }

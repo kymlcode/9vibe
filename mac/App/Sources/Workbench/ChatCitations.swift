@@ -446,7 +446,7 @@ final class CodeBlockCopyButtonView: NSView {
             (isDark ? NSColor.white.withAlphaComponent(0.09) : NSColor.black.withAlphaComponent(0.06)).setFill()
             bg.fill()
         }
-        let text = (copied ? String(localized: "✓ Copied") : String(localized: "Copy")) as NSString
+        let text = (copied ? String(appLocalized: "✓ Copied") : String(appLocalized: "Copy")) as NSString
         let color: NSColor = copied ? .systemGreen : (hovered ? .labelColor : .secondaryLabelColor)
         let attrs: [NSAttributedString.Key: Any] = [
             .font: NSFont.systemFont(ofSize: 10.5, weight: .medium),
@@ -1744,8 +1744,8 @@ struct ComposerFileMentionChip: View {
             .buttonStyle(.plain)
             .onHover { hovered = $0 }
             .t3Tooltip(verbatim: isImage
-                ? String(localized: "Click to preview image: \(path)")
-                : String(localized: "Click to inspect file in right sidebar: \(path)"))
+                ? String(appLocalized: "Click to preview image: \(path)")
+                : String(appLocalized: "Click to inspect file in right sidebar: \(path)"))
 
             Button(action: onRemove) {
                 Image(systemName: "xmark")
@@ -1870,7 +1870,7 @@ struct SkillQuickPreviewPopover: View {
 
             Text((description?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false)
                  ? description!
-                 : String(localized: "No description is available for this skill."))
+                 : String(appLocalized: "No description is available for this skill."))
                 .font(.system(size: 12.5))
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)

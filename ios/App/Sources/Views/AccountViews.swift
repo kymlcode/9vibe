@@ -184,7 +184,7 @@ struct IOSAuthSheetView: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button(linkEmailOnly ? String(localized: "Cancel") : String(localized: "Not now")) {
+                    Button(linkEmailOnly ? String(appLocalized: "Cancel") : String(appLocalized: "Not now")) {
                         coordinator.cancelActiveWebOAuth()
                         dismiss()
                     }
@@ -484,7 +484,7 @@ struct IOSAuthSheetView: View {
             resendCountdown = max(15, res.resendAfterSeconds)
             if let devCode = res.devCode {
                 code = devCode
-                infoMessage = String(localized: "Code sent to \(res.email)")
+                infoMessage = String(appLocalized: "Code sent to \(res.email)")
             }
             DispatchQueue.main.async { otpFocused = true }
         } catch {
@@ -670,7 +670,7 @@ struct IOSAccountSettingsPane: View {
         .sheet(isPresented: $linkingEmail) {
             IOSAuthSheetView(linkEmailOnly: true) {
                 statusError = nil
-                statusSuccess = String(localized: "Email linked successfully.")
+                statusSuccess = String(appLocalized: "Email linked successfully.")
             }
             .environment(app)
         }
@@ -687,7 +687,7 @@ struct IOSAccountSettingsPane: View {
                 .textInputAutocapitalization(.characters)
             Button("Delete Account", role: .destructive) {
                 guard deleteConfirmInput.trimmingCharacters(in: .whitespacesAndNewlines).uppercased() == "DELETE" else {
-                    statusError = String(localized: "Type DELETE to confirm account deletion.")
+                    statusError = String(appLocalized: "Type DELETE to confirm account deletion.")
                     return
                 }
                 Task {
@@ -880,7 +880,7 @@ struct IOSAccountSettingsPane: View {
                                         .frame(width: 5.5, height: 5.5)
                                 }
                             }
-                            Text(verbatim: identity?.email ?? identity?.displayName ?? (identity != nil ? String(localized: "Linked") : String(localized: "Not linked")))
+                            Text(verbatim: identity?.email ?? identity?.displayName ?? (identity != nil ? String(appLocalized: "Linked") : String(appLocalized: "Not linked")))
                                 .font(.caption)
                                 .foregroundStyle(theme.swiftUIMuted)
                                 .lineLimit(1)
@@ -1004,7 +1004,7 @@ struct IOSAccountSettingsPane: View {
                             statusError = nil
                             do {
                                 try await app.auth.logoutAll(keepCurrent: true)
-                                statusSuccess = String(localized: "Signed out all other devices.")
+                                statusSuccess = String(appLocalized: "Signed out all other devices.")
                             } catch {
                                 statusError = error.localizedDescription
                             }
@@ -1155,7 +1155,7 @@ struct IOSAccountSettingsPane: View {
                 try await app.auth.completeOAuthCallback(url: callbackURL, pkce: pkce, linkToCurrentAccount: true)
             }
             try? await app.auth.refreshProfile()
-            statusSuccess = String(localized: "\(providerPlainName(provider)) linked successfully.")
+            statusSuccess = String(appLocalized: "\(providerPlainName(provider)) linked successfully.")
         } catch AuthError.cancelled {
             // Cancelled cleanly.
         } catch {
@@ -1170,7 +1170,7 @@ struct IOSAccountSettingsPane: View {
         defer { busyProvider = nil }
         do {
             try await app.auth.unlinkIdentity(provider)
-            statusSuccess = String(localized: "\(providerPlainName(provider)) unlinked.")
+            statusSuccess = String(appLocalized: "\(providerPlainName(provider)) unlinked.")
         } catch {
             statusError = error.localizedDescription
         }
@@ -1187,7 +1187,7 @@ struct IOSAccountSettingsPane: View {
 
     private func providerPlainName(_ provider: AuthProviderKind) -> String {
         switch provider {
-        case .emailOTP: String(localized: "Email")
+        case .emailOTP: String(appLocalized: "Email")
         case .apple: "Apple"
         case .google: "Google"
         case .github: "GitHub"

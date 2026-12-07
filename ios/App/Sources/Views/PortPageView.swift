@@ -117,7 +117,7 @@ struct PortPageView: View {
                             selectPort(item.port)
                         }
                     }
-                    sections.append(VibeMenuSection(title: String(localized: "Allowed ports"), items: allowedItems))
+                    sections.append(VibeMenuSection(title: String(appLocalized: "Allowed ports"), items: allowedItems))
                 }
                 let extraSites = discoveredSites.filter { site in !allowedStatuses.contains(where: { $0.port == site.port }) }
                 if !extraSites.isEmpty {
@@ -130,19 +130,19 @@ struct PortPageView: View {
                             Task { await allowAndOpen(port: site.port) }
                         }
                     }
-                    sections.append(VibeMenuSection(title: String(localized: "Detected dev servers"), items: discoveredItems))
+                    sections.append(VibeMenuSection(title: String(appLocalized: "Detected dev servers"), items: discoveredItems))
                 }
                 var actionItems: [VibeMenuItem] = []
                 if let activePort {
                     actionItems.append(VibeMenuItem(
-                        title: String(localized: "Remove :\(activePort) from allow-list"),
+                        title: String(appLocalized: "Remove :\(activePort) from allow-list"),
                         symbol: "trash",
                         isDestructive: true
                     ) {
                         Task { await disallowPort(activePort) }
                     })
                     actionItems.append(VibeMenuItem(
-                        title: String(localized: "Manage ports…"),
+                        title: String(appLocalized: "Manage ports…"),
                         symbol: "slider.horizontal.3"
                     ) {
                         self.activePort = nil
@@ -150,14 +150,14 @@ struct PortPageView: View {
                     })
                 }
                 actionItems.append(VibeMenuItem(
-                    title: String(localized: "Refresh ports"),
+                    title: String(appLocalized: "Refresh ports"),
                     symbol: "arrow.clockwise"
                 ) {
                     Task { await refreshPorts() }
                 })
                 sections.append(VibeMenuSection(items: actionItems))
                 activeMenuSheet = VibeMenuSpec(
-                    title: String(localized: "Select port"),
+                    title: String(appLocalized: "Select port"),
                     symbol: "network",
                     accessibilityID: "port-picker-sheet",
                     sections: sections
@@ -580,7 +580,7 @@ private struct PortWebView: UIViewRepresentable {
             defer { inflight.removeValue(forKey: id) }
             guard let url = request.url, let parsed = RemotePort.parseCustomURL(url), parsed.port == activePort else {
                 guard !Task.isCancelled else { return }
-                onBlocked(String(localized: "Blocked request outside allowed port"))
+                onBlocked(String(appLocalized: "Blocked request outside allowed port"))
                 schemeTask.didFailWithError(URLError(.noPermissionsToReadFile))
                 return
             }
@@ -662,7 +662,7 @@ private struct PortWebView: UIViewRepresentable {
                 decisionHandler(.allow)
                 return
             }
-            onBlocked(String(localized: "External navigation blocked: \(url.host ?? url.absoluteString)"))
+            onBlocked(String(appLocalized: "External navigation blocked: \(url.host ?? url.absoluteString)"))
             decisionHandler(.cancel)
         }
 

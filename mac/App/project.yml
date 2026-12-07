@@ -62,6 +62,9 @@ targets:
       # Platform-neutral (CoreGraphics + ImageIO): the remote desktop tile compositor shared with the iOS app.
       - path: ../../ios/App/Sources/Model/DesktopRenderer.swift
         group: Shared
+      # The app's language, picked in its settings or the system's (same for both apps).
+      - path: ../../ios/App/Sources/Model/AppLanguage.swift
+        group: Shared
       # Identical self-contained pixel-art WebGL login hero animation shared with the iOS app.
       - path: ../../ios/App/Sources/Resources/LoginHero.html
         group: Shared

@@ -67,20 +67,20 @@ extension RemoteGit {
         }
 
         /// What goes when the folder goes, for the question before deleting it. `besides` is the session that is being closed
-        /// anyway. The translations are in the apps' string catalogs.
+        /// anyway. The translations are in the apps' string catalogs (`AppText`).
         public func text(branch: String?, besides sessionID: String? = nil) -> String {
             var lines: [String] = []
             switch changedFiles {
-            case nil: lines.append(String(localized: "The computer could not tell whether the folder has changes. It is only deleted when it has none."))
-            case 0?: lines.append(String(localized: "All changes in the folder are committed. Files git ignores, like .env, are deleted too."))
-            case let n?: lines.append(String(localized: "Changes that are in no commit and will be lost: \(n). Files git ignores, like .env, are deleted too."))
+            case nil: lines.append(AppText.string("The computer could not tell whether the folder has changes. It is only deleted when it has none."))
+            case 0?: lines.append(AppText.string("All changes in the folder are committed. Files git ignores, like .env, are deleted too."))
+            case let n?: lines.append(AppText.string("Changes that are in no commit and will be lost: \(n). Files git ignores, like .env, are deleted too."))
             }
             if let ownCommits, ownCommits > 0 {
-                lines.append(branch.map { String(localized: "Commits that exist only on the branch \($0): \(ownCommits). The branch stays.") }
-                    ?? String(localized: "Commits that are on no branch: \(ownCommits). They are kept on a new branch."))
+                lines.append(branch.map { AppText.string("Commits that exist only on the branch \($0): \(ownCommits). The branch stays.") }
+                    ?? AppText.string("Commits that are on no branch: \(ownCommits). They are kept on a new branch."))
             }
             let others = sessions.filter { $0.id != sessionID }.map(\.name)
-            if !others.isEmpty { lines.append(String(localized: "These sessions also run in the folder and end: \(others.formatted())")) }
+            if !others.isEmpty { lines.append(AppText.string("These sessions also run in the folder and end: \(others.formatted(.list(type: .and).locale(AppText.locale)))")) }
             return lines.joined(separator: "\n\n")
         }
     }

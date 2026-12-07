@@ -458,7 +458,7 @@ struct IOSConversationView: View {
                             Text("Scroll to end")
                                 .font(.system(size: 12, weight: .medium))
                             if isRunningOrPending {
-                                Text("· \(String(localized: "Working"))")
+                                Text("· \(String(appLocalized: "Working"))")
                                     .font(.system(size: 11.5))
                                     .foregroundStyle(theme.swiftUIMuted)
                             }
@@ -626,7 +626,7 @@ struct IOSConversationView: View {
                     let total = conversation.availableProviders.count
                     if total > 1 {
                         let ready = conversation.availableProviders.filter(\.available).count
-                        return String(localized: "\(ready)/\(total) local providers ready")
+                        return String(appLocalized: "\(ready)/\(total) local providers ready")
                     }
                     return conversation.modelOptions.isEmpty ? "Default" : "Live CLI"
                 }(),
@@ -782,7 +782,7 @@ struct IOSConversationView: View {
                     await conversation.forceRefresh()
                     let root = workspaceRoot
                     availableSkills = await session.remoteSkills(for: root, force: true)
-                    flashNotice(String(localized: "Refreshed"))
+                    flashNotice(String(appLocalized: "Refreshed"))
                 }
             } label: {
                 Image(systemName: "arrow.clockwise")
@@ -1040,7 +1040,7 @@ struct IOSConversationView: View {
     private var approvalBanner: some View {
         let promptMsg = conversation.activePermission?.summary
             ?? status?.message
-            ?? String(localized: "The agent is waiting for your answer.")
+            ?? String(appLocalized: "The agent is waiting for your answer.")
         return VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 6) {
                 Image(systemName: "hand.raised.fill").foregroundStyle(.orange)
@@ -1312,8 +1312,8 @@ struct IOSConversationView: View {
             // T3 Code prompt editor: 16pt touch-ergonomic font, airy 16pt horizontal padding, 1..5 lines
             TextField(
                 isBlocked
-                    ? String(localized: "Answer the agent, or type a new instruction…")
-                    : String(localized: "Ask anything… (@ files · # skills · / commands)"),
+                    ? String(appLocalized: "Answer the agent, or type a new instruction…")
+                    : String(appLocalized: "Ask anything… (@ files · # skills · / commands)"),
                 text: $conversation.draft,
                 axis: .vertical
             )
@@ -1335,7 +1335,7 @@ struct IOSConversationView: View {
                     var items: [VibeMenuItem] = [
                         VibeMenuItem(
                             id: "photo",
-                            title: String(localized: "Attach photo or screenshot"),
+                            title: String(appLocalized: "Attach photo or screenshot"),
                             symbol: "photo",
                             deferAction: true,
                             accessibilityID: "gui-attach-photo",
@@ -1343,7 +1343,7 @@ struct IOSConversationView: View {
                         ),
                         VibeMenuItem(
                             id: "file",
-                            title: String(localized: "Attach file…"),
+                            title: String(appLocalized: "Attach file…"),
                             symbol: "doc",
                             deferAction: true,
                             accessibilityID: "gui-attach-file",
@@ -1353,13 +1353,13 @@ struct IOSConversationView: View {
                     if UIPasteboard.general.hasImages {
                         items.append(VibeMenuItem(
                             id: "paste-img",
-                            title: String(localized: "Paste image"),
+                            title: String(appLocalized: "Paste image"),
                             symbol: "doc.on.clipboard",
                             action: { pasteClipboardImage() }
                         ))
                     }
                     activeMenuSheet = VibeMenuSpec(
-                        title: String(localized: "Attach files or images"),
+                        title: String(appLocalized: "Attach files or images"),
                         symbol: "paperclip",
                         accessibilityID: "gui-attach-sheet",
                         sections: [VibeMenuSection(items: items)]
@@ -1918,10 +1918,10 @@ struct IOSConversationView: View {
                 if isCrossProvider {
                     try await conversation.switchProvider(option.engine, model: option.id, effort: targetEffort)
                     let providerName = AgentKind.from(agent: option.engine).displayName
-                    flashNotice(String(localized: "\(providerName) · \(option.displayName)"))
+                    flashNotice(String(appLocalized: "\(providerName) · \(option.displayName)"))
                 } else {
                     try await conversation.switchModel(option.id, effort: targetEffort)
-                    flashNotice(String(localized: "Model → \(option.displayName)"))
+                    flashNotice(String(appLocalized: "Model → \(option.displayName)"))
                 }
             } catch {
                 sendError = error.localizedDescription
@@ -1936,7 +1936,7 @@ struct IOSConversationView: View {
             defer { switchingModel = false }
             do {
                 try await conversation.switchModel(nil, effort: effort)
-                flashNotice(String(localized: "Effort → \(RemoteAI.effortDisplayLabel(effort, for: activeEngineID))"))
+                flashNotice(String(appLocalized: "Effort → \(RemoteAI.effortDisplayLabel(effort, for: activeEngineID))"))
             } catch {
                 sendError = error.localizedDescription
             }
@@ -1956,10 +1956,10 @@ struct IOSConversationView: View {
                 if isCrossProvider {
                     try await conversation.switchProvider(target, model: trimmed)
                     let providerName = AgentKind.from(agent: target).displayName
-                    flashNotice(String(localized: "\(providerName) · \(ConversationModel.prettyModelName(trimmed))"))
+                    flashNotice(String(appLocalized: "\(providerName) · \(ConversationModel.prettyModelName(trimmed))"))
                 } else {
                     try await conversation.switchModel(trimmed)
-                    flashNotice(String(localized: "Model → \(ConversationModel.prettyModelName(trimmed))"))
+                    flashNotice(String(appLocalized: "Model → \(ConversationModel.prettyModelName(trimmed))"))
                 }
             } catch {
                 sendError = error.localizedDescription
@@ -1974,10 +1974,10 @@ struct IOSConversationView: View {
         Task {
             do {
                 try await conversation.stopTurn()
-                flashNotice(String(localized: "Stopped"))
+                flashNotice(String(appLocalized: "Stopped"))
                 sendError = nil
             } catch {
-                sendError = String(localized: "Could not interrupt the agent.")
+                sendError = String(appLocalized: "Could not interrupt the agent.")
             }
             stoppingPending = false
         }
@@ -2048,7 +2048,7 @@ struct IOSConversationView: View {
     private func pasteClipboardImage() {
         guard let img = UIPasteboard.general.image, let png = img.pngData() else { return }
         guard png.count <= TerminalSession.maxAttachmentBytes else {
-            sendError = String(localized: "Attachment exceeds the 10 MB limit.")
+            sendError = String(appLocalized: "Attachment exceeds the 10 MB limit.")
             return
         }
         pendingAttachments.append(PendingAttachment(
@@ -2072,7 +2072,7 @@ struct IOSConversationView: View {
                 filename = "photo-\(Int(Date().timeIntervalSince1970))-\(idx).jpg"
             }
             guard payload.count <= TerminalSession.maxAttachmentBytes else {
-                sendError = String(localized: "Attachment exceeds the 10 MB limit.")
+                sendError = String(appLocalized: "Attachment exceeds the 10 MB limit.")
                 continue
             }
             pendingAttachments.append(PendingAttachment(filename: filename, mimeType: mime, data: payload, thumbnail: img))
@@ -2086,7 +2086,7 @@ struct IOSConversationView: View {
             defer { if accessed { url.stopAccessingSecurityScopedResource() } }
             guard let data = try? Data(contentsOf: url, options: .mappedIfSafe), !data.isEmpty else { continue }
             guard data.count <= TerminalSession.maxAttachmentBytes else {
-                sendError = String(localized: "Attachment exceeds the 10 MB limit.")
+                sendError = String(appLocalized: "Attachment exceeds the 10 MB limit.")
                 continue
             }
             let mime = UTType(filenameExtension: url.pathExtension)?.preferredMIMEType ?? "application/octet-stream"
@@ -2528,7 +2528,7 @@ private struct IOSSelectableTextView: UIViewRepresentable {
                 return UIMenu(children: suggestedActions)
             }
             let citeAction = UIAction(
-                title: String(localized: "Cite"),
+                title: String(appLocalized: "Cite"),
                 image: UIImage(systemName: "quote.opening")
             ) { [weak textView] _ in
                 UIImpactFeedbackGenerator(style: .light).impactOccurred()
@@ -2936,7 +2936,7 @@ private struct IOSToolGroup: View {
         let label = unique.prefix(4).joined(separator: ", ")
         return items.count == 1
             ? "\(label.isEmpty ? "Tool" : label): \(items[0].text.prefix(70))"
-            : String(localized: "\(items.count) steps · \(label)")
+            : String(appLocalized: "\(items.count) steps · \(label)")
     }
 }
 
@@ -3047,7 +3047,7 @@ private struct IOSWorkingRow: View {
     var body: some View {
         HStack(spacing: 8) {
             TaoGeometricLoader(size: .small)
-            Text(verbatim: message ?? String(localized: "Working…"))
+            Text(verbatim: message ?? String(appLocalized: "Working…"))
                 .font(.subheadline)
                 .foregroundStyle(theme.swiftUIMuted)
                 .lineLimit(1)
@@ -3345,7 +3345,7 @@ private struct IOSModelPickerSheet: View {
                     Image(systemName: "magnifyingglass")
                         .font(.system(size: 14))
                         .foregroundStyle(theme.swiftUIMuted.opacity(0.7))
-                    TextField(String(localized: "搜索模型..."), text: $query)
+                    TextField(String(appLocalized: "搜索模型..."), text: $query)
                         .font(.system(size: 15))
                         .foregroundStyle(theme.swiftUIForeground)
                         .textInputAutocapitalization(.never)
@@ -3379,7 +3379,7 @@ private struct IOSModelPickerSheet: View {
                 HStack(spacing: 5) {
                     Image(systemName: "info.circle")
                         .font(.caption2)
-                    Text(String(localized: "当前有回复正在生成，停止后再切换其他厂商"))
+                    Text(String(appLocalized: "当前有回复正在生成，停止后再切换其他厂商"))
                         .font(.caption2)
                         .lineLimit(1)
                 }
@@ -3415,12 +3415,12 @@ private struct IOSModelPickerSheet: View {
                                 .font(.system(size: 22))
                                 .foregroundStyle(theme.swiftUIMuted.opacity(0.6))
                             Text(selectedTab == .favorites && !isSearching
-                                 ? String(localized: "暂无收藏模型")
-                                 : String(localized: "未找到匹配的模型"))
+                                 ? String(appLocalized: "暂无收藏模型")
+                                 : String(appLocalized: "未找到匹配的模型"))
                                 .font(.subheadline.weight(.medium))
                                 .foregroundStyle(theme.swiftUIMuted)
                             if selectedTab == .favorites && !isSearching {
-                                Text(String(localized: "在左侧厂商列表中点亮星标即可收藏"))
+                                Text(String(appLocalized: "在左侧厂商列表中点亮星标即可收藏"))
                                     .font(.caption)
                                     .foregroundStyle(theme.swiftUIMuted.opacity(0.75))
                                     .multilineTextAlignment(.center)
@@ -3543,7 +3543,7 @@ private struct IOSModelPickerSheet: View {
             ScrollView(.vertical, showsIndicators: false) {
                 VStack(alignment: .leading, spacing: 2) {
                     if supportedEfforts.isEmpty {
-                        Text(String(localized: "No effort levels"))
+                        Text(String(appLocalized: "No effort levels"))
                             .font(.subheadline)
                             .foregroundStyle(theme.swiftUIMuted)
                             .padding(.horizontal, 8)
@@ -3568,7 +3568,7 @@ private struct IOSModelPickerSheet: View {
                                             .font(.system(size: 13, weight: .semibold))
                                             .foregroundStyle(t3PrimaryBlue)
                                     } else if isDefault {
-                                        Text(String(localized: "Default"))
+                                        Text(String(appLocalized: "Default"))
                                             .font(.caption2)
                                             .foregroundStyle(theme.swiftUIMuted.opacity(0.7))
                                     }
@@ -3604,7 +3604,7 @@ private struct IOSModelPickerSheet: View {
             }
 
             if supportedEfforts.isEmpty {
-                Text(String(localized: "No effort levels"))
+                Text(String(appLocalized: "No effort levels"))
                     .font(.caption)
                     .foregroundStyle(theme.swiftUIMuted.opacity(0.8))
             } else {
@@ -3654,7 +3654,7 @@ private struct IOSModelPickerSheet: View {
             Button {
                 showQuickKeys.toggle()
             } label: {
-                Label(String(localized: "Quick Keys"), systemImage: "keyboard")
+                Label(String(appLocalized: "Quick Keys"), systemImage: "keyboard")
                     .font(.system(size: 12.5, weight: .medium))
                     .foregroundStyle(showQuickKeys ? t3PrimaryBlue : theme.swiftUIMuted)
                     .padding(.horizontal, 8)
@@ -3679,7 +3679,7 @@ private struct IOSModelPickerSheet: View {
             Button {
                 dismiss()
             } label: {
-                Text(String(localized: "Done"))
+                Text(String(appLocalized: "Done"))
                     .font(.system(size: 14, weight: .semibold))
                     .foregroundStyle(t3PrimaryBlue)
                     .padding(.horizontal, 10)
@@ -3793,7 +3793,7 @@ private struct IOSSkillQuickPreviewSheet: View {
 
                 Text(verbatim: (description?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false)
                      ? description!
-                     : String(localized: "No description is available for this skill."))
+                     : String(appLocalized: "No description is available for this skill."))
                     .font(.subheadline)
                     .foregroundStyle(theme.swiftUIMuted)
 

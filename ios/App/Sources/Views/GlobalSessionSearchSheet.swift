@@ -391,7 +391,7 @@ struct GlobalSessionSearchSheet: View {
         guard let epochMs, epochMs > 0 else { return nil }
         let date = Date(timeIntervalSince1970: epochMs > 1e12 ? epochMs / 1000 : epochMs)
         let seconds = max(0, Int(Date().timeIntervalSince(date)))
-        if seconds < 60 { return String(localized: "Just now") }
+        if seconds < 60 { return String(appLocalized: "Just now") }
         if seconds < 3600 { return "\(seconds / 60)m" }
         if seconds < 86400 { return "\(seconds / 3600)h" }
         let fmt = DateFormatter()

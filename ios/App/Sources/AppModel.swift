@@ -17,7 +17,7 @@ final class AppModel {
     }
 
     enum SettingsSection: String, CaseIterable, Identifiable, Hashable, Sendable {
-        case account, themes, font, alerts, sync, computers, about
+        case account, themes, language, font, alerts, sync, computers, about
         var id: String { rawValue }
     }
 
@@ -198,7 +198,7 @@ final class AppModel {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
         let profile = HostProfile(
             id: reuse?.id ?? UUID(),
-            name: !trimmed.isEmpty ? trimmed : (reuse?.name ?? String(localized: "My computer")),
+            name: !trimmed.isEmpty ? trimmed : (reuse?.name ?? String(appLocalized: "My computer")),
             serverURL: paired.tunnelURL, apiKeyHead: paired.apiKeyHead, hostX25519: paired.hostKeys.x25519,
             addedAt: reuse?.addedAt ?? Date(timeIntervalSince1970: Date().timeIntervalSince1970.rounded(.down)),
             backendURL: backendURL, hostEd25519: paired.hostKeys.ed25519, pendingTempKey: paired.tempKey)
@@ -604,7 +604,7 @@ final class AppModel {
             return
         }
         pendingAddComputerAfterAuth = true
-        requireSignIn(reason: String(localized: "Sign in first to pair and connect your computer.")) { [weak self] in
+        requireSignIn(reason: String(appLocalized: "Sign in first to pair and connect your computer.")) { [weak self] in
             self?.showingAddComputer = true
         }
     }
@@ -720,13 +720,13 @@ final class AppModel {
         do {
             let (mint, bootstrap) = try await auth.connectCloudHost(apiKeyHead: host.apiKeyHead)
             guard let tunnelURL = URL(string: mint.tunnelUrl) else {
-                cloudConnectError = String(localized: "Computer returned an invalid tunnel address.")
+                cloudConnectError = String(appLocalized: "Computer returned an invalid tunnel address.")
                 return false
             }
 
             let reuse = profiles.first { $0.apiKeyHead == mint.apiKeyHead }
             let trimmedLabel = (mint.label ?? host.label ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-            let resolvedName = !trimmedLabel.isEmpty ? trimmedLabel : (reuse?.name ?? String(localized: "My computer"))
+            let resolvedName = !trimmedLabel.isEmpty ? trimmedLabel : (reuse?.name ?? String(appLocalized: "My computer"))
             let roundedNow = Date(timeIntervalSince1970: Date().timeIntervalSince1970.rounded(.down))
             let profile = HostProfile(
                 id: reuse?.id ?? UUID(),
@@ -757,7 +757,7 @@ final class AppModel {
             }
             return true
         } catch AuthError.serviceUnavailable {
-            cloudConnectError = String(localized: "Computer is currently offline. Make sure TAO is running on your Mac and try again.")
+            cloudConnectError = String(appLocalized: "Computer is currently offline. Make sure TAO is running on your Mac and try again.")
             return false
         } catch AuthError.forbidden(let message, let code) {
             if code != "first_qr_pairing_required" {
@@ -1203,11 +1203,11 @@ final class AppModel {
 
     private static func cloudErrorMessage(_ error: VaultSyncClient.VaultError) -> String {
         switch error {
-        case .unauthorized: return String(localized: "Sync key rejected by server")
-        case .payloadTooLarge: return String(localized: "Workspace data exceeds sync limit")
-        case .rateLimited: return String(localized: "Too many sync requests, retrying shortly")
-        case .decryptFailed: return String(localized: "Could not decrypt cloud data with this key")
-        case .unreachable: return String(localized: "Cloud sync server unreachable")
+        case .unauthorized: return String(appLocalized: "Sync key rejected by server")
+        case .payloadTooLarge: return String(appLocalized: "Workspace data exceeds sync limit")
+        case .rateLimited: return String(appLocalized: "Too many sync requests, retrying shortly")
+        case .decryptFailed: return String(appLocalized: "Could not decrypt cloud data with this key")
+        case .unreachable: return String(appLocalized: "Cloud sync server unreachable")
         case .badReply(let detail): return detail
         }
     }

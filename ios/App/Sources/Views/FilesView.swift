@@ -198,7 +198,7 @@ struct FilesView: View {
 
     private var title: String {
         if case .loaded(let listing) = model.folder { return Self.leaf(of: listing.path) }
-        return String(localized: "Files")
+        return String(appLocalized: "Files")
     }
 
     /// The last path component for the title; the whole path is shown in the breadcrumb strip.
@@ -751,14 +751,14 @@ struct FilesView: View {
     private var menu: some View {
         Button {
             activeMenuSheet = VibeMenuSpec(
-                title: String(localized: "File actions"),
+                title: String(appLocalized: "File actions"),
                 subtitle: loadedPath,
                 symbol: "folder.badge.gearshape",
                 accessibilityID: "files-menu-sheet",
                 sections: [
                     VibeMenuSection(items: [
                         VibeMenuItem(
-                            title: String(localized: "New file"),
+                            title: String(appLocalized: "New file"),
                             symbol: "doc.badge.plus",
                             deferAction: true,
                             accessibilityID: "files-new-file"
@@ -767,7 +767,7 @@ struct FilesView: View {
                             creatingFolder = false
                         },
                         VibeMenuItem(
-                            title: String(localized: "New folder"),
+                            title: String(appLocalized: "New folder"),
                             symbol: "folder.badge.plus",
                             deferAction: true,
                             accessibilityID: "files-new-folder"
@@ -778,14 +778,14 @@ struct FilesView: View {
                     ]),
                     VibeMenuSection(items: [
                         VibeMenuItem(
-                            title: String(localized: "Show hidden files"),
+                            title: String(appLocalized: "Show hidden files"),
                             symbol: "eye",
                             isSelected: model.showHidden
                         ) {
                             Task { await model.toggleHidden() }
                         },
                         VibeMenuItem(
-                            title: String(localized: "Refresh"),
+                            title: String(appLocalized: "Refresh"),
                             symbol: "arrow.clockwise"
                         ) {
                             Task { await model.reload() }
@@ -849,7 +849,7 @@ private struct FileActionDialogsModifier: ViewModifier {
                 Button("Cancel", role: .cancel) { renamingEntry = nil }
             }
             .confirmationDialog(
-                deletingEntry.map { String(localized: "Delete \"\($0.name)\"?") } ?? "",
+                deletingEntry.map { String(appLocalized: "Delete \"\($0.name)\"?") } ?? "",
                 isPresented: Binding(
                     get: { deletingEntry != nil },
                     set: { if !$0 { deletingEntry = nil } }

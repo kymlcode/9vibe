@@ -627,7 +627,7 @@ struct MacWelcomeAuthView: View {
             if let devCode = res.devCode {
                 code = devCode
             }
-            infoMessage = String(localized: "Verification code sent to \(res.email).")
+            infoMessage = String(appLocalized: "Verification code sent to \(res.email).")
             withAnimation(.spring(response: 0.32, dampingFraction: 0.88)) {
                 step = .otpVerify
             }

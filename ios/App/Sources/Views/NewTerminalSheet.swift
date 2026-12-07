@@ -188,7 +188,7 @@ struct NewTerminalSheet: View {
             if isOn {
                 Menu {
                     Picker("Start from", selection: $base) {
-                        Text(verbatim: offer.current ?? String(localized: "Current state")).tag(String?.none)
+                        Text(verbatim: offer.current ?? String(appLocalized: "Current state")).tag(String?.none)
                         ForEach(offer.others, id: \.self) { Text(verbatim: $0).tag(Optional($0)) }
                     }
                 } label: {
@@ -196,7 +196,7 @@ struct NewTerminalSheet: View {
                         Text("Start from").foregroundStyle(.secondary)
                         Spacer()
                         Image(systemName: "arrow.triangle.branch").font(.system(size: 12)).foregroundStyle(.secondary)
-                        Text(verbatim: base ?? offer.current ?? String(localized: "Current state")).foregroundStyle(.white).lineLimit(1).truncationMode(.middle)
+                        Text(verbatim: base ?? offer.current ?? String(appLocalized: "Current state")).foregroundStyle(.white).lineLimit(1).truncationMode(.middle)
                         Image(systemName: "chevron.up.chevron.down").font(.system(size: 11)).foregroundStyle(.secondary)
                     }
                     .font(.subheadline)

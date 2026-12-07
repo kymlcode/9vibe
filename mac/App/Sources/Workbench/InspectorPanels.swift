@@ -406,7 +406,7 @@ private enum GitRepoResolver {
                 repoPath: nil,
                 branch: nil,
                 nestedRepos: [],
-                error: String(localized: "\(folder) is not inside a Git repository.")
+                error: String(appLocalized: "\(folder) is not inside a Git repository.")
             )
         }
         // Automatically enter the best nested repo (prefer non-upstream repo with uncommitted changes, like `9vibe/`).
@@ -1008,13 +1008,13 @@ struct ReviewPanel: View {
                 Spacer()
                 Menu("Ask Agent") {
                     Button("Review these changes") {
-                        model.sendToSelectedAgent(String(localized: "Please review the uncommitted changes in this repository (git diff). List bugs, risks and missing tests first, then suggest fixes."))
+                        model.sendToSelectedAgent(String(appLocalized: "Please review the uncommitted changes in this repository (git diff). List bugs, risks and missing tests first, then suggest fixes."))
                     }
                     Button("Write the commit message and commit") {
-                        model.sendToSelectedAgent(String(localized: "Please write a concise commit message for the current uncommitted changes, then stage and commit them."))
+                        model.sendToSelectedAgent(String(appLocalized: "Please write a concise commit message for the current uncommitted changes, then stage and commit them."))
                     }
                     Button("Commit and push") {
-                        model.sendToSelectedAgent(String(localized: "Please commit the current changes with a good message and push the branch."))
+                        model.sendToSelectedAgent(String(appLocalized: "Please commit the current changes with a good message and push the branch."))
                     }
                 }
                 .fixedSize()
@@ -1039,7 +1039,7 @@ struct ReviewPanel: View {
             Button {
                 NSWorkspace.shared.open(pr.url)
             } label: {
-                Label(pr.number.map { String(localized: "PR #\($0)") } ?? String(localized: "Open PR"), systemImage: "arrow.up.forward.square")
+                Label(pr.number.map { String(appLocalized: "PR #\($0)") } ?? String(appLocalized: "Open PR"), systemImage: "arrow.up.forward.square")
             }
             .t3Tooltip("Open this branch's pull request in the browser")
         } else {
@@ -1073,8 +1073,8 @@ struct ReviewPanel: View {
             )
             NSWorkspace.shared.open(made.url)
             return made.existing
-                ? String(localized: "This branch already has a pull request: \(made.url.absoluteString)")
-                : String(localized: "Pull request opened: \(made.url.absoluteString)")
+                ? String(appLocalized: "This branch already has a pull request: \(made.url.absoluteString)")
+                : String(appLocalized: "Pull request opened: \(made.url.absoluteString)")
         }
         await refreshPullRequest()
     }
@@ -1141,10 +1141,10 @@ struct ReviewPanel: View {
 
     private func confirmDiscard(_ file: RemoteGit.ChangedFile) {
         let alert = NSAlert()
-        alert.messageText = String(localized: "Discard changes to \(file.path)?")
-        alert.informativeText = String(localized: "This cannot be undone.")
-        alert.addButton(withTitle: String(localized: "Discard"))
-        alert.addButton(withTitle: String(localized: "Cancel"))
+        alert.messageText = String(appLocalized: "Discard changes to \(file.path)?")
+        alert.informativeText = String(appLocalized: "This cannot be undone.")
+        alert.addButton(withTitle: String(appLocalized: "Discard"))
+        alert.addButton(withTitle: String(appLocalized: "Cancel"))
         alert.alertStyle = .warning
         if alert.runModal() == .alertFirstButtonReturn {
             Task { await run { try await git.discard(repoPath: $0, file: file.path, status: file.status); return "" } }

@@ -50,8 +50,8 @@ struct SidebarView: View {
             seen.insert(devId)
             let approvedLabel = host.approved.first { $0.deviceId == devId }?.label?.trimmingCharacters(in: .whitespacesAndNewlines)
             let defaultName: String = devId.lowercased().hasPrefix("ios")
-                ? String(localized: "iPhone / iPad")
-                : String(localized: "Mobile Device")
+                ? String(appLocalized: "iPhone / iPad")
+                : String(appLocalized: "Mobile Device")
             let name = (approvedLabel?.isEmpty == false) ? approvedLabel! : "\(defaultName) (\(devId.prefix(8)))"
             out.append((devId, name, conn.ip))
         }
@@ -148,7 +148,7 @@ struct SidebarView: View {
             Button("Cancel", role: .cancel) { closing = nil }
         } message: {
             if let item = closing, let folder = item.folder {
-                Text(verbatim: String(localized: "This ends the terminal (and the agent in it) on the computer.") + "\n\n"
+                Text(verbatim: String(appLocalized: "This ends the terminal (and the agent in it) on the computer.") + "\n\n"
                     + folder.losses.text(branch: item.row.summary.git?.branch, besides: item.row.terminalID))
             } else {
                 Text("This ends the terminal (and the agent in it) on the computer.")
@@ -301,7 +301,7 @@ struct SidebarView: View {
 
             if let session, session.isConnected {
                 Button {
-                    model.requireSignIn(reason: String(localized: "Sign in to create a workspace folder.")) {
+                    model.requireSignIn(reason: String(appLocalized: "Sign in to create a workspace folder.")) {
                         newWorkspaceSession = session
                     }
                 } label: {
@@ -328,7 +328,7 @@ struct SidebarView: View {
             Menu {
                 if let session, session.isConnected {
                     Button {
-                        model.requireSignIn(reason: String(localized: "Sign in to create a workspace folder.")) {
+                        model.requireSignIn(reason: String(appLocalized: "Sign in to create a workspace folder.")) {
                             newWorkspaceSession = session
                         }
                     } label: { Label("New workspace folder", systemImage: "folder.badge.plus") }
@@ -374,8 +374,8 @@ struct SidebarView: View {
                 let groups = SessionGrouping.byWorkspace(
                     rows: model.rows(for: profile.id),
                     workspaces: session.workspaces,
-                    emptyWorkspaceTitle: String(localized: "Workspace"),
-                    otherTerminalsTitle: String(localized: "Other terminals")
+                    emptyWorkspaceTitle: String(appLocalized: "Workspace"),
+                    otherTerminalsTitle: String(appLocalized: "Other terminals")
                 )
                 // Last time's list while the connection is on its way: to look at, not yet to use.
                 ForEach(groups) { group in
@@ -940,7 +940,7 @@ struct SidebarView: View {
                 let isBusy = resumingHistoryID == item.id
                 Button {
                     guard !isBusy else { return }
-                    model.requireSignIn(reason: String(localized: "Sign in to resume an agent session.")) {
+                    model.requireSignIn(reason: String(appLocalized: "Sign in to resume an agent session.")) {
                         resumingHistoryID = item.id
                         Task {
                             defer { resumingHistoryID = nil }

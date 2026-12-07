@@ -32,6 +32,8 @@ struct DesktopAppearancePanel: View {
                 }
 
                 card {
+                    row("Language") { languagePicker }
+                    Divider()
                     row("Color mode") {
                         Picker("Color mode", selection: $settings.preferences.mode) {
                             Text("System").tag(DesktopColorMode.system)
@@ -120,6 +122,18 @@ struct DesktopAppearancePanel: View {
     }()
 
     // MARK: Pieces
+
+    /// "System" follows the Mac's language; a pick applies at once (`AppLanguage`). Each language is named in itself.
+    private var languagePicker: some View {
+        let language = AppLanguage.shared
+        return Picker("Language", selection: Binding(get: { language.choice ?? "" },
+                                                     set: { language.pick($0.isEmpty ? nil : $0) })) {
+            Text("System").tag("")
+            ForEach(language.offered) { Text(verbatim: $0.name).tag($0.id) }
+        }
+        .labelsHidden()
+        .frame(width: 200)
+    }
 
     private func card(@ViewBuilder _ content: () -> some View) -> some View {
         VStack(alignment: .leading, spacing: 12, content: content)

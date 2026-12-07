@@ -18,7 +18,7 @@ struct TaskFolderControls: View {
         }
         if separate {
             Picker("Start from", selection: $base) {
-                Text(offer.current ?? String(localized: "Current state")).tag(String?.none)
+                Text(offer.current ?? String(appLocalized: "Current state")).tag(String?.none)
                 ForEach(offer.others, id: \.self) { Text($0).tag(Optional($0)) }
             }
             .t3PointerCursor()
@@ -109,7 +109,7 @@ struct WorkingFoldersSheet: View {
         return HStack(spacing: 10) {
             Image(systemName: "arrow.triangle.branch").foregroundStyle(.secondary).frame(width: 18)
             VStack(alignment: .leading, spacing: 2) {
-                Text(verbatim: entry.branch ?? String(localized: "No branch")).font(.callout.weight(.medium)).lineLimit(1)
+                Text(verbatim: entry.branch ?? String(appLocalized: "No branch")).font(.callout.weight(.medium)).lineLimit(1)
                 Text(verbatim: names.isEmpty ? entry.path : names.formatted())
                     .font(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
             }

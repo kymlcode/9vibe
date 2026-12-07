@@ -523,7 +523,8 @@ enum DesktopWindow {
 
     static func show(controller: DesktopController) {
         current = controller
-        let root = DesktopScreen(controller: controller).frame(minWidth: 640, minHeight: 400)
+        // The other computer's screen is not mirrored in a right-to-left language (the innermost direction wins).
+        let root = DesktopScreen(controller: controller).keepsLeftToRight().frame(minWidth: 640, minHeight: 400).appLanguage()
         if let window {
             window.contentViewController = NSHostingController(rootView: AnyView(root))
         } else {
@@ -534,7 +535,19 @@ enum DesktopWindow {
             w.center()
             window = w
         }
-        window?.title = String(localized: "Remote Desktop — \(controller.session.profile.name)")
+        setTitle()
         window?.makeKeyAndOrderFront(nil)
+        if languageObserver == nil {
+            languageObserver = NotificationCenter.default.addObserver(forName: AppLanguage.didChange, object: nil, queue: .main) { _ in
+                MainActor.assumeIsolated { setTitle() }
+            }
+        }
+    }
+
+    private static var languageObserver: Any?
+
+    private static func setTitle() {
+        guard let controller = current else { return }
+        window?.title = String(appLocalized: "Remote Desktop — \(controller.session.profile.name)")
     }
 }

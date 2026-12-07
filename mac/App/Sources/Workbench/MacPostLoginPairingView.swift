@@ -291,7 +291,7 @@ struct MacPostLoginPairingView: View {
                             .font(.system(size: 13.5))
                             .foregroundStyle(palette.muted)
                     } else {
-                        Text(host.codeError ?? String(localized: "Generate a one-time QR code to pair your phone."))
+                        Text(host.codeError ?? String(appLocalized: "Generate a one-time QR code to pair your phone."))
                             .font(.system(size: 13))
                             .foregroundStyle(host.codeError != nil ? palette.danger : palette.muted)
                             .multilineTextAlignment(.center)

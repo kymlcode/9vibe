@@ -28,7 +28,7 @@ enum PermissionGuide {
         }
         Permissions.open(kind.pane)
         close()
-        let hosting = NSHostingView(rootView: GuideView(kind: kind, onClose: close))
+        let hosting = NSHostingView(rootView: GuideView(kind: kind, onClose: close).appLanguage())
         hosting.frame = NSRect(x: 0, y: 0, width: 380, height: 112)
         let p = NSPanel(contentRect: hosting.frame, styleMask: [.nonactivatingPanel, .borderless], backing: .buffered, defer: false)
         p.contentView = hosting

@@ -68,7 +68,7 @@ enum WorkbenchWindow {
     static func show() {
         WorkbenchModel.shared.start()
         if window == nil {
-            let root = WorkbenchView(model: WorkbenchModel.shared, host: HostModel.shared)
+            let root = WorkbenchView(model: WorkbenchModel.shared, host: HostModel.shared).appLanguage()
             let controller = NSHostingController(rootView: root)
             let w = WorkbenchNSWindow(contentViewController: controller)
             // Configure full-size content mask BEFORE hiding the title so macOS 26 never re-creates a visible
@@ -128,6 +128,7 @@ enum AppMenu {
 
     static func ensureInstalled() {
         installEditKeys()
+        observeLanguage()
         if let existing = menu, NSApp.mainMenu === existing { return }
         let main = menu ?? buildMenu()
         menu = main
@@ -135,6 +136,19 @@ enum AppMenu {
     }
 
     private static var editKeys: Any?
+    private static var languageObserver: Any?
+
+    /// The menu's titles are made once, so a language picked in the settings builds it again (and puts it back if it is up).
+    private static func observeLanguage() {
+        guard languageObserver == nil else { return }
+        languageObserver = NotificationCenter.default.addObserver(forName: AppLanguage.didChange, object: nil, queue: .main) { _ in
+            MainActor.assumeIsolated {
+                let wasUp = menu != nil && NSApp.mainMenu === menu
+                menu = nil
+                if wasUp { ensureInstalled() }
+            }
+        }
+    }
 
     /// ⌘X ⌘C ⌘V ⌘A ⌘Z ⇧⌘Z for every focused text field and text view of the app. They are meant to come from the Edit menu,
     /// but SwiftUI's menu bar app can take that menu away again (above it is only put back when a window becomes key), and
@@ -189,44 +203,44 @@ enum AppMenu {
 
         let appItem = NSMenuItem(title: "TAO", action: nil, keyEquivalent: "")
         let appMenu = NSMenu(title: "TAO")
-        appMenu.addItem(withTitle: String(localized: "About TAO"), action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
+        appMenu.addItem(withTitle: String(appLocalized: "About TAO"), action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
         appMenu.addItem(.separator())
-        let dashboard = NSMenuItem(title: String(localized: "Host Dashboard…"), action: #selector(MenuTarget.openDashboard), keyEquivalent: ",")
+        let dashboard = NSMenuItem(title: String(appLocalized: "Host Dashboard…"), action: #selector(MenuTarget.openDashboard), keyEquivalent: ",")
         dashboard.target = MenuTarget.shared
         appMenu.addItem(dashboard)
-        let appearance = NSMenuItem(title: String(localized: "Appearance…"), action: #selector(MenuTarget.appearance), keyEquivalent: "a")
+        let appearance = NSMenuItem(title: String(appLocalized: "Appearance…"), action: #selector(MenuTarget.appearance), keyEquivalent: "a")
         appearance.target = MenuTarget.shared
         appearance.keyEquivalentModifierMask = [.command, .option]
         appMenu.addItem(appearance)
-        let cycle = NSMenuItem(title: String(localized: "Change appearance"), action: #selector(MenuTarget.cycleAppearance), keyEquivalent: "a")
+        let cycle = NSMenuItem(title: String(appLocalized: "Change appearance"), action: #selector(MenuTarget.cycleAppearance), keyEquivalent: "a")
         cycle.target = MenuTarget.shared
         cycle.keyEquivalentModifierMask = [.command, .option, .shift]
         appMenu.addItem(cycle)
         appMenu.addItem(.separator())
-        appMenu.addItem(withTitle: String(localized: "Hide TAO"), action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
+        appMenu.addItem(withTitle: String(appLocalized: "Hide TAO"), action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
         appMenu.addItem(.separator())
-        appMenu.addItem(withTitle: String(localized: "Quit TAO"), action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        appMenu.addItem(withTitle: String(appLocalized: "Quit TAO"), action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         appItem.submenu = appMenu
         main.addItem(appItem)
 
         let editItem = NSMenuItem()
-        let edit = NSMenu(title: String(localized: "Edit"))
-        edit.addItem(withTitle: String(localized: "Undo"), action: Selector(("undo:")), keyEquivalent: "z")
-        let redo = edit.addItem(withTitle: String(localized: "Redo"), action: Selector(("redo:")), keyEquivalent: "z")
+        let edit = NSMenu(title: String(appLocalized: "Edit"))
+        edit.addItem(withTitle: String(appLocalized: "Undo"), action: Selector(("undo:")), keyEquivalent: "z")
+        let redo = edit.addItem(withTitle: String(appLocalized: "Redo"), action: Selector(("redo:")), keyEquivalent: "z")
         redo.keyEquivalentModifierMask = [.command, .shift]
         edit.addItem(.separator())
-        edit.addItem(withTitle: String(localized: "Cut"), action: #selector(NSText.cut(_:)), keyEquivalent: "x")
-        edit.addItem(withTitle: String(localized: "Copy"), action: #selector(NSText.copy(_:)), keyEquivalent: "c")
-        edit.addItem(withTitle: String(localized: "Paste"), action: #selector(NSText.paste(_:)), keyEquivalent: "v")
-        edit.addItem(withTitle: String(localized: "Select All"), action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
+        edit.addItem(withTitle: String(appLocalized: "Cut"), action: #selector(NSText.cut(_:)), keyEquivalent: "x")
+        edit.addItem(withTitle: String(appLocalized: "Copy"), action: #selector(NSText.copy(_:)), keyEquivalent: "c")
+        edit.addItem(withTitle: String(appLocalized: "Paste"), action: #selector(NSText.paste(_:)), keyEquivalent: "v")
+        edit.addItem(withTitle: String(appLocalized: "Select All"), action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
         editItem.submenu = edit
         main.addItem(editItem)
 
         let windowItem = NSMenuItem()
-        let windowMenu = NSMenu(title: String(localized: "Window"))
-        windowMenu.addItem(withTitle: String(localized: "Minimize"), action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")
-        windowMenu.addItem(withTitle: String(localized: "Zoom"), action: #selector(NSWindow.performZoom(_:)), keyEquivalent: "")
-        windowMenu.addItem(withTitle: String(localized: "Close"), action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
+        let windowMenu = NSMenu(title: String(appLocalized: "Window"))
+        windowMenu.addItem(withTitle: String(appLocalized: "Minimize"), action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")
+        windowMenu.addItem(withTitle: String(appLocalized: "Zoom"), action: #selector(NSWindow.performZoom(_:)), keyEquivalent: "")
+        windowMenu.addItem(withTitle: String(appLocalized: "Close"), action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
         windowItem.submenu = windowMenu
         main.addItem(windowItem)
         NSApp.windowsMenu = windowMenu

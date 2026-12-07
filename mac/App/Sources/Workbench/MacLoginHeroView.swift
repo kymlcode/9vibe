@@ -120,7 +120,7 @@ struct MacLoginHeroView: NSViewRepresentable {
             stageBottom: CGFloat
         ) {
             self.isLight = isLight
-            let preferred = Locale.preferredLanguages.first?.lowercased() ?? "en"
+            let preferred = AppLanguage.currentLocale.identifier.lowercased()
             self.lang = preferred.hasPrefix("zh") ? "zh" : "en"
             self.isActive = isActive
             self.reduceMotion = reduceMotion

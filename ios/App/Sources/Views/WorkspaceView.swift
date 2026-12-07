@@ -941,7 +941,7 @@ struct WorkspaceView: View {
                     var sections: [VibeMenuSection] = [
                         VibeMenuSection(
                             id: "switch-computer",
-                            title: String(localized: "Switch computer"),
+                            title: String(appLocalized: "Switch computer"),
                             items: app.profiles.map { profile in
                                 VibeMenuItem(
                                     id: "comp-\(profile.id.uuidString)",
@@ -956,7 +956,7 @@ struct WorkspaceView: View {
                     if let block = activeBlock, !block.kind.isNote {
                         sections.append(VibeMenuSection(
                             id: "move-block",
-                            title: String(localized: "Move block to"),
+                            title: String(appLocalized: "Move block to"),
                             items: app.profiles.map { profile in
                                 let stored = model.storedComputerID(for: profile.id)
                                 let blocked = block.kind.isDesktop && profile.id != targetComputerID && workspace.hasDesktop(on: stored)
@@ -972,7 +972,7 @@ struct WorkspaceView: View {
                         ))
                     }
                     activeMenuSheet = VibeMenuSpec(
-                        title: String(localized: "Switch computer"),
+                        title: String(appLocalized: "Switch computer"),
                         subtitle: currentSession.profile.name,
                         symbol: "desktopcomputer",
                         accessibilityID: "computer-picker-sheet",
@@ -1197,7 +1197,7 @@ struct WorkspaceView: View {
     }
 
     private func folderScopeMenu(workspaces: [TerminalSession.HostWorkspace]) -> some View {
-        let labelText = model.activeFolderName ?? String(localized: "All folders")
+        let labelText = model.activeFolderName ?? String(appLocalized: "All folders")
         let knownIDs = Set(workspaces.map(\.id))
         let hasOtherTerminals = session.terminals.contains { t in
             guard let wsId = t.workspaceId else { return true }
@@ -1218,14 +1218,14 @@ struct WorkspaceView: View {
             if hasOtherTerminals || model.folderScope == .folder(id: nil) {
                 items.append(VibeMenuItem(
                     id: "ws-other",
-                    title: String(localized: "Other terminals"),
+                    title: String(appLocalized: "Other terminals"),
                     symbol: "terminal",
                     isSelected: model.folderScope == .folder(id: nil),
                     action: { model.setFolderScope(.folder(id: nil)) }
                 ))
             }
             activeMenuSheet = VibeMenuSpec(
-                title: String(localized: "Workspace folder"),
+                title: String(appLocalized: "Workspace folder"),
                 subtitle: session.profile.name,
                 symbol: "folder",
                 accessibilityID: "folder-scope-sheet",
@@ -1288,43 +1288,43 @@ struct WorkspaceView: View {
         return Button {
             dismissKeyboard()
             let hostLine: String = switch model.syncStatus {
-            case .synced(let rev): String(localized: "Synced with \(session.profile.name) (rev #\(rev))")
-            case .syncing: String(localized: "Syncing workspace…")
-            case .localOnly: String(localized: "Saved locally (offline or host sync unavailable)")
-            case .error(let msg): String(localized: "Sync issue: \(msg)")
+            case .synced(let rev): String(appLocalized: "Synced with \(session.profile.name) (rev #\(rev))")
+            case .syncing: String(appLocalized: "Syncing workspace…")
+            case .localOnly: String(appLocalized: "Saved locally (offline or host sync unavailable)")
+            case .error(let msg): String(appLocalized: "Sync issue: \(msg)")
             }
             var cloudLines: [String] = []
             if app.isCloudSyncEnabled {
                 switch app.cloudSyncStatus {
                 case .synced(let rev, _):
                     cloudLines.append(rev > 0
-                        ? String(localized: "Encrypted cloud vault synced (rev #\(rev))")
-                        : String(localized: "Encrypted cloud vault ready"))
+                        ? String(appLocalized: "Encrypted cloud vault synced (rev #\(rev))")
+                        : String(appLocalized: "Encrypted cloud vault ready"))
                 case .syncing:
-                    cloudLines.append(String(localized: "Syncing encrypted cloud vault…"))
+                    cloudLines.append(String(appLocalized: "Syncing encrypted cloud vault…"))
                 case .idle, .disabled:
-                    cloudLines.append(String(localized: "Encrypted cloud vault ready"))
+                    cloudLines.append(String(appLocalized: "Encrypted cloud vault ready"))
                 case .error(let msg):
-                    cloudLines.append(String(localized: "Cloud sync issue: \(msg)"))
+                    cloudLines.append(String(appLocalized: "Cloud sync issue: \(msg)"))
                 }
             } else {
-                cloudLines.append(String(localized: "Cloud Sync off — enable in Settings"))
+                cloudLines.append(String(appLocalized: "Cloud Sync off — enable in Settings"))
                 if model.isMultiComputer {
-                    cloudLines.append(String(localized: "Blocks on other computers remain local until Cloud Sync is enabled."))
+                    cloudLines.append(String(appLocalized: "Blocks on other computers remain local until Cloud Sync is enabled."))
                 }
             }
             activeMenuSheet = VibeMenuSpec(
-                title: String(localized: "Workspace sync"),
+                title: String(appLocalized: "Workspace sync"),
                 subtitle: session.profile.name,
                 symbol: icon,
                 accessibilityID: "workspace-sync-sheet",
                 sections: [
-                    VibeMenuSection(id: "host-sync", title: String(localized: "Host sync"), infoLines: [hostLine]),
-                    VibeMenuSection(id: "cloud-sync", title: String(localized: "Cloud Sync"), infoLines: cloudLines),
+                    VibeMenuSection(id: "host-sync", title: String(appLocalized: "Host sync"), infoLines: [hostLine]),
+                    VibeMenuSection(id: "cloud-sync", title: String(appLocalized: "Cloud Sync"), infoLines: cloudLines),
                     VibeMenuSection(id: "sync-actions", items: [
                         VibeMenuItem(
                             id: "sync-now",
-                            title: String(localized: "Sync now"),
+                            title: String(appLocalized: "Sync now"),
                             symbol: "arrow.triangle.2.circlepath",
                             isDisabled: session.phase != .connected && !app.isCloudSyncEnabled,
                             action: {
@@ -1494,14 +1494,14 @@ struct WorkspaceView: View {
             let pane = model.pane(for: block.id)
             let summary = model.session(for: block)?.summary(for: pane?.terminalID)
             return HostSession.displayTitle(hostName: summary?.name, oscTitle: pane?.title, agent: summary?.agent)
-        case .files: return String(localized: "Files")
-        case .desktop: return String(localized: "Remote desktop")
+        case .files: return String(appLocalized: "Files")
+        case .desktop: return String(appLocalized: "Remote desktop")
         case .port(let number, _):
             if let number { return ":\(number)" }
-            return String(localized: "Port page")
+            return String(appLocalized: "Port page")
         case .note(let noteTitle, _):
             let trimmed = noteTitle.trimmingCharacters(in: .whitespacesAndNewlines)
-            return trimmed.isEmpty ? String(localized: "Note") : trimmed
+            return trimmed.isEmpty ? String(appLocalized: "Note") : trimmed
         }
     }
 
@@ -1519,7 +1519,7 @@ struct WorkspaceView: View {
                     items: [
                         VibeMenuItem(
                             id: "add-terminal",
-                            title: String(localized: "Terminal"),
+                            title: String(appLocalized: "Terminal"),
                             symbol: "terminal",
                             isDisabled: !workspace.canAdd(.terminal(sessionID: nil), on: storedTarget),
                             deferAction: true,
@@ -1528,7 +1528,7 @@ struct WorkspaceView: View {
                         ),
                         VibeMenuItem(
                             id: "add-files",
-                            title: String(localized: "Files"),
+                            title: String(appLocalized: "Files"),
                             symbol: "folder",
                             isDisabled: !workspace.canAdd(.files(path: nil), on: storedTarget),
                             accessibilityID: "add-files",
@@ -1536,7 +1536,7 @@ struct WorkspaceView: View {
                         ),
                         VibeMenuItem(
                             id: "add-desktop",
-                            title: String(localized: "Remote desktop"),
+                            title: String(appLocalized: "Remote desktop"),
                             symbol: "display",
                             isDisabled: !workspace.canAdd(.desktop, on: storedTarget),
                             accessibilityID: "add-desktop",
@@ -1544,7 +1544,7 @@ struct WorkspaceView: View {
                         ),
                         VibeMenuItem(
                             id: "add-port",
-                            title: String(localized: "Port page"),
+                            title: String(appLocalized: "Port page"),
                             symbol: "network",
                             isDisabled: !workspace.canAdd(.port(number: nil, path: nil), on: storedTarget),
                             accessibilityID: "add-port",
@@ -1552,7 +1552,7 @@ struct WorkspaceView: View {
                         ),
                         VibeMenuItem(
                             id: "add-note",
-                            title: String(localized: "Note"),
+                            title: String(appLocalized: "Note"),
                             symbol: "note.text",
                             isDisabled: !workspace.canAdd(.note(title: "", text: "")),
                             accessibilityID: "add-note",
@@ -1569,7 +1569,7 @@ struct WorkspaceView: View {
                     items: [
                         VibeMenuItem(
                             id: "add-term-\(other.id.uuidString)",
-                            title: String(localized: "Terminal"),
+                            title: String(appLocalized: "Terminal"),
                             symbol: "terminal",
                             isDisabled: !workspace.canAdd(.terminal(sessionID: nil), on: otherStored),
                             deferAction: true,
@@ -1577,21 +1577,21 @@ struct WorkspaceView: View {
                         ),
                         VibeMenuItem(
                             id: "add-files-\(other.id.uuidString)",
-                            title: String(localized: "Files"),
+                            title: String(appLocalized: "Files"),
                             symbol: "folder",
                             isDisabled: !workspace.canAdd(.files(path: nil), on: otherStored),
                             action: { model.add(.files(path: nil), on: other.id) }
                         ),
                         VibeMenuItem(
                             id: "add-desk-\(other.id.uuidString)",
-                            title: String(localized: "Remote desktop"),
+                            title: String(appLocalized: "Remote desktop"),
                             symbol: "display",
                             isDisabled: !workspace.canAdd(.desktop, on: otherStored),
                             action: { model.add(.desktop, on: other.id) }
                         ),
                         VibeMenuItem(
                             id: "add-port-\(other.id.uuidString)",
-                            title: String(localized: "Port page"),
+                            title: String(appLocalized: "Port page"),
                             symbol: "network",
                             isDisabled: !workspace.canAdd(.port(number: nil, path: nil), on: otherStored),
                             action: { model.openPort(on: other.id) }
@@ -1600,7 +1600,7 @@ struct WorkspaceView: View {
                 ))
             }
             activeMenuSheet = VibeMenuSpec(
-                title: String(localized: "Add block"),
+                title: String(appLocalized: "Add block"),
                 subtitle: targetName,
                 symbol: "plus.rectangle.on.rectangle",
                 accessibilityID: "workspace-add-sheet",

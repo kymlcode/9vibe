@@ -756,7 +756,7 @@ struct DashboardWindowView: View {
         UsagePanel(
             computerName: model.systemStats?.os?.hostname
                 ?? Host.current().localizedName
-                ?? String(localized: "This Mac")
+                ?? String(appLocalized: "This Mac")
         )
     }
 
@@ -836,7 +836,7 @@ struct DashboardWindowView: View {
                         Button("Send test alert") {
                             Task {
                                 let ok = await notifications.sendTestAlert()
-                                testAlertFeedback = ok ? String(localized: "Test notification sent") : String(localized: "Enable notifications in System Settings first")
+                                testAlertFeedback = ok ? String(appLocalized: "Test notification sent") : String(appLocalized: "Enable notifications in System Settings first")
                             }
                         }
                         .controlSize(.small)

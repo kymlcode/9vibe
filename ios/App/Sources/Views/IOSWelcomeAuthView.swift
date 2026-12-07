@@ -650,7 +650,7 @@ struct IOSWelcomeAuthView: View {
             resendCountdown = max(15, res.resendAfterSeconds)
             if let devCode = res.devCode {
                 code = devCode
-                infoMessage = String(localized: "Code sent to \(res.email)")
+                infoMessage = String(appLocalized: "Code sent to \(res.email)")
             }
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) { otpFocused = true }
         } catch {

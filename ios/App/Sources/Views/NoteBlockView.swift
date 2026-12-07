@@ -7,7 +7,7 @@ import UIKit
 struct NoteBlockView: View {
     let initialTitle: String
     let initialText: String
-    var syncFooterText: String = String(localized: "Saved locally with workspace")
+    var syncFooterText: String = String(appLocalized: "Saved locally with workspace")
     var compact: Bool = false
     let onChange: (_ title: String, _ text: String) -> Void
 
@@ -19,7 +19,7 @@ struct NoteBlockView: View {
     private var theme: AppTheme { TerminalSettings.shared.appTheme }
 
     init(title: String, text: String,
-         syncFooterText: String = String(localized: "Saved locally with workspace"),
+         syncFooterText: String = String(appLocalized: "Saved locally with workspace"),
          compact: Bool = false,
          onChange: @escaping (_ title: String, _ text: String) -> Void) {
         self.initialTitle = title

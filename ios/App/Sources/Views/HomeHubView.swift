@@ -632,7 +632,7 @@ struct HomeHubView: View {
                 .scrollContentBackground(.hidden)
                 .refreshable {
                     guard app.canUseConnectedFeatures else {
-                        app.requireSignIn(reason: String(localized: "Sign in first to connect to your computers."))
+                        app.requireSignIn(reason: String(appLocalized: "Sign in first to connect to your computers."))
                         return
                     }
                     let live = Array(app.sessions.values)
@@ -671,7 +671,7 @@ struct HomeHubView: View {
                 if isLive {
                     toggleComputer(profile.id)
                 } else {
-                    app.requireSignIn(reason: String(localized: "Sign in first to connect to your computer.")) {
+                    app.requireSignIn(reason: String(appLocalized: "Sign in first to connect to your computer.")) {
                         collapsedComputers.remove(profile.id)
                         if app.session == nil {
                             app.activate(profile, connect: true)
@@ -760,13 +760,13 @@ struct HomeHubView: View {
 
             Button {
                 var mainItems: [VibeMenuItem] = [
-                    VibeMenuItem(title: String(localized: "Open canvas"), symbol: "rectangle.split.2x2") {
-                        app.requireSignIn(reason: String(localized: "Sign in first to open your workspace canvas.")) {
+                    VibeMenuItem(title: String(appLocalized: "Open canvas"), symbol: "rectangle.split.2x2") {
+                        app.requireSignIn(reason: String(appLocalized: "Sign in first to open your workspace canvas.")) {
                             app.open(profile, connect: true)
                         }
                     },
-                    VibeMenuItem(title: String(localized: "Remote desktop"), symbol: "display") {
-                        app.requireSignIn(reason: String(localized: "Sign in first to view your remote desktop.")) {
+                    VibeMenuItem(title: String(appLocalized: "Remote desktop"), symbol: "display") {
+                        app.requireSignIn(reason: String(appLocalized: "Sign in first to view your remote desktop.")) {
                             app.selectDesktopComputer(profile, connect: true)
                             app.activeTab = .desktop
                         }
@@ -774,21 +774,21 @@ struct HomeHubView: View {
                 ]
                 if let session = activeSession, session.phase == .connected {
                     mainItems.append(VibeMenuItem(
-                        title: String(localized: "New workspace folder"),
+                        title: String(appLocalized: "New workspace folder"),
                         symbol: "folder.badge.plus",
                         deferAction: true
                     ) {
                         newWorkspaceTarget = WorkspaceTarget(session: session)
                     })
                     mainItems.append(VibeMenuItem(
-                        title: String(localized: "New terminal"),
+                        title: String(appLocalized: "New terminal"),
                         symbol: "plus",
                         deferAction: true
                     ) {
                         newTerminalTarget = TerminalTarget(profile: profile, session: session, workspaceId: nil, workspaceName: nil, cwd: nil)
                     })
                     mainItems.append(VibeMenuItem(
-                        title: String(localized: "Usage & Host"),
+                        title: String(appLocalized: "Usage & Host"),
                         symbol: "chart.xyaxis.line",
                         deferAction: true
                     ) {
@@ -797,7 +797,7 @@ struct HomeHubView: View {
                     let ungroupedIDs = ungroupedTerminalIDs(for: session)
                     if !ungroupedIDs.isEmpty {
                         mainItems.append(VibeMenuItem(
-                            title: String(localized: "Close all other terminals"),
+                            title: String(appLocalized: "Close all other terminals"),
                             symbol: "xmark.circle",
                             isDestructive: true,
                             deferAction: true
@@ -808,27 +808,27 @@ struct HomeHubView: View {
                 }
 
                 var connectionItems: [VibeMenuItem] = [
-                    VibeMenuItem(title: String(localized: "Rename computer"), symbol: "pencil", deferAction: true) {
+                    VibeMenuItem(title: String(appLocalized: "Rename computer"), symbol: "pencil", deferAction: true) {
                         renameComputerText = profile.name
                         renamingComputer = profile
                     }
                 ]
                 if let session = activeSession {
                     if session.phase == .connected {
-                        connectionItems.append(VibeMenuItem(title: String(localized: "Refresh"), symbol: "arrow.clockwise") {
+                        connectionItems.append(VibeMenuItem(title: String(appLocalized: "Refresh"), symbol: "arrow.clockwise") {
                             Task { await session.refreshTerminals() }
                         })
-                        connectionItems.append(VibeMenuItem(title: String(localized: "Disconnect"), symbol: "bolt.slash") {
+                        connectionItems.append(VibeMenuItem(title: String(appLocalized: "Disconnect"), symbol: "bolt.slash") {
                             app.disconnect(profile)
                         })
                     } else {
-                        connectionItems.append(VibeMenuItem(title: String(localized: "Reconnect"), symbol: "arrow.clockwise") {
+                        connectionItems.append(VibeMenuItem(title: String(appLocalized: "Reconnect"), symbol: "arrow.clockwise") {
                             Task { await session.retry() }
                         })
                     }
                 } else {
-                    connectionItems.append(VibeMenuItem(title: String(localized: "Connect"), symbol: "bolt.fill") {
-                        app.requireSignIn(reason: String(localized: "Sign in first to connect to your computer.")) {
+                    connectionItems.append(VibeMenuItem(title: String(appLocalized: "Connect"), symbol: "bolt.fill") {
+                        app.requireSignIn(reason: String(appLocalized: "Sign in first to connect to your computer.")) {
                             if app.session == nil { app.activate(profile, connect: true) }
                             else { _ = app.session(for: profile.id, connect: true) }
                         }
@@ -836,7 +836,7 @@ struct HomeHubView: View {
                 }
 
                 let dangerItems: [VibeMenuItem] = [
-                    VibeMenuItem(title: String(localized: "Delete"), symbol: "trash", isDestructive: true, deferAction: true) {
+                    VibeMenuItem(title: String(appLocalized: "Delete"), symbol: "trash", isDestructive: true, deferAction: true) {
                         requestDeleteComputer(profile)
                     }
                 ]
@@ -1027,7 +1027,7 @@ struct HomeHubView: View {
         }
         let ungrouped = terminals.filter { !claimed.contains($0.id) }
         if !ungrouped.isEmpty || result.isEmpty {
-            let fallbackTitle = result.isEmpty ? String(localized: "Workspace") : String(localized: "Other terminals")
+            let fallbackTitle = result.isEmpty ? String(appLocalized: "Workspace") : String(appLocalized: "Other terminals")
             result.append(SessionGroup(id: "__other__", workspaceId: nil, title: fallbackTitle, path: nil, sessions: ungrouped))
         }
         return result
@@ -1154,7 +1154,7 @@ struct HomeHubView: View {
 
             Button {
                 var mainItems: [VibeMenuItem] = [
-                    VibeMenuItem(title: String(localized: "New terminal"), symbol: "plus", deferAction: true) {
+                    VibeMenuItem(title: String(appLocalized: "New terminal"), symbol: "plus", deferAction: true) {
                         newTerminalTarget = TerminalTarget(
                             profile: profile, session: session,
                             workspaceId: group.workspaceId, workspaceName: group.title, cwd: group.path
@@ -1164,8 +1164,8 @@ struct HomeHubView: View {
                 if canToggleHistory {
                     mainItems.append(VibeMenuItem(
                         title: isHistoryVisible
-                            ? String(localized: "Hide external & past sessions")
-                            : String(localized: "Show external & past sessions"),
+                            ? String(appLocalized: "Hide external & past sessions")
+                            : String(appLocalized: "Show external & past sessions"),
                         symbol: "clock.arrow.circlepath"
                     ) {
                         withAnimation(.easeInOut(duration: 0.18)) {
@@ -1182,7 +1182,7 @@ struct HomeHubView: View {
                 }
                 if isOtherGroupWithSessions {
                     mainItems.append(VibeMenuItem(
-                        title: String(localized: "Close all other terminals"),
+                        title: String(appLocalized: "Close all other terminals"),
                         symbol: "xmark.circle",
                         isDestructive: true,
                         deferAction: true
@@ -1191,10 +1191,10 @@ struct HomeHubView: View {
                     })
                 }
                 if let path = group.path {
-                    mainItems.append(VibeMenuItem(title: String(localized: "Open folder"), symbol: "folder") {
+                    mainItems.append(VibeMenuItem(title: String(appLocalized: "Open folder"), symbol: "folder") {
                         app.openFiles(path: path, on: profile)
                     })
-                    mainItems.append(VibeMenuItem(title: String(localized: "Working folders"), symbol: "arrow.triangle.branch", deferAction: true) {
+                    mainItems.append(VibeMenuItem(title: String(appLocalized: "Working folders"), symbol: "arrow.triangle.branch", deferAction: true) {
                         workingFolders = WorkingFoldersTarget(session: session, project: path, title: group.title, workspaceId: group.workspaceId)
                     })
                 }
@@ -1202,11 +1202,11 @@ struct HomeHubView: View {
                 var sections: [VibeMenuSection] = [VibeMenuSection(items: mainItems)]
                 if let wsId = group.workspaceId {
                     sections.append(VibeMenuSection(items: [
-                        VibeMenuItem(title: String(localized: "Rename folder"), symbol: "pencil", deferAction: true) {
+                        VibeMenuItem(title: String(appLocalized: "Rename folder"), symbol: "pencil", deferAction: true) {
                             renameWorkspaceText = group.title
                             renamingWorkspace = RenameWorkspaceTarget(id: wsId, session: session, currentName: group.title)
                         },
-                        VibeMenuItem(title: String(localized: "Delete folder"), symbol: "trash", isDestructive: true) {
+                        VibeMenuItem(title: String(appLocalized: "Delete folder"), symbol: "trash", isDestructive: true) {
                             Task { await session.deleteWorkspace(wsId) }
                         }
                     ]))
@@ -1584,7 +1584,7 @@ struct HomeHubView: View {
         guard let epochMs, epochMs > 0 else { return nil }
         let date = Date(timeIntervalSince1970: epochMs > 1e12 ? epochMs / 1000 : epochMs)
         let seconds = max(0, Int(Date().timeIntervalSince(date)))
-        if seconds < 60 { return String(localized: "Just now") }
+        if seconds < 60 { return String(appLocalized: "Just now") }
         if seconds < 3600 { return "\(seconds / 60)m" }
         if seconds < 86400 { return "\(seconds / 3600)h" }
         let fmt = DateFormatter()
@@ -1668,12 +1668,12 @@ struct HomeHubView: View {
         session: HostSession
     ) -> VibeMenuSpec {
         var closeItems = [
-            VibeMenuItem(title: String(localized: "Close this terminal"), symbol: "xmark", isDestructive: true) {
+            VibeMenuItem(title: String(appLocalized: "Close this terminal"), symbol: "xmark", isDestructive: true) {
                 Task { await session.destroyTerminal(item.id) }
             }
         ]
         if let folder = item.taskFolder {
-            closeItems.append(VibeMenuItem(title: String(localized: "Close and delete its folder"), symbol: "trash", isDestructive: true, deferAction: true) {
+            closeItems.append(VibeMenuItem(title: String(appLocalized: "Close and delete its folder"), symbol: "trash", isDestructive: true, deferAction: true) {
                 Task {
                     do {
                         let losses = try await session.git.losses(removing: folder.path, of: folder.main)
@@ -1691,13 +1691,13 @@ struct HomeHubView: View {
             accessibilityID: "hub-session-menu-sheet",
             sections: [
                 VibeMenuSection(items: [
-                    VibeMenuItem(title: String(localized: "Open in canvas"), symbol: "terminal") {
+                    VibeMenuItem(title: String(appLocalized: "Open in canvas"), symbol: "terminal") {
                         app.openTerminal(item.id, on: profile, workspaceFolderID: group.workspaceId)
                     },
-                    VibeMenuItem(title: String(localized: "Add to canvas"), symbol: "plus.rectangle.on.rectangle") {
+                    VibeMenuItem(title: String(appLocalized: "Add to canvas"), symbol: "plus.rectangle.on.rectangle") {
                         app.addTerminalToCanvas(item.id, on: profile)
                     },
-                    VibeMenuItem(title: String(localized: "Rename session"), symbol: "pencil", deferAction: true) {
+                    VibeMenuItem(title: String(appLocalized: "Rename session"), symbol: "pencil", deferAction: true) {
                         renameSessionText = label
                         renamingSession = (session, item.id)
                     }
@@ -1840,7 +1840,7 @@ struct HomeHubView: View {
 
                 Button {
                     UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                    app.requireSignIn(reason: String(localized: "Sign in first to connect a computer and use Remote Desktop.")) {
+                    app.requireSignIn(reason: String(appLocalized: "Sign in first to connect a computer and use Remote Desktop.")) {
                         if app.profiles.isEmpty {
                             app.showingAddComputer = true
                         } else if let target = app.desktopProfile {
@@ -2011,15 +2011,15 @@ struct HomeHubView: View {
 
             if hasComputers {
                 Button {
-                    app.requireSignIn(reason: String(localized: "Sign in first to enable Cloud Sync.")) {
+                    app.requireSignIn(reason: String(appLocalized: "Sign in first to enable Cloud Sync.")) {
                         cloudSyncError = nil
                         do {
                             _ = try app.enableNewCloudSync()
                             UIImpactFeedbackGenerator(style: .medium).impactOccurred()
                         } catch AppModel.CloudSyncKeyError.noComputers {
-                            cloudSyncError = String(localized: "Add at least one computer first before creating a new Cloud Sync vault.")
+                            cloudSyncError = String(appLocalized: "Add at least one computer first before creating a new Cloud Sync vault.")
                         } catch {
-                            cloudSyncError = String(localized: "Could not save the sync key to this device's Keychain.")
+                            cloudSyncError = String(appLocalized: "Could not save the sync key to this device's Keychain.")
                         }
                     }
                 } label: {
@@ -2111,7 +2111,7 @@ struct HomeHubView: View {
 
                 Button {
                     UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                    app.requireSignIn(reason: String(localized: "Sign in first to join a Cloud Sync vault.")) {
+                    app.requireSignIn(reason: String(appLocalized: "Sign in first to join a Cloud Sync vault.")) {
                         scanningSyncKey = true
                     }
                 } label: {
@@ -2143,7 +2143,7 @@ struct HomeHubView: View {
 
             Button {
                 UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                app.requireSignIn(reason: String(localized: "Sign in first to join a Cloud Sync vault.")) {
+                app.requireSignIn(reason: String(appLocalized: "Sign in first to join a Cloud Sync vault.")) {
                     handleJoinCloudSync()
                 }
             } label: {
@@ -2327,9 +2327,9 @@ struct HomeHubView: View {
                     switch app.cloudSyncStatus {
                     case .synced(let rev, _):
                         if app.cloudSyncedComputerCount == 0 && app.cloudSyncedWorkspaceCount == 0 {
-                            syncFeedbackText = String(localized: "Vault is empty — add a computer to sync.")
+                            syncFeedbackText = String(appLocalized: "Vault is empty — add a computer to sync.")
                         } else {
-                            syncFeedbackText = String(localized: "Up to date (rev #\(rev))")
+                            syncFeedbackText = String(appLocalized: "Up to date (rev #\(rev))")
                         }
                     case .error(let msg):
                         syncFeedbackText = msg
@@ -2586,9 +2586,9 @@ struct HomeHubView: View {
             joinKeyText = ""
             UIImpactFeedbackGenerator(style: .medium).impactOccurred()
         } catch AppModel.CloudSyncKeyError.invalidKey {
-            cloudSyncError = String(localized: "Invalid sync key. Check for typos or scan the QR code again.")
+            cloudSyncError = String(appLocalized: "Invalid sync key. Check for typos or scan the QR code again.")
         } catch {
-            cloudSyncError = String(localized: "Could not save the sync key to this device's Keychain.")
+            cloudSyncError = String(appLocalized: "Could not save the sync key to this device's Keychain.")
         }
     }
 
@@ -2795,7 +2795,7 @@ struct HomeHubView: View {
         return Button {
             UIImpactFeedbackGenerator(style: .light).impactOccurred()
             if !app.canUseConnectedFeatures {
-                app.requireSignIn(reason: String(localized: "Sign in and connect a computer to open the workspace canvas.")) {
+                app.requireSignIn(reason: String(appLocalized: "Sign in and connect a computer to open the workspace canvas.")) {
                     if let profile = app.session?.profile ?? app.profiles.first {
                         app.open(profile, connect: true)
                     } else {

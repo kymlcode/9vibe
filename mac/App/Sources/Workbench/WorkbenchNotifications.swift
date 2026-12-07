@@ -24,15 +24,15 @@ final class WorkbenchNotifications {
         let name = session.summary(for: terminalID)?.name ?? terminalID
         let content = UNMutableNotificationContent()
         if next.state == .blocked {
-            content.title = String(localized: "Needs input · \(name)")
+            content.title = String(appLocalized: "Needs input · \(name)")
             content.interruptionLevel = .timeSensitive
         } else {
-            content.title = String(localized: "Task completed · \(name)")
+            content.title = String(appLocalized: "Task completed · \(name)")
         }
         content.subtitle = session.profile.name
         content.body = next.message ?? (next.state == .blocked
-            ? String(localized: "An agent is waiting for your answer.")
-            : String(localized: "An agent finished its turn."))
+            ? String(appLocalized: "An agent is waiting for your answer.")
+            : String(appLocalized: "An agent finished its turn."))
         content.sound = .default
         content.userInfo = ["computerID": session.profile.id.uuidString, "terminalID": terminalID]
         let request = UNNotificationRequest(identifier: Self.identifier(computerID: session.profile.id, terminalID: terminalID),

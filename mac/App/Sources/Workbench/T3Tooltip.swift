@@ -501,6 +501,7 @@ private struct T3TooltipBubbleHostView: View {
         }
         .padding(pad)
         .fixedSize()
+        .appLanguage()
     }
 }
 

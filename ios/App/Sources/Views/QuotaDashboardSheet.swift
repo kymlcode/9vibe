@@ -123,7 +123,7 @@ struct QuotaDashboardSheet: View {
                 Button("Restart host", role: .destructive) {
                     do {
                         try activeSession.requestHostRestart()
-                        hostActionNotice = String(localized: "Restart requested — running terminals stay alive in the PTY daemon.")
+                        hostActionNotice = String(appLocalized: "Restart requested — running terminals stay alive in the PTY daemon.")
                     } catch {
                         hostActionNotice = error.localizedDescription
                     }
@@ -274,7 +274,7 @@ struct QuotaDashboardSheet: View {
                         .font(.system(size: 30, weight: .semibold))
                         .monospacedDigit()
                         .foregroundStyle(theme.swiftUIForeground)
-                    Text(String(localized: "\(summary.sessions) sessions") + (isTokens ? "" : " · " + String(localized: "API estimate")))
+                    Text(String(appLocalized: "\(summary.sessions) sessions") + (isTokens ? "" : " · " + String(appLocalized: "API estimate")))
                         .font(.caption)
                         .foregroundStyle(theme.swiftUIMuted)
                 }
@@ -306,7 +306,7 @@ struct QuotaDashboardSheet: View {
                                     .font(.subheadline.weight(.medium))
                                     .foregroundStyle(theme.swiftUIForeground)
                                     .lineLimit(1)
-                                Text(String(localized: "\(p.sessions) sessions"))
+                                Text(String(appLocalized: "\(p.sessions) sessions"))
                                     .font(.caption2.monospacedDigit())
                                     .foregroundStyle(theme.swiftUIMuted)
                                     .lineLimit(1)
@@ -316,8 +316,8 @@ struct QuotaDashboardSheet: View {
                                     .foregroundStyle(theme.swiftUIForeground)
                             }
                             Text(isTokens
-                                 ? String(localized: "\(RemoteUsage.formatPercent(share)) of tokens · \(RemoteUsage.formatUsd(p.costUsd))")
-                                 : String(localized: "\(RemoteUsage.formatPercent(share)) of cost · \(RemoteUsage.formatTokens(p.totalTokens)) tokens"))
+                                 ? String(appLocalized: "\(RemoteUsage.formatPercent(share)) of tokens · \(RemoteUsage.formatUsd(p.costUsd))")
+                                 : String(appLocalized: "\(RemoteUsage.formatPercent(share)) of cost · \(RemoteUsage.formatTokens(p.totalTokens)) tokens"))
                                 .font(.caption2.monospacedDigit())
                                 .foregroundStyle(theme.swiftUIMuted)
                         }
@@ -388,16 +388,16 @@ struct QuotaDashboardSheet: View {
 
     private func shareBarCard(summary: RemoteUsage.Summary, isTokens: Bool) -> some View {
         let segments: [(label: String, value: Double, shade: Double)] = isTokens ? [
-            (String(localized: "Input"), Double(summary.tokens.uncachedInputTokens), 0.60),
-            (String(localized: "Cache read"), Double(summary.tokens.cachedInputTokens), 0.30),
-            (String(localized: "Cache write"), Double(summary.tokens.cacheCreationTokens), 0.72),
-            (String(localized: "Output"), Double(summary.tokens.outputTokens), 1.00),
+            (String(appLocalized: "Input"), Double(summary.tokens.uncachedInputTokens), 0.60),
+            (String(appLocalized: "Cache read"), Double(summary.tokens.cachedInputTokens), 0.30),
+            (String(appLocalized: "Cache write"), Double(summary.tokens.cacheCreationTokens), 0.72),
+            (String(appLocalized: "Output"), Double(summary.tokens.outputTokens), 1.00),
         ] : [
-            (String(localized: "Input"), summary.categoryCost.input, 0.60),
-            (String(localized: "Cache read"), summary.categoryCost.cacheRead, 0.30),
-            (String(localized: "Cache write"), summary.categoryCost.cacheWrite, 0.72),
-            (String(localized: "Output"), summary.categoryCost.output, 1.00),
-            (String(localized: "Other"), summary.categoryCost.unsplit >= 0.005 ? summary.categoryCost.unsplit : 0, 0.44),
+            (String(appLocalized: "Input"), summary.categoryCost.input, 0.60),
+            (String(appLocalized: "Cache read"), summary.categoryCost.cacheRead, 0.30),
+            (String(appLocalized: "Cache write"), summary.categoryCost.cacheWrite, 0.72),
+            (String(appLocalized: "Output"), summary.categoryCost.output, 1.00),
+            (String(appLocalized: "Other"), summary.categoryCost.unsplit >= 0.005 ? summary.categoryCost.unsplit : 0, 0.44),
         ]
         let visible = segments.filter { $0.value > 0 }
         let total = visible.reduce(0.0) { $0 + $1.value }
@@ -509,7 +509,7 @@ struct QuotaDashboardSheet: View {
                                         .foregroundStyle(theme.swiftUIForeground)
                                         .lineLimit(1)
                                     Spacer(minLength: 4)
-                                    Text(item.isCostUnknown ? String(localized: "Unpriced") : RemoteUsage.formatUsd(item.costUsd))
+                                    Text(item.isCostUnknown ? String(appLocalized: "Unpriced") : RemoteUsage.formatUsd(item.costUsd))
                                         .font(.caption.weight(.semibold).monospacedDigit())
                                         .foregroundStyle(item.isCostUnknown ? theme.swiftUIMuted : theme.swiftUIForeground)
                                 }
@@ -601,7 +601,7 @@ struct QuotaDashboardSheet: View {
                 theme.swiftUIBorder.frame(height: 0.5).padding(.leading, 14)
                 infoRow(label: "Host version", value: info?.version.map { "v\($0)" } ?? "—")
                 theme.swiftUIBorder.frame(height: 0.5).padding(.leading, 14)
-                infoRow(label: "PTY daemon", value: (info?.daemonMode == true) ? String(localized: "Persistent") : String(localized: "Buffer"))
+                infoRow(label: "PTY daemon", value: (info?.daemonMode == true) ? String(appLocalized: "Persistent") : String(appLocalized: "Buffer"))
 
                 if let info {
                     theme.swiftUIBorder.frame(height: 0.5).padding(.leading, 14)
@@ -734,7 +734,7 @@ struct QuotaDashboardSheet: View {
 
     private static func updatedLabel(_ date: Date) -> String {
         let seconds = max(0, Int(Date().timeIntervalSince(date)))
-        if seconds < 10 { return String(localized: "Just updated") }
+        if seconds < 10 { return String(appLocalized: "Just updated") }
         if seconds < 60 { return "\(seconds)s" }
         return "\(seconds / 60)m"
     }

@@ -66,16 +66,16 @@ final class MacNotificationManager: NSObject, UNUserNotificationCenterDelegate {
 
         let content = UNMutableNotificationContent()
         if next == "blocked" {
-            content.title = String(localized: "Needs input · \(session.name)")
+            content.title = String(appLocalized: "Needs input · \(session.name)")
             content.body = session.agentMessage?.isEmpty == false
                 ? session.agentMessage!
-                : String(localized: "An AI agent session on this Mac is waiting for your confirmation.")
+                : String(appLocalized: "An AI agent session on this Mac is waiting for your confirmation.")
             content.interruptionLevel = .timeSensitive
         } else {
-            content.title = String(localized: "Task completed · \(session.name)")
+            content.title = String(appLocalized: "Task completed · \(session.name)")
             content.body = session.agentMessage?.isEmpty == false
                 ? session.agentMessage!
-                : String(localized: "An AI agent session on this Mac finished its turn.")
+                : String(appLocalized: "An AI agent session on this Mac finished its turn.")
         }
         content.sound = .default
         content.userInfo = ["terminalID": session.id]
@@ -93,8 +93,8 @@ final class MacNotificationManager: NSObject, UNUserNotificationCenterDelegate {
             if !isAuthorized { return false }
         }
         let content = UNMutableNotificationContent()
-        content.title = String(localized: "TAO Task Alerts")
-        content.body = String(localized: "macOS task completion and input alerts are active.")
+        content.title = String(appLocalized: "TAO Task Alerts")
+        content.body = String(appLocalized: "macOS task completion and input alerts are active.")
         content.sound = .default
         let req = UNNotificationRequest(identifier: "9vibe.mac.test.\(UUID().uuidString)", content: content, trigger: nil)
         do {

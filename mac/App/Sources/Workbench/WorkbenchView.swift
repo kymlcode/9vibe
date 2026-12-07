@@ -446,7 +446,7 @@ private struct SessionTitleInlineEditor: View {
             if isEditing {
                 SessionTitleTextField(
                     text: $draft,
-                    placeholder: String(localized: "Session name"),
+                    placeholder: String(appLocalized: "Session name"),
                     onCommit: { commitEdit() },
                     onCancel: { cancelEdit() }
                 )

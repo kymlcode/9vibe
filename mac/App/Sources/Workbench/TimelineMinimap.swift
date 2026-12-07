@@ -111,7 +111,7 @@ struct TimelineMinimapItem: Identifiable, Equatable {
                 id: entries[idx].id,
                 entryID: entries[idx].id,
                 turnEntryIDs: turnIDs,
-                userText: cleanUser.isEmpty ? String(localized: "User message") : cleanUser,
+                userText: cleanUser.isEmpty ? String(appLocalized: "User message") : cleanUser,
                 assistantText: cleanAssistant
             ))
         }

@@ -99,18 +99,18 @@ final class WorkbenchTerminalView: TerminalView {
 
     override func menu(for event: NSEvent) -> NSMenu? {
         let m = NSMenu()
-        let copyItem = NSMenuItem(title: String(localized: "Copy"), action: #selector(copySelectionFromMenu(_:)), keyEquivalent: "c")
+        let copyItem = NSMenuItem(title: String(appLocalized: "Copy"), action: #selector(copySelectionFromMenu(_:)), keyEquivalent: "c")
         copyItem.target = self
         copyItem.isEnabled = (getSelection()?.isEmpty == false)
         m.addItem(copyItem)
 
-        let pasteItem = NSMenuItem(title: String(localized: "Paste"), action: #selector(paste(_:)), keyEquivalent: "v")
+        let pasteItem = NSMenuItem(title: String(appLocalized: "Paste"), action: #selector(paste(_:)), keyEquivalent: "v")
         pasteItem.target = self
         m.addItem(pasteItem)
 
         m.addItem(.separator())
 
-        let selectAllItem = NSMenuItem(title: String(localized: "Select All"), action: #selector(selectAll(_:)), keyEquivalent: "a")
+        let selectAllItem = NSMenuItem(title: String(appLocalized: "Select All"), action: #selector(selectAll(_:)), keyEquivalent: "a")
         selectAllItem.target = self
         m.addItem(selectAllItem)
         return m

@@ -179,7 +179,7 @@ struct MenuContent: View {
                 Spacer()
                 Toggle("", isOn: Binding(get: { model.remoteEnabled }, set: { next in
                     if next && !WorkbenchModel.shared.auth.isSignedIn {
-                        WorkbenchModel.shared.requireSignIn(reason: String(localized: "Sign in to enable Remote Access.")) {
+                        WorkbenchModel.shared.requireSignIn(reason: String(appLocalized: "Sign in to enable Remote Access.")) {
                             model.setRemoteEnabled(true)
                         }
                     } else {
@@ -199,7 +199,7 @@ struct MenuContent: View {
                 if permsReady {
                     Toggle("", isOn: Binding(get: { model.state?.desktopEnabled == true }, set: { next in
                         if next && !WorkbenchModel.shared.auth.isSignedIn {
-                            WorkbenchModel.shared.requireSignIn(reason: String(localized: "Sign in to enable Remote Desktop.")) {
+                            WorkbenchModel.shared.requireSignIn(reason: String(appLocalized: "Sign in to enable Remote Desktop.")) {
                                 model.setDesktopEnabled(true)
                             }
                         } else {
@@ -422,7 +422,7 @@ struct PairingView: View {
                     }
                     Spacer(minLength: 6)
                     Button("Sign In") {
-                        workbench.requireSignIn(reason: String(localized: "Sign in to generate a pairing QR code.")) {
+                        workbench.requireSignIn(reason: String(appLocalized: "Sign in to generate a pairing QR code.")) {
                             model.newCode()
                         }
                     }
@@ -464,7 +464,7 @@ struct PairingView: View {
                             .t3Tooltip("Copy one-time pairing code")
 
                             Button("New code") {
-                                workbench.requireSignIn(reason: String(localized: "Sign in to generate a pairing QR code.")) {
+                                workbench.requireSignIn(reason: String(appLocalized: "Sign in to generate a pairing QR code.")) {
                                     model.newCode()
                                 }
                             }
@@ -480,7 +480,7 @@ struct PairingView: View {
                     Text("No active pairing code.").font(.caption).foregroundStyle(.secondary)
                     Spacer()
                     Button("Make a code") {
-                        workbench.requireSignIn(reason: String(localized: "Sign in to generate a pairing QR code.")) {
+                        workbench.requireSignIn(reason: String(appLocalized: "Sign in to generate a pairing QR code.")) {
                             model.newCode()
                         }
                     }
@@ -523,7 +523,7 @@ struct PermissionsView: View {
                 Spacer()
                 Toggle("", isOn: Binding(get: { model.state?.desktopEnabled == true }, set: { next in
                     if next && !WorkbenchModel.shared.auth.isSignedIn {
-                        WorkbenchModel.shared.requireSignIn(reason: String(localized: "Sign in to enable Remote Desktop.")) {
+                        WorkbenchModel.shared.requireSignIn(reason: String(appLocalized: "Sign in to enable Remote Desktop.")) {
                             model.setDesktopEnabled(true)
                         }
                     } else {
@@ -545,7 +545,7 @@ struct PermissionsView: View {
                 Spacer()
                 Toggle("", isOn: Binding(get: { model.remoteEnabled }, set: { next in
                     if next && !WorkbenchModel.shared.auth.isSignedIn {
-                        WorkbenchModel.shared.requireSignIn(reason: String(localized: "Sign in to enable Remote Access.")) {
+                        WorkbenchModel.shared.requireSignIn(reason: String(appLocalized: "Sign in to enable Remote Access.")) {
                             model.setRemoteEnabled(true)
                         }
                     } else {

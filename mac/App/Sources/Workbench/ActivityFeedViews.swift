@@ -396,7 +396,7 @@ struct T3PendingTurnIndicatorView: View {
 
             // Row 2: `ThinkingTimelineRow` (`BrainIcon` + shimmering `Thinking` / `思考中`)
             if showThinkingRow {
-                T3LiveShimmerLabel(icon: .brain, text: String(localized: "Thinking"))
+                T3LiveShimmerLabel(icon: .brain, text: String(appLocalized: "Thinking"))
                     .padding(.vertical, 2)
             }
         }
@@ -656,7 +656,7 @@ struct WorkLogGroupView: View {
     private var stepBadgesSummary: String {
         let tools = group.items.filter { $0.role == .tool }
         if tools.isEmpty {
-            return group.thinkingCount > 1 ? String(localized: "\(group.thinkingCount) thoughts") : ""
+            return group.thinkingCount > 1 ? String(appLocalized: "\(group.thinkingCount) thoughts") : ""
         }
         if tools.count == 1, let only = tools.first {
             let name = only.title ?? "Tool"
@@ -667,7 +667,7 @@ struct WorkLogGroupView: View {
             if !acc.contains(name) { acc.append(name) }
         }
         let label = unique.prefix(3).joined(separator: ", ")
-        return String(localized: "\(tools.count) steps (\(label))")
+        return String(appLocalized: "\(tools.count) steps (\(label))")
     }
 }
 
@@ -715,7 +715,7 @@ struct WorkLogEntryRow: View {
                                     .frame(maxWidth: .infinity, alignment: .leading)
                             }
                         }
-                        T3LiveShimmerLabel(icon: .brain, text: String(localized: "Thinking"))
+                        T3LiveShimmerLabel(icon: .brain, text: String(appLocalized: "Thinking"))
                     }
                     .contentShape(Rectangle())
                 } else {
@@ -775,11 +775,11 @@ struct WorkLogEntryRow: View {
         let hasDetail = !(item.detail?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
         let canExpand = hasDetail || todoSteps != nil
         let toolIcon = T3LucideIcon.forTool(todoSteps != nil ? "todo_list" : item.title)
-        let displayTitle = todoSteps != nil ? String(localized: "Checklist") : (item.title ?? "tool")
+        let displayTitle = todoSteps != nil ? String(appLocalized: "Checklist") : (item.title ?? "tool")
         let displaySummary: String = {
             if let todoSteps {
                 let done = todoSteps.filter { $0.status == .completed }.count
-                return String(localized: "\(done)/\(todoSteps.count) tasks completed")
+                return String(appLocalized: "\(done)/\(todoSteps.count) tasks completed")
             }
             return item.text
         }()

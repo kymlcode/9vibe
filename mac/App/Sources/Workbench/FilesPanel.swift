@@ -779,7 +779,7 @@ struct FilesPanel: View {
         if session.profile.kind == .thisMac {
             let localURL = URL(fileURLWithPath: path)
             guard FileManager.default.fileExists(atPath: path) else {
-                self.error = String(localized: "File not found: \((path as NSString).lastPathComponent)")
+                self.error = String(appLocalized: "File not found: \((path as NSString).lastPathComponent)")
                 return
             }
             if isVideo || isAudio {
@@ -915,7 +915,7 @@ struct FilesPanel: View {
                 let tailStr = decodeText(tailData) ?? ""
                 let sizeLabel = ByteCountFormatter.string(fromByteCount: attrSize, countStyle: .file)
                 let combined = "\(headStr)\n\n… [\(sizeLabel) file — middle omitted for instant preview] …\n\n\(tailStr)"
-                let note = String(localized: "Read-only preview (\(sizeLabel)). Click the Open in Default App icon above to edit the full file.")
+                let note = String(appLocalized: "Read-only preview (\(sizeLabel)). Click the Open in Default App icon above to edit the full file.")
                 return .largeTextPreview(combined, note)
             }
             return .binary(size: attrSize, hex: formatHexDump(headData.prefix(4096)))
@@ -949,7 +949,7 @@ struct FilesPanel: View {
     }
 
     private static func formatHexDump(_ data: Data.SubSequence) -> String {
-        guard !data.isEmpty else { return String(localized: "(Empty file)") }
+        guard !data.isEmpty else { return String(appLocalized: "(Empty file)") }
         var lines: [String] = []
         let bytes = Array(data)
         var i = 0
@@ -977,23 +977,23 @@ struct FilesPanel: View {
     private static func describeFileError(_ error: Error) -> String {
         if let fe = error as? RemoteFiles.FileError {
             switch fe {
-            case .notConnected: return String(localized: "Computer is not connected.")
-            case .accessDenied: return String(localized: "Access denied by macOS or path protection.")
-            case .notFound: return String(localized: "File or folder not found.")
-            case .binary: return String(localized: "Binary file cannot be edited as plain text.")
-            case .notAFile: return String(localized: "Item is a special file or socket and cannot be read.")
+            case .notConnected: return String(appLocalized: "Computer is not connected.")
+            case .accessDenied: return String(appLocalized: "Access denied by macOS or path protection.")
+            case .notFound: return String(appLocalized: "File or folder not found.")
+            case .binary: return String(appLocalized: "Binary file cannot be edited as plain text.")
+            case .notAFile: return String(appLocalized: "Item is a special file or socket and cannot be read.")
             case .tooLarge(let bytes):
                 if let bytes {
                     let s = ByteCountFormatter.string(fromByteCount: Int64(bytes), countStyle: .file)
-                    return String(localized: "File (\(s)) exceeds the remote streaming limit (500 MB).")
+                    return String(appLocalized: "File (\(s)) exceeds the remote streaming limit (500 MB).")
                 }
-                return String(localized: "File exceeds the remote streaming limit (500 MB).")
-            case .stalled: return String(localized: "File transfer timed out.")
-            case .incomplete: return String(localized: "File transfer ended before all bytes arrived.")
+                return String(appLocalized: "File exceeds the remote streaming limit (500 MB).")
+            case .stalled: return String(appLocalized: "File transfer timed out.")
+            case .incomplete: return String(appLocalized: "File transfer ended before all bytes arrived.")
             case .badTransfer(let t): return t
-            case .badImage: return String(localized: "Could not decode image.")
-            case .alreadyExists: return String(localized: "An item with that name already exists.")
-            case .invalidName: return String(localized: "Invalid file name.")
+            case .badImage: return String(appLocalized: "Could not decode image.")
+            case .alreadyExists: return String(appLocalized: "An item with that name already exists.")
+            case .invalidName: return String(appLocalized: "Invalid file name.")
             case .host(let msg): return msg
             }
         }

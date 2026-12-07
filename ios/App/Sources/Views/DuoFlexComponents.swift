@@ -190,7 +190,7 @@ struct DuoFlexTrackpadDeck: View {
 
             // Row 3: Physical-style Left Click / Drag Lock / Right Click / Keyboard bar
             HStack(spacing: 8) {
-                trackpadButton(title: String(localized: "Left Click"), symbol: "cursorarrow.click") {
+                trackpadButton(title: String(appLocalized: "Left Click"), symbol: "cursorarrow.click") {
                     UIImpactFeedbackGenerator(style: .light).impactOccurred()
                     model.click(button: .left)
                 }
@@ -224,7 +224,7 @@ struct DuoFlexTrackpadDeck: View {
                 }
                 .buttonStyle(.plain)
 
-                trackpadButton(title: String(localized: "Right Click"), symbol: "cursorarrow.click.2") {
+                trackpadButton(title: String(appLocalized: "Right Click"), symbol: "cursorarrow.click.2") {
                     UIImpactFeedbackGenerator(style: .light).impactOccurred()
                     model.click(button: .right)
                 }
