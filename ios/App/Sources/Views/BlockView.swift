@@ -495,7 +495,7 @@ struct BlockView: View {
                                  theme: terminalSettings.activeTheme,
                                  preserveNativeCLIColors: terminalSettings.preserveNativeCLIColors,
                                  appTheme: terminalSettings.appTheme,
-                                 fontSize: terminalSettings.fontSize)
+                                 fontSize: terminalSettings.fontSize).keepsLeftToRight()
                         .id("\(computerKey):\(pane.terminalID ?? "none")")
                         .onAppear {
                             if !hidden {
@@ -530,6 +530,7 @@ struct BlockView: View {
                 centerVerticallyInScreen: mode == .tabs,
                 duoFlexLaptopMode: mode == .tabs && DuoPostureManager.shared.isFlexLaptopMode
             ) { focus() }
+                .keepsLeftToRight()
                 .id("desktop:\(computerKey)")
         case .port(let number, let path):
             PortPageView(session: session, port: number, path: path) { [model, id = block.id] nextPort, nextPath in

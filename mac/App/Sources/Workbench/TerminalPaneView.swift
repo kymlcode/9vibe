@@ -346,7 +346,7 @@ struct CompanionTerminalDrawer: View {
             .foregroundStyle(Color(nsColor: TerminalPaneView.foreground))
 
             if let terminalID {
-                TerminalPaneView(session: session, terminalID: terminalID)
+                TerminalPaneView(session: session, terminalID: terminalID).keepsLeftToRight()
                     .id(terminalID)
             } else if let error {
                 Text(error)

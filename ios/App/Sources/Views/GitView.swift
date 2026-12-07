@@ -149,7 +149,7 @@ struct GitView: View {
                     viewingDiffFile = nil
                     discardingFile = file
                 }
-            )
+            ).keepsLeftToRight()
         }
         .sheet(isPresented: $showingBranches) {
             branchPickerSheet

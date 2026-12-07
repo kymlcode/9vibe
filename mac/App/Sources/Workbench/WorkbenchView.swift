@@ -308,7 +308,7 @@ struct WorkbenchView: View {
                                     .id(selection)
                             }
                         case .terminal:
-                            TerminalPaneView(session: session, terminalID: selection.terminalID)
+                            TerminalPaneView(session: session, terminalID: selection.terminalID).keepsLeftToRight()
                                 .id(selection)
                                 .onAppear {
                                     model.ensureTerminalAgentReady(for: selection)

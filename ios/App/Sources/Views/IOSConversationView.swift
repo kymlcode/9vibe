@@ -2711,7 +2711,7 @@ private struct IOSAssistantMessage: View {
                     )
                     .frame(maxWidth: .infinity, alignment: .leading)
                 case .code(let lang, let code):
-                    IOSCodeCard(language: lang, code: code, theme: theme, fontSize: fontSize, onCite: onCite)
+                    IOSCodeCard(language: lang, code: code, theme: theme, fontSize: fontSize, onCite: onCite).keepsLeftToRight()
                 }
             }
 

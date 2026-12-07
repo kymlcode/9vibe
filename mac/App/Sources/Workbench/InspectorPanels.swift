@@ -683,7 +683,7 @@ struct DiffChangesPanel: View {
                                 additionsOnly: filterMode == .additionsOnly,
                                 forceCollapsed: collapseAll,
                                 onOpenInFiles: { openInFiles(file.path) }
-                            )
+                            ).keepsLeftToRight()
                         }
                     }
                     .padding(10)
@@ -956,7 +956,7 @@ struct ReviewPanel: View {
                 ScrollView([.vertical, .horizontal]) {
                     LazyVStack(alignment: .leading, spacing: 6) {
                         ForEach(diffFiles) { file in
-                            DiffFileView(file: file, selectedLines: $selectedLines)
+                            DiffFileView(file: file, selectedLines: $selectedLines).keepsLeftToRight()
                         }
                     }
                     .padding(8)

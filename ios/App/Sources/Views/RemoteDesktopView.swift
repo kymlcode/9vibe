@@ -358,7 +358,7 @@ struct RemoteDesktopView: View {
                 model: model,
                 canvasBackground: TerminalTheme.uiColor(theme.background),
                 centerInWindowVertically: centerInWindow
-            )
+            ).keepsLeftToRight()
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .ignoresSafeArea(isImmersive ? .all : [], edges: .all)
             // No touch reaches the picture until it is showing: a tap on a card or on a black screen must click nothing.

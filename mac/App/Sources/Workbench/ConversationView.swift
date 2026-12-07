@@ -502,7 +502,7 @@ struct ConversationView: View {
                                 .frame(maxWidth: WorkbenchTheme.chatWidth - 48)
                         }
                         if showMiniTerminal {
-                            TerminalPaneView(session: session, terminalID: conversation.terminalID)
+                            TerminalPaneView(session: session, terminalID: conversation.terminalID).keepsLeftToRight()
                                 .frame(height: 210)
                                 .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                                 .overlay(

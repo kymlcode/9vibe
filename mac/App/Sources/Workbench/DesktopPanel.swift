@@ -53,7 +53,7 @@ struct DesktopPanel: View {
             .padding(10)
             Divider()
             if let controller {
-                DesktopScreen(controller: controller)
+                DesktopScreen(controller: controller).keepsLeftToRight()
             } else {
                 EmptyStateView(symbol: "display", title: "Remote desktop",
                                detail: "See and control the screen of any connected computer. The host there needs Screen Recording and Accessibility.") {

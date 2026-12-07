@@ -1735,7 +1735,7 @@ struct HomeHubView: View {
                     phaseForComputer: { app.sessions[$0]?.phase },
                     onSelectComputer: { app.selectDesktopComputer($0, connect: true) },
                     externalImmersive: $desktopImmersive
-                )
+                ).keepsLeftToRight()
                 .id(session.profile.id)
                 .padding(.leading, leadingPad)
                 .padding(.bottom, bottomPad)
