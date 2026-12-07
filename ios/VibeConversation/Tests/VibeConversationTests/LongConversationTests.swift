@@ -4,7 +4,7 @@ import VibeTransport
 
 /// A computer that is never connected: the events are given to the model directly.
 @MainActor
-private final class OfflineComputer: ConversationHost {
+final class OfflineComputer: ConversationHost {
     let computerID = UUID()
     let computerName = "Mac"
     /// Connected only to give transcripts: what the agent's own log says, read by polling.

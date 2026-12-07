@@ -532,7 +532,7 @@ public final class ConversationModel {
                 structuredHasMore = false
                 break
             }
-            structuredEvents.insert(contentsOf: older, at: 0)
+            structuredEvents.insert(contentsOf: EventCompaction.compact(older), at: 0)
             oldestLoadedSeq = older.first?.seq ?? max(1, before - older.count)
             structuredHasMore = chunk.hasMore && oldestLoadedSeq > 1
             added = true
@@ -637,13 +637,14 @@ public final class ConversationModel {
         let first = result.fromSeq > 0 ? result.fromSeq : (result.events.first?.seq ?? 0)
         let older = structuredEvents.filter { ($0.seq ?? .max) < first }
         let isSameLog = result.epoch == nil || logEpoch == nil || result.epoch == logEpoch
-        if keepingOlder, first > 1, isSameLog, let newest = older.last?.seq, newest >= first - 1 {
-            structuredEvents = older + result.events
+        // An event put together from pieces on both sides of `first` would show those pieces twice: then not kept.
+        if keepingOlder, first > 1, isSameLog, older.last?.throughSeq == first - 1 {
+            structuredEvents = older + EventCompaction.compactFinished(result.events)
             oldestLoadedSeq = older.first?.seq ?? first
             // Also when only live events had been heard so far: the log began before them.
             structuredHasMore = result.hasMore && oldestLoadedSeq > 1
         } else {
-            structuredEvents = result.events
+            structuredEvents = EventCompaction.compactFinished(result.events)
             oldestLoadedSeq = first
             structuredHasMore = result.hasMore && first > 1
         }
@@ -684,7 +685,7 @@ public final class ConversationModel {
             } else if wire.event == "conversation_reset" {
                 continue
             }
-            if let seq = wire.seq, seq <= structuredEvents.last?.seq ?? 0 { continue }
+            if let seq = wire.seq, seq <= structuredEvents.last?.throughSeq ?? 0 { continue }
             applyStructuredEvent(wire)
         }
     }

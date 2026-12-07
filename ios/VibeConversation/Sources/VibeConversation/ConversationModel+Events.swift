@@ -38,11 +38,10 @@ extension ConversationModel {
             ?? (isReplay ? nil : Date().timeIntervalSince1970 * 1000.0)
         if !isReplay && wire.event != "conversation_reset" {
             if let seq = wire.seq {
-                let lastSeq = structuredEvents.last?.seq ?? 0
-                if seq > lastSeq {
-                    structuredEvents.append(wire)
-                    if oldestLoadedSeq == 0 { oldestLoadedSeq = seq }
-                }
+                // Told already (it is in the log that was read, or came twice): shown once, not added to the answer again.
+                guard seq > structuredEvents.last?.throughSeq ?? 0 else { return }
+                structuredEvents.append(wire)
+                if oldestLoadedSeq == 0 { oldestLoadedSeq = seq }
             } else {
                 structuredEvents.append(wire)
             }
@@ -381,6 +380,7 @@ extension ConversationModel {
             pending.removeAll()
             if data["isError"] as? Bool == true, let result = data["result"] as? String, !result.isEmpty { lastError = result }
             settleRunningToolItems()
+            compactFinishedTurn()
 
         default:
             break
@@ -392,6 +392,15 @@ extension ConversationModel {
             totalCount = items.count
             lastUpdated = Date()
         }
+    }
+
+    /// The pieces of the turn that just ended are put together (`EventCompaction`); turns before were, when they ended.
+    private func compactFinishedTurn() {
+        let end = structuredEvents.count
+        var start = end - 1
+        while start > 0, !["stopped", "turn_complete"].contains(structuredEvents[start - 1].event) { start -= 1 }
+        guard start >= 0, end - start > 1 else { return }
+        structuredEvents.replaceSubrange(start..<end, with: EventCompaction.compact(Array(structuredEvents[start..<end])))
     }
 
     /// An item is changed in place: the settled part of the timeline is looked at again when it is before the last question.
