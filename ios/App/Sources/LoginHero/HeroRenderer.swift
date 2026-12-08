@@ -35,12 +35,12 @@ final class HeroRenderer {
 
     private var palette = HeroPalette(light: false)
     private var typewriter: HeroTypewriter
-    private(set) var beats: [HeroScore.Beat]
-    private var isChinese: Bool
+    private let language: HeroLanguage
+    var beats: [HeroScore.Beat] { language.beats }
     private var shownPicture: (Int, Int)?
     private var shownText: HeroTypewriter.Moment?
 
-    init?(palette: HeroPalette, isChinese: Bool, library: MTLLibrary? = nil, logos logoFile: URL? = Bundle.main.url(forResource: "HeroLogos", withExtension: "png")) {
+    init?(palette: HeroPalette, language: HeroLanguage, library: MTLLibrary? = nil, logos logoFile: URL? = Bundle.main.url(forResource: "HeroLogos", withExtension: "png")) {
         guard let device = MTLCreateSystemDefaultDevice(), let queue = device.makeCommandQueue(), let library = library ?? device.makeDefaultLibrary(),
               let logoFile, let logos = Self.logoTexture(logoFile, device) else { return nil }
         func pipeline(_ vertex: String, _ fragment: String, blends: Bool = false) -> MTLRenderPipelineState? {
@@ -66,15 +66,14 @@ final class HeroRenderer {
         pictures = textures(HeroPixelScene.width, HeroPixelScene.height)
         texts = textures(HeroTypewriter.pixelWidth, HeroTypewriter.pixelHeight)
         guard pictures.count == Self.inFlight + 1, texts.count == Self.inFlight + 1 else { return nil }
-        (self.palette, self.isChinese) = (palette, isChinese)
-        typewriter = HeroTypewriter(palette: palette, isChinese: isChinese)
-        beats = isChinese ? HeroScore.zh : HeroScore.en
+        (self.palette, self.language) = (palette, language)
+        typewriter = HeroTypewriter(palette: palette, language: language)
     }
 
     func show(_ palette: HeroPalette) {
         guard palette != self.palette else { return }
         self.palette = palette
-        typewriter = HeroTypewriter(palette: palette, isChinese: isChinese)
+        typewriter = HeroTypewriter(palette: palette, language: language)
         (shownPicture, shownText) = (nil, nil)
     }
 

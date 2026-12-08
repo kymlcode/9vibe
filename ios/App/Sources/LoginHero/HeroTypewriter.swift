@@ -19,14 +19,16 @@ final class HeroTypewriter {
         var small = 0
     }
 
+    /// The widest a headline, the small text and the box of the line above may be, so that the cursor still fits.
+    static let headlineRoom = 700.0, captionRoom = 720.0, kickerRoom = 690.0
+
     private let palette: HeroPalette
-    private let beats: [HeroScore.Beat]
-    private let isChinese: Bool
+    private let language: HeroLanguage
+    private var beats: [HeroScore.Beat] { language.beats }
     private let context: CGContext
 
-    init(palette: HeroPalette, isChinese: Bool) {
-        (self.palette, self.isChinese) = (palette, isChinese)
-        beats = isChinese ? HeroScore.zh : HeroScore.en
+    init(palette: HeroPalette, language: HeroLanguage) {
+        (self.palette, self.language) = (palette, language)
         context = CGContext(data: nil, width: Self.pixelWidth, height: Self.pixelHeight, bitsPerComponent: 8, bytesPerRow: Self.pixelWidth * 4,
                             space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
         context.scaleBy(x: CGFloat(Self.density), y: CGFloat(Self.density))
@@ -66,32 +68,44 @@ final class HeroTypewriter {
         let smallAlpha = Double(moment.small) / 4
 
         if moment.small > 0 {
-            let line = text(beat.kicker, kickerFont, palette.muted, alpha: smallAlpha)
+            let font = kickerFont(beat.kicker)
+            let line = text(beat.kicker, font, palette.muted, alpha: smallAlpha)
             let w = (Self.length(line) + 40).rounded(), h = 36.0, x = (cx - w / 2).rounded(), y = 12.0
             fill(palette.ink, (palette.light ? 0.06 : 0.08) * smallAlpha, [(x + 4, y, w - 8, h)])
             fill(palette.ink, (palette.light ? 0.06 : 0.08) * smallAlpha, [(x, y + 4, w, h - 8)])
             fill(palette.ink, (palette.light ? 0.14 : 0.16) * smallAlpha, [(x + 4, y, w - 8, 2), (x + 4, y + h - 2, w - 8, 2), (x, y + 4, 2, h - 8), (x + w - 2, y + 4, 2, h - 8)])
-            fill(palette.accent, smallAlpha, [(x + 12, y + 14, 7, 7)])
-            put(line, kickerFont, x: cx + 6 - Self.length(line) / 2, middle: y + h / 2 + 1)
+            // The square stands before the text: at its right in a language written right to left.
+            let rtl = language.isRightToLeft
+            fill(palette.accent, smallAlpha, [(rtl ? x + w - 19 : x + 12, y + 14, 7, 7)])
+            put(line, font, x: cx + (rtl ? -6 : 6) - Self.length(line) / 2, middle: y + h / 2 + 1)
         }
 
-        // Each line starts where it does when it is complete, so that the letters stay where they are.
-        var ends: [Double] = []
+        // Each line takes the place it has when it is complete, so that the letters stay where they are: typed from its
+        // left end, or from its right end in a language written right to left, with the cursor after the last letter.
+        var cursors: [Double] = []
         for (whole, typed, middle, color) in [(beat.line1, moment.typed1, 98.0, palette.ink), (beat.line2, moment.typed2, 162.0, palette.accent)] {
-            let font = headlineFont(letters: whole.count)
-            let x = (cx - Self.length(text(whole, font, color)) / 2).rounded()
+            let font = headlineFont(whole)
+            let wholeLength = Self.length(text(whole, font, color))
+            let x = (cx - wholeLength / 2).rounded()
             let line = text(String(whole.prefix(typed)), font, color)
-            if typed > 0 { put(line, font, x: x, middle: middle) }
-            ends.append(typed == 0 && ends.isEmpty ? cx - 14 : x + (typed > 0 ? Self.length(line) : 0))
+            let typedLength = typed > 0 ? Self.length(line) : 0
+            if language.isRightToLeft {
+                if typed > 0 { put(line, font, x: x + wholeLength - typedLength, middle: middle) }
+                cursors.append(typed == 0 && cursors.isEmpty ? cx - 6 : x + wholeLength - typedLength - 20)
+            } else {
+                if typed > 0 { put(line, font, x: x, middle: middle) }
+                cursors.append(typed == 0 && cursors.isEmpty ? cx - 6 : x + typedLength + 8)
+            }
         }
         if moment.cursorOn {
             let first = moment.cursorLine == 1
-            fill(palette.accent, 1, [((ends[first ? 0 : 1] + 8).rounded(), (first ? 98 : 162) - 23, 12, 46)])
+            fill(palette.accent, 1, [(cursors[first ? 0 : 1].rounded(), (first ? 98 : 162) - 23, 12, 46)])
         }
 
         if moment.small > 0 {
-            let line = text(beat.sub, captionFont, palette.muted, alpha: smallAlpha)
-            put(line, captionFont, x: cx - Self.length(line) / 2, middle: 218)
+            let font = captionFont(beat.sub)
+            let line = text(beat.sub, font, palette.muted, alpha: smallAlpha)
+            put(line, font, x: cx - Self.length(line) / 2, middle: 218)
         }
         return UnsafeRawPointer(context.data!)
     }
@@ -104,25 +118,62 @@ final class HeroTypewriter {
         return CTFontCreateWithFontDescriptor(CTFontDescriptorCreateCopyWithAttributes(CTFontCopyFontDescriptor(plain), traits), size, nil)
     }
 
-    private lazy var kickerFont = CTFontCreateWithName("Menlo-Bold" as CFString, 20, nil)
-    private lazy var captionFont = Self.system(isChinese ? 22 : 20, weight: 0.23)
-    private lazy var headlineFonts: [CGFloat: CTFont] = [:]
+    private enum Role { case kicker, headline, caption }
+    private var fonts: [String: CTFont] = [:]
 
-    private func headlineFont(letters: Int) -> CTFont {
-        let size: CGFloat = isChinese ? (letters >= 10 ? 50 : 56) : (letters >= 21 ? 42 : 46)
-        if let font = headlineFonts[size] { return font }
-        let font = Self.system(size, weight: 0.4)
-        headlineFonts[size] = font
+    private func font(_ role: Role, _ size: CGFloat) -> CTFont {
+        let key = "\(role) \(size)"
+        if let font = fonts[key] { return font }
+        let font = switch role {
+        case .kicker: language.monospacedKicker ? CTFontCreateWithName("Menlo-Bold" as CFString, size, nil) : Self.system(size, weight: 0.3)
+        case .headline: Self.system(size, weight: 0.4)
+        case .caption: Self.system(size, weight: 0.23)
+        }
+        fonts[key] = font
         return font
+    }
+
+    /// The role's size, or a smaller one (whole points) when `string` is wider than `room` at it.
+    private func fitted(_ role: Role, _ size: CGFloat, _ string: String, room: Double) -> CTFont {
+        let length = Self.length(text(string, font(role, size), palette.ink))
+        guard length > room else { return font(role, size) }
+        return font(role, (size * CGFloat(room / length)).rounded(.down))
+    }
+
+    private func kickerFont(_ string: String) -> CTFont { fitted(.kicker, 20, string, room: Self.kickerRoom) }
+    private func captionFont(_ string: String) -> CTFont { fitted(.caption, language.isCJK ? 22 : 20, string, room: Self.captionRoom) }
+
+    /// The size picked for the number of letters, made smaller when the line is still wider than its room.
+    private func headlineFont(_ whole: String) -> CTFont {
+        let letters = whole.count
+        let size: CGFloat = language.isCJK ? (letters >= 10 ? 50 : 56) : (letters >= 21 ? 42 : 46)
+        return fitted(.headline, size, whole, room: Self.headlineRoom)
+    }
+
+    /// How wide each text of a scene is drawn: for the tests.
+    func widths(beat index: Int) -> (kicker: Double, line1: Double, line2: Double, sub: Double) {
+        let beat = beats[index]
+        func width(_ string: String, _ font: CTFont) -> Double { Self.length(text(string, font, palette.ink)) }
+        return (width(beat.kicker, kickerFont(beat.kicker)), width(beat.line1, headlineFont(beat.line1)),
+                width(beat.line2, headlineFont(beat.line2)), width(beat.sub, captionFont(beat.sub)))
     }
 
     private func cgColor(_ c: HeroColor, _ alpha: Double) -> CGColor {
         CGColor(srgbRed: CGFloat(c.r) / 255, green: CGFloat(c.g) / 255, blue: CGFloat(c.b) / 255, alpha: alpha)
     }
 
-    private func text(_ string: String, _ font: CTFont, _ color: HeroColor, alpha: Double = 1) -> CTLine {
-        let language = isChinese ? "zh-Hans" : "en"
-        let attributes = [kCTFontAttributeName: font, kCTForegroundColorAttributeName: cgColor(color, alpha), kCTLanguageAttributeName: language] as CFDictionary
+    /// A right-to-left line keeps that direction when it starts with Latin letters or digits ("01 · TAO · …", "AI …").
+    private lazy var paragraph: CTParagraphStyle = {
+        var direction: CTWritingDirection = language.isRightToLeft ? .rightToLeft : .natural
+        return withUnsafeBytes(of: &direction) { bytes in
+            var setting = CTParagraphStyleSetting(spec: .baseWritingDirection, valueSize: MemoryLayout<CTWritingDirection>.size, value: bytes.baseAddress!)
+            return CTParagraphStyleCreate(&setting, 1)
+        }
+    }()
+
+    func text(_ string: String, _ font: CTFont, _ color: HeroColor, alpha: Double = 1) -> CTLine {
+        let attributes = [kCTFontAttributeName: font, kCTForegroundColorAttributeName: cgColor(color, alpha), kCTLanguageAttributeName: language.identifier,
+                          kCTParagraphStyleAttributeName: paragraph] as CFDictionary
         return CTLineCreateWithAttributedString(CFAttributedStringCreate(nil, string as CFString, attributes))
     }
 

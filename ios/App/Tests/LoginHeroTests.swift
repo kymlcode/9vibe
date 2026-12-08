@@ -1,3 +1,4 @@
+import CoreText
 import Metal
 import XCTest
 @testable import VibeApp
@@ -67,7 +68,7 @@ final class LoginHeroTests: XCTestCase {
 
     /// With the shaders and the logos of this app; the start and the end of the loop are the same picture.
     func testItDrawsAndTheLoopHasNoSeam() throws {
-        let renderer = try XCTUnwrap(HeroRenderer(palette: HeroPalette(light: false), isChinese: true))
+        let renderer = try XCTUnwrap(HeroRenderer(palette: HeroPalette(light: false), language: HeroLanguage(locale: Locale(identifier: "zh-Hans"))))
         func picture(_ time: Double) throws -> [UInt8] {
             var hero = HeroStage()
             hero.lay(width: 402, height: 874, stage: 110...520)
@@ -86,5 +87,78 @@ final class LoginHeroTests: XCTestCase {
         XCTAssertGreaterThan(Set(stride(from: 0, to: start.count, by: 4).map { Array(start[$0..<$0 + 3]) }).count, 20, "not an empty screen")
         XCTAssertEqual(try picture(0), try picture(HeroScore.loop))
         XCTAssertNotEqual(start, try picture(1.65))
+    }
+
+    // MARK: languages
+
+    /// Every language the app has: its own lines (the Chinese ones are their own copy), English only in English.
+    func testEveryLanguageHasItsOwnLines() {
+        XCTAssertEqual(HeroScore.beats(in: Locale(identifier: "zh-Hans"))[0].line1, "掏出手机，开掏！")
+        XCTAssertEqual(HeroScore.beats(in: Locale(identifier: "en")).map(\.line1), HeroScore.en.map(\.line1))
+        for option in AppLanguage.all where AppLanguage.available.contains(option.id) && option.id != "en" {
+            let beats = HeroScore.beats(in: AppLanguage.locale(for: option.id))
+            XCTAssertEqual(beats.count, HeroScore.beatCount, option.id)
+            for (beat, english) in zip(beats, HeroScore.en) {
+                XCTAssertNotEqual(beat.line1, english.line1, "\(option.id): not translated")
+                XCTAssertNotEqual(beat.sub, english.sub, "\(option.id): not translated")
+                XCTAssertTrue(beat.kicker.hasPrefix(String(english.kicker.prefix(5))), "\(option.id): \(beat.kicker)")
+                XCTAssertEqual(beat.agents, english.agents)
+            }
+        }
+    }
+
+    /// A long German or Russian line is drawn smaller rather than past the edge or under the cursor.
+    func testEveryLineFitsItsRoom() {
+        for option in AppLanguage.all where AppLanguage.available.contains(option.id) {
+            let typewriter = HeroTypewriter(palette: HeroPalette(light: true), language: HeroLanguage(locale: AppLanguage.locale(for: option.id)))
+            for beat in 0..<HeroScore.beatCount {
+                let w = typewriter.widths(beat: beat), name = "\(option.id) scene \(beat + 1)"
+                XCTAssertLessThanOrEqual(w.kicker, HeroTypewriter.kickerRoom + 1, name)
+                XCTAssertLessThanOrEqual(w.line1, HeroTypewriter.headlineRoom + 1, name)
+                XCTAssertLessThanOrEqual(w.line2, HeroTypewriter.headlineRoom + 1, name)
+                XCTAssertLessThanOrEqual(w.sub, HeroTypewriter.captionRoom + 1, name)
+                XCTAssertGreaterThan(w.line1, 100, name)
+            }
+        }
+    }
+
+    /// The first letters of a line written right to left stand at its right end, as in English at its left end.
+    func testARightToLeftLineIsTypedFromTheRight() {
+        func inkCentre(_ code: String) -> Double {
+            let typewriter = HeroTypewriter(palette: HeroPalette(light: true), language: HeroLanguage(locale: AppLanguage.locale(for: code)))
+            var moment = HeroTypewriter.Moment()
+            (moment.typed1, moment.typed2, moment.cursorOn, moment.small) = (3, 0, false, 0)
+            let pixels = typewriter.draw(moment).assumingMemoryBound(to: UInt8.self)
+            var sum = 0.0, count = 0.0
+            let d = HeroTypewriter.density
+            for y in (75 * d)..<(121 * d) {
+                for x in 0..<HeroTypewriter.pixelWidth where pixels[(y * HeroTypewriter.pixelWidth + x) * 4 + 3] > 0 {
+                    sum += Double(x)
+                    count += 1
+                }
+            }
+            return count > 0 ? sum / count / Double(HeroTypewriter.pixelWidth) : 0.5
+        }
+        XCTAssertTrue(HeroLanguage(locale: AppLanguage.locale(for: "ar")).isRightToLeft)
+        XCTAssertEqual(["en", "ru", "zh-Hans", "ja", "ar", "he", "hi", "th"].map { HeroLanguage(locale: AppLanguage.locale(for: $0)).monospacedKicker },
+                       [true, true, true, true, false, false, false, false])
+        XCTAssertLessThan(inkCentre("en"), 0.4)
+        for code in ["ar", "he", "fa"] { XCTAssertGreaterThan(inkCentre(code), 0.6, code) }
+    }
+
+    /// A right-to-left line that begins with digits or Latin letters ("01 · TAO · …", "AI …") still reads from the right:
+    /// those first letters stand at its right end, not its left.
+    func testARightToLeftLineStartingInLatinStaysRightToLeft() {
+        func firstLetterAt(_ code: String, _ string: String) -> Double {
+            let typewriter = HeroTypewriter(palette: HeroPalette(light: true), language: HeroLanguage(locale: AppLanguage.locale(for: code)))
+            let line = typewriter.text(string, CTFontCreateWithName("Helvetica" as CFString, 20, nil), HeroColor(0, 0, 0))
+            return Double(CTLineGetOffsetForStringIndex(line, 0, nil)) / CTLineGetTypographicBounds(line, nil, nil, nil)
+        }
+        XCTAssertEqual(firstLetterAt("en", "01 · TAO · PULL OUT & SHIP"), 0, accuracy: 0.01)
+        for code in ["ar", "he", "fa"] {
+            let beats = HeroScore.beats(in: AppLanguage.locale(for: code))
+            XCTAssertGreaterThan(firstLetterAt(code, beats[0].kicker), 0.7, code)
+            XCTAssertGreaterThan(firstLetterAt(code, beats[0].sub), 0.7, code)
+        }
     }
 }

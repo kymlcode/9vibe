@@ -51,7 +51,7 @@ final class HeroUIView: UIView {
     private var lastTick: CFTimeInterval?
 
     init(palette: HeroPalette) {
-        renderer = HeroRenderer(palette: palette, isChinese: AppLanguage.currentLocale.identifier.hasPrefix("zh"))
+        renderer = HeroRenderer(palette: palette, language: HeroLanguage(locale: AppLanguage.currentLocale))
         super.init(frame: .zero)
         isUserInteractionEnabled = false
         isAccessibilityElement = false

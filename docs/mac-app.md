@@ -978,3 +978,7 @@ Appearance panel, first row: "System" or a language the app has (today English a
 ## 2026-12-08 — All 24 languages (multi-language, third part)
 
 The Mac catalog's 1,181 keys and `InfoPlist.strings` in all 23 languages besides English, shared wording with iOS; logos and agent icons no longer mirrored in Arabic, Hebrew and Persian. Details, review and what was verified in `ios-app.md` (same date). Here: `NineVibeMac` Debug builds and bundles 24 `.lproj`; no window was looked at in a new language.
+
+## 2026-12-08 — The running Mac moved to the 24-language state
+
+TAO.app (Xcode Debug build in its default build folder, Apple Development signing of team AQ63PRVMQC, as before) rebuilt in place from `f157855`, quit and started again with a clean environment (`HOME`, `PATH=/usr/bin:/bin:/usr/sbin:/sbin`, `TMPDIR`). Quitting the app stopped its host; the new one was up within seconds with the same 12 sessions, the terminal daemon (v75) went on, `/api/ui/state` reports the tunnel healthy and remote available. The host code was not changed since the last host start. **Not verified:** the Mac app in a new language by hand.
