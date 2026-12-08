@@ -2638,7 +2638,7 @@ struct HomeHubView: View {
         return layout {
             tabPill(tab: .sessions, symbol: "checklist", title: "Sessions", id: "tab-sessions", compact: vertical, compactSide: buttonSide)
             canvasPill(compact: vertical, compactSide: buttonSide)
-            tabPill(tab: .desktop, symbol: "display", title: "Remote Desktop", id: "tab-desktop", compact: vertical, compactSide: buttonSide)
+            tabPill(tab: .desktop, symbol: "display", title: "Desktop", spokenTitle: "Remote Desktop", id: "tab-desktop", compact: vertical, compactSide: buttonSide)
             tabPill(tab: .settings, symbol: "gearshape", title: "Settings", id: "tab-settings", compact: vertical, compactSide: buttonSide)
         }
         .padding(vertical ? 5 : 5)
@@ -2695,7 +2695,8 @@ struct HomeHubView: View {
         .accessibilityIdentifier(accessibilityID)
     }
 
-    private func tabPill(tab: AppModel.HomeTab, symbol: String, title: LocalizedStringKey, id: String, compact: Bool, compactSide: CGFloat = 40) -> some View {
+    // `spokenTitle`: the full name for VoiceOver when the label under the icon is a short form.
+    private func tabPill(tab: AppModel.HomeTab, symbol: String, title: LocalizedStringKey, spokenTitle: LocalizedStringKey? = nil, id: String, compact: Bool, compactSide: CGFloat = 40) -> some View {
         let selected = app.activeTab == tab
         let activeForeground = theme.swiftUIForeground
         let inactiveForeground = theme.swiftUIForeground.opacity(theme.isLight ? 0.46 : 0.48)
@@ -2785,7 +2786,7 @@ struct HomeHubView: View {
             .contentShape(Capsule(style: .continuous))
         }
         .buttonStyle(T3FloatingTabButtonStyle(theme: theme, isSelected: selected))
-        .accessibilityLabel(title)
+        .accessibilityLabel(spokenTitle ?? title)
         .accessibilityAddTraits(selected ? .isSelected : [])
         .accessibilityIdentifier(id)
     }

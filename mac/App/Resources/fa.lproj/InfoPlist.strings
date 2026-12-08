@@ -1,0 +1,4 @@
+"CFBundleDisplayName" = "TAO";
+"CFBundleName" = "TAO";
+"NSAppleEventsUsageDescription" = "TAO بررسی می‌کند که «ضبط صفحه» و «دسترس‌پذیری» روشن باشند تا تلفن شما بتواند این Mac را ببیند و کنترل کند.";
+"NSLocalNetworkUsageDescription" = "TAO بدون عبور از سرور، مستقیماً به تلفن و رایانه‌های دیگر شما در این شبکه وصل می‌شود.";

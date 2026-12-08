@@ -1,0 +1,4 @@
+"CFBundleDisplayName" = "TAO";
+"CFBundleName" = "TAO";
+"NSAppleEventsUsageDescription" = "TAO menyemak sama ada Rakaman Skrin dan Kebolehcapaian dihidupkan, supaya telefon anda boleh melihat dan mengawal Mac ini.";
+"NSLocalNetworkUsageDescription" = "TAO bersambung terus ke telefon dan komputer anda yang lain dalam rangkaian ini, tanpa melalui pelayan.";

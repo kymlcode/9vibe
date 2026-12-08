@@ -1,0 +1,3 @@
+"NSLocalNetworkUsageDescription" = "TAO, yerel ağınız üzerinden bilgisayarınıza bağlanır.";
+"NSCameraUsageDescription" = "TAO kamerayı yalnızca bilgisayarınızda gösterilen QR kodunu taramak için kullanır.";
+"NSMicrophoneUsageDescription" = "TAO mikrofonu kullanmaz.";

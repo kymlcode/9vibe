@@ -1,0 +1,4 @@
+"CFBundleDisplayName" = "TAO";
+"CFBundleName" = "TAO";
+"NSAppleEventsUsageDescription" = "TAO ตรวจสอบว่าเปิดการบันทึกหน้าจอและการช่วยการเข้าถึงไว้หรือไม่ เพื่อให้โทรศัพท์ของคุณดูและควบคุม Mac เครื่องนี้ได้";
+"NSLocalNetworkUsageDescription" = "TAO เชื่อมต่อกับโทรศัพท์และคอมพิวเตอร์เครื่องอื่นของคุณในเครือข่ายนี้โดยตรง โดยไม่ผ่านเซิร์ฟเวอร์";

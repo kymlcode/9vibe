@@ -1,0 +1,4 @@
+"CFBundleDisplayName" = "TAO";
+"CFBundleName" = "TAO";
+"NSAppleEventsUsageDescription" = "يتحقق TAO مما إذا كان «تسجيل الشاشة» و«تسهيلات الاستخدام» قيد التشغيل، ليتمكن هاتفك من عرض جهاز Mac هذا والتحكم فيه.";
+"NSLocalNetworkUsageDescription" = "يتصل TAO مباشرةً بهاتفك وبأجهزة الكمبيوتر الأخرى على هذه الشبكة، دون المرور بخادم.";

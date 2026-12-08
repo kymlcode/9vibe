@@ -1,0 +1,4 @@
+"CFBundleDisplayName" = "TAO";
+"CFBundleName" = "TAO";
+"NSAppleEventsUsageDescription" = "TAO 會檢查「螢幕錄製」和「輔助使用」是否已開啟，讓你的手機能查看並控制這台 Mac。";
+"NSLocalNetworkUsageDescription" = "TAO 會直接連線到此網路上的手機和其他電腦，不經過伺服器。";

@@ -1,0 +1,4 @@
+"CFBundleDisplayName" = "TAO";
+"CFBundleName" = "TAO";
+"NSAppleEventsUsageDescription" = "TAO は「画面収録」と「アクセシビリティ」がオンになっているかを確認し、スマートフォンからこの Mac を表示・操作できるようにします。";
+"NSLocalNetworkUsageDescription" = "TAO はサーバーを経由せずに、このネットワーク上のスマートフォンやほかのコンピュータに接続します。";

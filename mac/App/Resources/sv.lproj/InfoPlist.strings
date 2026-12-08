@@ -1,0 +1,4 @@
+"CFBundleDisplayName" = "TAO";
+"CFBundleName" = "TAO";
+"NSAppleEventsUsageDescription" = "TAO kontrollerar om Skärminspelning och Hjälpmedel är på, så att din telefon kan se och styra den här Macen.";
+"NSLocalNetworkUsageDescription" = "TAO ansluter direkt till din telefon och dina andra datorer i det här nätverket, utan att gå via en server.";

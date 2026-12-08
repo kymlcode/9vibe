@@ -1241,6 +1241,8 @@ struct AuthProviderGlyph: View {
         }
         .frame(width: size, height: size)
         .accessibilityHidden(true)
+        // A logo is never mirrored in a right-to-left language (SwiftUI mirrors drawn paths).
+        .keepsLeftToRight()
     }
 }
 

@@ -1,0 +1,4 @@
+"CFBundleDisplayName" = "TAO";
+"CFBundleName" = "TAO";
+"NSAppleEventsUsageDescription" = "O TAO verifica se Gravação de Tela e Acessibilidade estão ativadas, para que seu celular possa ver e controlar este Mac.";
+"NSLocalNetworkUsageDescription" = "O TAO se conecta diretamente ao seu celular e aos seus outros computadores nesta rede, sem passar por um servidor.";

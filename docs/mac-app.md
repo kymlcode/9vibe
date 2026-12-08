@@ -974,3 +974,7 @@ In the shared conversation package, so the Mac has it too: the streamed pieces o
 ## 2026-12-07 — Language picked in the app (multi-language, first part)
 
 Appearance panel, first row: "System" or a language the app has (today English and 简体中文); applies at once to every window, the menu bar extra, tooltips and the main menu (rebuilt on `AppLanguage.didChange`), and after a restart to the system's parts. Shared with iOS; details, what was measured and verified in `ios-app.md` (same date). Here: the Mac app builds; the setting was not clicked in the app.
+
+## 2026-12-08 — All 24 languages (multi-language, third part)
+
+The Mac catalog's 1,181 keys and `InfoPlist.strings` in all 23 languages besides English, shared wording with iOS; logos and agent icons no longer mirrored in Arabic, Hebrew and Persian. Details, review and what was verified in `ios-app.md` (same date). Here: `NineVibeMac` Debug builds and bundles 24 `.lproj`; no window was looked at in a new language.

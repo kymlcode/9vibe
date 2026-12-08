@@ -1,0 +1,4 @@
+"CFBundleDisplayName" = "TAO";
+"CFBundleName" = "TAO";
+"NSAppleEventsUsageDescription" = "TAO controleert of 'Schermopname' en 'Toegankelijkheid' aan staan, zodat je telefoon deze Mac kan zien en bedienen.";
+"NSLocalNetworkUsageDescription" = "TAO maakt rechtstreeks verbinding met je telefoon en je andere computers op dit netwerk, zonder een server.";

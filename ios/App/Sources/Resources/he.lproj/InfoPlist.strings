@@ -1,0 +1,3 @@
+"NSLocalNetworkUsageDescription" = "TAO מתחבר למחשב שלך דרך הרשת המקומית.";
+"NSCameraUsageDescription" = "TAO משתמש במצלמה רק כדי לסרוק את קוד ה-QR שמוצג במחשב שלך.";
+"NSMicrophoneUsageDescription" = "TAO לא משתמש במיקרופון.";

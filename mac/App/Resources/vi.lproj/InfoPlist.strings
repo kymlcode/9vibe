@@ -1,0 +1,4 @@
+"CFBundleDisplayName" = "TAO";
+"CFBundleName" = "TAO";
+"NSAppleEventsUsageDescription" = "TAO kiểm tra xem Ghi màn hình và Trợ năng đã bật chưa, để điện thoại của bạn có thể xem và điều khiển máy Mac này.";
+"NSLocalNetworkUsageDescription" = "TAO kết nối trực tiếp với điện thoại và các máy tính khác của bạn trong mạng này, không qua máy chủ.";

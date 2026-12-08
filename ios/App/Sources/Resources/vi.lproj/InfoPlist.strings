@@ -1,0 +1,3 @@
+"NSLocalNetworkUsageDescription" = "TAO kết nối với máy tính của bạn qua mạng cục bộ.";
+"NSCameraUsageDescription" = "TAO chỉ dùng camera để quét mã QR hiển thị trên máy tính của bạn.";
+"NSMicrophoneUsageDescription" = "TAO không dùng micrô.";

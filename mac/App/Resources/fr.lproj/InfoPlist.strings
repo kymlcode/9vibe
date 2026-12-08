@@ -1,0 +1,4 @@
+"CFBundleDisplayName" = "TAO";
+"CFBundleName" = "TAO";
+"NSAppleEventsUsageDescription" = "TAO vérifie si « Enregistrement de l’écran » et « Accessibilité » sont activés, pour que votre téléphone puisse voir et contrôler ce Mac.";
+"NSLocalNetworkUsageDescription" = "TAO se connecte directement à votre téléphone et à vos autres ordinateurs sur ce réseau, sans passer par un serveur.";

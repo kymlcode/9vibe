@@ -1,0 +1,4 @@
+"CFBundleDisplayName" = "TAO";
+"CFBundleName" = "TAO";
+"NSAppleEventsUsageDescription" = "TAO, telefonunuzun bu Mac'i görebilmesi ve denetleyebilmesi için Ekran Kaydı ve Erişilebilirlik izinlerinin açık olup olmadığını denetler.";
+"NSLocalNetworkUsageDescription" = "TAO, bir sunucudan geçmeden bu ağdaki telefonunuza ve diğer bilgisayarlarınıza doğrudan bağlanır.";

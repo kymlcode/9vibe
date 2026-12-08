@@ -115,7 +115,7 @@ targets:
         LSHasLocalizedDisplayName: true
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
-        CFBundleLocalizations: [en, zh-Hans]
+        CFBundleLocalizations: [en, zh-Hans, zh-Hant, ja, ko, de, es, fr, it, pt, nl, sv, pl, ru, uk, tr, ar, he, fa, hi, th, vi, id, ms]
         LSUIElement: false
         LSApplicationCategoryType: public.app-category.developer-tools
         LSMinimumSystemVersion: "14.0"

@@ -277,7 +277,7 @@ struct T3SettingsRootView<CloudSyncContent: View>: View {
     private struct IndexRowItem: Identifiable {
         let id: AppModel.SettingsSection
         let icon: String
-        let labelKey: LocalizedStringKey
+        let label: LocalizedStringResource
         let searchTerms: [String]
         let detail: String?
     }
@@ -313,21 +313,21 @@ struct T3SettingsRootView<CloudSyncContent: View>: View {
                     IndexRowItem(
                         id: .account,
                         icon: "person.crop.circle",
-                        labelKey: "TAO Account",
+                        label: "TAO Account",
                         searchTerms: ["account", "profile", "sign in", "login", "email", "apple", "google", "github", "subscription", "账号", "账户", "登录", "订阅", "个人"],
                         detail: accountDetail
                     ),
                     IndexRowItem(
                         id: .computers,
                         icon: "laptopcomputer",
-                        labelKey: "Computers",
+                        label: "Computers",
                         searchTerms: ["computers", "hosts", "environments", "mac", "clipboard", "pair", "电脑", "主机", "设备", "剪贴板", "连接"],
                         detail: "\(app.profiles.count)"
                     ),
                     IndexRowItem(
                         id: .alerts,
                         icon: "bell.badge",
-                        labelKey: "Notifications",
+                        label: "Notifications",
                         searchTerms: ["notifications", "alerts", "sound", "agent", "push", "通知", "提醒", "声音", "推送"],
                         detail: notifications.isAuthorized ? String(appLocalized: "On") : String(appLocalized: "Off")
                     ),
@@ -340,28 +340,28 @@ struct T3SettingsRootView<CloudSyncContent: View>: View {
                     IndexRowItem(
                         id: .themes,
                         icon: "paintbrush",
-                        labelKey: "Appearance",
+                        label: "Appearance",
                         searchTerms: ["appearance", "theme", "themes", "dark", "light", "color", "scheme", "terminal", "外观", "主题", "配色", "深色", "浅色"],
                         detail: activePresetName
                     ),
                     IndexRowItem(
                         id: .language,
                         icon: "globe",
-                        labelKey: "Language",
+                        label: "Language",
                         searchTerms: ["language", "languages", "translation", "english", "chinese", "语言", "中文", "英文", "翻译"],
                         detail: AppLanguage.shared.choiceName ?? String(appLocalized: "System")
                     ),
                     IndexRowItem(
                         id: .font,
                         icon: "textformat.size",
-                        labelKey: "Terminal font",
+                        label: "Terminal font",
                         searchTerms: ["font", "font size", "text", "terminal", "pt", "字体", "字号", "终端"],
                         detail: "\(Int(terminalSettings.fontSize)) pt"
                     ),
                     IndexRowItem(
                         id: .sync,
                         icon: "icloud.and.arrow.up",
-                        labelKey: "Cloud Sync",
+                        label: "Cloud Sync",
                         searchTerms: ["cloud", "sync", "vault", "backup", "qr", "9vsync", "encrypt", "云同步", "同步", "加密", "备份"],
                         detail: app.isCloudSyncEnabled ? String(appLocalized: "On") : String(appLocalized: "Off")
                     ),
@@ -374,7 +374,7 @@ struct T3SettingsRootView<CloudSyncContent: View>: View {
                     IndexRowItem(
                         id: .about,
                         icon: "info.circle",
-                        labelKey: "About",
+                        label: "About",
                         searchTerms: ["about", "version", "legal", "terms", "privacy", "license", "关于", "版本", "条款", "隐私"],
                         detail: appVersion
                     ),
@@ -389,6 +389,8 @@ struct T3SettingsRootView<CloudSyncContent: View>: View {
         return allSections.compactMap { section in
             let matched = section.rows.filter { row in
                 if let detail = row.detail, detail.lowercased().contains(q) { return true }
+                // The name in the app's current language too (the search terms cover only English and Chinese).
+                if String(appLocalized: row.label).lowercased().contains(q) { return true }
                 return row.searchTerms.contains { $0.contains(q) }
             }
             guard !matched.isEmpty else { return nil }
@@ -494,7 +496,7 @@ struct T3SettingsRootView<CloudSyncContent: View>: View {
     private func settingsIndexRow(_ row: IndexRowItem) -> some View {
         if row.id == .account, let user = app.auth.user {
             T3SettingsRow(
-                label: row.labelKey,
+                label: LocalizedStringKey(row.label.key),
                 detail: row.detail,
                 accessibilityID: "settings-tab-\(row.id.rawValue)",
                 action: { handleTap(row.id) }
@@ -504,7 +506,7 @@ struct T3SettingsRootView<CloudSyncContent: View>: View {
         } else {
             T3SettingsRow(
                 icon: row.icon,
-                label: row.labelKey,
+                label: LocalizedStringKey(row.label.key),
                 detail: row.detail,
                 accessibilityID: "settings-tab-\(row.id.rawValue)",
                 action: { handleTap(row.id) }

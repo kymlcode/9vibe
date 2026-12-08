@@ -1,0 +1,4 @@
+"CFBundleDisplayName" = "TAO";
+"CFBundleName" = "TAO";
+"NSAppleEventsUsageDescription" = "TAO בודק אם „הקלטת מסך” ו„נגישות” מופעלים, כדי שהטלפון שלך יוכל לראות את ה-Mac הזה ולשלוט בו.";
+"NSLocalNetworkUsageDescription" = "TAO מתחבר ישירות לטלפון שלך ולמחשבים האחרים שלך ברשת הזו, בלי לעבור דרך שרת.";

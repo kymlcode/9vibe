@@ -1,0 +1,3 @@
+"NSLocalNetworkUsageDescription" = "TAO 透過區域網路連線到你的電腦。";
+"NSCameraUsageDescription" = "TAO 只會使用相機掃描電腦上顯示的 QR 碼。";
+"NSMicrophoneUsageDescription" = "TAO 不會使用麥克風。";

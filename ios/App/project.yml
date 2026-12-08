@@ -75,7 +75,7 @@ targets:
         CFBundleDisplayName: TAO
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
-        CFBundleLocalizations: [en, zh-Hans]
+        CFBundleLocalizations: [en, zh-Hans, zh-Hant, ja, ko, de, es, fr, it, pt, nl, sv, pl, ru, uk, tr, ar, he, fa, hi, th, vi, id, ms]
         # The colour of the first screen, so that nothing flashes before it.
         UILaunchScreen:
           UIColorName: LaunchBackground

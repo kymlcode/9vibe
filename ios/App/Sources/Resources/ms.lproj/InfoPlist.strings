@@ -1,0 +1,3 @@
+"NSLocalNetworkUsageDescription" = "TAO bersambung ke komputer anda melalui rangkaian setempat.";
+"NSCameraUsageDescription" = "TAO hanya menggunakan kamera untuk mengimbas kod QR yang dipaparkan pada komputer anda.";
+"NSMicrophoneUsageDescription" = "TAO tidak menggunakan mikrofon.";

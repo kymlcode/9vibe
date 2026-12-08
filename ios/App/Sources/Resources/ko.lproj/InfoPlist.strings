@@ -1,0 +1,3 @@
+"NSLocalNetworkUsageDescription" = "TAO는 로컬 네트워크에서 컴퓨터에 연결합니다.";
+"NSCameraUsageDescription" = "TAO는 컴퓨터에 표시된 QR 코드를 스캔할 때만 카메라를 사용합니다.";
+"NSMicrophoneUsageDescription" = "TAO는 마이크를 사용하지 않습니다.";

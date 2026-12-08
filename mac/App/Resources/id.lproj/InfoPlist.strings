@@ -1,0 +1,4 @@
+"CFBundleDisplayName" = "TAO";
+"CFBundleName" = "TAO";
+"NSAppleEventsUsageDescription" = "TAO memeriksa apakah Perekaman Layar dan Aksesibilitas aktif, agar ponsel Anda dapat melihat dan mengontrol Mac ini.";
+"NSLocalNetworkUsageDescription" = "TAO terhubung langsung ke ponsel dan komputer Anda yang lain di jaringan ini, tanpa melalui server.";

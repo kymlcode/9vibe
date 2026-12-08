@@ -378,36 +378,34 @@ struct IOSWelcomeAuthView: View {
     }
 
     private func termsFooter(palette: WelcomeAuthPalette) -> some View {
-        VStack(spacing: 3) {
-            HStack(spacing: 4) {
-                Text("By continuing, you agree to TAO's")
-                    .foregroundStyle(palette.muted)
-                Button {
-                    legalDocument = .terms
-                } label: {
-                    Text("Terms of Service")
-                        .underline()
-                        .foregroundStyle(palette.muted)
-                }
-                .buttonStyle(.plain)
-                Text("and")
-                    .foregroundStyle(palette.muted)
-                Button {
-                    legalDocument = .privacy
-                } label: {
-                    Text("Privacy Policy")
-                        .underline()
-                        .foregroundStyle(palette.muted)
-                }
-                .buttonStyle(.plain)
-            }
+        // One sentence with the two links inside, so each language can put them where its grammar wants them.
+        Text(termsSentence)
+            .foregroundStyle(palette.muted)
+            .tint(palette.muted)
             .font(.system(size: 11.5))
             .multilineTextAlignment(.center)
-            .lineLimit(2)
+            .lineLimit(3)
             .minimumScaleFactor(0.85)
+            .environment(\.openURL, OpenURLAction { url in
+                switch url.host {
+                case "terms": legalDocument = .terms
+                case "privacy": legalDocument = .privacy
+                default: return .discarded
+                }
+                return .handled
+            })
+            .frame(maxWidth: .infinity)
+            .padding(.horizontal, 8)
+    }
+
+    private var termsSentence: AttributedString {
+        var resource = LocalizedStringResource("By continuing, you agree to TAO's [Terms of Service](tao-legal://terms) and [Privacy Policy](tao-legal://privacy).")
+        resource.locale = AppLanguage.shared.locale
+        var text = AttributedString(localized: resource)
+        for run in text.runs where run.link != nil {
+            text[run.range].underlineStyle = .single
         }
-        .frame(maxWidth: .infinity)
-        .padding(.horizontal, 8)
+        return text
     }
 
     // MARK: - Step 2: Inline Email Entry

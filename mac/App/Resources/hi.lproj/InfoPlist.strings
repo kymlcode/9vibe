@@ -1,0 +1,4 @@
+"CFBundleDisplayName" = "TAO";
+"CFBundleName" = "TAO";
+"NSAppleEventsUsageDescription" = "TAO जाँचता है कि स्क्रीन रिकॉर्डिंग और ऐक्सेसिबिलिटी चालू हैं या नहीं, ताकि आपका फ़ोन इस Mac को देख और नियंत्रित कर सके।";
+"NSLocalNetworkUsageDescription" = "TAO किसी सर्वर से होकर नहीं, सीधे इस नेटवर्क पर आपके फ़ोन और आपके दूसरे कंप्यूटरों से कनेक्ट होता है।";

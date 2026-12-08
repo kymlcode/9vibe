@@ -1,0 +1,4 @@
+"CFBundleDisplayName" = "TAO";
+"CFBundleName" = "TAO";
+"NSAppleEventsUsageDescription" = "TAO는 '화면 기록'과 '손쉬운 사용'이 켜져 있는지 확인하여 휴대폰에서 이 Mac을 보고 제어할 수 있게 합니다.";
+"NSLocalNetworkUsageDescription" = "TAO는 서버를 거치지 않고 이 네트워크의 휴대폰 및 다른 컴퓨터에 연결합니다.";
