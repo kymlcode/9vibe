@@ -36,7 +36,29 @@ Rule of thumb: open parts are read directly; nothing is "reverse engineered" tha
   - **Gate before spending money**: trademark search (China CNIPA classes 9/42, USPTO), App Store name check, domain and handle availability. Fallback name: Farpath.
 - Indicative only (DNS and registry lookups, not legal searches): npm `9vibe` free; GitHub `9vibe` free; `9vibe.com` appears registered; `.app/.cc/.dev/.cn` showed no NS records.
 
-## 4. Open items
+## 4. Android app: third-party libraries (2026-12-14)
+
+What the APK bundles (`./gradlew :app:dependencies --configuration releaseRuntimeClasspath`) and under which licence. Licences were read from each artifact's POM in the Gradle cache unless noted.
+
+| Library | Version | Licence | Note |
+|---|---|---|---|
+| `org.connectbot:termlib` (terminal view) | 0.3.15 | Apache-2.0 | Ships native `libjni_cb_term.so` built from libvterm (MIT, per the termlib project; not read from a file in the AAR). |
+| `com.journeyapps:zxing-android-embedded` (QR scanner) | 4.3.0 | Apache-2.0 | |
+| `com.google.zxing:core` | 3.4.1 | Apache-2.0 | No licence in its own POM (inherited from the parent); from the ZXing project. |
+| `io.socket:socket.io-client`, `engine.io-client` | 2.1.1, 2.1.0 | MIT | |
+| `com.squareup.okhttp3:okhttp`, `com.squareup.okio:okio` | 4.12.0, 3.6.0 | Apache-2.0 | |
+| `org.bouncycastle:bcprov-jdk18on` | 1.79 | Bouncy Castle Licence (MIT-style) | |
+| `org.slf4j:slf4j-api` | (via termlib) | MIT | No licence in the POM read; from the SLF4J project. |
+| `org.jspecify:jspecify` | 1.0.0 | Apache-2.0 | |
+| `com.google.android.material:material`, AndroidX, Jetpack Compose, Kotlin stdlib, kotlinx.coroutines | | Apache-2.0 | |
+| `com.google.errorprone:error_prone_annotations`, `com.google.guava:listenablefuture` | 2.15.0, 1.0 | Apache-2.0 | pulled in by AndroidX |
+| LLVM libc++ (inside termlib's native library) | | Apache-2.0 with LLVM exception | statically linked by the NDK |
+
+Rejected: the Termux terminal libraries (`terminal-emulator`, `terminal-view`). The Termux app is GPLv3 and the libraries carry no licence file of their own (its LICENSE.md only says parts come from Apache-2.0 code by jackpal), which is too unclear for a closed-source app.
+
+Obligations: Apache-2.0 and MIT require the licence texts (and any NOTICE files) to go with the binary. None of these libraries ships its licence as a Java resource, so the APK holds none today. [ ] An in-app "Open-source licences" screen (or bundled text) before the APK is given to anyone but the owner.
+
+## 5. Open items
 - [ ] Trademark search and App Store name check.
 - [ ] Domain decision, then bundle id and npm scope.
 - [x] Modified-file notice (4b): `MODIFICATIONS.md` manifest generated against the baseline (279 files). [ ] Counsel to confirm a manifest suffices (JSON files cannot hold comments); [ ] add a CI step that regenerates it and fails on drift.
@@ -46,3 +68,4 @@ Rule of thumb: open parts are read directly; nothing is "reverse engineered" tha
 - [ ] Privacy policy and data map (what the relay sees: key HEAD, session rows, signaling metadata; never the TAIL or terminal data).
 - [ ] Mainland China: ICP filing requirement before a China-storefront launch; review data and encryption rules with counsel.
 - [ ] App Store review notes for remote-control and terminal apps.
+- [ ] Android: licence notices in the app (section 4) before any distribution beyond the owner's phone.

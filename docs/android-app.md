@@ -6,13 +6,22 @@ Decided by the owner on 2026-12-14 (`roadmap.md`, section 安卓端): start now;
 
 ## Layout
 
-`android/` is one Gradle build (wrapper in the folder; JDK = Android Studio's bundled JBR 21):
+`android/` is one Gradle build (wrapper in the folder; JDK = Android Studio's bundled JBR 21). Toolchain, pinned: Gradle 9.9.3 (distribution checksum pinned), Android Gradle Plugin 9.5.3 (Kotlin built in; only the Compose compiler plugin is applied), Kotlin 2.5.0, Compose BOM 2026.12.00, compile SDK 37.2, min SDK 26, target SDK 36. These follow what the terminal view `org.connectbot:termlib` is built with (it needs compile SDK 37; the Compose BOM needs 37.1 or later). The installed Android Studio (2024.3) is too old to open an AGP 9 project: build from the command line.
 
 | Module | What | Depends on |
 |---|---|---|
 | `protocol` | Pure Kotlin/JVM: session key, pairing code, pairing check and fingerprint, tail sealing. No network. | BouncyCastle |
 | `transport` | Kotlin/JVM: backend `/api/connect`, Socket.IO connection, admission, pairing flow, terminal session. Testable on the Mac against a sandboxed host. | `protocol`, socket.io-client-java |
-| `app` | The Android app: screens, terminal view, remote desktop, storage of the device secret. | `transport` |
+| `app` | The Android app (`cc.ninevibe.android`, Jetpack Compose): computers list, pairing (typed code or QR), connection with back-off, terminals; later the remote desktop. | `transport`, termlib, zxing-android-embedded |
+
+### App structure
+
+- `store/`: `Computer` (what iOS's `HostProfile` holds: id, name, address, key HEAD, pinned X25519 and Ed25519 keys, backend, the one-time code until it is redeemed) in `files/computers.json`, replaced whole on every change. The TAIL is in `KeystoreSecrets`: AES-256-GCM under a key that lives in the Android Keystore (the account name is the associated data), the sealed bytes in private preferences. Backup and device transfer are off for the whole app. `DeviceId`: a random UUID, kept for the life of the install (the host remembers its approval by it).
+- `model/AppModel`: pairing (`PairingFlow.pair`; the same HEAD reuses the entry and keeps its name), rename, remove. The backend is `https://9vibe.cc`; a debug build can point it elsewhere (a field on the pairing screen), a release build cannot.
+- `model/ComputerSession`: one computer on screen, the port of the iOS `HostSession` without the parts v1 does not have (direct connection, workspaces, conversations, cached address). Connect = resolve by HEAD, refuse unless the backend names exactly the pinned keys, dial with a fresh seal; 8 s without a word from the computer closes the dial, 180 s for the person to allow it. A drop retries after 0.05, 0.35, 1, 2.5, 5 and 10 s (the iOS steps), then offers Retry; a refusal or a missing key never retries by itself, and the ones only a new pairing fixes offer "Pair again". The code's tail is replaced by the long-term key the moment the computer hands it over (on the wire thread, before anything else). Terminals: the host's list without companion sessions; one is created if there is none; `sessionsChanged`, `sessionClosed` and `session-renamed` refresh it. Only the terminal on screen is joined; switching tabs detaches the other (its shell keeps running).
+- `term/TerminalController`: the termlib emulator of one terminal, kept across reconnects. `onReset` writes `ESC c ESC[3J` (termlib keeps scrollback through a plain reset); the join waits for the view's first size (at most 400 ms) so the replay is drawn at the width it is shown at. Answers the emulator gives to queries inside the replayed scrollback are dropped (a flag set by a main-thread post before the parse and cleared by one after it, since the emulator posts its answers to the main thread during the parse). The host already strips those queries from the replay (`host/features/terminal/terminalReplaySanitizer.js`), so this is a second layer.
+- `ui/`: computers, pairing, one computer (status card or terminals with tabs, plus a row with Esc, a sticky Ctrl that also applies to the next keyboard key through termlib's `ModifierManager`, Tab, arrows and Paste; the arrows go through the emulator so they follow the program's cursor-key mode). Strings in English and Simplified Chinese (`values-zh-rCN`); the other languages of the iOS app are not done.
+- Network: cleartext only to `localhost` and `127.0.0.1` (sandbox tests through `adb reverse`); everything else is https (and `BackendClient` already refuses http for non-local addresses).
 
 BouncyCastle's lightweight API is used for X25519, Ed25519, HKDF and AES-GCM instead of the platform providers: the same code then runs in the JVM tests and on every Android version (the platform has X25519 and Ed25519 only from API 33).
 
@@ -36,13 +45,45 @@ How the app is distributed (APK, Google Play, other stores) is decided later.
 ```sh
 cd android
 export JAVA_HOME="/Applications/Android Studio.app/Contents/jbr/Contents/Home"
-./gradlew :protocol:test :transport:test        # offline; the live tests skip
+./gradlew :protocol:test :transport:test :app:testDebugUnitTest   # offline; the live tests skip
+./gradlew :app:assembleDebug                    # app/build/outputs/apk/debug/app-debug.apk
 
 # transport against a real sandboxed host and the backend stand-in (from the repo root)
 node shared/tools/run-with-host.mjs --backend -- sh -c 'cd android && ./gradlew :transport:test'
 ```
 
 ## Log
+
+### 2026-12-14 — A3: the app (pairing, computers, terminal)
+
+What was built: the `app` module above; the toolchain moved from Gradle 8.11.1 / AGP 8 to the versions above (protocol and transport unchanged apart from two warnings: results of `runCatching` that were ignored, now `try`/`catch`; `okhttp` is now part of the transport module's API since `BackendClient` takes an `OkHttpClient`; socket.io-client's own copy of `org.json` is no longer bundled, Android has it). The sandbox tool now sends the host's heartbeat every 2 minutes like the CLI does (`shared/tools/lib/sandbox.mjs`): without it the backend called the sandbox host offline 5 minutes after the start, which the first emulator run hit.
+
+Third-party: terminal view `org.connectbot:termlib` 0.3.15 (Apache-2.0, libvterm inside); QR scanner `zxing-android-embedded` 4.3.0 (Apache-2.0). Termux's terminal libraries were rejected for their unclear licence (`docs/legal.md` section 4, which lists every bundled library).
+
+Verified (2026-12-14):
+- `./gradlew :protocol:test :transport:test :app:testDebugUnitTest`: protocol 11, transport 68 (8 live skipped), app 8 (`ComputerStoreTest` 4, `FailureTest` 4), 0 failures.
+- `JAVA_HOME=… node shared/tools/run-with-host.mjs --port 2398 --backend -- sh -c 'cd android && ./gradlew :transport:test --rerun-tasks'`: 68 tests, 0 failures, LiveHostTest 8 of 8; sandbox report clean.
+- `./gradlew :app:assembleDebug`: builds (debug APK about 34 MB, four ABIs of termlib's native library).
+- On the Android 16 emulator (Pixel 8 Pro image, arm64), against a sandboxed host and backend (`run-with-host.mjs --backend`, ports passed in with `adb reverse`), driven through the device panel:
+  - pairing with a one-time code minted by the host (`POST /api/key/one-time`, what its own screen does): the host asked for approval, the approval (through `api/device/approve`) admitted the phone, a terminal was created and showed the shell prompt;
+  - typing reached the shell (`echo` came back); `stty size` gave 59 × 67, so the view's size reached the PTY; Ctrl (on-screen, then a keyboard letter) sent ^C and stopped a `sleep`; ↑ recalled the last command;
+  - leaving and opening the computer again: no new approval, the scrollback replayed once (no duplicated lines), live output after it fine;
+  - a second terminal: tab row appears, each tab replays its own scrollback when chosen, closing one asks first and removes it on the host;
+  - a dropped link (`adb reconnect`): "Cannot reach the computer · Reconnecting…", then Retry when the steps ran out with the ports still gone, then a working terminal after Retry; with the ports back during the steps it reconnected by itself;
+  - the app killed and started again: the computer is still listed, the stored entry no longer holds the one-time code, the preferences hold only the sealed key, and the connection is admitted without asking;
+  - a new sandbox host (new keys) under the same HEAD and backend address: "The computer's keys have changed. For your safety nothing was sent", no automatic retry; pairing again replaced the one entry (name kept);
+  - Chinese (`cmd locale set-app-locales … zh-CN`) and dark mode render; a well-formed unknown code gives the "wrong or used" message.
+- Review (one pass, reviewer agent) found no break of the security or lifecycle criteria; fixed after it: coming back to the foreground now probes the link with `getSessions` (1.2 s, as iOS) and treats no answer as a drop, and retries a "nobody allowed it in time" failure too (before, a link that died while the phone slept looked connected until the socket library noticed); backing out of the pairing screen while the key was being written could leave a re-paired computer with the code's tail but no code (the write and the entry update are now finished regardless); the code field is a password field to the keyboard so it does not learn the code; a terminal closed while on screen (`exit`) could hand a key to the closed emulator and crash (the emulator now closes a moment after the controller); the keyboard padding counted the navigation bar twice; the pairing screen could stay disabled after the activity was recreated; packaging no longer drops licence files; the licence table gained the missing entries. Not fixed: no automated test of `ComputerSession`'s lifecycle or of `TerminalController` (the connection is built with the real socket wire, nothing to inject yet); the emulator run is the only check of criterion "no stale callback, back-off stops, code cleared". The Retry button shows "Connecting" instead of keeping the failure card steady as iOS does.
+- After the fixes, on the emulator: `exit` in a terminal on screen closes its tab without a crash (no `FATAL` in logcat); switching to another app and back, typing still reaches the shell.
+- A build with the replay-answer gate disabled leaked nothing either (shell prompt and `cat -v` both clean after a replay that contained `ESC[6n`), because the host strips the query from the replay; the gate is kept as a second layer and is untested in practice.
+
+Not verified:
+- The soft keyboard: the device tool replaces the input method with its own invisible one, and the emulator has a hardware keyboard, so neither the on-screen keyboard nor the layout above it (`imePadding`) was seen. The IME's own suggestions/auto-correct in the terminal are not checked either.
+- QR scanning (no camera picture in the emulator) and the camera permission prompt.
+- Anything over the real relay, a tunnel or the real backend; a real phone; the owner's Mac. Next: the owner's phone against the owner's Mac.
+- Background behaviour over minutes or with the screen off (whether Android keeps the socket, the probe on return finding a dead link, catch-up of missed output); only a short switch to another app was tried.
+- Paste, Esc, Tab and the left/right arrows were not pressed in the run; the other languages of the iOS app; tablets and landscape.
+- No in-app licence notices yet (needed before the APK goes to anyone else).
 
 ### 2026-12-14 — A1 and A2: protocol and transport
 

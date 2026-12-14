@@ -1,0 +1,444 @@
+package cc.ninevibe.android.model
+
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import cc.ninevibe.android.store.Computer
+import cc.ninevibe.android.store.Secrets
+import cc.ninevibe.android.term.TerminalController
+import cc.ninevibe.transport.BackendClient
+import cc.ninevibe.transport.BackendError
+import cc.ninevibe.transport.Credentials
+import cc.ninevibe.transport.DeviceIdentity
+import cc.ninevibe.transport.HostConnection
+import cc.ninevibe.transport.HostEndpoint
+import cc.ninevibe.transport.HostError
+import cc.ninevibe.transport.HostKeys
+import cc.ninevibe.transport.PairingError
+import cc.ninevibe.transport.PairingFlow
+import cc.ninevibe.transport.RejectReason
+import cc.ninevibe.transport.TerminalSession
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.net.URI
+
+/** Why a connection is not up. */
+sealed class Failure {
+    object Unreachable : Failure()
+    object HostOffline : Failure()
+    /** The backend does not know the computer any more (its key was made anew, or it was removed). */
+    object ComputerGone : Failure()
+    /** The backend names other keys than the ones pinned at pairing. Nothing was sent. */
+    object HostKeyChanged : Failure()
+    /** The one-time code was refused by the computer (wrong or used). */
+    object CodeRefused : Failure()
+    data class Rejected(val reason: RejectReason) : Failure()
+    /** Nobody answered at the computer in time. */
+    object TimedOut : Failure()
+    /** Was connected; the link went. */
+    object Lost : Failure()
+    /** No stored key for this computer. */
+    object NoKey : Failure()
+    data class Other(val text: String) : Failure()
+
+    /** Only a new pairing helps: the key or the computer's identity is gone or changed. */
+    val needsPairing: Boolean get() = this == HostKeyChanged || this == ComputerGone || this == CodeRefused || this == NoKey ||
+        (this is Rejected && reason == RejectReason.Mismatch)
+
+    /** Worth trying again by itself: a refusal or a missing key will not fix itself. */
+    val retryable: Boolean get() = this == Lost || this == Unreachable || this == HostOffline
+}
+
+sealed class Phase {
+    object Idle : Phase()
+    object Connecting : Phase()
+    /** Key proven; the person at the computer has not allowed this phone yet. */
+    object AwaitingApproval : Phase()
+    object Connected : Phase()
+    data class Failed(val failure: Failure) : Phase()
+}
+
+/**
+ * The phone's side of one computer: connect (resolve by HEAD, pinned keys), wait for approval, keep the terminals,
+ * reconnect with back-off. Main thread only; the connection's callbacks are moved here.
+ */
+class ComputerSession(
+    computer: Computer,
+    private val secrets: Secrets,
+    private val deviceId: String,
+    private val scope: CoroutineScope,
+    private val onComputerChanged: (Computer) -> Unit,
+    private val makeBackend: (URI) -> BackendClient = { BackendClient(it) },
+) {
+    var computer by mutableStateOf(computer)
+        private set
+    var phase by mutableStateOf<Phase>(Phase.Idle)
+        private set
+    /** The back-off loop is running (the failed card says so instead of offering Retry). */
+    var reconnecting by mutableStateOf(false)
+        private set
+    val terminals = mutableStateListOf<TerminalController>()
+    var selectedId by mutableStateOf<String?>(null)
+        private set
+    var busy by mutableStateOf(false)
+        private set
+    /** A terminal action that failed, shown once. */
+    var notice by mutableStateOf<String?>(null)
+
+    private var connection: HostConnection? = null
+    private var subscriptions = listOf<HostConnection.Subscription>()
+    private var attempt = 0
+    private var connectJob: Job? = null
+    private var reconnectJob: Job? = null
+    private var reconnectLoop = 0
+    private var refreshJob: Job? = null
+
+    val selected: TerminalController? get() = terminals.firstOrNull { it.terminalId == selectedId }
+
+    // connecting
+
+    /** From a button or the screen opening: does nothing while an attempt runs or the link is up. */
+    fun connect() {
+        if (connectJob?.isActive == true) return
+        reconnectJob?.cancel()
+        reconnecting = false
+        connectJob = scope.launch { connectNow(keepFailure = false) }
+    }
+
+    private suspend fun connectNow(keepFailure: Boolean) {
+        when (phase) { Phase.Connecting, Phase.AwaitingApproval, Phase.Connected -> return; else -> {} }
+        if (!(keepFailure && phase is Phase.Failed)) phase = Phase.Connecting
+        val mine = ++attempt
+        val c = computer
+        val tail = try { withContext(Dispatchers.IO) { secrets.get(c.secretAccount) } } catch (e: Exception) {
+            if (mine == attempt) fail(Failure.Other(e.javaClass.simpleName))
+            return
+        }
+        if (mine != attempt) return
+        if (tail.isNullOrEmpty()) { fail(Failure.NoKey); return }
+
+        val backend = c.backendUrl?.let { runCatchingUri(it) }
+        var address = runCatchingUri(c.serverUrl) ?: run { fail(Failure.Other("bad address")); return }
+        if (backend != null) {
+            when (val r = resolve(backend, c)) {
+                is Resolved.At -> address = r.address
+                is Resolved.Failed -> { if (mine == attempt) fail(r.failure); return }
+            }
+            if (mine != attempt) return          // the person left while the backend answered
+        }
+        try {
+            val conn = dial(address, backend, c, tail)
+            if (connection !== conn) return
+            finishConnected(conn)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            if (mine != attempt) return
+            fail(failureFor(e, wasWaitingForPerson = phase == Phase.AwaitingApproval, pendingCode = computer.pendingTempKey != null))
+        }
+    }
+
+    private sealed class Resolved {
+        data class At(val address: URI) : Resolved()
+        data class Failed(val failure: Failure) : Resolved()
+    }
+
+    /** Where the computer is now, accepted only if the backend names exactly the pinned keys. */
+    private suspend fun resolve(backend: URI, c: Computer): Resolved = try {
+        val r = makeBackend(backend).resolveHead(c.apiKeyHead)
+        PairingFlow.confirmPinned(r, HostKeys(c.hostEd25519, c.hostX25519))
+        Resolved.At(r.address)
+    } catch (e: BackendError) {
+        Resolved.Failed(failureFor(e))
+    } catch (_: PairingError) {
+        Resolved.Failed(Failure.HostKeyChanged)
+    }
+
+    private suspend fun dial(address: URI, backend: URI?, c: Computer, tail: String): HostConnection {
+        val endpoint = HostEndpoint.resolved(address, backend, c.apiKeyHead)
+        val credentials = Credentials(c.apiKeyHead, tail, c.hostX25519, tempKey = c.pendingTempKey)
+        val conn = HostConnection(endpoint, DeviceIdentity.fresh(deviceId), credentials)
+        conn.onStateChange = { s -> scope.launch { stateChanged(s, conn) } }
+        val account = c.secretAccount
+        conn.onKeyIssued = { issued ->
+            // On the wire thread, before admission completes: stored before anything can use the old code again.
+            val saved = try { secrets.set(account, issued); true } catch (_: Exception) { false }
+            if (saved) scope.launch { pairingCompleted() }
+        }
+        connection = conn
+        // Any dial may go this long without a word from the computer; waiting for the person there may take minutes.
+        val silence = scope.launch { delay(SILENT_DIAL_MS); if (conn.state == HostConnection.State.Connecting) conn.close() }
+        try {
+            conn.open(OPEN_TIMEOUT_MS)
+            return conn
+        } catch (e: Throwable) {
+            if (connection === conn) { conn.close(); connection = null }
+            throw e
+        } finally {
+            silence.cancel()
+        }
+    }
+
+    private suspend fun finishConnected(conn: HostConnection) {
+        subscriptions.forEach { it.cancel() }
+        subscriptions = listOf("sessionsChanged", "sessionClosed", "session-renamed").map { event ->
+            conn.on(event) { scope.launch { if (connection === conn && phase == Phase.Connected) refreshTerminals(conn) } }
+        }
+        val ok = loadTerminals(conn, createIfNone = true)
+        if (connection !== conn) return
+        if (!ok || conn.state != HostConnection.State.Admitted) { connectionLost(); return }
+        phase = Phase.Connected
+        bindSelected(conn)
+    }
+
+    private fun stateChanged(state: HostConnection.State, conn: HostConnection) {
+        if (conn !== connection) return
+        when (state) {
+            HostConnection.State.AwaitingHostApproval ->
+                if (phase == Phase.Connecting || phase is Phase.Failed) phase = Phase.AwaitingApproval
+            is HostConnection.State.Closed -> if (phase == Phase.Connected) connectionLost()
+            else -> {}
+        }
+    }
+
+    private fun connectionLost() {
+        subscriptions.forEach { it.cancel() }
+        subscriptions = emptyList()
+        unbindCurrent()
+        val old = connection
+        connection = null                // first: its close callback must find itself stale
+        old?.close()
+        fail(Failure.Lost)
+    }
+
+    private fun fail(failure: Failure) {
+        phase = Phase.Failed(failure)
+        if (reconnectJob?.isActive != true) scheduleReconnect()
+    }
+
+    private fun scheduleReconnect() {
+        reconnectJob?.cancel()
+        if ((phase as? Phase.Failed)?.failure?.retryable != true) return
+        reconnecting = true
+        val mine = ++reconnectLoop
+        reconnectJob = scope.launch {
+            try {
+                for (wait in RECONNECT_DELAYS_MS) {
+                    delay(wait)
+                    if (!shouldRetry()) return@launch
+                    connectNow(keepFailure = true)
+                    if (!shouldRetry()) return@launch
+                }
+            } finally {
+                if (reconnectLoop == mine) reconnecting = false
+            }
+        }
+    }
+
+    private fun shouldRetry() = (phase as? Phase.Failed)?.failure?.retryable == true
+
+    /** The computer handed over the real key (already stored): a reconnect must not send the code again. */
+    private fun pairingCompleted() {
+        if (computer.pendingTempKey == null) return
+        computer = computer.copy(pendingTempKey = null)
+        onComputerChanged(computer)
+    }
+
+    /**
+     * The app came back to the foreground. A link that looks up may have died while the phone slept (the relay or a NAT
+     * dropped it): a short probe tells, as on iOS, and only a live link fetches what the terminal missed.
+     */
+    fun resumed() {
+        when (val p = phase) {
+            is Phase.Failed -> if ((p.failure.retryable || p.failure == Failure.TimedOut) && !reconnecting) connect()
+            Phase.Connected -> {
+                val conn = connection ?: return
+                scope.launch {
+                    val alive = try { conn.request("getSessions", null, RESUME_PROBE_MS); true }
+                        catch (e: CancellationException) { throw e } catch (_: Exception) { false }
+                    if (connection !== conn || phase != Phase.Connected) return@launch
+                    if (!alive) { connectionLost(); return@launch }
+                    boundSession?.let { s -> try { s.catchUp() } catch (e: CancellationException) { throw e } catch (_: Exception) {} }
+                }
+            }
+            else -> {}
+        }
+    }
+
+    /** The person leaves this computer: drop the link, keep nothing running. */
+    fun disconnect() {
+        attempt++
+        connectJob?.cancel(); connectJob = null
+        reconnectJob?.cancel(); reconnectJob = null
+        reconnecting = false
+        refreshJob?.cancel()
+        subscriptions.forEach { it.cancel() }
+        subscriptions = emptyList()
+        unbindCurrent()
+        val old = connection
+        connection = null
+        old?.close()
+        phase = Phase.Idle
+    }
+
+    fun dispose() {
+        disconnect()
+        terminals.forEach { it.close() }
+        terminals.clear()
+        selectedId = null
+    }
+
+    // terminals
+
+    /** The one terminal joined right now (the one on screen), and on which connection. */
+    private var boundId: String? = null
+    private var boundSession: TerminalSession? = null
+    private var boundConn: HostConnection? = null
+
+    private suspend fun loadTerminals(conn: HostConnection, createIfNone: Boolean): Boolean {
+        var rows = try { TerminalSession.list(conn).filter { it.companionOf == null } } catch (_: Exception) { return false }
+        if (rows.isEmpty() && createIfNone) {
+            val made = try { TerminalSession.create(conn, DEFAULT_NAME) } catch (_: Exception) { return false }
+            rows = listOf(TerminalSession.Summary(made.id, DEFAULT_NAME, null, null, null))
+        }
+        if (connection !== conn) return false
+        sync(rows)
+        return true
+    }
+
+    private fun sync(rows: List<TerminalSession.Summary>) {
+        val ids = rows.map { it.id }.toSet()
+        terminals.filter { it.terminalId !in ids }.forEach { gone ->
+            if (gone.terminalId == boundId) unbindCurrent()
+            gone.close(); terminals.remove(gone)
+        }
+        for (row in rows) {
+            val existing = terminals.firstOrNull { it.terminalId == row.id }
+            if (existing != null) existing.name = row.name else terminals.add(TerminalController(row.id, row.name))
+        }
+        if (selectedId == null || terminals.none { it.terminalId == selectedId }) selectedId = terminals.firstOrNull()?.terminalId
+    }
+
+    private fun refreshTerminals(conn: HostConnection) {
+        refreshJob?.cancel()
+        refreshJob = scope.launch {
+            if (!loadTerminals(conn, createIfNone = false)) return@launch
+            if (selectedId != boundId) { unbindCurrent(); bindSelected(conn) }
+        }
+    }
+
+    private fun bindSelected(conn: HostConnection) {
+        val ctrl = selected ?: return
+        if (boundId == ctrl.terminalId && boundConn === conn) return
+        val session = TerminalSession.attach(ctrl.terminalId, conn)
+        boundId = ctrl.terminalId; boundSession = session; boundConn = conn
+        ctrl.bind(session) { cols, rows ->
+            scope.launch {
+                try { session.join(cols, rows) } catch (_: CancellationException) {} catch (_: Exception) {
+                    if (connection === conn) notice = JOIN_FAILED
+                }
+            }
+        }
+    }
+
+    private fun unbindCurrent() {
+        boundId?.let { id -> terminals.firstOrNull { it.terminalId == id }?.unbind() }
+        boundId = null; boundSession = null; boundConn = null
+    }
+
+    fun select(id: String) {
+        if (id == selectedId) return
+        unbindCurrent()
+        selectedId = id
+        connection?.takeIf { phase == Phase.Connected }?.let(::bindSelected)
+    }
+
+    fun newTerminal() {
+        val conn = connection?.takeIf { phase == Phase.Connected } ?: return
+        if (busy) return
+        busy = true
+        scope.launch {
+            try {
+                val name = nextName()
+                val made = TerminalSession.create(conn, name)
+                if (connection !== conn) return@launch
+                if (terminals.none { it.terminalId == made.id }) terminals.add(TerminalController(made.id, name))
+                select(made.id)
+            } catch (_: Exception) {
+                notice = CREATE_FAILED
+            } finally {
+                busy = false
+            }
+        }
+    }
+
+    /** Ends the terminal on the computer (its shell too). */
+    fun closeTerminal(id: String) {
+        val conn = connection?.takeIf { phase == Phase.Connected } ?: return
+        if (busy) return
+        busy = true
+        scope.launch {
+            try {
+                TerminalSession.attach(id, conn).destroy()
+                val ctrl = terminals.firstOrNull { it.terminalId == id }
+                if (ctrl != null) {
+                    if (boundId == id) unbindCurrent()
+                    ctrl.close(); terminals.remove(ctrl)
+                }
+                if (selectedId == id) {
+                    selectedId = null
+                    terminals.firstOrNull()?.let { select(it.terminalId) }
+                }
+            } catch (_: Exception) {
+                notice = CLOSE_FAILED
+            } finally {
+                busy = false
+            }
+        }
+    }
+
+    private fun nextName(): String {
+        val taken = terminals.map { it.name }.toSet()
+        if (DEFAULT_NAME !in taken) return DEFAULT_NAME
+        return (2..999).map { "$DEFAULT_NAME $it" }.first { it !in taken }
+    }
+
+    companion object {
+        const val DEFAULT_NAME = "Terminal"
+        const val JOIN_FAILED = "join"
+        const val CREATE_FAILED = "create"
+        const val CLOSE_FAILED = "close"
+        private const val SILENT_DIAL_MS = 8_000L
+        /** iOS HostSession waits as long for its foreground probe. */
+        private const val RESUME_PROBE_MS = 1_200L
+        private const val OPEN_TIMEOUT_MS = 180_000L
+        /** The same steps as the iPhone app (HostSession.Timing). */
+        private val RECONNECT_DELAYS_MS = longArrayOf(50, 350, 1_000, 2_500, 5_000, 10_000)
+
+        private fun runCatchingUri(text: String): URI? = try { URI(text) } catch (_: Exception) { null }
+
+        fun failureFor(error: BackendError): Failure = when (error) {
+            is BackendError.Unreachable, BackendError.TooManyAttempts -> Failure.Unreachable
+            BackendError.HostOffline, BackendError.NotReady -> Failure.HostOffline
+            BackendError.NoSession, BackendError.InvalidCode, BackendError.ExpiredCode -> Failure.ComputerGone
+            is BackendError.BadReply -> Failure.Other(error.message ?: "bad reply")
+        }
+
+        fun failureFor(error: Throwable, wasWaitingForPerson: Boolean, pendingCode: Boolean): Failure {
+            val host = error as? HostError ?: return Failure.Other(error.javaClass.simpleName)
+            return when (host) {
+                is HostError.Rejected ->
+                    if (host.reason == RejectReason.Mismatch && pendingCode) Failure.CodeRefused else Failure.Rejected(host.reason)
+                HostError.Timeout -> if (wasWaitingForPerson) Failure.TimedOut else Failure.Unreachable
+                is HostError.ConnectionLost -> Failure.Unreachable
+                HostError.NotAdmitted, is HostError.BadReply -> Failure.Other(host.message ?: "error")
+            }
+        }
+    }
+}

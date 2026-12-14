@@ -10,7 +10,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 - `web/`: Next.js (React 19) app deployed to Cloudflare Workers through OpenNext. It is both the browser client and the backend (session/pairing API on D1, signaling Durable Object). The backend only brokers: terminal, file and screen data flow host to client directly.
 - `desktop/`: Tauri shell that launches the host and shows its UI.
 - `mac/`: native SwiftUI menu bar app for the computer side (starts or attaches to the host, pairing code and QR, device approval, permission status); `docs/mac-app.md`. Logic in `mac/MacCore` (`swift test`), the app in `mac/App`.
-- `android/`: native Android client (Kotlin, ours), in progress: `protocol` and `transport` modules, app next; `docs/android-app.md`.
+- `android/`: native Android client (Kotlin, ours), in progress: `protocol` and `transport` modules and the `app` (pairing, computers, terminal; remote desktop next); `docs/android-app.md`.
 - `ios/`: native SwiftUI client (ours, not from upstream). Layers: `VibeProtocol` -> `VibeTransport` -> `App`, with `VibeDirect` (WebRTC, the direct connection) and `VibeConversation` (the conversation model, shared with `mac/`) between the last two.
 - `shared/`: `protocol.md` (the wire spec, read from source and corrected by live runs), golden vectors, and the tools that run tests and hosts in a sandbox.
 - `docs/`: decision records and the verified / not-verified state of each part. Read the relevant one before changing an area. `docs/roadmap.md` is the plan: what is being built, in which order, and what is done.
@@ -67,7 +67,8 @@ node backend/test/backend.test.mjs && node backend/test/hardening.test.mjs
 npx eslint .                            # eslint-config-next; there is no other lint step
 
 # Android (docs/android-app.md); JDK = Android Studio's bundled JBR
-(cd android && JAVA_HOME="/Applications/Android Studio.app/Contents/jbr/Contents/Home" ./gradlew :protocol:test :transport:test)
+(cd android && JAVA_HOME="/Applications/Android Studio.app/Contents/jbr/Contents/Home" ./gradlew :protocol:test :transport:test :app:testDebugUnitTest)
+(cd android && JAVA_HOME=... ./gradlew :app:assembleDebug)          # AGP 9: Android Studio 2024.3 cannot open it, build here
 node shared/tools/run-with-host.mjs --backend -- sh -c 'cd android && ./gradlew :transport:test'   # live tests (export JAVA_HOME first)
 
 # Swift packages (macOS host)

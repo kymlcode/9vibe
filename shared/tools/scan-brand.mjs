@@ -11,7 +11,7 @@ const opt = (k) => { const i = args.indexOf(k); return i > -1 ? args[i + 1] : nu
 const mdOut = opt("--md");
 const allow = (opt("--allow") || "LICENSE,NOTICE,MODIFICATIONS.md,docs,shared,ios/VibeProtocol/Tests,android/protocol/src/test,android/transport/src/test").split(",");
 
-const SKIP_DIRS = new Set(["node_modules", ".git", ".next", ".open-next", "dist", "target", ".build", ".swiftpm"]);
+const SKIP_DIRS = new Set(["node_modules", ".git", ".next", ".open-next", "dist", "target", ".build", ".swiftpm", "build", ".gradle"]);   // build, .gradle: Gradle output (android), never tracked
 const BINARY = /\.(png|jpe?g|gif|webp|ico|icns|woff2?|ttf|otf|mp4|mov|zip|gz|wasm|bin|pdf|dmg|exe|node)$/i;
 // "nremote" is upstream's legacy prefix (NREMOTE_* env vars); 9router is the author's other project.
 // Word boundary on the legacy prefix: without it "onRemote"/"enRemote" are false hits.

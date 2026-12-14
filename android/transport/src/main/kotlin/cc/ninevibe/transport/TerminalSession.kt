@@ -216,11 +216,11 @@ class TerminalSession private constructor(val id: String, private val connection
 
     private fun requestGapOrRejoin(from: Int, to: Int) {
         sequencer.noteGapRequested(to)
-        runCatching {
+        try {
             connection.requestAsync("requestGap", mapOf("sessionId" to id, "fromSeq" to from, "toSeq" to to)) { reply ->
                 if ((reply as? JSONObject)?.opt("hit") == false) triggerRejoin()
             }
-        }
+        } catch (_: HostError) {}       // the link is gone: the next join starts over anyway
     }
 
     private fun triggerRejoin() {
@@ -229,7 +229,7 @@ class TerminalSession private constructor(val id: String, private val connection
         val (cols, rows) = lastSize
         @OptIn(DelicateCoroutinesApi::class)
         GlobalScope.launch {
-            try { runCatching { join(cols, rows) } } finally { connection.post { rejoining = false } }
+            try { join(cols, rows) } catch (_: Exception) {} finally { connection.post { rejoining = false } }
         }
     }
 

@@ -13,5 +13,5 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "tao-android"
-include(":protocol", ":transport")
+rootProject.name = "9vibe-android"
+include(":protocol", ":transport", ":app")

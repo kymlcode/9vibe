@@ -81,7 +81,7 @@ export function createSandbox({ port, lan = false, backend = false }) {
   const WORKDIR = path.join(HOME, "work");
   fs.mkdirSync(WORKDIR);
 
-  let host = null, hostLog = "", stub = null;
+  let host = null, hostLog = "", stub = null, heartbeat = null;
   // Same signature the host puts on a mutation (host/lib/hostKey.js): the stub verifies it with the REAL checker, so a
   // mistake here fails loudly instead of passing quietly.
   const signMutation = (fields) => {
@@ -122,6 +122,12 @@ export function createSandbox({ port, lan = false, backend = false }) {
       await post("/api/session/create", { apiKey: HEAD, hostPublicKey: sb.EDRAW, hostX25519Key: sb.XRAW });
       const f = { apiKey: HEAD, tunnelUrl, localIp: null };
       await post("/api/session/update", { ...f, ...signMutation(f) });
+      // What the CLI's tunnel code does every 2 minutes (host/cli/tunnel/urlSync.js) and the server alone does not: without
+      // it the backend calls the host offline 5 minutes after this (web/app/api/connect), which cuts long manual runs short.
+      const beat = () => { const h = { apiKey: HEAD, online: true }; return post("/api/session/heartbeat", { ...h, ...signMutation(h) }); };
+      await beat();
+      heartbeat = setInterval(() => { beat().catch(() => { /* the next one tries again */ }); }, 120_000);
+      heartbeat.unref();
     },
     startHost() {
       const env = { PATH: process.env.PATH, HOME, USERPROFILE: HOME, TMPDIR: HOME, LANG: "en_US.UTF-8", SHELL: "/bin/sh", TERM: "xterm-256color",
@@ -143,6 +149,7 @@ export function createSandbox({ port, lan = false, backend = false }) {
       return false;
     },
     cleanup() {
+      if (heartbeat) clearInterval(heartbeat);
       if (stub) { try { stub.close(); } catch { /* gone */ } }
       if (host) { try { process.kill(-host.pid, "SIGTERM"); } catch { /* gone */ } }
       spawnSync("pkill", ["-TERM", "-f", "--", HOME], { stdio: "ignore" });
