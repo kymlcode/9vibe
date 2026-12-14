@@ -49,6 +49,7 @@ What the APK bundles (`./gradlew :app:dependencies --configuration releaseRuntim
 | `com.squareup.okhttp3:okhttp`, `com.squareup.okio:okio` | 4.12.0, 3.6.0 | Apache-2.0 | |
 | `org.bouncycastle:bcprov-jdk18on` | 1.79 | Bouncy Castle Licence (MIT-style) | |
 | `io.getstream:stream-webrtc-android` (WebRTC for the direct connection) | 1.3.10 | Apache-2.0 (the wrapper, by its POM) | Ships Google's libwebrtc as `libjingle_peerconnection_so.so` in four ABIs. libwebrtc is BSD-3-Clause with the WebRTC patent grant, and bundles abseil (Apache-2.0), BoringSSL, libsrtp, usrsctp, libyuv, opus and others under permissive licences; none of this was read from a file (the AAR holds no licence text), it is what the WebRTC project states. |
+| `androidx.compose.material:material-icons-extended` (icons of the hub and canvas) | 1.7.8 | Apache-2.0 | Read from its POM in the Gradle cache. Large (thousands of vector classes); release shrinking keeps only the icons used. |
 | `org.slf4j:slf4j-api` | (via termlib) | MIT | No licence in the POM read; from the SLF4J project. |
 | `org.jspecify:jspecify` | 1.0.0 | Apache-2.0 | |
 | `com.google.android.material:material`, AndroidX, Jetpack Compose, Kotlin stdlib, kotlinx.coroutines | | Apache-2.0 | |

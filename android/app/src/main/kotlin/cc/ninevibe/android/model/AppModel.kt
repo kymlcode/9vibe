@@ -2,6 +2,8 @@ package cc.ninevibe.android.model
 
 import android.app.Application
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
@@ -14,13 +16,21 @@ import cc.ninevibe.android.store.KeystoreSecrets
 import cc.ninevibe.android.store.Secrets
 import cc.ninevibe.transport.BackendClient
 import cc.ninevibe.transport.PairingFlow
+import cc.ninevibe.workspace.ScopeStore
+import cc.ninevibe.workspace.WorkspaceModel
+import cc.ninevibe.workspace.WorkspaceStore
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.File
 import java.net.URI
 import java.util.UUID
 
 /** Thrown by [AppModel.pair] when the key could not be stored: nothing was added. */
+/** The tabs of the hub: sessions, the remote desktop, settings (the canvas is a screen over them). */
+enum class HubTab { Sessions, Desktop, Settings }
+
 class PairingStorageError : Exception("the key could not be stored")
 
 class AppModel(app: Application) : AndroidViewModel(app) {
@@ -31,9 +41,6 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     private val direct: DirectSupport = AndroidDirectSupport(app)
 
     var computers by mutableStateOf(store.load())
-        private set
-    /** The computer on screen, connected while it is. */
-    var open by mutableStateOf<ComputerSession?>(null)
         private set
 
     /** The backend that turns codes and HEADs into addresses. Changeable in debug builds only (tests through `adb reverse`). */
@@ -75,27 +82,159 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         withContext(NonCancellable) {
             try { withContext(Dispatchers.IO) { secrets.set(computer.secretAccount, paired.codeTail) } } catch (_: Exception) { throw PairingStorageError() }
             // A session to the old entry would carry the old key and code state.
-            if (reuse != null && open?.computer?.id == reuse.id) close()
+            if (reuse != null) { sessions.remove(reuse.id)?.dispose(); workspaceModels.remove(reuse.id)?.tearDown() }
             replace(computer)
         }
         return computer
     }
 
-    fun openComputer(c: Computer) {
-        if (open?.computer?.id == c.id) { open?.connect(); return }
-        open?.dispose()
-        // Only the code state comes back from the session: a rename made meanwhile stays.
-        val session = ComputerSession(c, secrets, deviceId, viewModelScope, onComputerChanged = { changed ->
-            computers.firstOrNull { it.id == changed.id }?.let { replace(it.copy(pendingTempKey = changed.pendingTempKey)) }
-        }, directSupport = direct)
-        open = session
-        session.connect()
+    // sessions: one per computer, made when it is first used
+
+    private val sessions = mutableStateMapOf<String, ComputerSession>()
+    private val workspaceModels = mutableMapOf<String, WorkspaceModel>()
+    private val workspaceStore = WorkspaceStore(File(app.filesDir, "workspaces"))
+
+    /** The computer the hub and the canvas work on (the workspace's primary computer). */
+    var activeId by mutableStateOf(prefs.getString("activeComputerId", null))
+        private set
+    var tab by mutableStateOf(HubTab.Sessions)
+    /** The canvas is on screen. */
+    var showCanvas by mutableStateOf(false)
+    /** Grid or list in the hub (the iPhone's `hubViewMode`; list is the default). */
+    var gridMode by mutableStateOf(prefs.getBoolean("hubGrid", false))
+        private set
+    /** Counts every change of the active workspace, so a screen that reads it redraws. */
+    var workspaceTick by mutableIntStateOf(0)
+        private set
+
+    val active: Computer? get() = computers.firstOrNull { it.id == activeId }
+    fun session(id: String): ComputerSession? = sessions[id]
+    val activeSession: ComputerSession? get() = activeId?.let { sessions[it] }
+    val workspace: WorkspaceModel? get() = activeId?.let { workspaceModels[it] }
+
+    /** Whether a drag on a tiled border moves all borders together (the iPhone's "Sync all borders"). */
+    var syncAllBorders by mutableStateOf(prefs.getBoolean("syncAllBorders", true))
+        private set
+
+    fun chooseSyncAllBorders(on: Boolean) { syncAllBorders = on; prefs.edit().putBoolean("syncAllBorders", on).apply() }
+
+    /** Joins exactly the terminals the blocks of the canvas on screen show, on each computer they belong to; nothing when no canvas is shown. */
+    fun refreshWanted() {
+        val ws = if (showCanvas) workspace else null
+        val byComputer = mutableMapOf<String, MutableSet<String>>()
+        ws?.workspace?.blocks?.forEach { b ->
+            b.kind.terminalSessionId?.let { byComputer.getOrPut(ws.effectiveComputerId(b)) { mutableSetOf() } += it }
+        }
+        sessions.forEach { (id, s) -> s.setWanted(byComputer[id] ?: emptySet()) }
     }
 
-    fun close() {
-        open?.dispose()
-        open = null
+    /** The sync menu's "Sync now". */
+    fun syncWorkspaceNow() { viewModelScope.launch { workspace?.syncNow() } }
+
+    fun clearWanted() { sessions.values.forEach { it.setWanted(emptySet()) } }
+
+    fun workspaceIn(id: String): WorkspaceModel? = workspaceModels[id]
+
+    fun chooseGridMode(grid: Boolean) { gridMode = grid; prefs.edit().putBoolean("hubGrid", grid).apply() }
+
+    private val scopeStore = object : ScopeStore {
+        override fun get(key: String): String? = prefs.getString(key, null)
+        override fun set(key: String, value: String) { prefs.edit().putString(key, value).apply() }
     }
+
+    /** The session of a computer, made (not connected) on first ask. */
+    fun ensureSession(c: Computer): ComputerSession = sessions[c.id] ?: ComputerSession(c, secrets, deviceId, viewModelScope, onComputerChanged = { changed ->
+        computers.firstOrNull { it.id == changed.id }?.let { replace(it.copy(pendingTempKey = changed.pendingTempKey)) }
+    }, directSupport = direct).also { session ->
+        sessions[c.id] = session
+        session.onTerminalsChanged = { terminalsChanged(c.id) }
+        session.onConnected = { connected(c.id) }
+        session.onWorkspaceUpdate = { update -> workspaceModels[c.id]?.applyRemoteUpdate(update.revision, update.originDeviceId, update.doc) }
+    }
+
+    /** Connects a computer from the hub (does nothing while it is connecting or up). */
+    fun connect(c: Computer) { ensureSession(c).connect() }
+
+    /** Makes `c` the primary computer, with its session connecting and its workspace loaded. */
+    fun activate(c: Computer, connect: Boolean = true): WorkspaceModel {
+        val session = ensureSession(c)
+        if (activeId != c.id) { activeId = c.id; prefs.edit().putString("activeComputerId", c.id).apply() }
+        val model = workspaceModels[c.id] ?: WorkspaceModel(
+            computer = c.id,
+            host = SessionWorkspaceHost(session),
+            store = workspaceStore,
+            scope = viewModelScope,
+            scopes = scopeStore,
+            hostFor = { id -> computers.firstOrNull { it.id == id }?.let { other -> ensureSession(other).also { it.connect() } }?.let(::SessionWorkspaceHost) },
+            existingHostFor = { id -> sessions[id]?.let(::SessionWorkspaceHost) },
+        ).also { m ->
+            workspaceModels[c.id] = m
+            m.onChange = { if (activeId == c.id) workspaceTick++ }
+        }
+        if (connect) session.connect()
+        workspaceTick++
+        return model
+    }
+
+    /** At start: reconnects the computer that was open last (or the only one), as the iPhone does for its pinned ones. */
+    fun restoreActive() {
+        if (activeSession != null) return
+        val c = active ?: computers.singleOrNull() ?: return
+        activate(c)
+    }
+
+    private fun connected(id: String) {
+        val model = workspaceModels[id]
+        val session = sessions[id]
+        if (model != null && session != null) viewModelScope.launch {
+            model.syncNow()
+            model.syncWithHost(SessionWorkspaceHost(session).terminals)
+            // A terminal is only made for a blank block while the canvas is open: the hub alone never starts shells.
+            if (CanvasRules.mayFillBlankTerminals(showCanvas, activeId, model.computer)) model.fillPlaceholders(null)
+        }
+        // Another workspace may hold blocks of this computer.
+        workspaceModels.values.filter { it.computer != id && it.usesComputer(id) }.forEach { other ->
+            // Same rule as above: blank blocks of another computer start shells only while this workspace is the open canvas.
+            if (CanvasRules.mayFillBlankTerminals(showCanvas, activeId, other.computer)) viewModelScope.launch { other.fillPlaceholders(id) }
+        }
+    }
+
+    private fun terminalsChanged(id: String) {
+        val session = sessions[id] ?: return
+        val list = SessionWorkspaceHost(session).terminals
+        workspaceModels[id]?.syncWithHost(list)
+        workspaceModels.values.filter { it.computer != id && it.usesComputer(id) }.forEach { it.syncSecondaryHost(id, list) }
+    }
+
+    /** The hub opens a terminal of `c` in the canvas (the terminal's block is made or focused). */
+    fun openTerminal(c: Computer, terminalId: String) {
+        activate(c).openTerminal(terminalId)
+        showCanvas = true
+    }
+
+    /** A new terminal on `c`, in the folder `group` names when given, opened in the canvas. */
+    fun newTerminal(c: Computer, group: HubGrouping.Group?) {
+        val session = ensureSession(c)
+        viewModelScope.launch {
+            val id = session.createTerminal(group?.workspaceId, group?.path) ?: return@launch
+            openTerminal(c, id)
+        }
+    }
+
+    /** Opens a files block of `c` (at `path` when given) in the canvas. */
+    fun openFiles(c: Computer, path: String? = null) {
+        activate(c).openFiles(path)
+        showCanvas = true
+    }
+
+    /** Opens the canvas of `c` as it is. */
+    fun openCanvas(c: Computer) { activate(c); showCanvas = true }
+
+    /** The hub adds a terminal to the canvas without leaving the hub. */
+    fun addTerminalToCanvas(c: Computer, terminalId: String) { activate(c).openTerminal(terminalId) }
+
+    /** Leaves the link of a computer and drops its live state; its saved layout stays. */
+    fun disconnect(c: Computer) { sessions[c.id]?.disconnect() }
 
     fun rename(c: Computer, name: String) {
         val t = name.trim()
@@ -103,17 +242,26 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun delete(c: Computer) {
-        if (open?.computer?.id == c.id) close()
+        sessions.remove(c.id)?.dispose()
+        workspaceModels.remove(c.id)?.tearDown()
+        workspaceModels.values.forEach { it.removeBlocks(c.id) }
+        try { workspaceStore.remove(c.id) } catch (_: Exception) {}
+        if (activeId == c.id) {
+            activeId = null; showCanvas = false
+            prefs.edit().remove("activeComputerId").apply()
+        }
         computers = computers.filter { it.id != c.id }
         persist()
         try { secrets.remove(c.secretAccount) } catch (_: Exception) {}
+        workspaceTick++
     }
 
-    fun resumed() { open?.resumed() }
+    fun resumed() { sessions.values.forEach { it.resumed() } }
 
     private fun replace(c: Computer) {
         computers = if (computers.any { it.id == c.id }) computers.map { if (it.id == c.id) c else it } else computers + c
         persist()
+        sessions[c.id]?.updateComputer(c)
     }
 
     private fun persist() {
@@ -121,8 +269,9 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     }
 
     override fun onCleared() {
-        open?.dispose()
-        open = null
+        workspaceModels.values.forEach { it.tearDown() }
+        sessions.values.forEach { it.dispose() }
+        sessions.clear()
     }
 
     companion object {

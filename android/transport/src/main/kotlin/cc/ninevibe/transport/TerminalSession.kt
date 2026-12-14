@@ -14,7 +14,13 @@ import org.json.JSONObject
  * State lives on the connection's wire thread; [onReset] and [onData] are called there.
  */
 class TerminalSession private constructor(val id: String, private val connection: HostConnection) {
-    data class Summary(val id: String, val name: String, val cwd: String?, val agent: String?, val companionOf: String?)
+    data class Summary(
+        val id: String, val name: String, val cwd: String?, val agent: String?, val companionOf: String?,
+        /** The workspace folder it belongs to (the host's `workspaceId`, or the older `groupId`). */
+        val workspaceId: String? = null, val workspacePath: String? = null, val createdAt: Double? = null,
+    )
+    /** A workspace folder of the computer: a named group of terminals, usually tied to a project folder. */
+    data class HostWorkspace(val id: String, val name: String, val path: String?, val createdAt: Double? = null)
     data class JoinInfo(val name: String, val cwd: String?, val total: Int, val replaySize: Int)
 
     /** The terminal is about to be redrawn from the replay: clear it. */
@@ -47,13 +53,67 @@ class TerminalSession private constructor(val id: String, private val connection
             return (0 until rows.length()).mapNotNull { i ->
                 val r = rows.optJSONObject(i) ?: return@mapNotNull null
                 val id = r.opt("id") as? String ?: return@mapNotNull null
-                Summary(id, r.opt("name") as? String ?: id, r.opt("cwd") as? String, r.opt("agent") as? String, r.opt("companionOf") as? String)
+                val agent = (r.opt("agent") as? String) ?: r.optJSONObject("agent")?.opt("id") as? String
+                Summary(
+                    id, r.opt("name") as? String ?: id, r.opt("cwd") as? String, agent,
+                    (r.opt("companionOf") as? String)?.ifEmpty { null },
+                    workspaceId = (r.opt("workspaceId") as? String) ?: (r.opt("groupId") as? String),
+                    workspacePath = r.opt("workspacePath") as? String,
+                    createdAt = (r.opt("createdAt") as? Number)?.toDouble(),
+                )
             }
         }
 
-        suspend fun create(connection: HostConnection, name: String, cwd: String? = null): TerminalSession {
+        suspend fun listWorkspaces(connection: HostConnection): List<HostWorkspace> {
+            val rows = connection.request("getWorkspaces") as? JSONArray ?: throw HostError.BadReply("getWorkspaces")
+            return (0 until rows.length()).mapNotNull { i ->
+                val r = rows.optJSONObject(i) ?: return@mapNotNull null
+                val id = r.opt("id") as? String ?: return@mapNotNull null
+                HostWorkspace(id, r.opt("name") as? String ?: id, r.opt("path") as? String, (r.opt("createdAt") as? Number)?.toDouble())
+            }
+        }
+
+        /** Persists a new terminal order on the host (`reorderSession`); it tells every connected client. */
+        suspend fun reorder(connection: HostConnection, orderedIds: List<String>) {
+            if (orderedIds.isEmpty()) return
+            val reply = connection.request("reorderSession", mapOf("orderedIds" to orderedIds)) as? JSONObject
+            if (reply?.optBoolean("success") != true) throw HostError.BadReply("reorderSession: $reply")
+        }
+
+        /** A new workspace folder (`createWorkspace`); a path that is already one is returned as it is. */
+        suspend fun createWorkspace(connection: HostConnection, name: String, path: String? = null): HostWorkspace {
+            val payload = linkedMapOf<String, Any>("name" to name)
+            if (!path.isNullOrEmpty()) payload["path"] = path
+            val reply = connection.request("createWorkspace", payload) as? JSONObject
+            val ws = reply?.takeIf { it.optBoolean("success") }?.let { it.optJSONObject("workspace") ?: it.optJSONObject("group") }
+            val id = ws?.opt("id") as? String ?: throw HostError.BadReply((reply?.opt("error") as? String) ?: "createWorkspace")
+            return HostWorkspace(id, ws.opt("name") as? String ?: name, ws.opt("path") as? String, (ws.opt("createdAt") as? Number)?.toDouble())
+        }
+
+        suspend fun renameWorkspace(connection: HostConnection, id: String, name: String) =
+            expectSuccess("renameWorkspace", connection.request("renameWorkspace", mapOf("workspaceId" to id, "name" to name)))
+
+        /** Deletes the folder and ends every terminal in it (the host does that). */
+        suspend fun deleteWorkspace(connection: HostConnection, id: String) =
+            expectSuccess("deleteWorkspace", connection.request("deleteWorkspace", mapOf("workspaceId" to id)))
+
+        suspend fun renameSession(connection: HostConnection, id: String, name: String) =
+            expectSuccess("renameSession", connection.request("renameSession", mapOf("sessionId" to id, "name" to name)))
+
+        /** Moves a terminal into a folder, or out of every folder when `workspaceId` is null. */
+        suspend fun moveSession(connection: HostConnection, sessionId: String, workspaceId: String?) {
+            val payload = JSONObject().put("sessionId", sessionId).put("workspaceId", workspaceId ?: JSONObject.NULL)
+            expectSuccess("moveSession", connection.request("moveSession", payload))
+        }
+
+        private fun expectSuccess(event: String, reply: Any?) {
+            if ((reply as? JSONObject)?.optBoolean("success") != true) throw HostError.BadReply("$event: $reply")
+        }
+
+        suspend fun create(connection: HostConnection, name: String, cwd: String? = null, workspaceId: String? = null): TerminalSession {
             val payload = linkedMapOf<String, Any>("name" to name)
             cwd?.let { payload["cwd"] = it }
+            workspaceId?.let { payload["workspaceId"] = it }
             val reply = connection.request("createSession", payload) as? JSONObject
             val id = reply?.takeIf { it.optBoolean("success") }?.opt("sessionId") as? String
                 ?: throw HostError.BadReply("createSession: $reply")

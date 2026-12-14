@@ -35,11 +35,13 @@ kotlin { compilerOptions { jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarg
 dependencies {
     implementation(project(":transport"))
     implementation(project(":direct"))
+    implementation(project(":workspace"))
     implementation(libs.coroutines.android)
     implementation(platform(libs.compose.bom))
     implementation(libs.compose.ui)
     implementation(libs.compose.material3)
     implementation(libs.compose.icons)
+    implementation(libs.compose.icons.extended)
     implementation(libs.compose.tooling.preview)
     debugImplementation(libs.compose.tooling)
     implementation(libs.activity.compose)

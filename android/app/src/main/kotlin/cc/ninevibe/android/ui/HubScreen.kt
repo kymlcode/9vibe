@@ -1,0 +1,567 @@
+package cc.ninevibe.android.ui
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.ChevronRight
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Computer
+import androidx.compose.material.icons.filled.CreateNewFolder
+import androidx.compose.material.icons.filled.DesktopWindows
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material.icons.filled.Folder
+import androidx.compose.material.icons.filled.GridView
+import androidx.compose.material.icons.filled.MoreHoriz
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Terminal
+import androidx.compose.material.icons.filled.ViewAgenda
+import androidx.compose.material.icons.filled.ViewList
+import androidx.compose.material.icons.filled.ViewQuilt
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.LinkOff
+import androidx.compose.material.icons.filled.Link
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Icon
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import cc.ninevibe.android.R
+import cc.ninevibe.android.model.AppModel
+import cc.ninevibe.android.model.ComputerSession
+import cc.ninevibe.android.model.HubGrouping
+import cc.ninevibe.android.model.HubTab
+import cc.ninevibe.android.model.Phase
+import cc.ninevibe.android.store.Computer
+import cc.ninevibe.transport.TerminalSession
+import java.net.URI
+
+/** What the hub asks about before it acts. */
+private sealed class HubDialog {
+    data class RenameComputer(val c: Computer) : HubDialog()
+    data class DeleteComputer(val c: Computer) : HubDialog()
+    data class NewFolder(val c: Computer) : HubDialog()
+    data class RenameFolder(val c: Computer, val id: String, val name: String) : HubDialog()
+    data class DeleteFolder(val c: Computer, val id: String, val name: String) : HubDialog()
+    data class RenameSession(val c: Computer, val id: String, val name: String) : HubDialog()
+    data class CloseOthers(val c: Computer, val ids: List<String>) : HubDialog()
+    data class CloseWithFolder(val c: Computer, val terminalId: String, val folderId: String, val folderName: String) : HubDialog()
+}
+
+/** The home screen: the sessions of every computer, the remote desktop, the settings, and the dock between them (the iPhone's `HomeHubView`). */
+@Composable
+fun HubScreen(model: AppModel, onAdd: () -> Unit, onPairAgain: (Computer) -> Unit) {
+    val c = Hub.colors
+    var menu by remember { mutableStateOf<MenuSpec?>(null) }
+    var dialog by remember { mutableStateOf<HubDialog?>(null) }
+    val snackbar = remember { SnackbarHostState() }
+    val noticeSession = model.computers.firstNotNullOfOrNull { comp -> model.session(comp.id)?.takeIf { it.notice != null } }
+    val noticeText = noticeSession?.notice?.let { noticeString(it) }
+    LaunchedEffect(noticeSession?.notice) {
+        if (noticeText != null) { snackbar.showSnackbar(noticeText); noticeSession?.notice = null }
+    }
+
+    androidx.activity.compose.BackHandler(enabled = model.tab != HubTab.Sessions) { model.tab = HubTab.Sessions }
+    Box(Modifier.fillMaxSize().background(c.background)) {
+        Column(Modifier.fillMaxSize().statusBarsPadding()) {
+            when (model.tab) {
+                HubTab.Sessions -> {
+                    HubTopBar(model, onAdd)
+                    SessionsTab(model, onAdd, onPairAgain, { menu = it }, { dialog = it })
+                }
+                HubTab.Desktop -> DesktopTab(model, onAdd, onPairAgain)
+                HubTab.Settings -> SettingsTab(model, onAdd, { dialog = HubDialog.RenameComputer(it) }, { dialog = HubDialog.DeleteComputer(it) })
+            }
+        }
+        HubDock(model, Modifier.align(Alignment.BottomCenter))
+        SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).padding(bottom = 80.dp))
+    }
+    menu?.let { VibeMenuSheet(it, onDismiss = { menu = null }) }
+    HubDialogs(model, dialog) { dialog = null }
+}
+
+@Composable
+private fun HubTopBar(model: AppModel, onAdd: () -> Unit) {
+    val c = Hub.colors
+    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(stringResource(R.string.app_name), fontSize = 20.sp, fontWeight = FontWeight.Bold, color = c.foreground)
+        Spacer(Modifier.width(8.dp))
+        StatusDot(CalmStatus.tone(model.activeSession))
+        Spacer(Modifier.weight(1f))
+        BarButton(if (model.gridMode) Icons.Default.ViewList else Icons.Default.GridView, stringResource(if (model.gridMode) R.string.hub_list_view else R.string.hub_grid_view)) { model.chooseGridMode(!model.gridMode) }
+        BarButton(Icons.Default.Add, stringResource(R.string.add_computer), onAdd)
+    }
+}
+
+@Composable
+internal fun BarButton(icon: ImageVector, label: String, onClick: () -> Unit) {
+    Box(Modifier.size(40.dp).clip(CircleShape).clickable(onClick = onClick), contentAlignment = Alignment.Center) {
+        Icon(icon, label, tint = Hub.colors.foreground.copy(alpha = 0.85f), modifier = Modifier.size(22.dp))
+    }
+}
+
+/** The floating capsule: Sessions, Canvas, Desktop, Settings. */
+@Composable
+private fun HubDock(model: AppModel, modifier: Modifier) {
+    val c = Hub.colors
+    Row(
+        modifier.navigationBarsPadding().padding(bottom = 10.dp).clip(CircleShape).background(c.elevated)
+            .border(0.7.dp, c.border, CircleShape).padding(horizontal = 6.dp, vertical = 5.dp),
+        horizontalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+        DockItem(Icons.Default.Terminal, stringResource(R.string.hub_tab_sessions), model.tab == HubTab.Sessions) { model.tab = HubTab.Sessions }
+        DockItem(Icons.Default.ViewQuilt, stringResource(R.string.hub_tab_canvas), false) {
+            (model.active ?: model.computers.firstOrNull())?.let { model.openCanvas(it) }
+        }
+        DockItem(Icons.Default.DesktopWindows, stringResource(R.string.hub_tab_desktop), model.tab == HubTab.Desktop) {
+            if (model.activeSession == null) (model.active ?: model.computers.firstOrNull())?.let { model.activate(it) }
+            model.tab = HubTab.Desktop
+        }
+        DockItem(Icons.Default.Settings, stringResource(R.string.hub_tab_settings), model.tab == HubTab.Settings) { model.tab = HubTab.Settings }
+    }
+}
+
+@Composable
+private fun DockItem(icon: ImageVector, label: String, selected: Boolean, onClick: () -> Unit) {
+    val c = Hub.colors
+    Column(
+        Modifier.clip(CircleShape).background(if (selected) c.accent.copy(alpha = 0.16f) else Color.Transparent)
+            .clickable(onClick = onClick).padding(horizontal = 14.dp, vertical = 6.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Icon(icon, null, tint = if (selected) c.accent else c.muted, modifier = Modifier.size(20.dp))
+        Text(label, fontSize = 10.sp, fontWeight = FontWeight.Medium, color = if (selected) c.accent else c.muted, maxLines = 1)
+    }
+}
+
+// sessions tab
+
+@Composable
+private fun SessionsTab(model: AppModel, onAdd: () -> Unit, onPairAgain: (Computer) -> Unit, showMenu: (MenuSpec) -> Unit, ask: (HubDialog) -> Unit) {
+    val c = Hub.colors
+    var collapsedComputers by remember { mutableStateOf(setOf<String>()) }
+    var collapsedGroups by remember { mutableStateOf(setOf<String>()) }
+    if (model.computers.isEmpty()) {
+        Column(Modifier.fillMaxSize().padding(32.dp), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
+            Text(stringResource(R.string.no_computers_title), fontSize = 20.sp, fontWeight = FontWeight.SemiBold, color = c.foreground)
+            Spacer(Modifier.height(12.dp))
+            Text(stringResource(R.string.no_computers_body), textAlign = TextAlign.Center, color = c.muted)
+            Spacer(Modifier.height(20.dp))
+            Pill(stringResource(R.string.add_computer), icon = Icons.Default.Add, active = true, fontSize = 14f, onClick = onAdd)
+        }
+        return
+    }
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 4.dp, bottom = 96.dp)) {
+        model.computers.forEach { computer ->
+            computerSection(model, computer, collapsedComputers, { id -> collapsedComputers = collapsedComputers.toggle(id) }, collapsedGroups,
+                { key -> collapsedGroups = collapsedGroups.toggle(key) }, onPairAgain, showMenu, ask)
+        }
+    }
+}
+
+private fun Set<String>.toggle(x: String) = if (x in this) this - x else this + x
+
+private fun LazyListScope.computerSection(
+    model: AppModel,
+    computer: Computer,
+    collapsed: Set<String>,
+    toggleComputer: (String) -> Unit,
+    collapsedGroups: Set<String>,
+    toggleGroup: (String) -> Unit,
+    onPairAgain: (Computer) -> Unit,
+    showMenu: (MenuSpec) -> Unit,
+    ask: (HubDialog) -> Unit,
+) {
+    val session = model.session(computer.id)
+    val expanded = computer.id !in collapsed
+    item(key = "computer-${computer.id}") { ComputerHeader(model, computer, session, expanded, { toggleComputer(computer.id) }, showMenu, ask) }
+    if (!expanded) return
+    val phase = session?.phase ?: Phase.Idle
+    when (phase) {
+        Phase.Idle -> item(key = "idle-${computer.id}") {
+            StatusCard {
+                Pill(stringResource(R.string.hub_connect), icon = Icons.Default.Link, active = true, fontSize = 13f) { model.connect(computer) }
+            }
+        }
+        Phase.Connecting -> {
+            item(key = "connecting-${computer.id}") { StatusCard { PatientLoading(LoadingKind.Computer(displayName(computer)), compact = true) } }
+            if (session?.hasLoadedTerminals == true) groupItems(model, computer, session, collapsedGroups, toggleGroup, showMenu, ask, dimmed = true)
+        }
+        Phase.AwaitingApproval -> item(key = "approval-${computer.id}") {
+            val c = Hub.colors
+            StatusCard {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(stringResource(R.string.hub_awaiting_title), fontWeight = FontWeight.SemiBold, fontSize = 14.sp, color = c.foreground)
+                    Text(stringResource(R.string.hub_awaiting_body), fontSize = 12.sp, color = c.muted)
+                    session?.let {
+                        Text(stringResource(R.string.hub_device_code_label), fontSize = 11.sp, color = c.muted)
+                        Text(CalmStatus.deviceCode(it.deviceId), fontSize = 15.sp, fontWeight = FontWeight.SemiBold, fontFamily = FontFamily.Monospace, color = c.foreground)
+                    }
+                }
+            }
+        }
+        is Phase.Failed -> {
+            item(key = "failed-${computer.id}") {
+                val c = Hub.colors
+                StatusCard {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(failureText(phase.failure), fontSize = 13.sp, color = c.foreground)
+                        if (session?.reconnecting == true) {
+                            PatientLoading(LoadingKind.Reconnecting, compact = true)
+                            Pill(stringResource(R.string.hub_reconnect_now), icon = Icons.Default.Refresh) { session.connect() }
+                        } else {
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                if (phase.failure.needsPairing) Pill(stringResource(R.string.pair_again), icon = Icons.Default.Add, active = true, fontSize = 13f) { onPairAgain(computer) }
+                                else Pill(stringResource(R.string.hub_reconnect), icon = Icons.Default.Refresh, active = true, fontSize = 13f) { model.connect(computer) }
+                            }
+                        }
+                    }
+                }
+            }
+            if (session?.hasLoadedTerminals == true) groupItems(model, computer, session, collapsedGroups, toggleGroup, showMenu, ask, dimmed = true)
+        }
+        Phase.Connected -> groupItems(model, computer, session!!, collapsedGroups, toggleGroup, showMenu, ask, dimmed = false)
+    }
+}
+
+@Composable
+private fun StatusCard(content: @Composable () -> Unit) {
+    val c = Hub.colors
+    Box(Modifier.fillMaxWidth().padding(start = 28.dp, end = 8.dp, top = 4.dp, bottom = 6.dp).hubCard(c).padding(12.dp)) { content() }
+}
+
+@Composable
+private fun ComputerHeader(model: AppModel, computer: Computer, session: ComputerSession?, expanded: Boolean, toggle: () -> Unit, showMenu: (MenuSpec) -> Unit, ask: (HubDialog) -> Unit) {
+    val c = Hub.colors
+    val phase = session?.phase ?: Phase.Idle
+    val connected = phase == Phase.Connected
+    val title = displayName(computer)
+    val spec = computerMenu(model, computer, session, ask)
+    Row(Modifier.fillMaxWidth().padding(top = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.weight(1f).clickable(onClick = toggle).padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+            Icon(if (expanded) Icons.Default.ExpandMore else Icons.Default.ChevronRight, null, tint = c.muted, modifier = Modifier.size(18.dp))
+            Spacer(Modifier.width(4.dp))
+            Icon(Icons.Default.Computer, null, tint = c.foreground.copy(alpha = 0.85f), modifier = Modifier.size(20.dp))
+            Spacer(Modifier.width(7.dp))
+            StatusDot(CalmStatus.tone(session))
+            Spacer(Modifier.width(7.dp))
+            Column(Modifier.weight(1f, fill = false)) {
+                Text(title, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = c.foreground, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                if (!connected) {
+                    val host = try { URI(computer.serverUrl).host } catch (_: Exception) { null }
+                    host?.let { Text(it, fontSize = 11.sp, color = c.muted, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                }
+            }
+        }
+        if (connected) {
+            BarButton(Icons.Default.CreateNewFolder, stringResource(R.string.hub_new_folder)) { ask(HubDialog.NewFolder(computer)) }
+            BarButton(Icons.Default.Folder, stringResource(R.string.hub_files)) { model.openFiles(computer) }
+        }
+        BarButton(Icons.Default.MoreHoriz, stringResource(R.string.more)) { showMenu(spec) }
+    }
+}
+
+@Composable
+private fun computerMenu(model: AppModel, computer: Computer, session: ComputerSession?, ask: (HubDialog) -> Unit): MenuSpec {
+    val phase = session?.phase ?: Phase.Idle
+    val connected = phase == Phase.Connected
+    val ungrouped = if (session != null) HubGrouping.ungroupedIds(session.hostTerminals, session.folders) else emptyList()
+    val first = buildList {
+        add(MenuItem("canvas", stringResource(R.string.hub_open_canvas), icon = Icons.Default.ViewQuilt) { model.openCanvas(computer) })
+        add(MenuItem("desktop", stringResource(R.string.hub_remote_desktop), icon = Icons.Default.DesktopWindows) { model.activate(computer); model.tab = HubTab.Desktop })
+        if (connected) {
+            add(MenuItem("folder", stringResource(R.string.hub_new_folder), icon = Icons.Default.CreateNewFolder) { ask(HubDialog.NewFolder(computer)) })
+            add(MenuItem("terminal", stringResource(R.string.new_terminal), icon = Icons.Default.Add) { model.newTerminal(computer, null) })
+            if (ungrouped.isNotEmpty()) add(MenuItem("closeothers", stringResource(R.string.hub_close_all_other), icon = Icons.Default.Close, destructive = true) { ask(HubDialog.CloseOthers(computer, ungrouped)) })
+        }
+    }
+    val second = buildList {
+        add(MenuItem("rename", stringResource(R.string.hub_rename_computer), icon = Icons.Default.Edit) { ask(HubDialog.RenameComputer(computer)) })
+        when {
+            connected -> {
+                add(MenuItem("refresh", stringResource(R.string.hub_refresh), icon = Icons.Default.Refresh) { session?.refresh() })
+                add(MenuItem("disconnect", stringResource(R.string.hub_disconnect), icon = Icons.Default.LinkOff) { model.disconnect(computer) })
+            }
+            phase is Phase.Failed -> add(MenuItem("reconnect", stringResource(R.string.hub_reconnect), icon = Icons.Default.Refresh) { model.connect(computer) })
+            phase == Phase.Idle -> add(MenuItem("connect", stringResource(R.string.hub_connect), icon = Icons.Default.Link) { model.connect(computer) })
+            else -> {}
+        }
+    }
+    return MenuSpec(
+        title = displayName(computer),
+        icon = Icons.Default.Computer,
+        sections = listOf(
+            MenuSection("main", first), MenuSection("manage", second),
+            MenuSection("delete", listOf(MenuItem("delete", stringResource(R.string.hub_delete), icon = Icons.Default.Delete, destructive = true) { ask(HubDialog.DeleteComputer(computer)) })),
+        ),
+    )
+}
+
+// terminals of one computer
+
+private fun LazyListScope.groupItems(
+    model: AppModel,
+    computer: Computer,
+    session: ComputerSession,
+    collapsedGroups: Set<String>,
+    toggleGroup: (String) -> Unit,
+    showMenu: (MenuSpec) -> Unit,
+    ask: (HubDialog) -> Unit,
+    dimmed: Boolean,
+) {
+    val groups = HubGrouping.groups(session.hostTerminals, session.folders, WORKSPACE_TITLE, OTHER_TITLE)
+    groups.forEach { group ->
+        val key = "${computer.id}:${group.id}"
+        val expanded = key !in collapsedGroups
+        item(key = "group-$key") { GroupHeader(model, computer, session, group, expanded, { toggleGroup(key) }, showMenu, ask, dimmed) }
+        if (!expanded) return@forEach
+        if (model.gridMode) {
+            group.sessions.chunked(2).forEachIndexed { i, pair ->
+                item(key = "grid-$key-$i") {
+                    Row(Modifier.fillMaxWidth().padding(start = 18.dp, top = 4.dp, bottom = 4.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        pair.forEach { t -> Box(Modifier.weight(1f)) { SessionCard(model, computer, session, group, t, showMenu, ask, dimmed) } }
+                        if (pair.size == 1) Spacer(Modifier.weight(1f))
+                    }
+                }
+            }
+        } else {
+            group.sessions.forEach { t ->
+                item(key = "row-$key-${t.id}") { SessionRow(model, computer, session, group, t, showMenu, ask, dimmed) }
+            }
+        }
+    }
+}
+
+// The folder titles for the two fallback groups (read once per recomposition of the list).
+private const val WORKSPACE_TITLE = "\u0000workspace"
+private const val OTHER_TITLE = "\u0000other"
+
+@Composable
+private fun groupTitle(group: HubGrouping.Group): String = when (group.title) {
+    WORKSPACE_TITLE -> stringResource(R.string.hub_workspace)
+    OTHER_TITLE -> stringResource(R.string.hub_other_terminals)
+    else -> group.title
+}
+
+@Composable
+private fun GroupHeader(
+    model: AppModel, computer: Computer, session: ComputerSession, group: HubGrouping.Group, expanded: Boolean,
+    toggle: () -> Unit, showMenu: (MenuSpec) -> Unit, ask: (HubDialog) -> Unit, dimmed: Boolean,
+) {
+    val c = Hub.colors
+    val title = groupTitle(group)
+    val connected = session.phase == Phase.Connected
+    val isOtherWithSessions = connected && group.workspaceId == null && group.sessions.isNotEmpty()
+    val groupSpec: MenuSpec? = if (connected) {
+        val main = buildList {
+            add(MenuItem("new", stringResource(R.string.new_terminal), icon = Icons.Default.Add) { model.newTerminal(computer, group) })
+            if (isOtherWithSessions) add(MenuItem("closeall", stringResource(R.string.hub_close_all_other), icon = Icons.Default.Close, destructive = true) { ask(HubDialog.CloseOthers(computer, group.sessions.map { it.id })) })
+            group.path?.let { path -> add(MenuItem("folder", stringResource(R.string.hub_open_folder), icon = Icons.Default.Folder) { model.openFiles(computer, path) }) }
+        }
+        val manage = if (group.workspaceId != null) listOf(
+            MenuItem("rename", stringResource(R.string.hub_rename_folder), icon = Icons.Default.Edit) { ask(HubDialog.RenameFolder(computer, group.workspaceId, group.title)) },
+            MenuItem("delete", stringResource(R.string.hub_delete_folder), icon = Icons.Default.Delete, destructive = true) { ask(HubDialog.DeleteFolder(computer, group.workspaceId, group.title)) },
+        ) else emptyList()
+        MenuSpec(title, listOf(MenuSection("main", main), MenuSection("manage", manage)), computer.name.ifEmpty { null }, Icons.Default.Folder)
+    } else null
+    Row(Modifier.fillMaxWidth().padding(start = 18.dp, top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.weight(1f).clickable(onClick = toggle).padding(vertical = 5.dp), verticalAlignment = Alignment.CenterVertically) {
+            Icon(if (expanded) Icons.Default.ExpandMore else Icons.Default.ChevronRight, null, tint = c.muted, modifier = Modifier.size(14.dp))
+            Spacer(Modifier.width(4.dp))
+            Icon(if (group.workspaceId == null) Icons.Default.Terminal else Icons.Default.Folder, null, tint = c.muted, modifier = Modifier.size(15.dp))
+            Spacer(Modifier.width(6.dp))
+            Text(title.uppercase(), fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = c.foreground.copy(alpha = 0.9f), maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+            Spacer(Modifier.width(6.dp))
+            Text("${group.sessions.size}", fontSize = 11.sp, fontFamily = FontFamily.Monospace, color = c.muted)
+        }
+        if (isOtherWithSessions) {
+            Pill(stringResource(R.string.hub_close_all), icon = Icons.Default.Close) { ask(HubDialog.CloseOthers(computer, group.sessions.map { it.id })) }
+            Spacer(Modifier.width(6.dp))
+        }
+        if (connected) {
+            BarButton(Icons.Default.Add, stringResource(R.string.new_terminal)) { model.newTerminal(computer, group) }
+            BarButton(Icons.Default.MoreHoriz, stringResource(R.string.more)) { showMenu(groupSpec!!) }
+        }
+    }
+}
+
+@Composable
+private fun sessionMenu(model: AppModel, computer: Computer, session: ComputerSession, group: HubGrouping.Group, t: TerminalSession.Summary, inCanvas: Boolean, ask: (HubDialog) -> Unit): MenuSpec {
+    val title = HubGrouping.displayTitle(t.name, stringResource(R.string.tab_terminal))
+    val main = listOf(
+        MenuItem("open", stringResource(R.string.hub_open_in_canvas), icon = Icons.Default.ViewQuilt) { model.openTerminal(computer, t.id) },
+        MenuItem("add", stringResource(R.string.hub_add_to_canvas), icon = Icons.Default.Add, disabled = inCanvas) { model.addTerminalToCanvas(computer, t.id) },
+        MenuItem("rename", stringResource(R.string.hub_rename_session), icon = Icons.Default.Edit) { ask(HubDialog.RenameSession(computer, t.id, title)) },
+    )
+    val close = buildList {
+        add(MenuItem("close", stringResource(R.string.hub_close_terminal), icon = Icons.Default.Close, destructive = true) { session.closeTerminal(t.id) })
+        if (group.workspaceId != null) add(MenuItem("closefolder", stringResource(R.string.hub_close_and_delete_folder), icon = Icons.Default.Delete, destructive = true) {
+            ask(HubDialog.CloseWithFolder(computer, t.id, group.workspaceId, group.title))
+        })
+    }
+    return MenuSpec(title, listOf(MenuSection("main", main), MenuSection("close", close)), computer.name.ifEmpty { null }, Icons.Default.Terminal)
+}
+
+@Composable
+private fun SessionRow(
+    model: AppModel, computer: Computer, session: ComputerSession, group: HubGrouping.Group, t: TerminalSession.Summary,
+    showMenu: (MenuSpec) -> Unit, ask: (HubDialog) -> Unit, dimmed: Boolean,
+) {
+    val c = Hub.colors
+    @Suppress("UNUSED_EXPRESSION") model.workspaceTick
+    val inCanvas = model.workspaceIn(computer.id)?.let { ws -> ws.workspace.holder(t.id, null) != null } == true
+    val title = HubGrouping.displayTitle(t.name, stringResource(R.string.tab_terminal))
+    val spec = sessionMenu(model, computer, session, group, t, inCanvas, ask)
+    Row(
+        Modifier.fillMaxWidth().padding(start = 18.dp, top = 2.dp, bottom = 2.dp).alphaIf(dimmed).clip(RoundedCornerShape(10.dp))
+            .clickable(enabled = !dimmed) { model.openTerminal(computer, t.id) }.padding(start = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        StatusDot(if (dimmed) Tone.Idle else Tone.Connected, 6.dp)
+        Spacer(Modifier.width(8.dp))
+        Icon(Icons.Default.Terminal, null, tint = c.muted, modifier = Modifier.size(15.dp))
+        Spacer(Modifier.width(7.dp))
+        Text(title, fontSize = 15.sp, color = c.foreground, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+        if (inCanvas) Icon(Icons.Default.ViewQuilt, stringResource(R.string.hub_in_canvas), tint = c.accent, modifier = Modifier.size(14.dp))
+        BarButton(Icons.Default.MoreHoriz, stringResource(R.string.more)) { showMenu(spec) }
+    }
+}
+
+private fun Modifier.alphaIf(dimmed: Boolean): Modifier = if (dimmed) this.alpha(0.5f) else this
+
+@Composable
+private fun SessionCard(
+    model: AppModel, computer: Computer, session: ComputerSession, group: HubGrouping.Group, t: TerminalSession.Summary,
+    showMenu: (MenuSpec) -> Unit, ask: (HubDialog) -> Unit, dimmed: Boolean,
+) {
+    val c = Hub.colors
+    @Suppress("UNUSED_EXPRESSION") model.workspaceTick
+    val inCanvas = model.workspaceIn(computer.id)?.let { ws -> ws.workspace.holder(t.id, null) != null } == true
+    val title = HubGrouping.displayTitle(t.name, stringResource(R.string.tab_terminal))
+    val spec = sessionMenu(model, computer, session, group, t, inCanvas, ask)
+    val justNow = stringResource(R.string.hub_just_now)
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    val age = HubGrouping.relativeTime(t.createdAt, System.currentTimeMillis(), justNow, { n -> ctx.getString(R.string.hub_minutes_short, n) }, { n -> ctx.getString(R.string.hub_hours_short, n) })
+    Column(
+        Modifier.fillMaxWidth().alphaIf(dimmed).clip(RoundedCornerShape(10.dp)).background(c.elevated)
+            .border(if (inCanvas) 1.dp else 0.7.dp, if (inCanvas) c.accent.copy(alpha = 0.6f) else c.border, RoundedCornerShape(10.dp))
+            .clickable(enabled = !dimmed) { model.openTerminal(computer, t.id) },
+    ) {
+        Row(Modifier.fillMaxWidth().height(28.dp).background(c.surface).padding(start = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            listOf(Color(0xFFFF5F57), Color(0xFFFEBC2E), Color(0xFF28C840)).forEach { Box(Modifier.size(6.dp).clip(CircleShape).background(it)); Spacer(Modifier.width(4.dp)) }
+            Text(title, Modifier.weight(1f).padding(start = 4.dp), fontSize = 11.sp, fontWeight = FontWeight.Medium, color = c.foreground, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Box(Modifier.size(28.dp).clickable { showMenu(spec) }, contentAlignment = Alignment.Center) { Icon(Icons.Default.MoreHoriz, stringResource(R.string.more), tint = c.muted, modifier = Modifier.size(16.dp)) }
+        }
+        Column(Modifier.fillMaxWidth().height(116.dp).padding(10.dp), verticalArrangement = Arrangement.SpaceBetween) {
+            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                Text(t.cwd ?: "~", fontSize = 10.sp, fontFamily = FontFamily.Monospace, color = c.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text("$ " + (t.agent ?: stringResource(R.string.hub_shell)), fontSize = 11.sp, fontFamily = FontFamily.Monospace, color = c.foreground.copy(alpha = 0.85f), maxLines = 1)
+            }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                StatusDot(if (dimmed) Tone.Idle else Tone.Connected, 6.dp)
+                age?.let { Text(it, Modifier.padding(start = 6.dp), fontSize = 10.sp, color = c.muted) }
+                Spacer(Modifier.weight(1f))
+                if (inCanvas) Icon(Icons.Default.ViewQuilt, stringResource(R.string.hub_in_canvas), tint = c.accent, modifier = Modifier.size(13.dp))
+            }
+        }
+    }
+}
+
+// dialogs
+
+@Composable
+private fun HubDialogs(model: AppModel, dialog: HubDialog?, dismiss: () -> Unit) {
+    when (dialog) {
+        null -> {}
+        is HubDialog.RenameComputer -> NameDialog(stringResource(R.string.hub_rename_computer), stringResource(R.string.hub_computer_name), dialog.c.name, dismiss) { model.rename(dialog.c, it) }
+        is HubDialog.DeleteComputer -> ConfirmDialog(stringResource(R.string.delete_confirm, displayName(dialog.c)), stringResource(R.string.hub_delete), dismiss) { model.delete(dialog.c) }
+        is HubDialog.NewFolder -> NewFolderDialog(dismiss) { name, path -> model.session(dialog.c.id)?.createFolder(name, path) }
+        is HubDialog.RenameFolder -> NameDialog(stringResource(R.string.hub_rename_folder), stringResource(R.string.hub_folder_name), dialog.name, dismiss) { model.session(dialog.c.id)?.renameFolder(dialog.id, it) }
+        is HubDialog.DeleteFolder -> ConfirmDialog(stringResource(R.string.hub_delete_folder_confirm, dialog.name), stringResource(R.string.hub_delete_folder), dismiss) { model.session(dialog.c.id)?.deleteFolder(dialog.id) }
+        is HubDialog.RenameSession -> NameDialog(stringResource(R.string.hub_rename_session), stringResource(R.string.hub_session_name), dialog.name, dismiss) { model.session(dialog.c.id)?.renameTerminal(dialog.id, it) }
+        is HubDialog.CloseOthers -> ConfirmDialog(stringResource(R.string.hub_close_others_info), stringResource(R.string.hub_close_all_other), dismiss) { model.session(dialog.c.id)?.closeOthers(null, dialog.ids) }
+        is HubDialog.CloseWithFolder -> ConfirmDialog(stringResource(R.string.hub_delete_folder_confirm, dialog.folderName), stringResource(R.string.hub_close_and_delete_folder), dismiss) { model.session(dialog.c.id)?.deleteFolder(dialog.folderId) }
+    }
+}
+
+@Composable
+internal fun NameDialog(title: String, label: String, initial: String, dismiss: () -> Unit, save: (String) -> Unit) {
+    var text by remember { mutableStateOf(initial) }
+    AlertDialog(
+        onDismissRequest = dismiss,
+        title = { Text(title) },
+        text = { OutlinedTextField(text, { text = it }, label = { Text(label) }, singleLine = true) },
+        confirmButton = { TextButton(onClick = { save(text.trim()); dismiss() }, enabled = text.isNotBlank()) { Text(stringResource(R.string.save)) } },
+        dismissButton = { TextButton(onClick = dismiss) { Text(stringResource(R.string.cancel)) } },
+    )
+}
+
+@Composable
+internal fun ConfirmDialog(message: String, action: String, dismiss: () -> Unit, confirm: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = dismiss,
+        text = { Text(message) },
+        confirmButton = { TextButton(onClick = { confirm(); dismiss() }) { Text(action) } },
+        dismissButton = { TextButton(onClick = dismiss) { Text(stringResource(R.string.cancel)) } },
+    )
+}
+
+@Composable
+private fun NewFolderDialog(dismiss: () -> Unit, create: (String, String?) -> Unit) {
+    var name by remember { mutableStateOf("") }
+    var path by remember { mutableStateOf("") }
+    AlertDialog(
+        onDismissRequest = dismiss,
+        title = { Text(stringResource(R.string.hub_new_folder)) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(name, { name = it }, label = { Text(stringResource(R.string.hub_folder_name)) }, singleLine = true)
+                OutlinedTextField(path, { path = it }, label = { Text(stringResource(R.string.hub_folder_path)) }, singleLine = true)
+            }
+        },
+        confirmButton = { TextButton(onClick = { create(name.trim(), path.trim().ifEmpty { null }); dismiss() }, enabled = name.isNotBlank() || path.isNotBlank()) { Text(stringResource(R.string.hub_create)) } },
+        dismissButton = { TextButton(onClick = dismiss) { Text(stringResource(R.string.cancel)) } },
+    )
+}

@@ -1,7 +1,6 @@
 package cc.ninevibe.android.model
 
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import cc.ninevibe.android.store.Computer
@@ -19,6 +18,7 @@ import cc.ninevibe.transport.HostKeys
 import cc.ninevibe.transport.PairingError
 import cc.ninevibe.transport.PairingFlow
 import cc.ninevibe.transport.RejectReason
+import cc.ninevibe.transport.RemoteWorkspaceSync
 import cc.ninevibe.transport.TerminalSession
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -72,7 +72,7 @@ sealed class Phase {
 class ComputerSession(
     computer: Computer,
     private val secrets: Secrets,
-    private val deviceId: String,
+    val deviceId: String,
     private val scope: CoroutineScope,
     private val onComputerChanged: (Computer) -> Unit,
     private val makeBackend: (URI) -> BackendClient = { BackendClient(it) },
@@ -86,11 +86,23 @@ class ComputerSession(
     /** The back-off loop is running (the failed card says so instead of offering Retry). */
     var reconnecting by mutableStateOf(false)
         private set
-    val terminals = mutableStateListOf<TerminalController>()
-    var selectedId by mutableStateOf<String?>(null)
+    /** The terminals of this computer as the host lists them (companions left out), in the host's own order. */
+    var hostTerminals by mutableStateOf<List<TerminalSession.Summary>>(emptyList())
+        private set
+    /** The computer's workspace folders (named groups of terminals). */
+    var folders by mutableStateOf<List<TerminalSession.HostWorkspace>>(emptyList())
+        private set
+    /** True once the terminal list came from the host at least once on the current or an earlier link (the hub shows it dimmed while reconnecting). */
+    var hasLoadedTerminals by mutableStateOf(false)
         private set
     var busy by mutableStateOf(false)
         private set
+    /** The host's terminals changed (or the link came up): the workspace on screen follows. */
+    var onTerminalsChanged: (() -> Unit)? = null
+    /** The link was admitted and the terminals loaded. */
+    var onConnected: (() -> Unit)? = null
+    /** Another device saved the workspace (`workspace:updated`). */
+    var onWorkspaceUpdate: ((RemoteWorkspaceSync.LiveUpdate) -> Unit)? = null
     /** A terminal action that failed, shown once. */
     var notice by mutableStateOf<String?>(null)
 
@@ -101,8 +113,6 @@ class ComputerSession(
     private var reconnectJob: Job? = null
     private var reconnectLoop = 0
     private var refreshJob: Job? = null
-
-    val selected: TerminalController? get() = terminals.firstOrNull { it.terminalId == selectedId }
 
     /** The admitted connection, null while there is none (the remote desktop asks for it on every start). */
     val liveConnection: HostConnection? get() = connection?.takeIf { phase == Phase.Connected }
@@ -163,6 +173,12 @@ class ComputerSession(
         } else {
             stopWatchingNetwork?.invoke(); stopWatchingNetwork = null
         }
+    }
+
+    /** A rename (or any change made outside) of the stored entry; the keys and the code state stay the session's own. */
+    fun updateComputer(changed: Computer) {
+        if (changed.id != computer.id) return
+        computer = computer.copy(name = changed.name)
     }
 
     // connecting
@@ -253,13 +269,18 @@ class ComputerSession(
         subscriptions.forEach { it.cancel() }
         subscriptions = listOf("sessionsChanged", "sessionClosed", "session-renamed").map { event ->
             conn.on(event) { scope.launch { if (connection === conn && phase == Phase.Connected) refreshTerminals(conn) } }
-        } + conn.on("serverInfo") { scope.launch { if (connection === conn) direct?.relayReady() } }
-        val ok = loadTerminals(conn, createIfNone = true)
+        } + conn.on("serverInfo") { scope.launch { if (connection === conn) direct?.relayReady() } } +
+            conn.on("workspace:updated") { items ->
+                val update = RemoteWorkspaceSync.parseUpdate(items) ?: return@on
+                scope.launch { if (connection === conn && phase == Phase.Connected) onWorkspaceUpdate?.invoke(update) }
+            }
+        val ok = loadTerminals(conn)
         if (connection !== conn) return
         if (!ok || conn.state != HostConnection.State.Admitted) { connectionLost(); return }
         phase = Phase.Connected
-        bindSelected(conn)
+        bindWanted(conn)
         direct?.relayReady()
+        onConnected?.invoke()
     }
 
     private fun stateChanged(state: HostConnection.State, conn: HostConnection) {
@@ -275,7 +296,7 @@ class ComputerSession(
     private fun connectionLost() {
         subscriptions.forEach { it.cancel() }
         subscriptions = emptyList()
-        unbindCurrent()
+        unbindAll()
         val old = connection
         connection = null                // first: its close callback must find itself stale
         old?.close()
@@ -330,7 +351,7 @@ class ComputerSession(
                         catch (e: CancellationException) { throw e } catch (_: Exception) { false }
                     if (connection !== conn || phase != Phase.Connected) return@launch
                     if (!alive) { connectionLost(); return@launch }
-                    boundSession?.let { s -> try { s.catchUp() } catch (e: CancellationException) { throw e } catch (_: Exception) {} }
+                    bound.values.toList().forEach { b -> try { b.session.catchUp() } catch (e: CancellationException) { throw e } catch (_: Exception) {} }
                 }
             }
             else -> {}
@@ -347,7 +368,7 @@ class ComputerSession(
         refreshJob?.cancel()
         subscriptions.forEach { it.cancel() }
         subscriptions = emptyList()
-        unbindCurrent()
+        unbindAll()
         val old = connection
         connection = null
         old?.close()
@@ -358,123 +379,159 @@ class ComputerSession(
 
     fun dispose() {
         disconnect()
-        terminals.forEach { it.close() }
-        terminals.clear()
+        controllers.values.forEach { it.close() }
+        controllers.clear()
         desktopModel?.release(); desktopModel = null
-        selectedId = null
     }
 
     // terminals
 
-    /** The one terminal joined right now (the one on screen), and on which connection. */
-    private var boundId: String? = null
-    private var boundSession: TerminalSession? = null
-    private var boundConn: HostConnection? = null
+    /** One emulator per terminal that a block shows; kept across reconnects so the screen stays while the link comes back. */
+    private val controllers = mutableMapOf<String, TerminalController>()
+    /** The terminals a canvas wants joined right now (the blocks showing them), set by the screen. */
+    private var wanted = emptySet<String>()
+    private class Bound(val session: TerminalSession, val conn: HostConnection)
+    private val bound = mutableMapOf<String, Bound>()
 
-    private suspend fun loadTerminals(conn: HostConnection, createIfNone: Boolean): Boolean {
-        var rows = try { TerminalSession.list(conn).filter { it.companionOf == null } } catch (_: Exception) { return false }
-        if (rows.isEmpty() && createIfNone) {
-            val made = try { TerminalSession.create(conn, DEFAULT_NAME) } catch (_: Exception) { return false }
-            rows = listOf(TerminalSession.Summary(made.id, DEFAULT_NAME, null, null, null))
-        }
+    /** The emulator of a terminal the host lists, made on first ask; null for an id the host does not know. */
+    fun controller(id: String): TerminalController? {
+        controllers[id]?.let { return it }
+        val row = hostTerminals.firstOrNull { it.id == id } ?: return null
+        return TerminalController(id, row.name).also { controllers[id] = it; connection?.takeIf { phase == Phase.Connected }?.let(::bindWanted) }
+    }
+
+    fun summary(id: String?): TerminalSession.Summary? = id?.let { i -> hostTerminals.firstOrNull { it.id == i } }
+
+    /** Joins the terminals of `ids` (and lets go of the others). Main thread. */
+    fun setWanted(ids: Set<String>) {
+        if (ids == wanted) return
+        wanted = ids
+        connection?.takeIf { phase == Phase.Connected }?.let(::bindWanted)
+    }
+
+    private suspend fun loadTerminals(conn: HostConnection): Boolean {
+        val rows = try { TerminalSession.list(conn).filter { it.companionOf == null } } catch (_: Exception) { return false }
+        // An older host may not know folders: the list stays as it was.
+        val groups = try { TerminalSession.listWorkspaces(conn) } catch (e: CancellationException) { throw e } catch (_: Exception) { folders }
         if (connection !== conn) return false
+        folders = groups
         sync(rows)
         return true
     }
 
     private fun sync(rows: List<TerminalSession.Summary>) {
+        hostTerminals = rows
+        hasLoadedTerminals = true
         val ids = rows.map { it.id }.toSet()
-        terminals.filter { it.terminalId !in ids }.forEach { gone ->
-            if (gone.terminalId == boundId) unbindCurrent()
-            gone.close(); terminals.remove(gone)
+        controllers.keys.filter { it !in ids }.forEach { gone ->
+            bound.remove(gone)?.let { controllers[gone]?.unbind() }
+            controllers.remove(gone)?.close()
         }
-        for (row in rows) {
-            val existing = terminals.firstOrNull { it.terminalId == row.id }
-            if (existing != null) existing.name = row.name else terminals.add(TerminalController(row.id, row.name))
-        }
-        if (selectedId == null || terminals.none { it.terminalId == selectedId }) selectedId = terminals.firstOrNull()?.terminalId
+        for (row in rows) controllers[row.id]?.name = row.name
+        onTerminalsChanged?.invoke()
     }
+
+    /** Asks the computer for its terminals and folders again (the hub's Refresh). */
+    fun refresh() { connection?.takeIf { phase == Phase.Connected }?.let(::refreshTerminals) }
 
     private fun refreshTerminals(conn: HostConnection) {
         refreshJob?.cancel()
         refreshJob = scope.launch {
-            if (!loadTerminals(conn, createIfNone = false)) return@launch
-            if (selectedId != boundId) { unbindCurrent(); bindSelected(conn) }
+            if (!loadTerminals(conn)) return@launch
+            bindWanted(conn)
         }
     }
 
-    private fun bindSelected(conn: HostConnection) {
-        val ctrl = selected ?: return
-        if (boundId == ctrl.terminalId && boundConn === conn) return
-        val session = TerminalSession.attach(ctrl.terminalId, conn)
-        boundId = ctrl.terminalId; boundSession = session; boundConn = conn
-        ctrl.bind(session) { cols, rows ->
-            scope.launch {
-                try { session.join(cols, rows) } catch (_: CancellationException) {} catch (_: Exception) {
-                    if (connection === conn) notice = JOIN_FAILED
+    private fun bindWanted(conn: HostConnection) {
+        bound.keys.filter { it !in wanted || bound[it]?.conn !== conn }.forEach { id ->
+            bound.remove(id)
+            controllers[id]?.unbind()
+        }
+        for (id in wanted) {
+            val ctrl = controller(id) ?: continue
+            if (bound[id]?.conn === conn) continue
+            val session = TerminalSession.attach(id, conn)
+            bound[id] = Bound(session, conn)
+            ctrl.bind(session) { cols, rows ->
+                scope.launch {
+                    try { session.join(cols, rows) } catch (_: CancellationException) {} catch (_: Exception) {
+                        if (connection === conn) notice = JOIN_FAILED
+                    }
                 }
             }
         }
     }
 
-    private fun unbindCurrent() {
-        boundId?.let { id -> terminals.firstOrNull { it.terminalId == id }?.unbind() }
-        boundId = null; boundSession = null; boundConn = null
+    private fun unbindAll() {
+        bound.keys.toList().forEach { controllers[it]?.unbind() }
+        bound.clear()
     }
 
-    fun select(id: String) {
-        if (id == selectedId) return
-        unbindCurrent()
-        selectedId = id
-        connection?.takeIf { phase == Phase.Connected }?.let(::bindSelected)
-    }
-
-    fun newTerminal() {
-        val conn = connection?.takeIf { phase == Phase.Connected } ?: return
-        if (busy) return
+    /** A new terminal on the computer, in a folder when given; its id, or null (and a notice) when it could not be made. */
+    suspend fun createTerminal(workspaceId: String? = null, cwd: String? = null): String? {
+        val conn = connection?.takeIf { phase == Phase.Connected } ?: return null
         busy = true
-        scope.launch {
-            try {
-                val name = nextName()
-                val made = TerminalSession.create(conn, name)
-                if (connection !== conn) return@launch
-                if (terminals.none { it.terminalId == made.id }) terminals.add(TerminalController(made.id, name))
-                select(made.id)
-            } catch (_: Exception) {
-                notice = CREATE_FAILED
-            } finally {
-                busy = false
-            }
+        return try {
+            val made = TerminalSession.create(conn, nextName(), cwd, workspaceId)
+            if (connection !== conn) return null
+            loadTerminals(conn)
+            made.id
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            notice = CREATE_FAILED
+            null
+        } finally {
+            busy = false
         }
     }
 
     /** Ends the terminal on the computer (its shell too). */
     fun closeTerminal(id: String) {
         val conn = connection?.takeIf { phase == Phase.Connected } ?: return
-        if (busy) return
-        busy = true
         scope.launch {
             try {
                 TerminalSession.attach(id, conn).destroy()
-                val ctrl = terminals.firstOrNull { it.terminalId == id }
-                if (ctrl != null) {
-                    if (boundId == id) unbindCurrent()
-                    ctrl.close(); terminals.remove(ctrl)
-                }
-                if (selectedId == id) {
-                    selectedId = null
-                    terminals.firstOrNull()?.let { select(it.terminalId) }
-                }
+                loadTerminals(conn)
+            } catch (e: CancellationException) {
+                throw e
             } catch (_: Exception) {
                 notice = CLOSE_FAILED
-            } finally {
-                busy = false
             }
         }
     }
 
+    /** Ends every terminal except `keepId` (the hub's "Close all other terminals"). */
+    fun closeOthers(keepId: String?, ids: List<String>) { ids.filter { it != keepId }.forEach(::closeTerminal) }
+
+    fun renameTerminal(id: String, name: String) = hostCall { TerminalSession.renameSession(it, id, name) }
+
+    fun createFolder(name: String, path: String?, then: (TerminalSession.HostWorkspace) -> Unit = {}) {
+        val conn = connection?.takeIf { phase == Phase.Connected } ?: return
+        scope.launch {
+            try { val ws = TerminalSession.createWorkspace(conn, name, path); loadTerminals(conn); then(ws) }
+            catch (e: CancellationException) { throw e } catch (_: Exception) { notice = CREATE_FAILED }
+        }
+    }
+
+    fun renameFolder(id: String, name: String) = hostCall { TerminalSession.renameWorkspace(it, id, name) }
+    fun deleteFolder(id: String) = hostCall { TerminalSession.deleteWorkspace(it, id) }
+
+    private fun hostCall(call: suspend (HostConnection) -> Unit) {
+        val conn = connection?.takeIf { phase == Phase.Connected } ?: return
+        scope.launch {
+            try { call(conn); loadTerminals(conn) } catch (e: CancellationException) { throw e } catch (_: Exception) { notice = CLOSE_FAILED }
+        }
+    }
+
+    /** Persists a new terminal order on the host. */
+    suspend fun reorderTerminals(ids: List<String>) {
+        val conn = connection?.takeIf { phase == Phase.Connected } ?: return
+        TerminalSession.reorder(conn, ids)
+    }
+
     private fun nextName(): String {
-        val taken = terminals.map { it.name }.toSet()
+        val taken = hostTerminals.map { it.name }.toSet()
         if (DEFAULT_NAME !in taken) return DEFAULT_NAME
         return (2..999).map { "$DEFAULT_NAME $it" }.first { it !in taken }
     }

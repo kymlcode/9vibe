@@ -252,4 +252,28 @@ class LiveHostTest {
         assertEquals(PairingError.CheckMismatch, runCatching { PairingFlow.pair(typo, backend) }.exceptionOrNull())
         assertNotNull(real.hostKeys)
     }
+
+    @Test fun workspaceFoldersRenamesAndMovesAgainstTheRealHost() = runBlocking {
+        val h = host(); val id = newDevice()
+        val conn = connection(h, id, creds(h))
+        val approver = async(Dispatchers.IO) { approve(id.deviceId, h) }
+        conn.open(30_000)
+        assertTrue(approver.await())
+        val folder = TerminalSession.createWorkspace(conn, "junit-folder", h.workdir)
+        assertTrue(TerminalSession.listWorkspaces(conn).any { it.id == folder.id && it.name == "junit-folder" })
+        val term = TerminalSession.create(conn, "junit-ws", h.workdir, folder.id)
+        assertEquals(folder.id, TerminalSession.list(conn).first { it.id == term.id }.workspaceId)
+        TerminalSession.renameSession(conn, term.id, "renamed")
+        assertEquals("renamed", TerminalSession.list(conn).first { it.id == term.id }.name)
+        TerminalSession.moveSession(conn, term.id, null)
+        assertEquals(null, TerminalSession.list(conn).first { it.id == term.id }.workspaceId)
+        TerminalSession.moveSession(conn, term.id, folder.id)
+        TerminalSession.renameWorkspace(conn, folder.id, "junit-renamed")
+        assertTrue(TerminalSession.listWorkspaces(conn).any { it.id == folder.id && it.name == "junit-renamed" })
+        // Deleting the folder ends the terminals in it.
+        TerminalSession.deleteWorkspace(conn, folder.id)
+        assertTrue(TerminalSession.listWorkspaces(conn).none { it.id == folder.id })
+        assertTrue(TerminalSession.list(conn).none { it.id == term.id })
+        conn.close()
+    }
 }
