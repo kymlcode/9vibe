@@ -161,4 +161,96 @@ final class LoginHeroTests: XCTestCase {
             XCTAssertGreaterThan(firstLetterAt(code, beats[0].sub), 0.7, code)
         }
     }
+
+    // MARK: typing in place
+
+    private func typewriter(_ code: String) -> HeroTypewriter {
+        HeroTypewriter(palette: HeroPalette(light: true), language: HeroLanguage(locale: AppLanguage.locale(for: code)))
+    }
+
+    /// The alpha of every pixel of rows `top..<bottom` (in units).
+    private func alphas(_ typewriter: HeroTypewriter, _ moment: HeroTypewriter.Moment, rows: Range<Int>) -> [[UInt8]] {
+        let pixels = typewriter.draw(moment).assumingMemoryBound(to: UInt8.self), w = HeroTypewriter.pixelWidth, d = HeroTypewriter.density
+        return ((rows.lowerBound * d)..<(rows.upperBound * d)).map { y in (0..<w).map { pixels[(y * w + $0) * 4 + 3] } }
+    }
+
+    /// Every letter already typed is where it is in the whole line: in a right-to-left line, at a space, and in a Latin
+    /// word or a number inside it.
+    func testTypedLettersDoNotMove() {
+        for code in ["en", "ar", "he", "fa"] {
+            let t = typewriter(code)
+            for beat in [0, 2] {
+                let lines = HeroScore.beats(in: AppLanguage.locale(for: code))[beat]
+                for (second, whole) in [(false, lines.line1), (true, lines.line2)] {
+                    let rows = second ? 139..<185 : 75..<121
+                    func moment(_ typed: Int) -> HeroTypewriter.Moment {
+                        var m = HeroTypewriter.Moment(beat: beat, cursorOn: false, small: 0)
+                        (m.typed1, m.typed2) = second ? (lines.line1.count, typed) : (typed, 0)
+                        return m
+                    }
+                    let complete = alphas(t, moment(whole.count), rows: rows)
+                    for typed in 1..<whole.count {
+                        let part = alphas(t, moment(typed), rows: rows)
+                        let stray = zip(part, complete).reduce(0) { sum, rows in sum + zip(rows.0, rows.1).filter { $0 > 40 && $1 == 0 }.count }
+                        XCTAssertEqual(stray, 0, "\(code) scene \(beat + 1) \(second ? "line 2" : "line 1"), \(typed) letters")
+                    }
+                }
+            }
+        }
+    }
+
+    /// The cursor stands after the last letter: to its right in English, to its left in a right-to-left language.
+    func testTheCursorFollowsTheWritingDirection() {
+        for code in ["en", "ar", "he", "fa"] {
+            let t = typewriter(code), beats = HeroScore.beats(in: AppLanguage.locale(for: code))
+            // A scene whose first line starts with three letters of the language itself (not "AI" or a number).
+            guard let beat = beats.firstIndex(where: { $0.line1.prefix(3).allSatisfy { $0.isLetter && ($0.isASCII == (code == "en")) } }) else {
+                XCTFail("\(code): no line starts with three letters of its own"); continue
+            }
+            var m = HeroTypewriter.Moment(beat: beat, cursorOn: false, small: 0)
+            (m.typed1, m.typed2, m.cursorLine) = (3, 0, 1)
+            let letters = alphas(t, m, rows: 75..<121)
+            m.cursorOn = true
+            let withCursor = alphas(t, m, rows: 75..<121)
+            func columns(_ rows: [[UInt8]], where keep: (Int, Int) -> Bool) -> [Int] {
+                rows.indices.flatMap { y in rows[y].indices.filter { keep(y, $0) } }
+            }
+            let ink = columns(letters) { letters[$0][$1] > 0 }
+            let cursor = columns(withCursor) { withCursor[$0][$1] > 0 && letters[$0][$1] == 0 }
+            guard let inkMin = ink.min(), let inkMax = ink.max(), let cursorMin = cursor.min(), let cursorMax = cursor.max() else {
+                XCTFail("\(code): nothing drawn"); continue
+            }
+            if code == "en" {
+                XCTAssertGreaterThan(cursorMin, inkMax, code)
+            } else {
+                XCTAssertLessThan(cursorMax, inkMin, code)
+            }
+        }
+    }
+
+    /// The square of the small line stands before its text: left in English, right in a right-to-left language.
+    func testTheKickerSquareStandsBeforeTheText() {
+        for (code, right) in [("en", false), ("ar", true), ("he", true), ("ja", false)] {
+            let t = typewriter(code)
+            let pixels = t.draw(HeroTypewriter.Moment(beat: 0, cursorOn: false, small: 4)).assumingMemoryBound(to: UInt8.self)
+            let w = HeroTypewriter.pixelWidth, d = HeroTypewriter.density
+            var xs: [Int] = []
+            for y in (26 * d)..<(33 * d) {
+                for x in 0..<w where pixels[(y * w + x) * 4] > 150 && pixels[(y * w + x) * 4 + 1] < 140 && pixels[(y * w + x) * 4 + 3] > 200 { xs.append(x) }
+            }
+            guard let mid = xs.isEmpty ? nil : Double(xs.reduce(0, +)) / Double(xs.count) else { XCTFail("\(code): no square"); continue }
+            XCTAssertEqual(mid > Double(w) / 2, right, code)
+        }
+    }
+
+    /// The English and Chinese headlines keep the sizes they always had (none of them is made smaller).
+    func testEnglishAndChineseKeepTheirSizes() {
+        let en = typewriter("en"), zh = typewriter("zh-Hans")
+        for beat in HeroScore.en {
+            for line in [beat.line1, beat.line2] { XCTAssertEqual(en.headlineSize(line), line.count >= 21 ? 42 : 46, line) }
+        }
+        for beat in HeroScore.beats(in: AppLanguage.locale(for: "zh-Hans")) {
+            for line in [beat.line1, beat.line2] { XCTAssertEqual(zh.headlineSize(line), line.count >= 10 ? 50 : 56, line) }
+        }
+    }
 }

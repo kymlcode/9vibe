@@ -80,21 +80,20 @@ final class HeroTypewriter {
             put(line, font, x: cx + (rtl ? -6 : 6) - Self.length(line) / 2, middle: y + h / 2 + 1)
         }
 
-        // Each line takes the place it has when it is complete, so that the letters stay where they are: typed from its
-        // left end, or from its right end in a language written right to left, with the cursor after the last letter.
+        // Each line is laid out whole and only its typed letters are drawn, so every letter stands where it does in the
+        // complete line: a right-to-left line grows from its right end, and a Latin word or a number inside it in its own
+        // direction, without the rest moving. The cursor follows the last typed letter, on the side its run is written to.
         var cursors: [Double] = []
         for (whole, typed, middle, color) in [(beat.line1, moment.typed1, 98.0, palette.ink), (beat.line2, moment.typed2, 162.0, palette.accent)] {
             let font = headlineFont(whole)
-            let wholeLength = Self.length(text(whole, font, color))
-            let x = (cx - wholeLength / 2).rounded()
-            let line = text(String(whole.prefix(typed)), font, color)
-            let typedLength = typed > 0 ? Self.length(line) : 0
-            if language.isRightToLeft {
-                if typed > 0 { put(line, font, x: x + wholeLength - typedLength, middle: middle) }
-                cursors.append(typed == 0 && cursors.isEmpty ? cx - 6 : x + wholeLength - typedLength - 20)
+            let line = text(whole, font, color)
+            let x = (cx - Self.length(line) / 2).rounded()
+            let units = String(whole.prefix(typed)).utf16.count
+            putTyped(line, units: units, font: font, x: x, middle: middle)
+            if let last = Self.lastLetter(line, units: units) {
+                cursors.append(x + (last.rightToLeft ? last.minX - 20 : last.maxX + 8))
             } else {
-                if typed > 0 { put(line, font, x: x, middle: middle) }
-                cursors.append(typed == 0 && cursors.isEmpty ? cx - 6 : x + typedLength + 8)
+                cursors.append(cursors.isEmpty ? cx - 6 : x + (language.isRightToLeft ? Self.length(line) - 20 : 8))
             }
         }
         if moment.cursorOn {
@@ -150,6 +149,9 @@ final class HeroTypewriter {
         return fitted(.headline, size, whole, room: Self.headlineRoom)
     }
 
+    /// The headline's size for a line: for the tests.
+    func headlineSize(_ whole: String) -> Double { Double(CTFontGetSize(headlineFont(whole))) }
+
     /// How wide each text of a scene is drawn: for the tests.
     func widths(beat index: Int) -> (kicker: Double, line1: Double, line2: Double, sub: Double) {
         let beat = beats[index]
@@ -179,9 +181,61 @@ final class HeroTypewriter {
 
     private static func length(_ line: CTLine) -> Double { CTLineGetTypographicBounds(line, nil, nil, nil) }
 
+    private func origin(_ font: CTFont, x: Double, middle: Double) -> CGPoint {
+        CGPoint(x: x, y: Self.height - (middle + Double(CTFontGetAscent(font) - CTFontGetDescent(font)) / 2))
+    }
+
     private func put(_ line: CTLine, _ font: CTFont, x: Double, middle: Double) {
-        context.textPosition = CGPoint(x: x, y: Self.height - (middle + Double(CTFontGetAscent(font) - CTFontGetDescent(font)) / 2))
+        context.textPosition = origin(font, x: x, middle: middle)
         CTLineDraw(line, context)
+    }
+
+    private static func runs(_ line: CTLine) -> [CTRun] { CTLineGetGlyphRuns(line) as? [CTRun] ?? [] }
+
+    private static func stringIndices(_ run: CTRun) -> [CFIndex] {
+        var indices = [CFIndex](repeating: 0, count: CTRunGetGlyphCount(run))
+        CTRunGetStringIndices(run, CFRange(location: 0, length: 0), &indices)
+        return indices
+    }
+
+    /// Draws the glyphs of `line` that stand for its first `units` UTF-16 units, each where it is in the whole line.
+    private func putTyped(_ line: CTLine, units: Int, font: CTFont, x: Double, middle: Double) {
+        guard units > 0 else { return }
+        for run in Self.runs(line) {
+            let indices = Self.stringIndices(run)
+            var start: Int?
+            for i in 0...indices.count {
+                let typed = i < indices.count && indices[i] < units
+                if typed, start == nil { start = i }
+                if !typed, let first = start {
+                    context.textPosition = origin(font, x: x, middle: middle)
+                    CTRunDraw(run, context, CFRange(location: first, length: i - first))
+                    start = nil
+                }
+            }
+        }
+    }
+
+    /// Where the glyphs of the last of the first `units` UTF-16 units of `line` stand, from the line's start, and whether
+    /// their run is written right to left. Nil when nothing is typed.
+    static func lastLetter(_ line: CTLine, units: Int) -> (minX: Double, maxX: Double, rightToLeft: Bool)? {
+        var last: (index: CFIndex, minX: Double, maxX: Double, rightToLeft: Bool)?
+        for run in runs(line) {
+            let indices = stringIndices(run), count = indices.count
+            var positions = [CGPoint](repeating: .zero, count: count), advances = [CGSize](repeating: .zero, count: count)
+            CTRunGetPositions(run, CFRange(location: 0, length: 0), &positions)
+            CTRunGetAdvances(run, CFRange(location: 0, length: 0), &advances)
+            let rightToLeft = CTRunGetStatus(run).contains(.rightToLeft)
+            for i in 0..<count where indices[i] < units {
+                let minX = Double(positions[i].x), maxX = minX + Double(advances[i].width)
+                if let l = last, l.index == indices[i] {
+                    last = (l.index, min(l.minX, minX), max(l.maxX, maxX), l.rightToLeft)
+                } else if last == nil || indices[i] > last!.index {
+                    last = (indices[i], minX, maxX, rightToLeft)
+                }
+            }
+        }
+        return last.map { ($0.minX, $0.maxX, $0.rightToLeft) }
     }
 
     private func fill(_ color: HeroColor, _ alpha: Double, _ rects: [(Double, Double, Double, Double)]) {
