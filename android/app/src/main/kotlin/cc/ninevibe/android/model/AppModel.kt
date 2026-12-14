@@ -112,6 +112,17 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     val activeSession: ComputerSession? get() = activeId?.let { sessions[it] }
     val workspace: WorkspaceModel? get() = activeId?.let { workspaceModels[it] }
 
+    /**
+     * Mirror copied text between the computer and this phone automatically (off by default: it moves text between devices).
+     * Like the iPhone: text from the ACTIVE computer is written to the phone's clipboard, and the terminal's own Copy key sends
+     * the copied text to the computer of that terminal.
+     */
+    var clipboardSyncEnabled by mutableStateOf(prefs.getBoolean("clipboardSyncEnabled", false))
+        private set
+    fun chooseClipboardSync(on: Boolean) { clipboardSyncEnabled = on; prefs.edit().putBoolean("clipboardSyncEnabled", on).apply() }
+
+    private val clipboardManager = app.getSystemService(android.content.ClipboardManager::class.java)
+
     /** Whether a drag on a tiled border moves all borders together (the iPhone's "Sync all borders"). */
     var syncAllBorders by mutableStateOf(prefs.getBoolean("syncAllBorders", true))
         private set
@@ -145,7 +156,10 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     /** The session of a computer, made (not connected) on first ask. */
     fun ensureSession(c: Computer): ComputerSession = sessions[c.id] ?: ComputerSession(c, secrets, deviceId, viewModelScope, onComputerChanged = { changed ->
         computers.firstOrNull { it.id == changed.id }?.let { replace(it.copy(pendingTempKey = changed.pendingTempKey)) }
-    }, directSupport = direct).also { session ->
+    }, directSupport = direct,
+        isClipboardAutoSyncEnabled = { clipboardSyncEnabled && activeId == c.id },
+        writeLocalClipboard = { text -> clipboardManager?.setPrimaryClip(android.content.ClipData.newPlainText(null, text)) },
+    ).also { session ->
         sessions[c.id] = session
         session.onTerminalsChanged = { terminalsChanged(c.id) }
         session.onConnected = { connected(c.id) }
@@ -167,6 +181,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
             scopes = scopeStore,
             hostFor = { id -> computers.firstOrNull { it.id == id }?.let { other -> ensureSession(other).also { it.connect() } }?.let(::SessionWorkspaceHost) },
             existingHostFor = { id -> sessions[id]?.let(::SessionWorkspaceHost) },
+            defaultDisplayMode = cc.ninevibe.workspace.WorkspaceModel.TerminalDisplayMode.Gui,
         ).also { m ->
             workspaceModels[c.id] = m
             m.onChange = { if (activeId == c.id) workspaceTick++ }
@@ -208,17 +223,30 @@ class AppModel(app: Application) : AndroidViewModel(app) {
 
     /** The hub opens a terminal of `c` in the canvas (the terminal's block is made or focused). */
     fun openTerminal(c: Computer, terminalId: String) {
+        sessions[c.id]?.clearDoneStatus(terminalId)
         activate(c).openTerminal(terminalId)
         showCanvas = true
     }
 
-    /** A new terminal on `c`, in the folder `group` names when given, opened in the canvas. */
+    /** A new-terminal sheet the screen shows: which computer, which folder, and what to do with the terminal made. */
+    class NewTerminalRequest(val computer: Computer, val workspaceId: String?, val workspaceName: String?, val cwd: String?, val onCreated: (String) -> Unit)
+
+    var newTerminalRequest by mutableStateOf<NewTerminalRequest?>(null)
+
+    /** The hub folders whose past conversations are listed, and those listed in full (not only the first five). */
+    class TranscriptRequest(val computerId: String, val terminalId: String, val title: String)
+
+    var transcriptRequest by mutableStateOf<TranscriptRequest?>(null)
+    /** The computer whose usage and quota sheet is open. */
+    var usageComputerId by mutableStateOf<String?>(null)
+    var showGlobalSearch by mutableStateOf(false)
+    var historyShown by mutableStateOf(setOf<String>())
+    var historyExpanded by mutableStateOf(setOf<String>())
+
+    /** Asks what a new terminal on `c` should be (a shell or an agent, or a past conversation), in the folder `group` names when given. */
     fun newTerminal(c: Computer, group: HubGrouping.Group?) {
-        val session = ensureSession(c)
-        viewModelScope.launch {
-            val id = session.createTerminal(group?.workspaceId, group?.path) ?: return@launch
-            openTerminal(c, id)
-        }
+        ensureSession(c)
+        newTerminalRequest = NewTerminalRequest(c, group?.workspaceId, group?.title, group?.path) { id -> openTerminal(c, id) }
     }
 
     /** Opens a files block of `c` (at `path` when given) in the canvas. */

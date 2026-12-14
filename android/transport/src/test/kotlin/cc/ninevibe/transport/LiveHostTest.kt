@@ -175,6 +175,37 @@ class LiveHostTest {
         conn2.close()
     }
 
+    @Test fun olderScrollbackIsLoadedInFrontOfTheReplayAgainstTheRealHost() = runBlocking {
+        val h = host(); val id = newDevice()
+        val conn = connection(h, id, creds(h))
+        val approver = async(Dispatchers.IO) { approve(id.deviceId, h) }
+        conn.open(30_000)
+        assertTrue(approver.await())
+        val term = TerminalSession.create(conn, "junit-history", h.workdir)
+        val box = Box(); term.onData = box::add
+        term.join(100, 30)
+        term.input("echo HIST_FIRST; seq 1 80000; echo HIST_LAST\n")
+        assertTrue(waitFor("HIST_LAST", box, 40))
+
+        // join again: the host replays only the tail, the older part stays on the host
+        val replayed = Box(); term.onReplayData = replayed::add
+        val full = mutableListOf<ByteArray>(); term.onHistoryReplay = { synchronized(full) { full += it } }
+        val info = term.join(100, 30)
+        assertTrue("a replay smaller than the scrollback: ${info.replaySize} of ${info.total}", info.total > info.replaySize + 64)
+        assertTrue(term.hasMoreHistory)
+        assertFalse("the first line is not in the tail replay", replayed.text.contains("HIST_FIRST"))
+
+        assertTrue(term.requestOlderHistory())
+        assertFalse(term.hasMoreHistory); assertFalse(term.isFetchingHistory)
+        val whole = String(synchronized(full) { full.single() }, Charsets.UTF_8)
+        assertTrue("the whole buffer starts with the older output", whole.contains("HIST_FIRST"))
+        assertTrue(whole.contains("HIST_LAST"))
+        val first = whole.indexOf("HIST_FIRST"); val middle = whole.indexOf("\n40000\r"); val last = whole.lastIndexOf("HIST_LAST")
+        assertTrue("in order: first=$first middle=$middle last=$last size=${whole.length}", first in 0 until middle && middle < last)
+        assertFalse("nothing more to load", term.requestOlderHistory())
+        term.destroy(); conn.close()
+    }
+
     // pairing with a one-time code (needs --backend)
 
     private fun backendHost(): Pair<Host, BackendClient> {

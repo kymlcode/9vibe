@@ -1,6 +1,7 @@
 package cc.ninevibe.android.model
 
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import cc.ninevibe.android.store.Computer
@@ -18,6 +19,12 @@ import cc.ninevibe.transport.HostKeys
 import cc.ninevibe.transport.PairingError
 import cc.ninevibe.transport.PairingFlow
 import cc.ninevibe.transport.RejectReason
+import cc.ninevibe.transport.RemoteAI
+import cc.ninevibe.transport.RemoteFiles
+import cc.ninevibe.conversation.AgentBrand
+import cc.ninevibe.conversation.ConversationModel
+import cc.ninevibe.conversation.ConversationStyle
+import cc.ninevibe.conversation.RemoteSkill
 import cc.ninevibe.transport.RemoteWorkspaceSync
 import cc.ninevibe.transport.TerminalSession
 import kotlinx.coroutines.CancellationException
@@ -78,6 +85,10 @@ class ComputerSession(
     private val makeBackend: (URI) -> BackendClient = { BackendClient(it) },
     /** The direct connection (WebRTC); null where there is none (tests). */
     private val directSupport: DirectSupport? = null,
+    /** Whether text the computer copies is written to the phone's clipboard: the setting is on and this is the active computer (text of one computer never reaches another). */
+    private val isClipboardAutoSyncEnabled: () -> Boolean = { false },
+    /** Writes text the computer copied to the phone's clipboard (automatic sync only). */
+    private val writeLocalClipboard: (String) -> Unit = {},
 ) {
     var computer by mutableStateOf(computer)
         private set
@@ -88,6 +99,9 @@ class ComputerSession(
         private set
     /** The terminals of this computer as the host lists them (companions left out), in the host's own order. */
     var hostTerminals by mutableStateOf<List<TerminalSession.Summary>>(emptyList())
+        private set
+    /** What the computer says about itself (`serverInfo`): version, platform, PTY daemon and Artifact MCP switch. */
+    var hostServerInfo by mutableStateOf<cc.ninevibe.transport.HostServerInfo?>(null)
         private set
     /** The computer's workspace folders (named groups of terminals). */
     var folders by mutableStateOf<List<TerminalSession.HostWorkspace>>(emptyList())
@@ -105,6 +119,17 @@ class ComputerSession(
     var onWorkspaceUpdate: ((RemoteWorkspaceSync.LiveUpdate) -> Unit)? = null
     /** A terminal action that failed, shown once. */
     var notice by mutableStateOf<String?>(null)
+
+    /** What each agent in a terminal is doing (`statusState` / `statusChange`), by terminal id. */
+    val agentStatuses = mutableStateMapOf<String, TerminalSession.AgentStatus>()
+    private var hasHydratedStatus = false
+    /** Past and external agent conversations by workspace folder id (or the key of a stray terminal's folder), as the host lists them. */
+    val agentHistoryByWorkspace = mutableStateMapOf<String, List<TerminalSession.AgentHistoryItem>>()
+    /** The history item a live terminal took over, by terminal id: it leaves the history list at once. */
+    private val claimedHistoryByTerminal = mutableMapOf<String, String>()
+    /** A launch line typed into a new terminal once it is joined. */
+    private val pendingLaunchCommands = mutableMapOf<String, String>()
+    private val conversationModels = mutableMapOf<String, ConversationState>()
 
     private var connection: HostConnection? = null
     private var subscriptions = listOf<HostConnection.Subscription>()
@@ -269,14 +294,41 @@ class ComputerSession(
         subscriptions.forEach { it.cancel() }
         subscriptions = listOf("sessionsChanged", "sessionClosed", "session-renamed").map { event ->
             conn.on(event) { scope.launch { if (connection === conn && phase == Phase.Connected) refreshTerminals(conn) } }
-        } + conn.on("serverInfo") { scope.launch { if (connection === conn) direct?.relayReady() } } +
+        } + conn.on("serverInfo") { items ->
+            val info = cc.ninevibe.transport.HostServerInfo.parse(items)
+            scope.launch { if (connection === conn) { if (info != null && info != hostServerInfo) hostServerInfo = info; direct?.relayReady() } }
+        } +
             conn.on("workspace:updated") { items ->
                 val update = RemoteWorkspaceSync.parseUpdate(items) ?: return@on
                 scope.launch { if (connection === conn && phase == Phase.Connected) onWorkspaceUpdate?.invoke(update) }
+            } +
+            conn.on("statusState") { items ->
+                val parsed = TerminalSession.parseStatusState(items)
+                scope.launch { if (connection === conn) applyStatusState(parsed) }
+            } +
+            conn.on("statusChange") { items ->
+                val change = TerminalSession.parseStatusChange(items) ?: return@on
+                scope.launch { if (connection === conn) applyStatusChange(change.first, change.second) }
+            } +
+            conn.on("clipboard:sync") { items ->
+                val text = cc.ninevibe.transport.RemoteClipboard.parseSync(items)?.takeIf { it.isNotEmpty() } ?: return@on
+                scope.launch {
+                    if (connection !== conn) return@launch
+                    if (lastRemoteClipboardText != text) lastRemoteClipboardText = text
+                    if (isClipboardAutoSyncEnabled() && clipboardGate.acceptFromHost(text)) writeLocalClipboard(text)
+                }
+            } +
+            listOf("statusCleared", "notificationCleared").map { event ->
+                conn.on(event) { items ->
+                    val sid = (items.firstOrNull() as? String)?.takeIf { it.isNotEmpty() } ?: return@on
+                    scope.launch { if (connection === conn) applyStatusCleared(sid) }
+                }
             }
+        conn.lastServerInfo?.let { hostServerInfo = it }
         val ok = loadTerminals(conn)
         if (connection !== conn) return
         if (!ok || conn.state != HostConnection.State.Admitted) { connectionLost(); return }
+        try { TerminalSession.requestStatusState(conn) } catch (_: Exception) {}
         phase = Phase.Connected
         bindWanted(conn)
         direct?.relayReady()
@@ -294,6 +346,9 @@ class ComputerSession(
     }
 
     private fun connectionLost() {
+        agentStatuses.clear()
+        hostServerInfo = null
+        clipboardGate.reset()
         subscriptions.forEach { it.cancel() }
         subscriptions = emptyList()
         unbindAll()
@@ -366,6 +421,10 @@ class ComputerSession(
         reconnectJob?.cancel(); reconnectJob = null
         reconnecting = false
         refreshJob?.cancel()
+        agentStatuses.clear()
+        hostServerInfo = null
+        clipboardGate.reset()
+        hasHydratedStatus = false
         subscriptions.forEach { it.cancel() }
         subscriptions = emptyList()
         unbindAll()
@@ -381,6 +440,8 @@ class ComputerSession(
         disconnect()
         controllers.values.forEach { it.close() }
         controllers.clear()
+        conversationModels.values.forEach { it.model.stopLive() }
+        conversationModels.clear()
         desktopModel?.release(); desktopModel = null
     }
 
@@ -423,6 +484,8 @@ class ComputerSession(
         hostTerminals = rows
         hasLoadedTerminals = true
         val ids = rows.map { it.id }.toSet()
+        claimedHistoryByTerminal.keys.retainAll(ids)
+        conversationModels.keys.filter { it !in ids }.forEach(::dropConversation)
         controllers.keys.filter { it !in ids }.forEach { gone ->
             bound.remove(gone)?.let { controllers[gone]?.unbind() }
             controllers.remove(gone)?.close()
@@ -454,7 +517,11 @@ class ComputerSession(
             bound[id] = Bound(session, conn)
             ctrl.bind(session) { cols, rows ->
                 scope.launch {
-                    try { session.join(cols, rows) } catch (_: CancellationException) {} catch (_: Exception) {
+                    try {
+                        session.join(cols, rows)
+                        // Give the fresh shell a beat to finish sizing and show its prompt before launching the CLI.
+                        pendingLaunchCommands.remove(id)?.let { cmd -> delay(LAUNCH_DELAY_MS); if (connection === conn) session.input("$cmd\r") }
+                    } catch (_: CancellationException) {} catch (_: Exception) {
                         if (connection === conn) notice = JOIN_FAILED
                     }
                 }
@@ -467,13 +534,22 @@ class ComputerSession(
         bound.clear()
     }
 
-    /** A new terminal on the computer, in a folder when given; its id, or null (and a notice) when it could not be made. */
-    suspend fun createTerminal(workspaceId: String? = null, cwd: String? = null): String? {
+    /**
+     * A new terminal on the computer, in a folder when given, with an agent tag and the line that starts it, and with the
+     * history conversation it takes over. Its id, or null (and a notice) when it could not be made.
+     */
+    suspend fun createTerminal(
+        workspaceId: String? = null, cwd: String? = null, name: String? = null, agent: String? = null, launchCommand: String? = null,
+        claim: Pair<String, String>? = null,
+    ): String? {
         val conn = connection?.takeIf { phase == Phase.Connected } ?: return null
         busy = true
         return try {
-            val made = TerminalSession.create(conn, nextName(), cwd, workspaceId)
+            val label = name?.trim()?.takeIf { it.isNotEmpty() } ?: nextName()
+            val made = TerminalSession.create(conn, label, cwd, workspaceId, agent, claim)
             if (connection !== conn) return null
+            if (claim != null) claimedHistoryByTerminal[made.id] = "${claim.first}:${claim.second}"
+            if (!launchCommand.isNullOrEmpty()) pendingLaunchCommands[made.id] = launchCommand
             loadTerminals(conn)
             made.id
         } catch (e: CancellationException) {
@@ -536,17 +612,291 @@ class ComputerSession(
         return (2..999).map { "$DEFAULT_NAME $it" }.first { it !in taken }
     }
 
+    // agents: live status, conversations, history
+
+    private fun applyStatusState(parsed: Map<String, TerminalSession.AgentStatus>) {
+        hasHydratedStatus = true
+        if (agentStatuses.toMap() == parsed) return
+        agentStatuses.clear()
+        agentStatuses.putAll(parsed)
+    }
+
+    private fun applyStatusChange(sessionId: String, status: TerminalSession.AgentStatus) {
+        val prev = agentStatuses[sessionId]
+        var next = status
+        if (next.state != TerminalSession.AgentStatus.State.Idle) {
+            if (next.tool == null) next = next.copy(tool = prev?.tool)
+            if (next.conversationId == null) next = next.copy(conversationId = prev?.conversationId)
+        }
+        if (next.state == TerminalSession.AgentStatus.State.Idle && next.tool == null && next.conversationId == null) {
+            if (prev != null) agentStatuses.remove(sessionId)
+        } else if (prev != next) {
+            agentStatuses[sessionId] = next
+        }
+        hasHydratedStatus = true
+    }
+
+    private fun applyStatusCleared(sessionId: String) {
+        val cur = agentStatuses[sessionId] ?: return
+        if (cur.state != TerminalSession.AgentStatus.State.Done) return
+        agentStatuses[sessionId] = cur.copy(state = TerminalSession.AgentStatus.State.Idle, message = null)
+    }
+
+    fun agentStatus(id: String?): TerminalSession.AgentStatus? = id?.let { agentStatuses[it] }
+
+    /** Terminals working, waiting for the person, or freshly done on this computer. */
+    val agentActivityCounts: Triple<Int, Int, Int>
+        get() {
+            var working = 0; var blocked = 0; var done = 0
+            for (t in hostTerminals) when (agentStatuses[t.id]?.state) {
+                TerminalSession.AgentStatus.State.Working -> working++
+                TerminalSession.AgentStatus.State.Blocked -> blocked++
+                TerminalSession.AgentStatus.State.Done -> done++
+                else -> {}
+            }
+            return Triple(working, blocked, done)
+        }
+
+    /** Marks a finished agent as seen here and on the host. Working and blocked stay. */
+    fun clearDoneStatus(id: String?) {
+        val tid = id ?: return
+        val cur = agentStatuses[tid] ?: return
+        if (cur.state != TerminalSession.AgentStatus.State.Done) return
+        agentStatuses[tid] = cur.copy(state = TerminalSession.AgentStatus.State.Idle, message = null)
+        val conn = connection?.takeIf { phase == Phase.Connected } ?: return
+        try { TerminalSession.clearStatus(conn, tid) } catch (_: Exception) {}
+    }
+
+    /** The latest text seen on the computer's clipboard (`clipboard:sync`). */
+    var lastRemoteClipboardText by mutableStateOf<String?>(null)
+
+    private val clipboardGate = cc.ninevibe.transport.ClipboardSyncGate()
+
+    /** Sends text to the computer's clipboard. With [respectGate] (automatic sync) text the computer just sent, or already sent, is skipped. */
+    fun pushClipboardToHost(text: String, respectGate: Boolean = false) {
+        val conn = liveConnection ?: throw HostError.NotAdmitted
+        if (respectGate) { if (!clipboardGate.shouldPushToHost(text)) return } else clipboardGate.shouldPushToHost(text)
+        cc.ninevibe.transport.RemoteClipboard.push(text, conn)
+        lastRemoteClipboardText = text
+    }
+
+    /** The conversation of a terminal, made on first ask and kept with the computer. */
+    fun conversation(terminalId: String): ConversationState = conversationModels.getOrPut(terminalId) {
+        ConversationState(ConversationModel(SessionConversationHost(this), terminalId, ConversationStyle.phone, scope))
+    }
+
+    fun conversationIfOpen(terminalId: String): ConversationState? = conversationModels[terminalId]
+
+    /** The terminal is gone: its conversation too. */
+    private fun dropConversation(terminalId: String) { conversationModels.remove(terminalId)?.model?.stopLive() }
+
+    /** Replaces the agent tags of a terminal at once, before the host's list says so. */
+    fun applyLocalAgentUpdate(sessionId: String, agent: String?, agentsUsed: List<String>?) {
+        val idx = hostTerminals.indexOfFirst { it.id == sessionId }
+        if (idx < 0) return
+        val t = hostTerminals[idx]
+        hostTerminals = hostTerminals.toMutableList().also {
+            it[idx] = t.copy(agent = agent?.takeIf { a -> a.isNotEmpty() } ?: t.agent, agentsUsed = agentsUsed ?: t.agentsUsed)
+        }
+    }
+
+    suspend fun transcript(terminalId: String, maxItems: Int, beforeIndex: Int?): TerminalSession.SessionTranscript {
+        val conn = liveConnection ?: throw HostError.NotAdmitted
+        return TerminalSession.attach(terminalId, conn).fetchTranscript(maxItems, beforeIndex)
+    }
+
+    suspend fun setSessionMode(terminalId: String, mode: String) {
+        val conn = liveConnection ?: throw HostError.NotAdmitted
+        // The host resumes or launches the agent CLI itself when the terminal is a bare shell: never type its command twice.
+        if (mode == "terminal") pendingLaunchCommands.remove(terminalId)
+        TerminalSession.setSessionMode(conn, terminalId, mode)
+    }
+
+    fun sendInput(text: String, terminalId: String) {
+        val conn = liveConnection ?: throw HostError.NotAdmitted
+        clearDoneStatus(terminalId)
+        TerminalSession.attach(terminalId, conn).input(text)
+    }
+
+    suspend fun attachFile(filename: String, mimeType: String, data: ByteArray, terminalId: String) {
+        val conn = liveConnection ?: throw HostError.NotAdmitted
+        clearDoneStatus(terminalId)
+        TerminalSession.attach(terminalId, conn).attachFile(filename, mimeType, data)
+    }
+
+    /** "Re-fit agent TUI": restarts the agent at the terminal's current width. */
+    fun resumeTUI(terminalId: String) {
+        val conn = liveConnection ?: return
+        try { TerminalSession.attach(terminalId, conn).resumeTUI() } catch (_: Exception) {}
+    }
+
+    /** Switches the host's Artifact MCP integration. */
+    suspend fun setArtifactEnabled(enabled: Boolean): Boolean {
+        val conn = liveConnection ?: throw HostError.NotAdmitted
+        val value = TerminalSession.setArtifactEnabled(conn, enabled)
+        hostServerInfo = hostServerInfo?.copy(artifactEnabled = value)
+        return value
+    }
+
+    /** Graceful restart of the host agent; running terminals stay alive in the PTY daemon. */
+    fun requestHostRestart() {
+        val conn = liveConnection ?: throw HostError.NotAdmitted
+        TerminalSession.requestHostRestart(conn)
+    }
+
+    /** Waits for a connection the person asked for. */
+    suspend fun retryNow() {
+        connect()
+        var waited = 0
+        while (phase !is Phase.Connected && phase !is Phase.Failed && waited < 300) { delay(100); waited++ }
+    }
+
+    val files = RemoteFiles { liveConnection }
+    val quota = cc.ninevibe.transport.RemoteQuota { liveConnection }
+    val usage = cc.ninevibe.transport.RemoteUsage { liveConnection }
+
+    private val cachedSkills = mutableMapOf<String, List<RemoteSkill>>()
+
+    /** The skills of a project and of the person on the computer; the last answer while the link is away. */
+    suspend fun remoteSkills(workspaceRoot: String?): List<RemoteSkill> {
+        val key = workspaceRoot.orEmpty()
+        if (phase != Phase.Connected) return cachedSkills[key] ?: emptyList()
+        val scanned = RemoteSkill.scanRemote(files, workspaceRoot)
+        cachedSkills[key] = scanned
+        return scanned
+    }
+
+    /** Past and external agent conversations of every folder of this computer (the hub's history). */
+    fun refreshAllWorkspaceHistory() {
+        val conn = connection?.takeIf { phase == Phase.Connected } ?: return
+        scope.launch {
+            val targets = folders.filter { !it.path.isNullOrEmpty() }.map { it.id to it.path!! }.toMutableList()
+            if (targets.isEmpty()) hostTerminals.firstNotNullOfOrNull { it.cwd?.takeIf { c -> c.isNotEmpty() } }?.let { targets += HubGrouping.OTHER_ID to it }
+            if (targets.isEmpty()) { agentHistoryByWorkspace.clear(); return@launch }
+            val next = LinkedHashMap<String, List<TerminalSession.AgentHistoryItem>>()
+            for ((key, cwd) in targets) {
+                next[key] = try { TerminalSession.listAgentSessions(conn, cwd, limit = 20) } catch (e: CancellationException) { throw e } catch (_: Exception) { emptyList() }
+            }
+            if (phase != Phase.Connected || connection !== conn) return@launch
+            agentHistoryByWorkspace.clear()
+            agentHistoryByWorkspace.putAll(next)
+        }
+    }
+
+    fun refreshHistoryAsync(key: String, cwd: String?) { scope.launch { refreshHistory(key, cwd) } }
+
+    /** Asks again for one folder's history, past the host's cache. */
+    suspend fun refreshHistory(key: String, cwd: String?) {
+        val conn = connection?.takeIf { phase == Phase.Connected } ?: return
+        val target = cwd?.takeIf { it.isNotEmpty() } ?: hostTerminals.firstNotNullOfOrNull { it.cwd?.takeIf { c -> c.isNotEmpty() } } ?: return
+        val items = try { TerminalSession.listAgentSessions(conn, target, limit = 20, fresh = true) } catch (e: CancellationException) { throw e } catch (_: Exception) { return }
+        if (phase != Phase.Connected || connection !== conn) return
+        agentHistoryByWorkspace[key] = items
+    }
+
+    suspend fun listAgentSessions(cwd: String?): List<TerminalSession.AgentHistoryItem> {
+        val conn = connection?.takeIf { phase == Phase.Connected } ?: return emptyList()
+        return try { TerminalSession.listAgentSessions(conn, cwd, fresh = true) } catch (e: CancellationException) { throw e } catch (_: Exception) { emptyList() }
+    }
+
+    /** Searches the conversations of every folder of this computer. */
+    suspend fun searchAgentSessions(query: String): TerminalSession.AgentSearchResult {
+        val conn = connection?.takeIf { phase == Phase.Connected } ?: return TerminalSession.AgentSearchResult(emptyList())
+        return TerminalSession.searchAgentSessions(conn, query)
+    }
+
+    /** Whether a history item is already open in a live terminal here. */
+    fun isHistoryItemClaimed(item: TerminalSession.AgentHistoryItem): Boolean {
+        val liveIds = hostTerminals.map { it.id }.toSet()
+        val claimed = claimedHistoryByTerminal.filterKeys { it in liveIds }.values.toSet()
+        if (item.id in claimed) return true
+        if (!item.openSessionId.isNullOrEmpty() && item.openSessionId in liveIds) return true
+        if (item.sessionId.isNotEmpty()) {
+            for ((tid, st) in agentStatuses) if (tid in liveIds && st.conversationId == item.sessionId) return true
+        }
+        val itemEngine = RemoteAI.normalizedEngine(item.agent) ?: item.agent.lowercase()
+        val itemBrand = AgentBrand.from(item.agent, item.title)
+        val itemTitle = normalizeCompareTitle(AgentBrand.cleanTitle(item.title, itemBrand))
+        if (itemTitle.length >= 4) {
+            for (t in hostTerminals) {
+                if (isGenericDefaultName(t.name)) continue
+                val termEngine = RemoteAI.normalizedEngine(t.agent) ?: RemoteAI.normalizedEngine(agentStatuses[t.id]?.tool) ?: t.agent?.lowercase()
+                if (termEngine != null && termEngine != itemEngine) continue
+                val itemCwd = item.cwd
+                if (!itemCwd.isNullOrEmpty()) {
+                    val tCwd = t.cwd ?: t.workspacePath ?: ""
+                    if (tCwd.isNotEmpty() && tCwd != itemCwd && !tCwd.startsWith("$itemCwd/") && !itemCwd.startsWith("$tCwd/")) continue
+                }
+                val termTitle = normalizeCompareTitle(AgentBrand.cleanTitle(displayTitleOf(t), AgentBrand.from(t.agent, displayTitleOf(t))))
+                if (termTitle == itemTitle || (termTitle.length >= 14 && itemTitle.length >= 14 && (termTitle.startsWith(itemTitle) || itemTitle.startsWith(termTitle)))) return true
+            }
+        }
+        return false
+    }
+
+    private fun displayTitleOf(t: TerminalSession.Summary): String = t.name.trim().ifEmpty { DEFAULT_NAME }
+
+    /** The history of a folder without what is open in a terminal already, so a resumed conversation leaves the list. */
+    fun visibleHistory(key: String): List<TerminalSession.AgentHistoryItem> {
+        if (phase != Phase.Connected) return emptyList()
+        return (agentHistoryByWorkspace[key] ?: emptyList()).filter { !isHistoryItemClaimed(it) }
+    }
+
+    /**
+     * Resumes a past conversation in a folder: reuses the live terminal the host names (`openSessionId`), else makes one with the
+     * conversation's title, claims the conversation on the host so it leaves the history on every device, and queues the resume line.
+     */
+    suspend fun resumeHistoryItem(item: TerminalSession.AgentHistoryItem, workspaceId: String?, cwd: String?): String? {
+        val cleanName = item.title.trim()
+        val exactTitle = if (cleanName.isEmpty()) item.agent.replaceFirstChar { it.uppercase() } else cleanName.take(120)
+        val conn = connection?.takeIf { phase == Phase.Connected } ?: return null
+        val openSid = item.openSessionId
+        val existing = openSid?.let { sid -> hostTerminals.firstOrNull { it.id == sid } }
+        if (openSid != null && existing != null) {
+            claimedHistoryByTerminal[openSid] = item.id
+            try {
+                if (workspaceId != null && existing.workspaceId != workspaceId) TerminalSession.moveSession(conn, openSid, workspaceId)
+                if (cleanName.isNotEmpty() && (isGenericDefaultName(existing.name) || existing.name.trim() != exactTitle)) {
+                    TerminalSession.renameSession(conn, openSid, exactTitle, skipConversationSync = true)
+                }
+                TerminalSession.attach(openSid, conn).syncSessionHistory(force = false)
+            } catch (e: CancellationException) { throw e } catch (_: Exception) {}
+            loadTerminals(conn)
+            return openSid
+        }
+        val cmd = item.resume?.takeIf { it.isNotEmpty() } ?: return null
+        val tag = if (item.agent == "tmux") null else item.agent
+        val created = createTerminal(workspaceId, item.cwd ?: cwd, exactTitle, tag, cmd, item.agent to item.sessionId) ?: return null
+        claimedHistoryByTerminal[created] = item.id
+        try { TerminalSession.claimAgentSession(conn, created, item.agent, item.sessionId) } catch (e: CancellationException) { throw e } catch (_: Exception) {}
+        return created
+    }
+
     companion object {
         const val DEFAULT_NAME = "Terminal"
         const val JOIN_FAILED = "join"
         const val CREATE_FAILED = "create"
         const val CLOSE_FAILED = "close"
         private const val SILENT_DIAL_MS = 8_000L
+        private const val LAUNCH_DELAY_MS = 350L
         /** iOS HostSession waits as long for its foreground probe. */
         private const val RESUME_PROBE_MS = 1_200L
         private const val OPEN_TIMEOUT_MS = 180_000L
         /** The same steps as the iPhone app (HostSession.Timing). */
         private val RECONNECT_DELAYS_MS = longArrayOf(50, 350, 1_000, 2_500, 5_000, 10_000)
+
+        fun isGenericDefaultName(name: String): Boolean {
+            val lower = name.trim().lowercase()
+            if (lower.isEmpty()) return true
+            for (prefix in listOf("term ", "terminal ")) if (lower.startsWith(prefix)) {
+                val rest = lower.substring(prefix.length)
+                if (rest.isNotEmpty() && rest.all { it.isDigit() }) return true
+            }
+            return lower == "term" || lower == "terminal"
+        }
+
+        private fun normalizeCompareTitle(raw: String): String =
+            raw.trim().replace("\u2026", "").split(Regex("\\s+")).filter { it.isNotEmpty() }.joinToString(" ").lowercase()
 
         private fun runCatchingUri(text: String): URI? = try { URI(text) } catch (_: Exception) { null }
 

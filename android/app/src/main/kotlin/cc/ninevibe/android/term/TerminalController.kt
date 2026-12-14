@@ -7,6 +7,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.Color
 import cc.ninevibe.transport.TerminalSession
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.launch
 import org.connectbot.terminal.ModifierManager
 import org.connectbot.terminal.TerminalDimensions
 import org.connectbot.terminal.TerminalEmulator
@@ -24,7 +26,17 @@ class TerminalController(val terminalId: String, name: String) {
     /** The on-screen Ctrl key: applies to the next key, then lets go. */
     var ctrlArmed by mutableStateOf(false)
 
+    /** The view's text selection, once it exists; what the Copy key copies. Main thread. */
+    var selection: org.connectbot.terminal.SelectionController? = null
+
+    /** True while the host still holds scrollback older than the screen shows (the "Load earlier output" button). */
+    var hasMoreHistory by mutableStateOf(false)
+        private set
+    /** True while older output is being fetched. */
+    var loadingEarlier by mutableStateOf(false)
+        private set
     private val main = Handler(Looper.getMainLooper())
+    @Volatile private var lastMore = false
     private var session: TerminalSession? = null
     @Volatile private var closed = false
     /** Main thread only. True while the emulator answers the replayed scrollback (see [deliverReplay]). */
@@ -58,9 +70,10 @@ class TerminalController(val terminalId: String, name: String) {
         this.session?.let { if (it !== session) it.detach() }
         this.session = session
         joined = false
-        session.onReset = { write(RESET) }
-        session.onData = ::write
-        session.onReplayData = ::deliverReplay
+        session.onReset = { write(RESET); syncHistoryMeta() }
+        session.onData = { write(it); syncHistoryMeta() }
+        session.onReplayData = { deliverReplay(it); syncHistoryMeta() }
+        session.onHistoryReplay = ::historyPrepended
         val start = { val d = size ?: emulator.dimensions; pendingJoin = null; joined = true; join(d.columns, d.rows) }
         if (size != null) start() else {
             pendingJoin = start
@@ -70,10 +83,42 @@ class TerminalController(val terminalId: String, name: String) {
 
     /** The connection went: keep the screen, stop sending. Main thread. */
     fun unbind() {
-        session?.let { it.onReset = null; it.onData = null; it.onReplayData = null; it.detach() }
+        session?.let { it.onReset = null; it.onData = null; it.onReplayData = null; it.onHistoryReplay = null; it.detach() }
         session = null
+        lastMore = false
+        main.post { hasMoreHistory = false; loadingEarlier = false }
         pendingJoin = null
         joined = false
+    }
+
+    /** Wire thread: lets the main thread know when "older output exists" changes. */
+    private fun syncHistoryMeta() {
+        val more = session?.hasMoreHistory ?: false
+        if (more == lastMore) return
+        lastMore = more
+        main.post { hasMoreHistory = more }
+    }
+
+    /**
+     * Fetches every older chunk of scrollback and shows the whole buffer again (the view lands at the bottom: the
+     * library keeps its scroll controller internal, so the reading place of the iPhone cannot be restored). Main thread.
+     */
+    fun loadEarlier(scope: CoroutineScope) {
+        val s = session ?: return
+        if (loadingEarlier || !s.hasMoreHistory || closed) return
+        loadingEarlier = true
+        scope.launch {
+            try { s.requestOlderHistory() } catch (_: Exception) {}
+            loadingEarlier = false
+            syncHistoryMeta()
+        }
+    }
+
+    /** Wire thread: the whole buffer with older output in front. */
+    private fun historyPrepended(bytes: ByteArray) {
+        write(RESET)
+        deliverReplay(bytes)
+        syncHistoryMeta()
     }
 
     /** Text from outside the emulator (the paste button): bracketed if the program asked for it. */

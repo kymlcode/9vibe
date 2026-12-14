@@ -20,6 +20,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
@@ -64,6 +65,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import cc.ninevibe.android.R
+import cc.ninevibe.android.conversation.ConversationScreen
 import cc.ninevibe.android.desktop.DesktopScreen
 import cc.ninevibe.android.model.AppModel
 import cc.ninevibe.android.model.CanvasRules
@@ -223,6 +225,39 @@ private fun HeaderButton(icon: ImageVector, label: String, onClick: () -> Unit) 
     }
 }
 
+/**
+ * The terminal with the "Load earlier output" button of the iPhone, shown at the top while the computer holds scrollback
+ * older than the screen. (The iPhone shows it only near the top and also offers a pull-down; the terminal library keeps its
+ * scroll position internal, so here it is shown for as long as there is more.)
+ */
+@Composable
+private fun TerminalWithEarlier(ctrl: TerminalController, focused: Boolean, modifier: Modifier) {
+    val c = Hub.colors
+    val scope = rememberCoroutineScope()
+    Box(modifier) {
+        Terminal(
+            terminalEmulator = ctrl.emulator,
+            modifier = Modifier.fillMaxSize(),
+            backgroundColor = TerminalController.BACKGROUND,
+            foregroundColor = TerminalController.FOREGROUND,
+            keyboardEnabled = focused,
+            modifierManager = ctrl.modifiers,
+            onSelectionControllerAvailable = { ctrl.selection = it },
+        )
+        if (ctrl.hasMoreHistory || ctrl.loadingEarlier) Row(
+            Modifier.align(Alignment.TopCenter).padding(top = 8.dp).clip(CircleShape).background(c.elevated.copy(alpha = 0.92f))
+                .border(0.8.dp, c.border.copy(alpha = 0.75f), CircleShape)
+                .clickable(enabled = !ctrl.loadingEarlier) { ctrl.loadEarlier(scope) }
+                .padding(horizontal = 11.dp, vertical = 5.dp),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp),
+        ) {
+            if (ctrl.loadingEarlier) androidx.compose.material3.CircularProgressIndicator(Modifier.size(12.dp), color = c.accent, strokeWidth = 1.6.dp)
+            else Icon(Icons.Default.History, null, tint = c.accent, modifier = Modifier.size(12.dp))
+            Text(stringResource(if (ctrl.loadingEarlier) R.string.cv_loading_earlier else R.string.cv_load_earlier), fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = c.accent)
+        }
+    }
+}
+
 /** The Chat | Terminal switch of a terminal block. */
 @Composable
 internal fun ModeToggle(ws: WorkspaceModel, block: Block) {
@@ -247,25 +282,23 @@ private fun BlockContent(model: AppModel, ws: WorkspaceModel, block: Block, sess
     val c = Hub.colors
     when (val k = block.kind) {
         is BlockKind.Terminal -> {
-            if (ws.displayMode(block.id) == TerminalDisplayMode.Gui) {
-                Placeholder(Icons.Default.Terminal, stringResource(R.string.cv_chat_title), stringResource(R.string.cv_later_stage, "A8"))
+            val shown = ws.displayMode(block.id)
+            ModeSwitchEffect(session, k.sessionId, shown)
+            if (shown == TerminalDisplayMode.Gui) {
+                val sid = k.sessionId
+                if (sid == null) Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { PatientLoading(LoadingKind.Computer(session.computer.name.ifEmpty { stringResource(R.string.default_computer_name) }), compact = true, modifier = Modifier.padding(16.dp)) }
+                else key(sid) { ConversationScreen(session, sid, onSwitchToCli = { ws.setDisplayMode(TerminalDisplayMode.Cli, block.id) }) }
             } else {
                 val ctrl = k.sessionId?.let { session.controller(it) }
                 if (ctrl == null) {
                     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { PatientLoading(LoadingKind.Computer(session.computer.name.ifEmpty { stringResource(R.string.default_computer_name) }), compact = true, modifier = Modifier.padding(16.dp)) }
                 } else {
                     Column(Modifier.fillMaxSize()) {
-                        key(ctrl.terminalId) {
-                            Terminal(
-                                terminalEmulator = ctrl.emulator,
-                                modifier = Modifier.weight(1f).fillMaxWidth(),
-                                backgroundColor = TerminalController.BACKGROUND,
-                                foregroundColor = TerminalController.FOREGROUND,
-                                keyboardEnabled = focused,
-                                modifierManager = ctrl.modifiers,
-                            )
-                        }
-                        if (focused) ExtraKeys(ctrl)
+                        key(ctrl.terminalId) { TerminalWithEarlier(ctrl, focused, Modifier.weight(1f).fillMaxWidth()) }
+                        if (focused) ExtraKeys(ctrl, onCopied = { text ->
+                            // The iPhone's Copy key: with the sync on, what was copied goes to the computer of this terminal.
+                            if (model.clipboardSyncEnabled) try { session.pushClipboardToHost(text, respectGate = true) } catch (_: Exception) {}
+                        })
                     }
                 }
             }
@@ -280,6 +313,30 @@ private fun BlockContent(model: AppModel, ws: WorkspaceModel, block: Block, sess
         is BlockKind.Files -> Placeholder(Icons.Default.Folder, stringResource(R.string.hub_files), stringResource(R.string.cv_later_stage, "A9"))
         is BlockKind.Port -> Placeholder(Icons.Default.Language, stringResource(R.string.cv_port_page), stringResource(R.string.cv_later_stage, "A10"))
         is BlockKind.Note -> NoteBlock(model, ws, block, k, session.computer.name.ifEmpty { stringResource(R.string.default_computer_name) })
+    }
+}
+
+/**
+ * Going to the terminal lets the agent run in its own screen (the conversation lets go of the structured session); coming back
+ * reads the conversation again. The first composition changes nothing.
+ */
+@Composable
+private fun ModeSwitchEffect(session: ComputerSession, sessionId: String?, mode: TerminalDisplayMode) {
+    var previous by remember(sessionId) { mutableStateOf<TerminalDisplayMode?>(null) }
+    LaunchedEffect(sessionId, mode) {
+        val sid = sessionId ?: return@LaunchedEffect
+        val before = previous
+        previous = mode
+        val conv = session.conversationIfOpen(sid)?.model
+        if (mode == TerminalDisplayMode.Cli) {
+            // A block that starts in the terminal has no conversation yet: only a switch from the conversation changes anything.
+            if (before == TerminalDisplayMode.Gui || conv != null) {
+                conv?.detachStructuredAIForTerminalMode()
+                runCatching { session.setSessionMode(sid, "terminal") }
+            }
+        } else if (before == TerminalDisplayMode.Cli) {
+            session.conversation(sid).model.syncOnReturnFromTerminal()
+        }
     }
 }
 
@@ -356,6 +413,7 @@ internal fun terminalMenu(model: AppModel, ws: WorkspaceModel, block: Block, ses
     val isPrimary = session.computer.id == ws.computer
     val visible = session.hostTerminals.filter { !isPrimary || ws.matchesScope(cc.ninevibe.workspace.HostTerminal(it.id, it.workspaceId, it.workspacePath, it.cwd)) }
     val tab = stringResource(R.string.tab_terminal)
+    val otherTitle = stringResource(R.string.hub_other_terminals)
     val computerKey = ws.storedComputerId(session.computer.id)
     val list = visible.map { t ->
         val elsewhere = ws.workspace.holder(t.id, computerKey).let { it != null && it != block.id }
@@ -364,15 +422,33 @@ internal fun terminalMenu(model: AppModel, ws: WorkspaceModel, block: Block, ses
             if (elsewhere) ws.openTerminal(t.id, session.computer.id) else ws.update { it.setTerminal(block.id, t.id) }
         }
     }
+    val clip = androidx.compose.ui.platform.LocalClipboardManager.current
+    val tools = buildList {
+        if (sid != null) {
+            add(MenuItem("transcript", stringResource(R.string.cv_full_transcript), icon = Icons.Default.Description) {
+                model.transcriptRequest = AppModel.TranscriptRequest(session.computer.id, sid, HubGrouping.displayTitle(session.summary(sid)?.name, tab))
+            })
+            add(MenuItem("refit", stringResource(R.string.cv_refit_tui), icon = Icons.Default.Fullscreen) { session.resumeTUI(sid) })
+        }
+        add(MenuItem("usage", stringResource(R.string.cv_usage_host), icon = Icons.Default.Description) { model.usageComputerId = session.computer.id })
+    }
+    val clipboard = buildList {
+        add(MenuItem("push-clip", stringResource(R.string.cv_push_clipboard), icon = Icons.Default.ContentCopy) {
+            clip.getText()?.text?.takeIf { it.isNotEmpty() }?.let { runCatching { session.pushClipboardToHost(it) } }
+        })
+        session.lastRemoteClipboardText?.takeIf { it.isNotEmpty() }?.let { remote ->
+            add(MenuItem("pull-clip", stringResource(R.string.cv_copy_remote_clipboard), icon = Icons.Default.ContentCopy) { clip.setText(AnnotatedString(remote)) })
+        }
+    }
     val manage = buildList {
         add(MenuItem("new", stringResource(R.string.new_terminal), icon = Icons.Default.Add) {
-            scope.launch {
-                val id = session.createTerminal(if (isPrimary) ws.activeFolderWorkspaceId else null, if (isPrimary) ws.activeFolderPath else null) ?: return@launch
+            val wsId = if (isPrimary) ws.activeFolderWorkspaceId else null
+            model.newTerminalRequest = AppModel.NewTerminalRequest(session.computer, wsId, if (isPrimary) ws.activeFolderName(otherTitle) else null, if (isPrimary) ws.activeFolderPath else null) { id ->
                 ws.update { it.setTerminal(block.id, id) }
             }
         })
         if (sid != null) add(MenuItem("close", stringResource(R.string.hub_close_terminal), icon = Icons.Default.Close, destructive = true) { session.closeTerminal(sid) })
     }
-    return MenuSpec(stringResource(R.string.cv_terminals), listOf(MenuSection("terminals", list, title = stringResource(R.string.cv_terminals)), MenuSection("manage", manage)),
+    return MenuSpec(stringResource(R.string.cv_terminals), listOf(MenuSection("terminals", list, title = stringResource(R.string.cv_terminals)), MenuSection("tools", tools, title = stringResource(R.string.cv_session_tools)), MenuSection("clipboard", clipboard, title = stringResource(R.string.cv_clipboard_sync)), MenuSection("manage", manage)),
         session.computer.name.ifEmpty { null }, Icons.Default.Terminal)
 }

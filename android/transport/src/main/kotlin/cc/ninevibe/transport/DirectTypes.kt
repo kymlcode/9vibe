@@ -74,14 +74,35 @@ interface DirectLink {
     fun close()
 }
 
-/** What the computer says it can do (`serverInfo.caps`, shared/protocol.md 1b). */
-data class HostServerInfo(val supportsDirect: Boolean, val supportsPunch: Boolean) {
+/** What the computer says about itself (`serverInfo`: its version, platform and switches; `caps`: shared/protocol.md 1b). */
+data class HostServerInfo(
+    val supportsDirect: Boolean,
+    val supportsPunch: Boolean,
+    val version: String? = null,
+    val platform: String? = null,
+    val daemonMode: Boolean = false,
+    val remoteAvailable: Boolean = false,
+    val artifactEnabled: Boolean = false,
+    val canSelfUpdate: Boolean = false,
+    val updateAvailable: String? = null,
+    val mcpClients: List<String> = emptyList(),
+) {
+    val platformLabel: String
+        get() = when (platform?.lowercase()) { "darwin" -> "macOS"; "linux" -> "Linux"; "win32" -> "Windows"; else -> platform ?: "Unknown" }
+
     companion object {
         fun parse(items: List<Any?>): HostServerInfo? {
             val dict = items.firstOrNull() as? org.json.JSONObject ?: return null
             val caps = dict.optJSONObject("caps")
             fun on(name: String) = (caps?.opt(name) as? Number)?.toInt() == 1
-            return HostServerInfo(on("direct"), on("punch"))
+            fun text(key: String) = (dict.opt(key) as? String)?.takeIf { it.isNotEmpty() }
+            val update = text("updateAvailable") ?: dict.optJSONObject("updateAvailable")?.optString("latest")?.takeIf { it.isNotEmpty() }
+            val clients = dict.optJSONArray("mcpClients")?.let { a -> (0 until a.length()).mapNotNull { a.opt(it) as? String } } ?: emptyList()
+            return HostServerInfo(
+                on("direct"), on("punch"), text("version"), text("platform"),
+                dict.opt("daemonMode") == true, dict.opt("remoteAvailable") == true, dict.opt("artifactEnabled") == true,
+                dict.opt("canSelfUpdate") == true, update, clients,
+            )
         }
     }
 }

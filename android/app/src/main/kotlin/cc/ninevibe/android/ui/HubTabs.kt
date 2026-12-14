@@ -20,16 +20,20 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
+import androidx.compose.material3.SwitchDefaults
+import androidx.compose.material3.Switch
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -156,6 +160,17 @@ internal fun SettingsTab(model: AppModel, onAdd: () -> Unit, rename: (Computer) 
                 Text(stringResource(R.string.add_computer), fontSize = 15.sp, color = c.accent)
             }
         }
+        Spacer(Modifier.height(20.dp))
+        Text(stringResource(R.string.cv_clipboard_section).uppercase(), fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = c.muted, modifier = Modifier.padding(start = 4.dp, bottom = 6.dp))
+        Column(Modifier.fillMaxWidth().hubCard(c, 12.dp)) {
+            Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Default.ContentPaste, null, tint = c.accent, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(10.dp))
+                Text(stringResource(R.string.cv_clipboard_sync), Modifier.weight(1f), fontSize = 15.sp, color = c.foreground)
+                Switch(model.clipboardSyncEnabled, model::chooseClipboardSync, colors = SwitchDefaults.colors(checkedTrackColor = c.accent, checkedThumbColor = Color.White))
+            }
+        }
+        Text(stringResource(R.string.cv_clipboard_footer), fontSize = 12.sp, color = c.muted, modifier = Modifier.padding(start = 4.dp, top = 6.dp, end = 4.dp))
         Spacer(Modifier.height(20.dp))
         Text(stringResource(R.string.hub_about).uppercase(), fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = c.muted, modifier = Modifier.padding(start = 4.dp, bottom = 6.dp))
         Column(Modifier.fillMaxWidth().hubCard(c, 12.dp).padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {

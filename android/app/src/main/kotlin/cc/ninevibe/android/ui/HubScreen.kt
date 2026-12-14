@@ -1,5 +1,17 @@
 package cc.ninevibe.android.ui
 
+import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.ChatBubble
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.Speed
+import cc.ninevibe.android.conversation.AgentStatusBadge
+import cc.ninevibe.android.conversation.AgentStatusDot
+import cc.ninevibe.android.conversation.StackedAgentIcons
+import cc.ninevibe.conversation.AgentBrand
+import cc.ninevibe.transport.TerminalSession.AgentStatus
+import kotlinx.coroutines.launch
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -119,6 +131,7 @@ fun HubScreen(model: AppModel, onAdd: () -> Unit, onPairAgain: (Computer) -> Uni
         SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).padding(bottom = 80.dp))
     }
     menu?.let { VibeMenuSheet(it, onDismiss = { menu = null }) }
+    if (model.showGlobalSearch) cc.ninevibe.android.conversation.GlobalSessionSearchSheet(model) { model.showGlobalSearch = false }
     HubDialogs(model, dialog) { dialog = null }
 }
 
@@ -130,6 +143,10 @@ private fun HubTopBar(model: AppModel, onAdd: () -> Unit) {
         Spacer(Modifier.width(8.dp))
         StatusDot(CalmStatus.tone(model.activeSession))
         Spacer(Modifier.weight(1f))
+        model.computers.firstOrNull { model.session(it.id)?.phase == Phase.Connected }?.let { first ->
+            BarButton(Icons.Default.Speed, stringResource(R.string.cv_usage_host)) { model.usageComputerId = first.id }
+        }
+        BarButton(Icons.Default.Search, stringResource(R.string.cv_search_sessions)) { model.showGlobalSearch = true }
         BarButton(if (model.gridMode) Icons.Default.ViewList else Icons.Default.GridView, stringResource(if (model.gridMode) R.string.hub_list_view else R.string.hub_grid_view)) { model.chooseGridMode(!model.gridMode) }
         BarButton(Icons.Default.Add, stringResource(R.string.add_computer), onAdd)
     }
@@ -288,7 +305,15 @@ private fun ComputerHeader(model: AppModel, computer: Computer, session: Compute
             StatusDot(CalmStatus.tone(session))
             Spacer(Modifier.width(7.dp))
             Column(Modifier.weight(1f, fill = false)) {
-                Text(title, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = c.foreground, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(title, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = c.foreground, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+                    if (connected && session != null) {
+                        val (working, blocked, done) = session.agentActivityCounts
+                        if (blocked > 0) ActivityChip(blocked, Icons.Default.ChatBubble, Color(0xFFFF9500))
+                        if (working > 0) ActivityChip(working, Icons.Default.AutoAwesome, c.accent)
+                        if (done > 0) ActivityChip(done, Icons.Default.CheckCircle, Color(0xFF34C759))
+                    }
+                }
                 if (!connected) {
                     val host = try { URI(computer.serverUrl).host } catch (_: Exception) { null }
                     host?.let { Text(it, fontSize = 11.sp, color = c.muted, maxLines = 1, overflow = TextOverflow.Ellipsis) }
@@ -314,6 +339,7 @@ private fun computerMenu(model: AppModel, computer: Computer, session: ComputerS
         if (connected) {
             add(MenuItem("folder", stringResource(R.string.hub_new_folder), icon = Icons.Default.CreateNewFolder) { ask(HubDialog.NewFolder(computer)) })
             add(MenuItem("terminal", stringResource(R.string.new_terminal), icon = Icons.Default.Add) { model.newTerminal(computer, null) })
+            add(MenuItem("usage", stringResource(R.string.cv_usage_host), icon = Icons.Default.AutoAwesome) { model.usageComputerId = computer.id })
             if (ungrouped.isNotEmpty()) add(MenuItem("closeothers", stringResource(R.string.hub_close_all_other), icon = Icons.Default.Close, destructive = true) { ask(HubDialog.CloseOthers(computer, ungrouped)) })
         }
     }
@@ -357,6 +383,7 @@ private fun LazyListScope.groupItems(
         val expanded = key !in collapsedGroups
         item(key = "group-$key") { GroupHeader(model, computer, session, group, expanded, { toggleGroup(key) }, showMenu, ask, dimmed) }
         if (!expanded) return@forEach
+        if (model.historyShown.contains(key) && session.phase == Phase.Connected) item(key = "history-$key") { GroupHistory(model, computer, session, group, key) }
         if (model.gridMode) {
             group.sessions.chunked(2).forEachIndexed { i, pair ->
                 item(key = "grid-$key-$i") {
@@ -420,6 +447,16 @@ private fun GroupHeader(
             Pill(stringResource(R.string.hub_close_all), icon = Icons.Default.Close) { ask(HubDialog.CloseOthers(computer, group.sessions.map { it.id })) }
             Spacer(Modifier.width(6.dp))
         }
+        val discovered = if (connected) session.visibleHistory(group.id) else emptyList()
+        val historyKey = "${computer.id}:${group.id}"
+        if (connected && (group.workspaceId != null || discovered.isNotEmpty())) {
+            val shown = historyKey in model.historyShown
+            Pill(stringResource(R.string.cv_history) + if (discovered.isNotEmpty()) " ${discovered.size}" else "", icon = Icons.Default.History, active = shown) {
+                if (shown) { model.historyShown = model.historyShown - historyKey; model.historyExpanded = model.historyExpanded - historyKey }
+                else { model.historyShown = model.historyShown + historyKey; session.refreshHistoryAsync(group.id, group.path) }
+            }
+            Spacer(Modifier.width(6.dp))
+        }
         if (connected) {
             BarButton(Icons.Default.Add, stringResource(R.string.new_terminal)) { model.newTerminal(computer, group) }
             BarButton(Icons.Default.MoreHoriz, stringResource(R.string.more)) { showMenu(groupSpec!!) }
@@ -459,13 +496,57 @@ private fun SessionRow(
             .clickable(enabled = !dimmed) { model.openTerminal(computer, t.id) }.padding(start = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        StatusDot(if (dimmed) Tone.Idle else Tone.Connected, 6.dp)
+        val status = session.agentStatus(t.id)
+        if (dimmed) StatusDot(Tone.Idle, 6.dp) else AgentStatusDot(status?.state ?: AgentStatus.State.Idle, 7.dp)
         Spacer(Modifier.width(8.dp))
-        Icon(Icons.Default.Terminal, null, tint = c.muted, modifier = Modifier.size(15.dp))
+        StackedAgentIcons(AgentBrand.resolveAll(t.agentsUsed, t.agent ?: status?.tool, t.name).ifEmpty { listOf(AgentBrand.from(t.agent ?: status?.tool, t.name)) }, 17.dp)
         Spacer(Modifier.width(7.dp))
-        Text(title, fontSize = 15.sp, color = c.foreground, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+        Text(title, fontSize = 15.sp, color = c.foreground, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+        Spacer(Modifier.weight(1f))
+        if (!dimmed) AgentStatusBadge(status?.state)
         if (inCanvas) Icon(Icons.Default.ViewQuilt, stringResource(R.string.hub_in_canvas), tint = c.accent, modifier = Modifier.size(14.dp))
         BarButton(Icons.Default.MoreHoriz, stringResource(R.string.more)) { showMenu(spec) }
+    }
+}
+
+@Composable
+private fun ActivityChip(count: Int, icon: androidx.compose.ui.graphics.vector.ImageVector, tint: Color) {
+    Row(Modifier.padding(start = 6.dp).clip(CircleShape).background(tint.copy(alpha = 0.14f)).padding(horizontal = 6.dp, vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+        Icon(icon, null, tint = tint, modifier = Modifier.size(10.dp))
+        Spacer(Modifier.width(3.dp))
+        Text("$count", fontSize = 10.sp, fontWeight = FontWeight.SemiBold, color = tint)
+    }
+}
+
+/** The past and external agent conversations of a folder: the first five, resumed with a tap. */
+@Composable
+private fun GroupHistory(model: AppModel, computer: Computer, session: ComputerSession, group: HubGrouping.Group, key: String) {
+    val c = Hub.colors
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    val items = session.visibleHistory(group.id)
+    val showAll = key in model.historyExpanded
+    val visible = if (showAll) items else items.take(5)
+    var resuming by remember { mutableStateOf<String?>(null) }
+    Column(Modifier.fillMaxWidth().padding(start = 18.dp, bottom = 4.dp)) {
+        Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            Icon(Icons.Default.History, null, tint = c.muted, modifier = Modifier.size(12.dp))
+            Spacer(Modifier.width(5.dp))
+            Text(stringResource(R.string.cv_past_sessions) + " (${items.size})", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = c.muted, modifier = Modifier.weight(1f))
+            if (items.size > 5) Text(stringResource(if (showAll) R.string.cv_less else R.string.cv_show_all), fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = c.accent,
+                modifier = Modifier.clickable { model.historyExpanded = if (showAll) model.historyExpanded - key else model.historyExpanded + key }.padding(horizontal = 6.dp))
+            Pill(stringResource(R.string.cv_hide), fontSize = 10f) { model.historyShown = model.historyShown - key; model.historyExpanded = model.historyExpanded - key }
+        }
+        if (items.isEmpty()) Text(stringResource(R.string.cv_no_recent), fontSize = 12.sp, color = c.muted, modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp))
+        visible.forEach { item ->
+            cc.ninevibe.android.conversation.HistoryRow(item, enabled = resuming == null && (item.resume != null || item.openSessionId != null)) {
+                resuming = item.id
+                scope.launch {
+                    val id = session.resumeHistoryItem(item, group.workspaceId, group.path)
+                    resuming = null
+                    if (id != null) model.openTerminal(computer, id)
+                }
+            }
+        }
     }
 }
 
@@ -481,6 +562,7 @@ private fun SessionCard(
     val inCanvas = model.workspaceIn(computer.id)?.let { ws -> ws.workspace.holder(t.id, null) != null } == true
     val title = HubGrouping.displayTitle(t.name, stringResource(R.string.tab_terminal))
     val spec = sessionMenu(model, computer, session, group, t, inCanvas, ask)
+    val cardStatus = session.agentStatus(t.id)
     val justNow = stringResource(R.string.hub_just_now)
     val ctx = androidx.compose.ui.platform.LocalContext.current
     val age = HubGrouping.relativeTime(t.createdAt, System.currentTimeMillis(), justNow, { n -> ctx.getString(R.string.hub_minutes_short, n) }, { n -> ctx.getString(R.string.hub_hours_short, n) })
@@ -497,11 +579,17 @@ private fun SessionCard(
         Column(Modifier.fillMaxWidth().height(116.dp).padding(10.dp), verticalArrangement = Arrangement.SpaceBetween) {
             Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
                 Text(t.cwd ?: "~", fontSize = 10.sp, fontFamily = FontFamily.Monospace, color = c.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text("$ " + (t.agent ?: stringResource(R.string.hub_shell)), fontSize = 11.sp, fontFamily = FontFamily.Monospace, color = c.foreground.copy(alpha = 0.85f), maxLines = 1)
+                val kinds = AgentBrand.resolveAll(t.agentsUsed, t.agent ?: cardStatus?.tool, t.name).ifEmpty { listOf(AgentBrand.from(t.agent ?: cardStatus?.tool, t.name)) }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    StackedAgentIcons(kinds, 12.dp)
+                    Spacer(Modifier.width(6.dp))
+                    Text("$ " + (t.agent ?: stringResource(R.string.hub_shell)), fontSize = 11.sp, fontFamily = FontFamily.Monospace, color = c.foreground.copy(alpha = 0.85f), maxLines = 1)
+                }
             }
             Row(verticalAlignment = Alignment.CenterVertically) {
-                StatusDot(if (dimmed) Tone.Idle else Tone.Connected, 6.dp)
+                if (dimmed) StatusDot(Tone.Idle, 6.dp) else AgentStatusDot(cardStatus?.state ?: AgentStatus.State.Idle, 6.dp)
                 age?.let { Text(it, Modifier.padding(start = 6.dp), fontSize = 10.sp, color = c.muted) }
+                if (!dimmed) { Spacer(Modifier.width(6.dp)); AgentStatusBadge(cardStatus?.state) }
                 Spacer(Modifier.weight(1f))
                 if (inCanvas) Icon(Icons.Default.ViewQuilt, stringResource(R.string.hub_in_canvas), tint = c.accent, modifier = Modifier.size(13.dp))
             }

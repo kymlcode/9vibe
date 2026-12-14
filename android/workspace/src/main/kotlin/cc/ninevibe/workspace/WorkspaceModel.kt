@@ -61,7 +61,7 @@ class WorkspaceModel(
     /** The live connection of another computer, when the workspace holds blocks of it. */
     private val hostFor: (String) -> WorkspaceHost? = { null },
     private val existingHostFor: (String) -> WorkspaceHost? = hostFor,
-    /** What a terminal block shows on its first appearance. The iPhone opens in Chat; Android has no Chat yet. */
+    /** What a terminal block shows on its first appearance. The app passes Gui (Chat) like the iPhone; the module default stays Cli. */
     private val defaultDisplayMode: TerminalDisplayMode = TerminalDisplayMode.Cli,
     var nowMs: () -> Long = { System.currentTimeMillis() },
     /** Delay before pushing local edits, so typing in a note does not send on every key. */

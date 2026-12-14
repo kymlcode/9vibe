@@ -36,6 +36,7 @@ dependencies {
     implementation(project(":transport"))
     implementation(project(":direct"))
     implementation(project(":workspace"))
+    implementation(project(":conversation"))
     implementation(libs.coroutines.android)
     implementation(platform(libs.compose.bom))
     implementation(libs.compose.ui)

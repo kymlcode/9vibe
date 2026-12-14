@@ -33,7 +33,7 @@ class DirectTypesTest {
     @Test fun theHostsServerInfoSaysWhatItCanDo() {
         assertEquals(HostServerInfo(true, false), HostServerInfo.parse(listOf(JSONObject("""{"caps":{"direct":1}}"""))))
         assertEquals(HostServerInfo(true, true), HostServerInfo.parse(listOf(JSONObject("""{"caps":{"direct":1,"punch":1}}"""))))
-        assertEquals(HostServerInfo(false, false), HostServerInfo.parse(listOf(JSONObject("""{"version":"1"}"""))))
+        assertEquals(HostServerInfo(false, false, version = "1"), HostServerInfo.parse(listOf(JSONObject("""{"version":"1"}"""))))
         assertEquals(HostServerInfo(false, false), HostServerInfo.parse(listOf(JSONObject("""{"caps":{"direct":true,"punch":2}}"""))))
         assertNull(HostServerInfo.parse(emptyList()))
         assertNull(HostServerInfo.parse(listOf("text")))
@@ -44,9 +44,9 @@ class DirectTypesTest {
         val c = HostConnection(HostEndpoint(java.net.URI("http://127.0.0.1:1")), DeviceIdentity("d", "d:p"), Credentials("sk-abcdefgh-abcdefgh", "x"), wire)
         assertNull(c.lastServerInfo)
         c.open(1000)
-        assertEquals(HostServerInfo(false, false), c.lastServerInfo)
+        assertEquals(HostServerInfo(false, false, version = "1"), c.lastServerInfo)
         wire.host("serverInfo", AdmittingWire.info(true, punch = true))
-        assertEquals(HostServerInfo(true, true), c.lastServerInfo)
+        assertEquals(HostServerInfo(true, true, version = "1"), c.lastServerInfo)
     }
 
     @Test fun lostPacketsAreCountedByTheNumbersOfTheRecords() {

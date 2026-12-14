@@ -35,7 +35,7 @@ fun displayName(c: Computer): String = c.name.ifEmpty { stringResource(R.string.
 
 /** What a phone keyboard lacks. Ctrl applies to the next key, from this row or the keyboard. */
 @Composable
-fun ExtraKeys(t: TerminalController) {
+fun ExtraKeys(t: TerminalController, onCopied: (String) -> Unit = {}) {
     val context = LocalContext.current
     Row(
         Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceContainer)
@@ -50,6 +50,11 @@ fun ExtraKeys(t: TerminalController) {
         KeyButton("↑") { t.key(VTermKey.UP) }
         KeyButton("↓") { t.key(VTermKey.DOWN) }
         KeyButton("→") { t.key(VTermKey.RIGHT) }
+        KeyButton(stringResource(R.string.cv_copy)) {
+            val text = t.selection?.copySelection()?.takeIf { it.isNotEmpty() } ?: return@KeyButton
+            (context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(android.content.ClipData.newPlainText(null, text))
+            onCopied(text)
+        }
         KeyButton(stringResource(R.string.paste)) {
             val clip = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
             clip.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(context)?.toString()?.takeIf { it.isNotEmpty() }?.let(t::paste)

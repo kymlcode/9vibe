@@ -17,6 +17,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        cc.ninevibe.android.conversation.AppTextBinding.install(applicationContext)
         // Back in the foreground: a dropped link is tried again, a live one fetches what it missed.
         lifecycle.addObserver(object : DefaultLifecycleObserver {
             override fun onStart(owner: LifecycleOwner) = model.resumed()
