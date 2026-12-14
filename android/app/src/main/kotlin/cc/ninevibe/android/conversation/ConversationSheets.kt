@@ -27,7 +27,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AutoFixHigh
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.Keyboard
@@ -117,23 +119,25 @@ fun CitationEditorSheet(quote: String, initialComment: String, onDismiss: () -> 
 }
 
 @Composable
-fun SkillPreviewSheet(name: String, skill: RemoteSkill?, session: ComputerSession, onDismiss: () -> Unit) {
+fun SkillPreviewSheet(name: String, skill: RemoteSkill?, onDismiss: () -> Unit, onViewInstructions: (String) -> Unit) {
     val c = Hub.colors
-    var body by remember(skill?.path) { mutableStateOf<String?>(null) }
-    var failed by remember(skill?.path) { mutableStateOf(false) }
-    LaunchedEffect(skill?.path) {
-        val path = skill?.path ?: return@LaunchedEffect
-        runCatching { session.files.readText(path).content }.onSuccess { body = it }.onFailure { failed = true }
-    }
     ConvSheet("#${skill?.name ?: name}", onDismiss) {
-        Column(Modifier.padding(16.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Column(Modifier.padding(16.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(14.dp)) {
             if (skill == null) Text(stringResource(R.string.cv_skill_not_found), fontSize = 14.sp, color = c.muted)
             else {
-                if (skill.description.isNotEmpty()) Text(skill.description, fontSize = 14.sp, color = c.foreground)
-                Text("${skill.source.label}  ·  ${skill.path}", fontSize = 11.sp, color = c.muted, fontFamily = FontFamily.Monospace)
-                when {
-                    body != null -> Text(body!!, fontSize = 12.sp, fontFamily = FontFamily.Monospace, color = c.foreground, modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).background(c.surface).padding(10.dp))
-                    failed -> Text(stringResource(R.string.cv_skill_unreadable), fontSize = 12.sp, color = c.muted)
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Icon(Icons.Default.AutoFixHigh, null, tint = Color(0xFFAF52DE), modifier = Modifier.size(18.dp))
+                    Text(skill.name, fontSize = 17.sp, fontWeight = FontWeight.SemiBold, color = c.foreground, modifier = Modifier.weight(1f))
+                    if (skill.source.label.isNotEmpty()) Text(skill.source.label, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = c.muted, modifier = Modifier.clip(CircleShape).background(c.elevated).padding(horizontal = 8.dp, vertical = 3.dp))
+                }
+                Text(skill.description.trim().ifEmpty { stringResource(R.string.cv_skill_no_description) }, fontSize = 14.sp, color = c.muted)
+                if (skill.path.isNotEmpty()) Row(
+                    Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(c.accent).clickable { onViewInstructions(skill.path) }.padding(vertical = 12.dp),
+                    horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(Icons.Default.Description, null, tint = Color.White, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text(stringResource(R.string.cv_skill_view_instructions), fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = Color.White)
                 }
             }
         }

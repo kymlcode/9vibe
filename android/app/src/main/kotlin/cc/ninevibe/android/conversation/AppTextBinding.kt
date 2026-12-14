@@ -31,6 +31,25 @@ object AppTextBinding {
         "Show active session status" to "显示当前会话状态", "Check Codex environment" to "检查 Codex 环境", "Switch Antigravity model" to "切换 Antigravity 模型",
         "Plan changes before executing" to "先规划修改再执行", "Check Antigravity CLI health" to "检查 Antigravity CLI 运行状况", "Clear conversation output" to "清除对话输出",
         "Show session status" to "显示会话状态",
+        // Files and Git (A9): the iPhone's own Chinese.
+        "Repository" to "代码仓库",
+        "Staged all changes" to "已暂存全部更改",
+        "Committed changes" to "已提交更改",
+        "Pulled latest changes" to "已拉取最新更改",
+        "Pushed to remote" to "已推送到远程",
+        "Discarded changes" to "已放弃更改",
+        "Switched to %s" to "已切换至分支 %s",
+        "This folder is not a Git repository." to "当前文件夹不是 Git 仓库。",
+        "The computer refused access to this repository." to "电脑拒绝访问该仓库。",
+        "The folder has changes you have not seen yet. Look at it again before deleting it." to "该文件夹中出现了你还没看到的新改动。请重新查看后再删除。",
+        "Git operation failed." to "Git 操作失败。",
+        "The computer could not tell whether the folder has changes. It is only deleted when it has none." to "电脑无法判断该文件夹是否有改动。只有在没有改动时才会删除。",
+        "All changes in the folder are committed. Files git ignores, like .env, are deleted too." to "文件夹中的改动都已提交。git 忽略的文件（如 .env）也会一并删除。",
+        "Changes that are in no commit and will be lost: %s. Files git ignores, like .env, are deleted too." to "尚未提交、删除后会丢失的改动：%s 处。git 忽略的文件（如 .env）也会一并删除。",
+        "Commits that exist only on the branch %s: %s. The branch stays." to "仅存在于分支 %s 上的提交：%s 个。该分支会保留。",
+        "Commits that are on no branch: %s. They are kept on a new branch." to "不属于任何分支的提交：%s 个。它们会保留在一个新分支上。",
+        "These sessions also run in the folder and end: %s" to "以下会话也在该文件夹中运行，会一并结束：%s",
+        "Enter a commit message." to "请输入提交说明。",
     )
 
     fun install(context: Context) {

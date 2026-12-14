@@ -158,6 +158,8 @@ fun ConversationScreen(session: ComputerSession, terminalId: String, onSwitchToC
     var showQuickKeys by rememberSaveable { mutableStateOf(false) }
     var citationDraft by remember { mutableStateOf<CitationDraft?>(null) }
     var skillPreview by remember { mutableStateOf<String?>(null) }
+    var previewFile by remember { mutableStateOf<cc.ninevibe.transport.RemoteFiles.Entry?>(null) }
+    val fileViewerModel = remember(session) { cc.ninevibe.transport.FilesModel(session.files, cc.ninevibe.android.files.ImageDecoding::decode) }
     var lightbox by remember { mutableStateOf<Bitmap?>(null) }
     var skills by remember { mutableStateOf<List<RemoteSkill>>(emptyList()) }
     val attachments = remember { mutableStateListOf<PendingAttachment>() }
@@ -410,6 +412,7 @@ fun ConversationScreen(session: ComputerSession, terminalId: String, onSwitchToC
             onPaste = { scope.launch { pasteImage(ctx)?.let { p -> if (p.data.size > TerminalSession.MAX_ATTACHMENT_BYTES) sendError = tooBig else addAttachment(p.name, p.mime, p.data) } } },
             onOpenModelPicker = { showModelPicker = true }, onSend = ::sendCurrentDraft, onStop = ::stop,
             onLightbox = { lightbox = it }, onSkill = { skillPreview = it },
+            onOpenFile = { raw -> resolveWorkspacePath(raw, workspaceRoot).takeIf { it.isNotBlank() }?.let { path -> previewFile = cc.ninevibe.transport.RemoteFiles.Entry(leafName(path), path, cc.ninevibe.transport.RemoteFiles.Kind.File, 1024L, null) } },
             onJumpToCitation = jumpToCitation,
             onEditCitation = { cit -> citationDraft = CitationDraft(cit.id, cit.entryID, cit.blockIndex, Selection(cit.quotedText, cit.rangeLocation, cit.rangeLength, cit.prefixContext, cit.suffixContext), cit.comment) },
             onRemoveMention = { m -> val t = tfv.text; var e = m.start + m.length; if (e < t.length && t[e] == ' ') e++; replaceRange(m.start, e, "") },
@@ -465,7 +468,13 @@ fun ConversationScreen(session: ComputerSession, terminalId: String, onSwitchToC
             citationDraft = null
         }
     }
-    skillPreview?.let { name -> SkillPreviewSheet(name, findSkill(name), session, onDismiss = { skillPreview = null }) }
+    skillPreview?.let { name ->
+        SkillPreviewSheet(name, findSkill(name), onDismiss = { skillPreview = null }, onViewInstructions = { path ->
+            skillPreview = null
+            previewFile = cc.ninevibe.transport.RemoteFiles.Entry(leafName(path), path, cc.ninevibe.transport.RemoteFiles.Kind.File, 1024L, null)
+        })
+    }
+    previewFile?.let { entry -> cc.ninevibe.android.files.FileViewerSheet(entry, fileViewerModel, onDismiss = { previewFile = null }) }
     lightbox?.let { bmp -> ImageLightbox(bmp) { lightbox = null } }
 }
 
@@ -609,7 +618,7 @@ private fun Composer(
     conv: ConversationModel, tfv: TextFieldValue, onValue: (TextFieldValue) -> Unit, attachments: List<PendingAttachment>, onRemoveAttachment: (PendingAttachment) -> Unit, skills: List<RemoteSkill>,
     brand: cc.ninevibe.conversation.AgentBrand, isBlocked: Boolean, isRunningOrPending: Boolean, canSend: Boolean, uploading: Boolean, switching: Boolean,
     stoppingPending: Boolean, showQuickKeys: Boolean, attachMenu: Boolean, onAttachMenu: (Boolean) -> Unit, onPhoto: () -> Unit, onFile: () -> Unit, onPaste: () -> Unit,
-    onOpenModelPicker: () -> Unit, onSend: () -> Unit, onStop: () -> Unit, onLightbox: (Bitmap) -> Unit, onSkill: (String) -> Unit,
+    onOpenModelPicker: () -> Unit, onSend: () -> Unit, onStop: () -> Unit, onLightbox: (Bitmap) -> Unit, onSkill: (String) -> Unit, onOpenFile: (String) -> Unit,
     onJumpToCitation: (ChatCitation) -> Unit, onEditCitation: (ChatCitation) -> Unit, onRemoveMention: (InlineMention) -> Unit, onKey: (String) -> Unit,
 ) {
     val c = Hub.colors
@@ -645,7 +654,7 @@ private fun Composer(
                 when (m.kind) {
                     InlineMention.Kind.File -> {
                         val image = m.value.substringAfterLast('.', "").lowercase() in setOf("png", "jpg", "jpeg", "gif", "webp", "heic", "bmp", "tiff")
-                        Chip(if (image) Icons.Default.Image else Icons.Default.Description, m.value.substringAfterLast('/'), if (image) Color(0xFF34C759) else c.accent, trailing = Icons.Default.Close) { onRemoveMention(m) }
+                        Chip(if (image) Icons.Default.Image else Icons.Default.Description, m.value.substringAfterLast('/'), if (image) Color(0xFF34C759) else c.accent, onClick = { onOpenFile(m.value) }, trailing = Icons.Default.Close) { onRemoveMention(m) }
                     }
                     InlineMention.Kind.Skill -> {
                         val matched = skills.firstOrNull { it.name.equals(m.value, true) }
@@ -826,3 +835,13 @@ private fun decodeThumb(data: ByteArray): Bitmap? {
     while (bounds.outWidth / sample > 1600 || bounds.outHeight / sample > 1600) sample *= 2
     return BitmapFactory.decodeByteArray(data, 0, data.size, BitmapFactory.Options().apply { inSampleSize = sample })
 }
+
+/** A mention is relative to the folder of the session unless it is absolute (the iPhone's `resolveWorkspacePath`). */
+internal fun resolveWorkspacePath(raw: String, root: String?): String {
+    val trimmed = raw.trim()
+    if (trimmed.startsWith("/")) return trimmed
+    if (!root.isNullOrEmpty()) return root.trimEnd('/') + "/" + trimmed
+    return trimmed
+}
+
+private fun leafName(path: String): String = path.trimEnd('/').substringAfterLast('/').ifEmpty { path }

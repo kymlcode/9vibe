@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<paths>
+    <!-- Only what the share sheet needs to read: a file or a picture from the computer, written here for the moment. -->
+    <cache-path name="shared" path="shared/" />
+</paths>

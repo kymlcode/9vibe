@@ -237,4 +237,22 @@ class HostConnection(
 
     /** Requests waiting right now; for tests. */
     internal val pendingRequestCount: Int get() = pending.size
+
+    /** Handlers registered right now (events and close notifications). For tests: a finished transfer must leave none. */
+    internal val listenerCount: Int get() = listeners.values.sumOf { it.size } + closeListeners.size
+
+    private val abandonedOrder = ArrayDeque<Long>()
+    private val abandoned = HashSet<Long>()
+
+    /**
+     * Download ids this connection told the host to stop (bounded). Frames for them can still be in flight and must not be
+     * mistaken for the next download's. Read and written on the wire thread.
+     */
+    val abandonedDownloadIds: Set<Long> get() = abandoned
+
+    fun noteAbandoned(downloadId: Long) {
+        if (!abandoned.add(downloadId)) return
+        abandonedOrder.addLast(downloadId)
+        if (abandonedOrder.size > 64) abandoned.remove(abandonedOrder.removeFirst())
+    }
 }

@@ -25,6 +25,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.AccountTree
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
@@ -69,6 +70,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import cc.ninevibe.android.R
+import cc.ninevibe.android.model.ComputerSession
 import cc.ninevibe.android.model.AppModel
 import cc.ninevibe.android.model.HubGrouping
 import cc.ninevibe.android.model.Phase
@@ -101,12 +103,13 @@ fun CanvasScreen(model: AppModel, onPairAgain: (Computer) -> Unit) {
     var sheet by remember { mutableStateOf<CanvasSheet?>(null) }
     var menu by remember { mutableStateOf<MenuSpec?>(null) }
     var hud by remember { mutableStateOf<String?>(null) }
+    var gitTarget by remember { mutableStateOf<Pair<ComputerSession, String?>?>(null) }
     val scope = rememberCoroutineScope()
     val addMenu = addBlockMenu(model, ws) { scope.launch { it() } }
 
     Column(Modifier.fillMaxSize().background(c.background).statusBarsPadding().navigationBarsPadding().imePadding()) {
         CanvasTopBar(model, ws, onBack = { model.showCanvas = false }, onAdd = { menu = addMenu })
-        CanvasStatusBar(model, ws, showMenu = { menu = it }, showLayout = { sheet = CanvasSheet.Layout })
+        CanvasStatusBar(model, ws, showMenu = { menu = it }, showLayout = { sheet = CanvasSheet.Layout }, showGit = { gitTarget = it })
         Box(Modifier.weight(1f).fillMaxWidth()) {
             if (ws.workspace.blocks.isEmpty()) EmptyCanvas { menu = addMenu }
             else CanvasBody(model, ws, onPairAgain, showMenu = { menu = it }, onHud = { hud = it })
@@ -117,6 +120,7 @@ fun CanvasScreen(model: AppModel, onPairAgain: (Computer) -> Unit) {
         }
     }
     menu?.let { VibeMenuSheet(it, onDismiss = { menu = null }) }
+    gitTarget?.let { (s, path) -> cc.ninevibe.android.git.GitSheet(s, path) { gitTarget = null } }
     if (sheet == CanvasSheet.Layout) LayoutPickerSheet(model, ws) { sheet = null }
 }
 
@@ -170,7 +174,7 @@ private fun CanvasTopBar(model: AppModel, ws: WorkspaceModel, onBack: () -> Unit
 // status bar
 
 @Composable
-private fun CanvasStatusBar(model: AppModel, ws: WorkspaceModel, showMenu: (MenuSpec) -> Unit, showLayout: () -> Unit) {
+private fun CanvasStatusBar(model: AppModel, ws: WorkspaceModel, showMenu: (MenuSpec) -> Unit, showLayout: () -> Unit, showGit: (Pair<ComputerSession, String?>) -> Unit) {
     val c = Hub.colors
     val w = ws.workspace
     val primary = model.computers.firstOrNull { it.id == ws.computer }
@@ -211,6 +215,20 @@ private fun CanvasStatusBar(model: AppModel, ws: WorkspaceModel, showMenu: (Menu
         }
         StatusIcon(syncIcon, stringResource(R.string.cv_sync_title)) { showMenu(syncSpec) }
         StatusIcon(Icons.Default.ViewQuilt, stringResource(R.string.cv_layout_title), showLayout)
+        // The computer of the focused block (or the primary one) is the one that source control and files act on.
+        val targetId = focusedBlock?.let { ws.effectiveComputerId(it) } ?: ws.computer
+        val targetSession = blockSession ?: session
+        if (targetSession != null) {
+            StatusIcon(Icons.Default.AccountTree, stringResource(R.string.fl_source_control)) {
+                val path: String? = when (val k = focusedBlock?.kind) {
+                    is BlockKind.Terminal -> k.sessionId?.let { targetSession.summary(it) }?.let { it.cwd ?: it.workspacePath }
+                    is BlockKind.Files -> k.path
+                    else -> null
+                } ?: if (targetSession === session) ws.activeFolderPath else null
+                showGit(targetSession to path)
+            }
+            StatusIcon(Icons.Default.Folder, stringResource(R.string.hub_files)) { ws.openFiles(null, targetId) }
+        }
         StatusIcon(Icons.Default.DesktopWindows, stringResource(R.string.hub_remote_desktop)) {
             val existing = ws.workspace.blocks.firstOrNull { it.kind.isDesktop && it.computerId == null }
             if (existing != null) ws.update { it.focus(existing.id) } else ws.add(BlockKind.Desktop)

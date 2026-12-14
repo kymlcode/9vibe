@@ -1,5 +1,6 @@
 package cc.ninevibe.android.ui
 
+import androidx.compose.material.icons.filled.AccountTree
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.ChatBubble
@@ -87,7 +88,14 @@ import cc.ninevibe.android.model.HubGrouping
 import cc.ninevibe.android.model.HubTab
 import cc.ninevibe.android.model.Phase
 import cc.ninevibe.android.store.Computer
+import cc.ninevibe.android.files.DirectoryPickerSheet
+import cc.ninevibe.android.git.BranchLabel
+import cc.ninevibe.android.git.WorkingFoldersSheet
+import cc.ninevibe.transport.GitModel
+import cc.ninevibe.transport.GitWorktree
 import cc.ninevibe.transport.TerminalSession
+import cc.ninevibe.transport.WorktreeLosses
+import cc.ninevibe.transport.losses
 import java.net.URI
 
 /** What the hub asks about before it acts. */
@@ -99,7 +107,10 @@ private sealed class HubDialog {
     data class DeleteFolder(val c: Computer, val id: String, val name: String) : HubDialog()
     data class RenameSession(val c: Computer, val id: String, val name: String) : HubDialog()
     data class CloseOthers(val c: Computer, val ids: List<String>) : HubDialog()
-    data class CloseWithFolder(val c: Computer, val terminalId: String, val folderId: String, val folderName: String) : HubDialog()
+    data class WorkingFolders(val c: Computer, val project: String, val title: String, val workspaceId: String?) : HubDialog()
+    /** A session about to be closed together with its own folder, and what that folder holds. */
+    data class ClosingWithFolder(val c: Computer, val item: TerminalSession.Summary, val folder: GitWorktree, val losses: WorktreeLosses) : HubDialog()
+    data class FolderError(val text: String) : HubDialog()
 }
 
 /** The home screen: the sessions of every computer, the remote desktop, the settings, and the dock between them (the iPhone's `HomeHubView`). */
@@ -108,6 +119,7 @@ fun HubScreen(model: AppModel, onAdd: () -> Unit, onPairAgain: (Computer) -> Uni
     val c = Hub.colors
     var menu by remember { mutableStateOf<MenuSpec?>(null) }
     var dialog by remember { mutableStateOf<HubDialog?>(null) }
+    val hubScope = androidx.compose.runtime.rememberCoroutineScope()
     val snackbar = remember { SnackbarHostState() }
     val noticeSession = model.computers.firstNotNullOfOrNull { comp -> model.session(comp.id)?.takeIf { it.notice != null } }
     val noticeText = noticeSession?.notice?.let { noticeString(it) }
@@ -132,7 +144,7 @@ fun HubScreen(model: AppModel, onAdd: () -> Unit, onPairAgain: (Computer) -> Uni
     }
     menu?.let { VibeMenuSheet(it, onDismiss = { menu = null }) }
     if (model.showGlobalSearch) cc.ninevibe.android.conversation.GlobalSessionSearchSheet(model) { model.showGlobalSearch = false }
-    HubDialogs(model, dialog) { dialog = null }
+    HubDialogs(model, dialog, hubScope, ask = { dialog = it }) { dialog = null }
 }
 
 @Composable
@@ -425,7 +437,10 @@ private fun GroupHeader(
         val main = buildList {
             add(MenuItem("new", stringResource(R.string.new_terminal), icon = Icons.Default.Add) { model.newTerminal(computer, group) })
             if (isOtherWithSessions) add(MenuItem("closeall", stringResource(R.string.hub_close_all_other), icon = Icons.Default.Close, destructive = true) { ask(HubDialog.CloseOthers(computer, group.sessions.map { it.id })) })
-            group.path?.let { path -> add(MenuItem("folder", stringResource(R.string.hub_open_folder), icon = Icons.Default.Folder) { model.openFiles(computer, path) }) }
+            group.path?.let { path ->
+                add(MenuItem("folder", stringResource(R.string.hub_open_folder), icon = Icons.Default.Folder) { model.openFiles(computer, path) })
+                add(MenuItem("workingfolders", stringResource(R.string.gt_working_folders), icon = Icons.Default.AccountTree) { ask(HubDialog.WorkingFolders(computer, path, group.title, group.workspaceId)) })
+            }
         }
         val manage = if (group.workspaceId != null) listOf(
             MenuItem("rename", stringResource(R.string.hub_rename_folder), icon = Icons.Default.Edit) { ask(HubDialog.RenameFolder(computer, group.workspaceId, group.title)) },
@@ -472,13 +487,23 @@ private fun sessionMenu(model: AppModel, computer: Computer, session: ComputerSe
         MenuItem("add", stringResource(R.string.hub_add_to_canvas), icon = Icons.Default.Add, disabled = inCanvas) { model.addTerminalToCanvas(computer, t.id) },
         MenuItem("rename", stringResource(R.string.hub_rename_session), icon = Icons.Default.Edit) { ask(HubDialog.RenameSession(computer, t.id, title)) },
     )
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
     val close = buildList {
         add(MenuItem("close", stringResource(R.string.hub_close_terminal), icon = Icons.Default.Close, destructive = true) { session.closeTerminal(t.id) })
-        if (group.workspaceId != null) add(MenuItem("closefolder", stringResource(R.string.hub_close_and_delete_folder), icon = Icons.Default.Delete, destructive = true) {
-            ask(HubDialog.CloseWithFolder(computer, t.id, group.workspaceId, group.title))
-        })
+        // Only a session that has a folder of its own, made for it: the person's own folders are never offered.
+        t.taskFolder?.let { folder ->
+            add(MenuItem("closefolder", stringResource(R.string.hub_close_and_delete_folder), icon = Icons.Default.Delete, destructive = true) {
+                scope.launch {
+                    try {
+                        ask(HubDialog.ClosingWithFolder(computer, t, folder, session.git.losses(folder.path, folder.main)))
+                    } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) {
+                        ask(HubDialog.FolderError(GitModel.describe(e)))
+                    }
+                }
+            })
+        }
     }
-    return MenuSpec(title, listOf(MenuSection("main", main), MenuSection("close", close)), computer.name.ifEmpty { null }, Icons.Default.Terminal)
+    return MenuSpec(title, listOf(MenuSection("main", main), MenuSection("close", close)), t.git?.branch ?: computer.name.ifEmpty { null }, Icons.Default.Terminal)
 }
 
 @Composable
@@ -502,6 +527,7 @@ private fun SessionRow(
         StackedAgentIcons(AgentBrand.resolveAll(t.agentsUsed, t.agent ?: status?.tool, t.name).ifEmpty { listOf(AgentBrand.from(t.agent ?: status?.tool, t.name)) }, 17.dp)
         Spacer(Modifier.width(7.dp))
         Text(title, fontSize = 15.sp, color = c.foreground, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+        t.ownBranch?.let { Spacer(Modifier.width(6.dp)); BranchLabel(it, modifier = Modifier.weight(1f, fill = false)) }
         Spacer(Modifier.weight(1f))
         if (!dimmed) AgentStatusBadge(status?.state)
         if (inCanvas) Icon(Icons.Default.ViewQuilt, stringResource(R.string.hub_in_canvas), tint = c.accent, modifier = Modifier.size(14.dp))
@@ -590,6 +616,7 @@ private fun SessionCard(
                 if (dimmed) StatusDot(Tone.Idle, 6.dp) else AgentStatusDot(cardStatus?.state ?: AgentStatus.State.Idle, 6.dp)
                 age?.let { Text(it, Modifier.padding(start = 6.dp), fontSize = 10.sp, color = c.muted) }
                 if (!dimmed) { Spacer(Modifier.width(6.dp)); AgentStatusBadge(cardStatus?.state) }
+                t.ownBranch?.let { Spacer(Modifier.width(6.dp)); BranchLabel(it, modifier = Modifier.weight(1f, fill = false)) }
                 Spacer(Modifier.weight(1f))
                 if (inCanvas) Icon(Icons.Default.ViewQuilt, stringResource(R.string.hub_in_canvas), tint = c.accent, modifier = Modifier.size(13.dp))
             }
@@ -600,17 +627,47 @@ private fun SessionCard(
 // dialogs
 
 @Composable
-private fun HubDialogs(model: AppModel, dialog: HubDialog?, dismiss: () -> Unit) {
+private fun HubDialogs(model: AppModel, dialog: HubDialog?, scope: kotlinx.coroutines.CoroutineScope, ask: (HubDialog) -> Unit, dismiss: () -> Unit) {
     when (dialog) {
         null -> {}
         is HubDialog.RenameComputer -> NameDialog(stringResource(R.string.hub_rename_computer), stringResource(R.string.hub_computer_name), dialog.c.name, dismiss) { model.rename(dialog.c, it) }
         is HubDialog.DeleteComputer -> ConfirmDialog(stringResource(R.string.delete_confirm, displayName(dialog.c)), stringResource(R.string.hub_delete), dismiss) { model.delete(dialog.c) }
-        is HubDialog.NewFolder -> NewFolderDialog(dismiss) { name, path -> model.session(dialog.c.id)?.createFolder(name, path) }
+        is HubDialog.NewFolder -> model.session(dialog.c.id)?.let { s -> DirectoryPickerSheet(s, dismiss) { name, path -> s.createFolderChecked(name, path) } }
+        is HubDialog.WorkingFolders -> model.session(dialog.c.id)?.let { s ->
+            WorkingFoldersSheet(s, dialog.project, onNewAgent = { path ->
+                model.newTerminalRequest = AppModel.NewTerminalRequest(dialog.c, dialog.workspaceId, dialog.title, path) { id -> model.openTerminal(dialog.c, id) }
+            }, onDismiss = dismiss)
+        }
+        is HubDialog.FolderError -> AlertDialog(
+            onDismissRequest = dismiss,
+            title = { Text(stringResource(R.string.gt_not_deleted)) },
+            text = { Text(dialog.text) },
+            confirmButton = { TextButton(onClick = dismiss) { Text(stringResource(R.string.ok)) } },
+        )
         is HubDialog.RenameFolder -> NameDialog(stringResource(R.string.hub_rename_folder), stringResource(R.string.hub_folder_name), dialog.name, dismiss) { model.session(dialog.c.id)?.renameFolder(dialog.id, it) }
         is HubDialog.DeleteFolder -> ConfirmDialog(stringResource(R.string.hub_delete_folder_confirm, dialog.name), stringResource(R.string.hub_delete_folder), dismiss) { model.session(dialog.c.id)?.deleteFolder(dialog.id) }
         is HubDialog.RenameSession -> NameDialog(stringResource(R.string.hub_rename_session), stringResource(R.string.hub_session_name), dialog.name, dismiss) { model.session(dialog.c.id)?.renameTerminal(dialog.id, it) }
         is HubDialog.CloseOthers -> ConfirmDialog(stringResource(R.string.hub_close_others_info), stringResource(R.string.hub_close_all_other), dismiss) { model.session(dialog.c.id)?.closeOthers(null, dialog.ids) }
-        is HubDialog.CloseWithFolder -> ConfirmDialog(stringResource(R.string.hub_delete_folder_confirm, dialog.folderName), stringResource(R.string.hub_close_and_delete_folder), dismiss) { model.session(dialog.c.id)?.deleteFolder(dialog.folderId) }
+        is HubDialog.ClosingWithFolder -> {
+            AlertDialog(
+                onDismissRequest = dismiss,
+                title = { Text(stringResource(R.string.gt_close_delete_q)) },
+                text = { Text(dialog.losses.text(dialog.item.git?.branch, besides = dialog.item.id)) },
+                confirmButton = {
+                    TextButton(onClick = {
+                        dismiss()
+                        val s = model.session(dialog.c.id) ?: return@TextButton
+                        scope.launch {
+                            try { s.destroyTerminal(dialog.item, dialog.folder, dialog.losses) } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) {
+                                // The dialog is gone by now; show the reason in the one that says the folder was not deleted.
+                                ask(HubDialog.FolderError(GitModel.describe(e)))
+                            }
+                        }
+                    }) { Text(stringResource(R.string.gt_close_delete), color = Color(0xFFFF3B30)) }
+                },
+                dismissButton = { TextButton(onClick = dismiss) { Text(stringResource(R.string.cancel)) } },
+            )
+        }
     }
 }
 
@@ -632,24 +689,6 @@ internal fun ConfirmDialog(message: String, action: String, dismiss: () -> Unit,
         onDismissRequest = dismiss,
         text = { Text(message) },
         confirmButton = { TextButton(onClick = { confirm(); dismiss() }) { Text(action) } },
-        dismissButton = { TextButton(onClick = dismiss) { Text(stringResource(R.string.cancel)) } },
-    )
-}
-
-@Composable
-private fun NewFolderDialog(dismiss: () -> Unit, create: (String, String?) -> Unit) {
-    var name by remember { mutableStateOf("") }
-    var path by remember { mutableStateOf("") }
-    AlertDialog(
-        onDismissRequest = dismiss,
-        title = { Text(stringResource(R.string.hub_new_folder)) },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(name, { name = it }, label = { Text(stringResource(R.string.hub_folder_name)) }, singleLine = true)
-                OutlinedTextField(path, { path = it }, label = { Text(stringResource(R.string.hub_folder_path)) }, singleLine = true)
-            }
-        },
-        confirmButton = { TextButton(onClick = { create(name.trim(), path.trim().ifEmpty { null }); dismiss() }, enabled = name.isNotBlank() || path.isNotBlank()) { Text(stringResource(R.string.hub_create)) } },
         dismissButton = { TextButton(onClick = dismiss) { Text(stringResource(R.string.cancel)) } },
     )
 }

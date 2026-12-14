@@ -22,7 +22,14 @@ class TerminalSession private constructor(val id: String, private val connection
         val workspaceId: String? = null, val workspacePath: String? = null, val createdAt: Double? = null,
         /** The providers that really took a turn in this session, in order. */
         val agentsUsed: List<String> = emptyList(), val shellLabel: String? = null,
-    )
+        /** Where the folder of the session stands in git (`getSessions` rows' `git`), when the host says. */
+        val git: GitCheckout? = null,
+    ) {
+        /** The branch of a session that has a folder of its own (a working copy of another folder), as a row shows it. */
+        val ownBranch: String? get() = if (git?.worktree == null) null else git.shortBranch
+        /** The working folder made for this session's task, when it is one of ours. */
+        val taskFolder: GitWorktree? get() = git?.worktree?.takeIf { it.isTask }
+    }
     /** A workspace folder of the computer: a named group of terminals, usually tied to a project folder. */
     data class HostWorkspace(val id: String, val name: String, val path: String?, val createdAt: Double? = null)
     data class JoinInfo(val name: String, val cwd: String?, val total: Int, val replaySize: Int)
@@ -131,6 +138,7 @@ class TerminalSession private constructor(val id: String, private val connection
                     createdAt = (r.opt("createdAt") as? Number)?.toDouble(),
                     agentsUsed = JsonMaps.strings(r.opt("agentsUsed")) ?: emptyList(),
                     shellLabel = r.opt("shellLabel") as? String,
+                    git = checkoutFrom(r.opt("git")),
                 )
             }
         }

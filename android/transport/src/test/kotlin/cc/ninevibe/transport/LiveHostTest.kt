@@ -307,4 +307,96 @@ class LiveHostTest {
         assertTrue(TerminalSession.list(conn).none { it.id == term.id })
         conn.close()
     }
+
+    private fun git(dir: java.io.File, vararg args: String): String {
+        val p = ProcessBuilder(listOf("git", "-c", "user.name=junit", "-c", "user.email=junit@9vibe.invalid") + args).directory(dir).redirectErrorStream(true).start()
+        val out = p.inputStream.bufferedReader().readText()
+        assertEquals("git ${args.toList()}: $out", 0, p.waitFor())
+        return out
+    }
+
+    /** The files and Git calls of stage A9 against the real host: browse, change, search, download, and a repository's life. */
+    @Test fun filesAndGitAgainstTheRealHost() = runBlocking {
+        val h = host(); val id = newDevice()
+        val gitAvailable = runCatching { ProcessBuilder("git", "--version").start().waitFor() == 0 }.getOrDefault(false)
+        assumeTrue("needs git on the test machine", gitAvailable)
+        val conn = connection(h, id, creds(h))
+        val approver = async(Dispatchers.IO) { approve(id.deviceId, h) }
+        conn.open(30_000)
+        assertTrue(approver.await())
+        val files = RemoteFiles { conn }; val gitClient = RemoteGit { conn }
+        val dir = java.io.File(h.workdir, "a9-live-${UUID.randomUUID().toString().take(6)}").also { it.mkdirs() }
+        val root = dir.canonicalPath
+        try {
+            // files: create, write, read, list, rename, search, download, delete
+            files.createItem("$root/notes.txt", false)
+            files.writeText("$root/notes.txt", "alpha\nneedle_A9 here\n")
+            assertEquals("alpha\nneedle_A9 here\n", files.readText("$root/notes.txt").content)
+            files.createItem("$root/sub", true)
+            val listing = files.list(root)
+            assertEquals(root, listing.path)
+            assertEquals(listOf("notes.txt", "sub").toSet(), listing.entries.map { it.name }.toSet())
+            files.renameItem("$root/notes.txt", "$root/renamed.txt")
+            assertTrue(files.list(root).entries.any { it.name == "renamed.txt" })
+            assertTrue(files.searchFiles(root, "renamed").any { it.name == "renamed.txt" })
+            assertTrue(files.searchInFiles(root, "needle_A9").any { it.path.endsWith("renamed.txt") })
+            val dl = files.download("$root/renamed.txt")
+            assertEquals("alpha\nneedle_A9 here\n", String(dl.data))
+            val onDisk = java.io.File.createTempFile("a9-live", ".bin")
+            try {
+                files.downloadToFile("$root/renamed.txt", onDisk)
+                assertEquals("alpha\nneedle_A9 here\n", onDisk.readText())
+            } finally { onDisk.delete() }
+            val model = FilesModel(files) { throw IllegalStateException("no pictures here") }
+            model.open(root)
+            assertTrue(model.folder is FilesModel.FolderState.Loaded)
+            files.deleteItem("$root/sub")
+            assertTrue(files.list(root).entries.none { it.name == "sub" })
+
+            // git: not a repository first, then init (done on the test machine, like a person would), status, stage, commit, branches
+            // The real host answers `{success:false}` with no text for a folder in no repository (host/features/fileExplorer/handlers/GitHandler.js), so this
+            // is a plain refusal and the model shows its error banner, not the "Not a Git repository" page: the same as on the iPhone.
+            assertTrue(runCatching { gitClient.branch(root) }.exceptionOrNull() is RemoteGit.GitError)
+            val probe = GitModel(gitClient, files); probe.load(root)
+            assertTrue(probe.notARepo || probe.errorMessage != null)
+            git(dir, "init", "-q", "-b", "main")
+            files.writeText("$root/base.txt", "one\n")
+            git(dir, "add", "-A"); git(dir, "commit", "-q", "-m", "first")
+            files.writeText("$root/base.txt", "one\ntwo\n")
+            files.createItem("$root/fresh.txt", false)
+            val gm = GitModel(gitClient, files)
+            gm.load(root)
+            assertEquals("main", gm.branch?.name)
+            assertEquals(setOf("base.txt", "fresh.txt"), gm.changedFiles.map { it.path }.toSet())
+            assertEquals(1, gm.commits.size)
+            assertTrue(gm.diff(gm.changedFiles.first { it.path == "base.txt" }).contains("+two"))
+            gm.stageAll()
+            assertTrue(gm.changedFiles.isNotEmpty())
+            assertTrue(gm.commit("second", stageAllFirst = true))
+            assertTrue(gm.changedFiles.isEmpty()); assertEquals(2, gm.commits.size)
+            assertTrue(gm.checkout("feature/a9", create = true))
+            assertEquals("feature/a9", gm.branch?.name)
+            gm.loadBranches()
+            assertTrue(gm.branches.any { it.name == "main" } && gm.branches.any { it.name == "feature/a9" && it.isCurrent })
+            // discard: an edit goes back
+            files.writeText("$root/base.txt", "scribble\n")
+            gm.refresh()
+            gm.discard(gm.changedFiles.first { it.path == "base.txt" })
+            assertEquals("one\ntwo\n", files.readText("$root/base.txt").content)
+
+            // working folders: a task folder is offered, made, listed, and removed with its losses
+            val offer = gitClient.taskFolderOffer(root)
+            assertNotNull(offer)
+            val made = gitClient.addTaskWorktree(root, "a9 live")
+            assertTrue(made.branch.startsWith(RemoteGit.TASK_BRANCH_PREFIX))
+            assertTrue(gitClient.worktrees(root).any { it.path == made.path && it.isTask })
+            val losses = gitClient.losses(made.path, root)
+            assertEquals(0, losses.changedFiles)
+            assertFalse("the branch had nothing of its own, so it goes with the folder", gitClient.removeWorktree(made.path, root, made.branch, losses))
+            assertTrue(gitClient.worktrees(root).none { it.path == made.path })
+        } finally {
+            runCatching { files.deleteItem(root) }
+            conn.close()
+        }
+    }
 }

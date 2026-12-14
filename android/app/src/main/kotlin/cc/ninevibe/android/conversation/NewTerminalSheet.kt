@@ -21,6 +21,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AccountTree
+import androidx.compose.material.icons.filled.UnfoldMore
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckBox
 import androidx.compose.material.icons.filled.CheckBoxOutlineBlank
@@ -55,7 +57,12 @@ import cc.ninevibe.android.model.ComputerSession
 import cc.ninevibe.android.ui.GeometricLoader
 import cc.ninevibe.android.ui.Hub
 import cc.ninevibe.conversation.AgentBrand
+import cc.ninevibe.transport.GitModel
+import cc.ninevibe.transport.RemoteGit
+import cc.ninevibe.transport.TaskFolderOffer
 import cc.ninevibe.transport.TerminalSession
+import cc.ninevibe.transport.taskFolderOffer
+import cc.ninevibe.transport.withTaskFolder
 import kotlinx.coroutines.launch
 
 /** What a new terminal can start with. The agents are typed into a fresh shell, and the host tags the terminal with them. */
@@ -82,7 +89,8 @@ private val Terracotta = Color(217, 119, 87)
 
 /**
  * The new-terminal sheet (the iPhone's `NewTerminalSheet`): pick a plain shell or an agent, name it, or resume a past conversation
- * of the folder. The "work in a separate folder" choice needs the git client of a later stage and is not here yet.
+ * of the folder. When the folder is in a git repository the computer offers "work in a separate folder": a copy of the project on
+ * its own branch, made before the agent starts (and taken away again when the start fails or the sheet is closed first).
  */
 @Composable
 fun NewTerminalSheet(
@@ -101,6 +109,30 @@ fun NewTerminalSheet(
     var error by remember { mutableStateOf<String?>(null) }
     var history by remember { mutableStateOf<List<TerminalSession.AgentHistoryItem>>(emptyList()) }
     var loadingHistory by remember { mutableStateOf(false) }
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val prefs = remember { context.getSharedPreferences("new_terminal", android.content.Context.MODE_PRIVATE) }
+    val separateLastTime = remember { prefs.getBoolean("newTerminalSeparateFolder", false) }
+    // Null while the computer has not answered, when the folder is in no repository, and from an older host.
+    var offer by remember { mutableStateOf<TaskFolderOffer?>(null) }
+    var offerLoaded by remember { mutableStateOf(false) }
+    var separate by remember { mutableStateOf<Boolean?>(null) }
+    var base by remember { mutableStateOf<String?>(null) }
+    var creation by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
+    // Closed while a folder is being made: it goes away again instead of starting an agent nobody waits for.
+    androidx.compose.runtime.DisposableEffect(Unit) { onDispose { creation?.cancel() } }
+    suspend fun loadOffer(): TaskFolderOffer? {
+        if (!offerLoaded && !cwd.isNullOrEmpty()) offer = session.git.taskFolderOffer(cwd)
+        offerLoaded = true
+        return offer
+    }
+    fun isSeparate(o: TaskFolderOffer) = separate ?: (separateLastTime && !o.isInTaskFolder)
+    LaunchedEffect(Unit) {
+        // Until the computer answers: the phone may still be connecting.
+        while (!offerLoaded) {
+            try { loadOffer() } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Exception) {}
+            if (!offerLoaded) kotlinx.coroutines.delay(1000)
+        }
+    }
     LaunchedEffect(tab) {
         if (tab == 1 && history.isEmpty()) { loadingHistory = true; history = session.listAgentSessions(cwd); loadingHistory = false }
     }
@@ -153,6 +185,44 @@ fun NewTerminalSheet(
                         Text(flag, fontSize = 13.sp, fontFamily = FontFamily.Monospace, color = c.foreground)
                     }
                 }
+                offer?.let { o ->
+                    val on = isSeparate(o)
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Row(Modifier.clickable { separate = !on; prefs.edit().putBoolean("newTerminalSeparateFolder", !on).apply() }, verticalAlignment = Alignment.Top) {
+                            Icon(if (on) Icons.Default.CheckBox else Icons.Default.CheckBoxOutlineBlank, null, tint = if (on) Terracotta else c.muted, modifier = Modifier.size(20.dp))
+                            Spacer(Modifier.width(10.dp))
+                            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                Text(stringResource(R.string.gt_separate_folder), fontSize = 14.sp, fontWeight = FontWeight.Medium, color = c.foreground)
+                                Text(stringResource(R.string.gt_separate_folder_hint), fontSize = 12.sp, color = c.muted)
+                            }
+                        }
+                        if (on) {
+                            var picking by remember { mutableStateOf(false) }
+                            val currentState = stringResource(R.string.gt_current_state)
+                            Row(
+                                Modifier.fillMaxWidth().height(42.dp).clip(RoundedCornerShape(10.dp)).background(c.elevated).clickable { picking = true }.padding(horizontal = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Text(stringResource(R.string.gt_start_from), fontSize = 14.sp, color = c.muted)
+                                Spacer(Modifier.weight(1f))
+                                Icon(Icons.Default.AccountTree, null, tint = c.muted, modifier = Modifier.size(13.dp))
+                                Text(base ?: o.current ?: currentState, fontSize = 14.sp, color = c.foreground, maxLines = 1, overflow = TextOverflow.MiddleEllipsis, modifier = Modifier.weight(1f, fill = false))
+                                Icon(Icons.Default.UnfoldMore, null, tint = c.muted, modifier = Modifier.size(15.dp))
+                            }
+                            if (picking) cc.ninevibe.android.ui.VibeMenuSheet(
+                                cc.ninevibe.android.ui.MenuSpec(
+                                    stringResource(R.string.gt_start_from),
+                                    listOf(cc.ninevibe.android.ui.MenuSection("base", buildList {
+                                        add(cc.ninevibe.android.ui.MenuItem("current", o.current ?: currentState, icon = Icons.Default.AccountTree, selected = base == null) { base = null })
+                                        o.others.forEach { b -> add(cc.ninevibe.android.ui.MenuItem("b-$b", b, icon = Icons.Default.AccountTree, selected = base == b) { base = b }) }
+                                    })),
+                                    icon = Icons.Default.AccountTree,
+                                ),
+                                onDismiss = { picking = false },
+                            )
+                        }
+                    }
+                }
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text(stringResource(R.string.cv_name_optional), fontSize = 12.sp, color = c.muted)
                     Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(c.elevated).padding(horizontal = 12.dp, vertical = 11.dp)) {
@@ -169,10 +239,19 @@ fun NewTerminalSheet(
                     Modifier.weight(1f).clip(RoundedCornerShape(10.dp)).background(Terracotta).clickable(enabled = !creating) {
                         creating = true; error = null
                         val finalName = name.trim().ifEmpty { engine.placeholder(nextNumber) }
-                        scope.launch {
-                            try { onCreate(finalName, engine.agentTag, engine.launchCommand(skip), cwd); onDismiss() }
+                        creation = scope.launch {
+                            try {
+                                // Asked again when the answer is not there yet: an agent must not land in the project because the button was quick.
+                                val o = if (separate ?: separateLastTime) loadOffer() else null
+                                if (cwd != null && o != null && isSeparate(o)) {
+                                    session.git.withTaskFolder(cwd, finalName, base) { folder -> onCreate(finalName, engine.agentTag, engine.launchCommand(skip), folder.cwd) }
+                                } else {
+                                    onCreate(finalName, engine.agentTag, engine.launchCommand(skip), cwd)
+                                }
+                                onDismiss()
+                            }
                             catch (e: kotlinx.coroutines.CancellationException) { throw e }
-                            catch (e: Exception) { error = e.message ?: ""; creating = false }
+                            catch (e: Exception) { error = if (e is RemoteGit.GitError) GitModel.describe(e) else e.message ?: ""; creating = false }
                         }
                     }.padding(vertical = 12.dp),
                     contentAlignment = Alignment.Center,

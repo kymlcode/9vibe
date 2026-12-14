@@ -20,7 +20,11 @@ import cc.ninevibe.transport.PairingError
 import cc.ninevibe.transport.PairingFlow
 import cc.ninevibe.transport.RejectReason
 import cc.ninevibe.transport.RemoteAI
+import cc.ninevibe.transport.GitWorktree
 import cc.ninevibe.transport.RemoteFiles
+import cc.ninevibe.transport.RemoteGit
+import cc.ninevibe.transport.WorktreeLosses
+import cc.ninevibe.transport.removeWorktree
 import cc.ninevibe.conversation.AgentBrand
 import cc.ninevibe.conversation.ConversationModel
 import cc.ninevibe.conversation.ConversationStyle
@@ -577,6 +581,18 @@ class ComputerSession(
         }
     }
 
+    /**
+     * Deletes the folder that was made for the session's task, and the session with it. When the computer refuses, the session
+     * goes on. [losses] is what the person was shown.
+     */
+    suspend fun destroyTerminal(item: TerminalSession.Summary, folder: GitWorktree, losses: WorktreeLosses) {
+        git.removeWorktree(folder.path, folder.main, item.git?.branch, losses)
+        // Ending the folder ends the sessions in it: an answer that says the session is gone already is fine.
+        val conn = connection?.takeIf { phase == Phase.Connected } ?: return
+        try { TerminalSession.attach(item.id, conn).destroy() } catch (e: CancellationException) { throw e } catch (_: Exception) {}
+        loadTerminals(conn)
+    }
+
     /** Ends every terminal except `keepId` (the hub's "Close all other terminals"). */
     fun closeOthers(keepId: String?, ids: List<String>) { ids.filter { it != keepId }.forEach(::closeTerminal) }
 
@@ -588,6 +604,14 @@ class ComputerSession(
             try { val ws = TerminalSession.createWorkspace(conn, name, path); loadTerminals(conn); then(ws) }
             catch (e: CancellationException) { throw e } catch (_: Exception) { notice = CREATE_FAILED }
         }
+    }
+
+    /** The same, for a sheet that waits for the answer and shows why it failed (the iPhone's `createWorkspace`). */
+    suspend fun createFolderChecked(name: String, path: String?): TerminalSession.HostWorkspace {
+        val conn = connection?.takeIf { phase == Phase.Connected } ?: throw HostError.NotAdmitted
+        val made = TerminalSession.createWorkspace(conn, name, path)
+        loadTerminals(conn)
+        return made
     }
 
     fun renameFolder(id: String, name: String) = hostCall { TerminalSession.renameWorkspace(it, id, name) }
@@ -752,6 +776,7 @@ class ComputerSession(
     }
 
     val files = RemoteFiles { liveConnection }
+    val git = RemoteGit { liveConnection }
     val quota = cc.ninevibe.transport.RemoteQuota { liveConnection }
     val usage = cc.ninevibe.transport.RemoteUsage { liveConnection }
 

@@ -64,6 +64,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import cc.ninevibe.android.files.FilesBrowser
 import cc.ninevibe.android.R
 import cc.ninevibe.android.conversation.ConversationScreen
 import cc.ninevibe.android.desktop.DesktopScreen
@@ -310,7 +311,7 @@ private fun BlockContent(model: AppModel, ws: WorkspaceModel, block: Block, sess
                     modifier = Modifier.clip(CircleShape).background(Color.Black.copy(alpha = 0.55f)).padding(horizontal = 14.dp, vertical = 8.dp))
             }
         }
-        is BlockKind.Files -> Placeholder(Icons.Default.Folder, stringResource(R.string.hub_files), stringResource(R.string.cv_later_stage, "A9"))
+        is BlockKind.Files -> key(block.id, session) { FilesBrowser(session, k.path) { path -> ws.update { it.setFilesPath(block.id, path) } } }
         is BlockKind.Port -> Placeholder(Icons.Default.Language, stringResource(R.string.cv_port_page), stringResource(R.string.cv_later_stage, "A10"))
         is BlockKind.Note -> NoteBlock(model, ws, block, k, session.computer.name.ifEmpty { stringResource(R.string.default_computer_name) })
     }
