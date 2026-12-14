@@ -109,6 +109,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import cc.ninevibe.android.R
 import cc.ninevibe.transport.DesktopControls
+import cc.ninevibe.transport.DirectPath
 import cc.ninevibe.transport.DesktopRect
 import cc.ninevibe.transport.DesktopWindow
 import cc.ninevibe.transport.DesktopZoom
@@ -208,10 +209,10 @@ fun DesktopScreen(model: RemoteDesktopModel, connected: Boolean, computerKey: St
     LaunchedEffect(model.state) {
         while (model.state == RemoteDesktopSession.State.Streaming) { model.refreshStats(); delay(1000) }
     }
-    // Start watchdog: ask again when nothing started (0.22, 0.65, 1.3, 2.2 s), then every 2.5 s while shown.
+    // Start watchdog: ask again when nothing started or the stream is on an old connection (0.22, 0.65, 1.3, 2.2 s), then every 2.5 s while shown.
     LaunchedEffect(connected, visible) {
         if (!connected || !visible) return@LaunchedEffect
-        fun again() { if (model.state == RemoteDesktopSession.State.Idle && viewWidthDp > 0) model.start(viewWidthDp.toDouble(), density.density.toDouble()) }
+        fun again() { if (model.needsStart() && viewWidthDp > 0) model.start(viewWidthDp.toDouble(), density.density.toDouble()) }
         for (gap in listOf(220L, 430L, 650L, 900L)) { delay(gap); again() }
         while (isActive) { delay(2500); again() }
     }
@@ -487,7 +488,7 @@ private sealed class Notice {
 @Composable
 private fun notice(model: RemoteDesktopModel, connected: Boolean): Notice? {
     // A picture already shown stays up quietly while the stream comes back.
-    val cached = model.screen != null && (model.canvas.bitmap != null || model.video)
+    val cached = model.hasCachedFrame
     if (!connected) return if (cached) null else Notice.Reconnecting
     return when (val s = model.state) {
         RemoteDesktopSession.State.Idle, RemoteDesktopSession.State.WaitingForHost -> if (cached) null else Notice.Connecting
@@ -576,8 +577,11 @@ private fun StatsReadout(model: RemoteDesktopModel, modifier: Modifier) {
         .testTag("desktop-stats-readout"), verticalArrangement = Arrangement.spacedBy(1.dp)) {
         line(s.rateText)
         s.delayMs?.let { line(stringResource(R.string.dk_delay, it)) }
-        // The direct connection comes in a later stage; until then every picture goes through the relay.
-        line(stringResource(R.string.dk_path_relay))
+        line(stringResource(when (s.direct) {
+            DirectPath.SameNetwork -> R.string.dk_path_lan
+            DirectPath.Internet -> R.string.dk_path_wan
+            null -> R.string.dk_path_relay
+        }))
         line(s.pictureText, 0.75f)
     }
 }

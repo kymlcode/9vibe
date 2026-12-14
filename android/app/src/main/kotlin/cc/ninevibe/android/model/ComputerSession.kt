@@ -11,6 +11,7 @@ import cc.ninevibe.transport.BackendClient
 import cc.ninevibe.transport.BackendError
 import cc.ninevibe.transport.Credentials
 import cc.ninevibe.transport.DeviceIdentity
+import cc.ninevibe.transport.DirectRoute
 import cc.ninevibe.transport.HostConnection
 import cc.ninevibe.transport.HostEndpoint
 import cc.ninevibe.transport.HostError
@@ -75,6 +76,8 @@ class ComputerSession(
     private val scope: CoroutineScope,
     private val onComputerChanged: (Computer) -> Unit,
     private val makeBackend: (URI) -> BackendClient = { BackendClient(it) },
+    /** The direct connection (WebRTC); null where there is none (tests). */
+    private val directSupport: DirectSupport? = null,
 ) {
     var computer by mutableStateOf(computer)
         private set
@@ -104,10 +107,63 @@ class ComputerSession(
     /** The admitted connection, null while there is none (the remote desktop asks for it on every start). */
     val liveConnection: HostConnection? get() = connection?.takeIf { phase == Phase.Connected }
 
+    /** The connection past the relay, made while a desktop is on screen. Everything else stays on [connection]. */
+    private val direct: DirectRoute? = directSupport?.let { support ->
+        DirectRoute(
+            scope,
+            relay = { connection },
+            makeLink = { relay -> support.makeLink(relay, computer.hostEd25519) },
+            makeConnection = { endpoint ->
+                val tail = withContext(Dispatchers.IO) { secrets.get(computer.secretAccount) }
+                HostConnection(endpoint, DeviceIdentity.fresh(deviceId, "direct"), Credentials(computer.apiKeyHead, tail, computer.hostX25519))
+            },
+        ).also { route ->
+            route.isInUse = { desktopModel?.session?.isRunning(it) == true }
+            route.onChange = {
+                directLive = route.connection?.state == HostConnection.State.Admitted
+                desktopModel?.connectionChanged()
+            }
+        }
+    }
+    /** The direct connection is admitted (observable, for the screen that decides whether the desktop stays up while the relay is away). */
+    var directLive by mutableStateOf(false)
+        private set
+    /** The remote desktop has a connection to run on: the relay, or the direct one when the relay is away. */
+    val hasDesktopConnection: Boolean get() = phase == Phase.Connected || directLive
+    private val directUsers = mutableSetOf<Any>()
+    private var stopWatchingNetwork: (() -> Unit)? = null
+
+    /** What the remote desktop runs on: the direct connection if there is one, else the relay. */
+    val desktopConnection: HostConnection?
+        get() = direct?.connection?.takeIf { it.state == HostConnection.State.Admitted } ?: liveConnection
+
     /** The computer's screen; made on first use and kept with this computer. */
     val desktop: cc.ninevibe.android.desktop.RemoteDesktopModel
-        get() = desktopModel ?: cc.ninevibe.android.desktop.RemoteDesktopModel { liveConnection }.also { desktopModel = it }
+        get() = desktopModel ?: cc.ninevibe.android.desktop.RemoteDesktopModel(
+            connection = { desktopConnection },
+            directPath = { direct?.path },
+            wantDirect = ::setDirectWanted,
+        ).also { desktopModel = it }
     private var desktopModel: cc.ninevibe.android.desktop.RemoteDesktopModel? = null
+
+    /** A desktop on screen wants the direct connection; nobody else does, and the radio may rest without it. */
+    fun setDirectWanted(wanted: Boolean, by: Any) {
+        if (wanted) directUsers += by else directUsers -= by
+        updateDirect()
+    }
+
+    private fun updateDirect() {
+        val route = direct ?: return
+        // Only with a pinned key can the answer be checked, and a computer reached by its own address needs no other way.
+        // While a one-time code is being redeemed there is no key to prove yet.
+        route.isWanted = directUsers.isNotEmpty() && computer.hostEd25519.isNotEmpty() && computer.backendUrl != null && computer.pendingTempKey == null
+        if (route.isWanted) {
+            route.relayReady()
+            if (stopWatchingNetwork == null) stopWatchingNetwork = directSupport?.watchNetwork { scope.launch { direct?.networkChanged() } }
+        } else {
+            stopWatchingNetwork?.invoke(); stopWatchingNetwork = null
+        }
+    }
 
     // connecting
 
@@ -197,12 +253,13 @@ class ComputerSession(
         subscriptions.forEach { it.cancel() }
         subscriptions = listOf("sessionsChanged", "sessionClosed", "session-renamed").map { event ->
             conn.on(event) { scope.launch { if (connection === conn && phase == Phase.Connected) refreshTerminals(conn) } }
-        }
+        } + conn.on("serverInfo") { scope.launch { if (connection === conn) direct?.relayReady() } }
         val ok = loadTerminals(conn, createIfNone = true)
         if (connection !== conn) return
         if (!ok || conn.state != HostConnection.State.Admitted) { connectionLost(); return }
         phase = Phase.Connected
         bindSelected(conn)
+        direct?.relayReady()
     }
 
     private fun stateChanged(state: HostConnection.State, conn: HostConnection) {
@@ -256,6 +313,7 @@ class ComputerSession(
         if (computer.pendingTempKey == null) return
         computer = computer.copy(pendingTempKey = null)
         onComputerChanged(computer)
+        updateDirect()
     }
 
     /**
@@ -281,6 +339,7 @@ class ComputerSession(
 
     /** The person leaves this computer: drop the link, keep nothing running. */
     fun disconnect() {
+        desktopModel?.pause()                // the goodbye goes over whichever connection carries the screen, before it is closed
         attempt++
         connectJob?.cancel(); connectJob = null
         reconnectJob?.cancel(); reconnectJob = null
@@ -292,6 +351,8 @@ class ComputerSession(
         val old = connection
         connection = null
         old?.close()
+        directUsers.clear()
+        updateDirect()
         phase = Phase.Idle
     }
 

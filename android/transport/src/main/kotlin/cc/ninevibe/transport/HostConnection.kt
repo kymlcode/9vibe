@@ -38,6 +38,9 @@ class HostConnection(
     var onKeyIssued: ((String) -> Unit)? = null
     /** Failures of the socket library, for the log. */
     var onWireError: ((List<Any?>) -> Unit)? = null
+    /** The latest `serverInfo` of the host (sent during the handshake and again when it changes); null until one came. */
+    @Volatile var lastServerInfo: HostServerInfo? = null
+        private set
 
     private val listeners = mutableMapOf<String, MutableMap<Long, (List<Any?>) -> Unit>>()
     private val closeListeners = mutableMapOf<Long, (String) -> Unit>()
@@ -155,6 +158,7 @@ class HostConnection(
             "device:tailRejected" -> reject(RejectReason.of((items.firstOrNull() as? JSONObject)?.opt("reason") as? String))
             "device:rejected" -> reject(RejectReason.DeviceRejected)
             "device:keyIssued" -> ((items.firstOrNull() as? JSONObject)?.opt("tail") as? String)?.let { onKeyIssued?.invoke(it) }
+            "serverInfo" -> HostServerInfo.parse(items)?.let { lastServerInfo = it }
             "wire:error" -> onWireError?.invoke(items)
         }
         listeners[name]?.values?.toList()?.forEach { it(items) }

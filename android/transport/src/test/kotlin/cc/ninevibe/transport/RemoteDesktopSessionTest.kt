@@ -145,6 +145,22 @@ class RemoteDesktopSessionTest {
         assertEquals("what still comes the old way is not shown", RemoteDesktopSession.State.WaitingForHost, session.state)
     }
 
+    @Test fun aMoveToAnotherConnectionWaitsWhileAButtonIsHeldOnALiveStream() {
+        val relayWire = FakeWire(); val directWire = FakeWire()
+        val relay = newConnection(relayWire); val direct = newConnection(directWire)
+        var current = relay
+        val session = RemoteDesktopSession({ current }, ManualScheduler())
+        session.start(390.0, 3.0)
+        relayWire.host("screen-dimensions", dims()); relayWire.host("tiles-bin-v2", frame(1.0, tile()))
+        assertEquals(RemoteDesktopSession.State.Streaming, session.state)
+        assertFalse("nothing is held", session.mustStayOnConnection)
+        session.press(20.0, 30.0)
+        current = direct
+        assertTrue("a held button on a live stream", session.mustStayOnConnection)
+        session.release(21.0, 31.0)
+        assertFalse(session.mustStayOnConnection)
+    }
+
     @Test fun stopSendsStopStreamingAndIgnoresLaterFrames() {
         val r = streaming()
         var batches = 0

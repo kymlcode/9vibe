@@ -744,6 +744,8 @@ class RemoteDesktopSession(
     fun isRunning(on: HostConnection) = started && bound === on
     /** A button is held or text still waits: not the moment to change the connection. */
     val isBusy get() = held != null || keyQueue.isNotEmpty() || keyTimer != null
+    /** Streaming on a live connection while the person is in the middle of something: moving to a better connection waits. */
+    val mustStayOnConnection get() = isBusy && state == State.Streaming && isOnLiveConnection
 
     private fun send(event: String, payload: Any? = null) = current().send(event, payload)
 

@@ -106,17 +106,22 @@ fun ComputerScreen(model: AppModel, session: ComputerSession, onBack: () -> Unit
     ) { inner ->
         // The bar's insets are already in `inner`: consumed, so the keyboard's padding does not add them twice.
         Column(Modifier.fillMaxSize().padding(inner).consumeWindowInsets(inner).imePadding()) {
-            when (val phase = session.phase) {
-                Phase.Connected -> {
+            val phase = session.phase
+            // The desktop stays up while the relay comes back if a direct connection carries it or a picture is on the screen (as on iOS).
+            val keepDesktop = desktop && phase != Phase.Connected &&
+                (session.directLive || session.desktop.hasCachedFrame) &&
+                (phase == Phase.Connecting || (phase is Phase.Failed && session.reconnecting))
+            when {
+                phase == Phase.Connected || keepDesktop -> {
                     Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         FilterChip(selected = !desktop, onClick = { desktop = false }, label = { Text(stringResource(R.string.tab_terminal)) })
                         FilterChip(selected = desktop, onClick = { desktop = true }, label = { Text(stringResource(R.string.tab_desktop)) })
                     }
-                    if (desktop) DesktopScreen(session.desktop, connected = true, computerKey = session.computer.id) else Terminals(session)
+                    if (desktop) DesktopScreen(session.desktop, connected = session.hasDesktopConnection, computerKey = session.computer.id) else Terminals(session)
                 }
-                Phase.Idle, Phase.Connecting -> Status(progress = true, title = stringResource(R.string.phase_connecting))
-                Phase.AwaitingApproval -> Status(progress = true, title = stringResource(R.string.phase_awaiting), body = stringResource(R.string.phase_awaiting_body))
-                is Phase.Failed -> Status(
+                phase == Phase.Idle || phase == Phase.Connecting -> Status(progress = true, title = stringResource(R.string.phase_connecting))
+                phase == Phase.AwaitingApproval -> Status(progress = true, title = stringResource(R.string.phase_awaiting), body = stringResource(R.string.phase_awaiting_body))
+                phase is Phase.Failed -> Status(
                     progress = session.reconnecting,
                     title = failureText(phase.failure),
                     body = if (session.reconnecting) stringResource(R.string.reconnecting) else null,

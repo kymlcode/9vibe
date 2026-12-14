@@ -205,6 +205,8 @@ data class StreamStats(
     val height: Int,
     /** What the computer currently allows itself, in kbps. */
     val limitKbps: Int?,
+    /** How the connection the stream runs on reaches the computer; null through the relay. Set by the owner, not the session. */
+    val direct: DirectPath? = null,
 ) {
     /** `HEVC 2992×1934` */
     val pictureText get() = listOfNotNull(codec, "$width×$height").joinToString(" ")

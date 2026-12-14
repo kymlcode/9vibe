@@ -14,4 +14,4 @@ dependencyResolutionManagement {
 }
 
 rootProject.name = "9vibe-android"
-include(":protocol", ":transport", ":app")
+include(":protocol", ":transport", ":direct", ":app")

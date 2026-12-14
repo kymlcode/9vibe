@@ -12,7 +12,8 @@ Decided by the owner on 2026-12-14 (`roadmap.md`, section 安卓端): start now;
 |---|---|---|
 | `protocol` | Pure Kotlin/JVM: session key, pairing code, pairing check and fingerprint, tail sealing. No network. | BouncyCastle |
 | `transport` | Kotlin/JVM: backend `/api/connect`, Socket.IO connection, admission, pairing flow, terminal session. Testable on the Mac against a sandboxed host. | `protocol`, socket.io-client-java |
-| `app` | The Android app (`cc.ninevibe.android`, Jetpack Compose): computers list, pairing (typed code or QR), connection with back-off, terminals; later the remote desktop. | `transport`, termlib, zxing-android-embedded |
+| `direct` | Android library: the WebRTC part of the direct connection (`WebRTCLink`, the library's data channels, factories). Everything that can be tested on the JVM is in `transport` instead. | `transport`, `io.getstream:stream-webrtc-android` |
+| `app` | The Android app (`cc.ninevibe.android`, Jetpack Compose): computers list, pairing (typed code or QR), connection with back-off, terminals, remote desktop. | `transport`, `direct`, termlib, zxing-android-embedded |
 
 ### App structure
 
@@ -63,6 +64,36 @@ node shared/tools/run-with-host.mjs --backend -- sh -c 'cd android && ./gradlew 
 
 ## Log
 
+### 2026-12-14 — A5: the direct connection (code complete; WebRTC and hole punching not run on a phone)
+
+Port of `ios/VibeDirect` and `DirectRoute`, same behaviour; the iOS names are kept where there is a counterpart.
+
+- `protocol`: `DirectAnswer` (the signed text `"9vibe-direct-v1\n" + hex(sha256(offer)) + "\n" + answer` and the Ed25519 check against the pinned key; BouncyCastle, as the rest of the module).
+- `transport` (JVM, all tested): `DirectRoute` (when to try, 5 / 15 / 60 / 900 s pauses, `DirectLinkUnlikely` counts as three failures, 30 s makes a link a good one, 0.7 s settle after a network change, a replaced connection stays while the desktop still uses it), `DirectPath.between`, `HostServerInfo` (`caps.direct`, `caps.punch`, kept as `HostConnection.lastServerInfo`), `PunchingLink` (ordinary first; punch only after `notOpened` on a hard network with `caps.punch`; two rounds; `hard NAT` and `not met` end the tries), `HolePunch` (21-byte packets, 256 connected UDP channels, 0.5 s rounds, 6 s), `PunchedPath` (loopback door for the library, `RecordCounter` of DTLS record numbers, late punch packets never reach the library), `PublicAddresses` (STUN candidates, "hard" = one own port seen with several public ports), `LocalBridge` + `ByteStream` (loopback listener on 127.0.0.1, only a request with the secret header `x-9vibe-direct` gets through and the header is removed, 5 s for the whole head, 16 KB head, 4 connections), `ChannelStream` (held until open, 16 KB messages, pause above 1 MB buffered, resume below 256 KB), `DirectIds`.
+- `direct`: `WebRTCLink` (offer over the relay, `direct:ice` both ways, signature check, reliable ordered data channels labelled `stream`, `direct:stats` every 10 s for a punched link, `direct:close`), `RtcChannel`, `RtcLibrary` (an ordinary factory and a loopback-only one for a punched pair), `DirectLinks`.
+- `app`: `DirectSupport` (links and a `NetworkCallback` that tells of a change of way out: network, interface, gateways), `ComputerSession` (a `DirectRoute`, `desktopConnection`, wanted while the desktop is on screen and the computer has a pinned Ed25519 key, a backend and no pending code), `RemoteDesktopModel` (`connectionChanged`, `directPath`, wants the direct connection between `start` and `pause`), the stats line says "Direct, same network" / "Direct, over the internet" / "Through the relay" (`StreamStats.direct`, shown only while the stream runs on the connection the route names).
+
+Library: `io.getstream:stream-webrtc-android` 1.3.10 (Maven Central, 2025-09-11; the wrapper is Apache-2.0 by its POM; the libwebrtc inside is BSD-3-Clause, `docs/legal.md` section 4). Chosen because it is a maintained prebuilt libwebrtc for Android on Maven Central (last release 1.3.10, 2025-09); its Java API (`PeerConnectionFactory.Options`, `RTCConfiguration.iceUnwritableTimeMs`, `getStats`) has what the iOS code uses. It adds about 44 MB of native code to the debug APK (four ABIs): 34 MB to 78 MB.
+
+Verified (2026-12-14):
+- `./gradlew :protocol:test :transport:test :direct:testDebugUnitTest :app:testDebugUnitTest :app:assembleDebug` (after the review fixes below): protocol 15, transport 198 (10 live skipped), app 21, 0 failures. New: `DirectAnswerTest` 4 (the fixed example of `host/test/directLink.test.mjs` verifies; any change breaks it), `DirectRouteTest` 17 (the iOS `DirectRouteTests`, plus network change resets the waiting), `DirectTypesTest` 6 (same-network table of iOS, `serverInfo`, `RecordCounter` with the iOS sequences, `PublicAddresses`), `HolePunchTest` 7 (bytes of the host's hello, 20 sockets each from its own port, the heard one is kept, give up, cancel, no resolver, the loopback pair both ways, lost-packet count through the pair), `LocalBridgeTest` 7, `ChannelStreamTest` 5, `PunchingLinkTest` 9 (iOS `PunchingLinkTests`, the `direct:punch` request and meeting against a scripted host and a UDP socket, refusals, a caller cancelled after the pair met or while the new link opens closes that link), `LibraryGateTest` 7.
+- Mutations that the tests catch: the token not compared; the signature check returning true; punch tried on a network that is not hard; the record counter never starting again; the network change not resetting the failures.
+- `node shared/tools/run-with-host.mjs --port 2398 --backend -- sh -c 'cd android && ./gradlew :transport:test --rerun-tasks'`: `LiveBridgeTest` 2 of 2 and `LiveHostTest` 8 of 8 against the real host: socket.io-client-java connects through the `LocalBridge` with the secret header (plain TCP to the host stands in for a data channel), the host asks its user, admits the device, `serverInfo` says `caps.direct`, a terminal is created and listed over it; a client without the secret never opens a stream. Sandbox report clean (real home unchanged, port free).
+
+Review fixes (2026-12-14, same day; JVM tests where the code is JVM; the rest compiled only):
+- Relay drop no longer ends the direct link: `ComputerScreen` keeps the desktop up while the relay reconnects (phase Connecting, or Failed with the back-off running) if the direct connection is admitted (`ComputerSession.directLive`, set from `DirectRoute.onChange`) or a picture is on screen (`RemoteDesktopModel.hasCachedFrame`), as `HomeHubView` does; `DesktopScreen` gets the real `connected` (`hasDesktopConnection` = relay connected or direct admitted), so `pause()` and `wantDirect(false)` are not called by a relay blip. Not run on a phone; no UI test.
+- `WebRTCLink`: every call into the library (`createDataChannel`, `createOffer`, `setLocal/RemoteDescription`, `addIceCandidate`, `getStats`) and the disposal run one after another on the link's single queue through `LibraryGate` (transport, JVM, `LibraryGateTest` 7); a call that comes after the gate closed is not made; `newStream` (the bridge's pipe) returns null once closed. `close()` fails every wait that is open (`offer`, `setLocal`, `setRemote`, `getStats`, the answer of the computer, and `untilOpen` started after the close) with `Closed`, so `open()` never hangs. The disposal waits for the call that is running; native behaviour itself is not run.
+- `RemoteDesktopModel.start` (so `connectionChanged` and the watchdog) does not move to another connection while `RemoteDesktopSession.mustStayOnConnection` (busy, streaming, bound connection admitted); the 2.5 s watchdog now also calls `start` when the stream is not on the current connection (`needsStart`), which moves it once the drag is over (`RemoteDesktopSessionTest` has the property; the model itself has no JVM test).
+- `PunchingLink.openPunched`: a link made by `meet` is closed when the caller is cancelled afterwards, when the link was closed meanwhile, or when its `open()` fails or is cancelled (two tests).
+
+Not verified:
+- Nothing of `direct` (the WebRTC part) has run: not on a phone, not on an emulator, not against a host. The library's offer, ICE, data channel and `getStats` calls were checked only by compiling against its API (1.3.10 sources). The first run on the phone is the first run.
+- Hole punching on Android is not run at all (no 5G, no phone). It is built as on iOS: the device opens 256 connected UDP channels (NIO instead of BSD sockets), `PunchedPath` is a loopback pair with the library, the link uses a factory that ignores every network adapter but loopback (`networkIgnoreMask` and `disableNetworkMonitor` of `PeerConnectionFactory.Options`, the counterpart of the iOS `ignore...NetworkAdapter` options). That the Android build of libwebrtc then really enumerates the loopback interface and sends from it is an assumption; if it does not, the punched link fails with `not opened` and the relay carries on (as for any failed attempt), but 5G direct would not work.
+- The chosen path (`getStats` selected pair) is read as on iOS; when the statistics give no pair the line says "Through the relay" although a direct connection is up (as on iOS).
+- The "Direct" line, the switch of the screen between relay and direct, and the retirement of the replaced connection have no UI test; the route itself is tested with scripted links.
+- The network watcher (`ConnectivityManager.registerDefaultNetworkCallback`) tells `DirectRoute.networkChanged`; its route string differs from iOS's `NWPath` one (network handle, interface, gateways).
+- Android's default audio module is created with the factory (the library needs one); it is never started, so no microphone permission is asked, but this was not checked on a device.
+
 ### 2026-12-14 — A4: remote desktop (code complete, not run yet)
 
 Done:
@@ -74,7 +105,7 @@ Verified: `./gradlew :transport:test :app:testDebugUnitTest :app:assembleDebug` 
 
 Not verified: nothing of A4 has run on a phone or against a host; no picture seen. Owner decided to test everything together after all stages.
 
-Not done (later): video region / zoom crop (1.7) is not sent; switching computer inside the desktop (with A7); 20 s grace when the screen is hidden; typing-follow fallback to the last click; the "Direct" path line in stats (A5); `connected` parameter of `DesktopScreen` is always true (disposal path handles a lost link).
+Not done (later): video region / zoom crop (1.7) is not sent; switching computer inside the desktop (with A7); 20 s grace when the screen is hidden; typing-follow fallback to the last click; the "Direct" path line in stats (A5); `connected` of `DesktopScreen` is now real (relay connected or direct admitted).
 
 ### 2026-12-14 — A3: the app (pairing, computers, terminal)
 

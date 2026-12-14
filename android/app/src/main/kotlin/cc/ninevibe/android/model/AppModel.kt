@@ -28,6 +28,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     private val secrets: Secrets = KeystoreSecrets(app)
     private val deviceId: String = DeviceId.get(app)
     private val prefs = app.getSharedPreferences("settings", 0)
+    private val direct: DirectSupport = AndroidDirectSupport(app)
 
     var computers by mutableStateOf(store.load())
         private set
@@ -86,7 +87,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         // Only the code state comes back from the session: a rename made meanwhile stays.
         val session = ComputerSession(c, secrets, deviceId, viewModelScope, onComputerChanged = { changed ->
             computers.firstOrNull { it.id == changed.id }?.let { replace(it.copy(pendingTempKey = changed.pendingTempKey)) }
-        })
+        }, directSupport = direct)
         open = session
         session.connect()
     }

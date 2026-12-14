@@ -10,6 +10,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import cc.ninevibe.transport.DesktopControls
 import cc.ninevibe.transport.DesktopScheduler
+import cc.ninevibe.transport.DirectPath
 import cc.ninevibe.transport.HostConnection
 import cc.ninevibe.transport.HostError
 import cc.ninevibe.transport.RemoteDesktopSession
@@ -31,7 +32,13 @@ object MainScheduler : DesktopScheduler {
  * One computer's screen on this phone: the session, the video player and the tile canvas, wired together. Main thread
  * only. The screen calls [start] when it appears and the connection is up, [pause] when it goes away.
  */
-class RemoteDesktopModel(connection: () -> HostConnection?) {
+class RemoteDesktopModel(
+    connection: () -> HostConnection?,
+    /** How the connection the screen runs on reaches the computer; null while it goes through the relay. */
+    private val directPath: () -> DirectPath? = { null },
+    /** Tells the computer's session whether this screen wants the direct connection. */
+    private val wantDirect: (Boolean, Any) -> Unit = { _, _ -> },
+) {
     val session = RemoteDesktopSession(connection, MainScheduler)
     val player = DesktopVideoPlayer()
     val controls = DesktopControls()
@@ -105,7 +112,11 @@ class RemoteDesktopModel(connection: () -> HostConnection?) {
         session.watchesTyping = on
         if (!on) typingPlace = null
     }
+    /** A picture of the computer's screen is up (it stays while the stream comes back). */
+    val hasCachedFrame: Boolean get() = screen != null && (canvas.bitmap != null || video)
     private var lastViewport: Pair<Double, Double>? = null
+    /** The screen is on display (between [start] and [pause]). */
+    private var showing = false
 
     val canvas = TileCanvas { canvasVersion++ }
     private val owner = Any()
@@ -138,12 +149,21 @@ class RemoteDesktopModel(connection: () -> HostConnection?) {
 
     /** The screen is visible and the connection admitted: stream (again). Safe to call repeatedly. */
     fun start(viewerWidthDp: Double, density: Double) {
-        if (!session.isOwner(owner)) bindCallbacks()
+        showing = true
+        wantDirect(true, owner)
+        val tookOwnership = !session.isOwner(owner)
+        if (tookOwnership) bindCallbacks()
         if (session.isBoundToCurrentConnection && state != RemoteDesktopSession.State.Idle) return
         lastViewport = viewerWidthDp to density
+        // A held button or typing in flight is not cut by a better connection coming; the health check moves later.
+        if (!tookOwnership && session.mustStayOnConnection) return
         settings?.monitor?.let { session.preferredMonitorIndex = it }
         try { session.start(viewerWidthDp, density, quality, fastStart = true) } catch (_: HostError) {}
     }
+
+    /** Whether [start] has something to do: no stream, not ours, or a stream on a connection that is not the current one. */
+    fun needsStart(): Boolean =
+        state == RemoteDesktopSession.State.Idle || !session.isOwner(owner) || !session.isBoundToCurrentConnection
 
     /** The connection went; the screen restarts on the next one. */
     fun connectionLost() {
@@ -151,11 +171,21 @@ class RemoteDesktopModel(connection: () -> HostConnection?) {
         video = false
     }
 
+    /** The way to the computer changed (the direct connection came or went): the screen moves to the connection that is there now. */
+    fun connectionChanged() {
+        controls.handle(DesktopControls.Event.ConnectionChanged)
+        if (!showing) return
+        val (width, density) = lastViewport ?: return
+        start(width, density)
+    }
+
     /** The screen went away (or the app to the background). */
     fun pause() {
         session.stop()
         controls.handle(DesktopControls.Event.ScreenClosed)
         video = false
+        showing = false
+        wantDirect(false, owner)                     // after the goodbye that went over it
     }
 
     fun setSurface(surface: Surface?) = player.setSurface(surface)
@@ -180,7 +210,10 @@ class RemoteDesktopModel(connection: () -> HostConnection?) {
         input { setViewport(zoom, w, dpr) }
     }
 
-    fun refreshStats() { stats = session.stats(); videoPause = session.videoPause }
+    fun refreshStats() {
+        stats = session.stats()?.let { if (session.isBoundToCurrentConnection) it.copy(direct = directPath()) else it }
+        videoPause = session.videoPause
+    }
 
     /** Starts over after the screen was unavailable. */
     fun retry(viewerWidthDp: Double, density: Double) {
@@ -210,6 +243,7 @@ class RemoteDesktopModel(connection: () -> HostConnection?) {
     }
 
     fun release() {
+        wantDirect(false, owner)
         session.end(owner)
         player.release()
         canvas.release()
