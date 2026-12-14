@@ -9,7 +9,7 @@ const root = args[0];
 if (!root) { console.error("usage: node scan-brand.mjs <root> [--md <report>] [--allow a,b]"); process.exit(2); }
 const opt = (k) => { const i = args.indexOf(k); return i > -1 ? args[i + 1] : null; };
 const mdOut = opt("--md");
-const allow = (opt("--allow") || "LICENSE,NOTICE,MODIFICATIONS.md,docs,shared,ios/VibeProtocol/Tests").split(",");
+const allow = (opt("--allow") || "LICENSE,NOTICE,MODIFICATIONS.md,docs,shared,ios/VibeProtocol/Tests,android/protocol/src/test,android/transport/src/test").split(",");
 
 const SKIP_DIRS = new Set(["node_modules", ".git", ".next", ".open-next", "dist", "target", ".build", ".swiftpm"]);
 const BINARY = /\.(png|jpe?g|gif|webp|ico|icns|woff2?|ttf|otf|mp4|mov|zip|gz|wasm|bin|pdf|dmg|exe|node)$/i;

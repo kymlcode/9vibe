@@ -1,0 +1,24 @@
+# Versions already in this Mac's Gradle cache (Android Studio's), pinned exactly.
+[versions]
+agp = "8.9.1"
+kotlin = "2.0.21"
+bouncycastle = "1.79"
+json = "20240303"
+junit = "4.13.2"
+coroutines = "1.9.0"
+socketio = "2.1.1"
+okhttp = "4.12.0"
+
+[libraries]
+bouncycastle = { group = "org.bouncycastle", name = "bcprov-jdk18on", version.ref = "bouncycastle" }
+json = { group = "org.json", name = "json", version.ref = "json" }
+junit = { group = "junit", name = "junit", version.ref = "junit" }
+coroutines-core = { group = "org.jetbrains.kotlinx", name = "kotlinx-coroutines-core", version.ref = "coroutines" }
+coroutines-test = { group = "org.jetbrains.kotlinx", name = "kotlinx-coroutines-test", version.ref = "coroutines" }
+socketio = { group = "io.socket", name = "socket.io-client", version.ref = "socketio" }
+okhttp = { group = "com.squareup.okhttp3", name = "okhttp", version.ref = "okhttp" }
+
+[plugins]
+android-application = { id = "com.android.application", version.ref = "agp" }
+kotlin-jvm = { id = "org.jetbrains.kotlin.jvm", version.ref = "kotlin" }
+kotlin-android = { id = "org.jetbrains.kotlin.android", version.ref = "kotlin" }

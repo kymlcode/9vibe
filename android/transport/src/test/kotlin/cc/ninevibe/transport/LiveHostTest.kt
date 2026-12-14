@@ -1,0 +1,255 @@
+package cc.ninevibe.transport
+
+import cc.ninevibe.protocol.HostFingerprint
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import org.json.JSONObject
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
+import org.junit.Assume.assumeTrue
+import org.junit.Test
+import java.io.ByteArrayOutputStream
+import java.net.URI
+import java.security.SecureRandom
+import java.util.Base64
+import java.util.UUID
+
+/**
+ * Drives the transport against a REAL host in a sandbox:
+ *   node shared/tools/run-with-host.mjs --backend -- sh -c 'cd android && ./gradlew :transport:test'
+ * Without the VIBE_* variables every test here is skipped, so a plain run stays offline.
+ */
+class LiveHostTest {
+    private class Host(val url: URI, val head: String, val tail: String, val x25519: String, val ed25519: String, val workdir: String, val backend: URI?)
+
+    private fun host(): Host {
+        val e = System.getenv()
+        val u = e["VIBE_HOST_URL"]; val head = e["VIBE_HEAD"]; val tail = e["VIBE_TAIL"]; val x = e["VIBE_HOST_X25519"]; val wd = e["VIBE_WORKDIR"]
+        assumeTrue("needs a sandboxed host: run through shared/tools/run-with-host.mjs", u != null && head != null && tail != null && x != null && wd != null)
+        return Host(URI(u!!), head!!, tail!!, x!!, e["VIBE_HOST_ED25519"] ?: "", wd!!, e["VIBE_BACKEND_URL"]?.let(::URI))
+    }
+
+    private val http = OkHttpClient()
+    private fun newDevice() = DeviceIdentity.fresh("junit-${UUID.randomUUID().toString().take(8)}")
+    private fun creds(h: Host, tail: String = h.tail, pin: Boolean = true, sealInfo: String? = null) =
+        if (sealInfo != null) Credentials(h.head, tail, h.x25519, sealInfo = sealInfo) else Credentials(h.head, tail, if (pin) h.x25519 else null)
+    private fun connection(h: Host, id: DeviceIdentity, c: Credentials, url: URI = h.url) = HostConnection(HostEndpoint(url), id, c)
+
+    private suspend fun api(h: Host, method: String, path: String, body: JSONObject? = null): JSONObject? = withContext(Dispatchers.IO) {
+        val url = h.url.toString().trimEnd('/') + "/" + path
+        val req = Request.Builder().url(url).method(method, (body ?: if (method == "POST") JSONObject() else null)?.toString()?.toRequestBody("application/json".toMediaType())).build()
+        runCatching { http.newCall(req).execute().use { JSONObject(it.body!!.string()) } }.getOrNull()
+    }
+
+    /** What the host's own UI does when its user taps "allow": find our pending device, approve it. */
+    private suspend fun approve(deviceId: String, h: Host): Boolean {
+        val end = System.currentTimeMillis() + 15_000
+        while (System.currentTimeMillis() < end) {
+            val list = api(h, "GET", "api/device/pending")?.optJSONArray("pending")
+            for (i in 0 until (list?.length() ?: 0)) {
+                val entry = list!!.getJSONObject(i)
+                if (entry.optString("deviceId") == deviceId)
+                    return api(h, "POST", "api/device/approve", JSONObject().put("socketId", entry.getString("socketId")))?.optBoolean("ok") == true
+            }
+            delay(150)
+        }
+        return false
+    }
+
+    private class Box { val data = ByteArrayOutputStream(); @Volatile var resets = 0
+        val text: String get() = synchronized(this) { data.toString(Charsets.UTF_8) }
+        fun add(b: ByteArray) = synchronized(this) { data.write(b) } }
+
+    private suspend fun waitFor(needle: String, box: Box, seconds: Int = 12): Boolean {
+        val end = System.currentTimeMillis() + seconds * 1000
+        while (System.currentTimeMillis() < end) { if (box.text.contains(needle)) return true; delay(50) }
+        return box.text.contains(needle)
+    }
+
+    private suspend fun refusal(c: HostConnection, timeout: Long = 20_000): HostError? =
+        runCatching { c.open(timeout) }.exceptionOrNull()?.let { it as? HostError ?: throw it }
+    private suspend fun rejection(c: HostConnection): RejectReason? = (refusal(c) as? HostError.Rejected)?.reason
+
+    // admission
+
+    @Test fun aWrongTailIsRejectedWithMismatch() = runBlocking {
+        val h = host(); val c = connection(h, newDevice(), creds(h, tail = "zzzzzzzz"))
+        assertEquals(RejectReason.Mismatch, rejection(c))
+        assertEquals(HostConnection.State.Rejected(RejectReason.Mismatch), c.state)
+    }
+
+    @Test fun aSealWithTheWrongInfoIsRefusedAsUnreadable() = runBlocking {
+        val h = host()
+        assertEquals(RejectReason.SealUnreadable, rejection(connection(h, newDevice(), creds(h, sealInfo = "9remote-tail-seal-v1"))))
+    }
+
+    @Test fun anUnsealedTailIsAcceptedToo() = runBlocking {
+        val h = host(); val id = newDevice(); val c = connection(h, id, creds(h, pin = false))
+        val approver = async(Dispatchers.IO) { approve(id.deviceId, h) }
+        c.open(30_000)
+        assertTrue(approver.await()); assertEquals(HostConnection.State.Admitted, c.state); c.close()
+    }
+
+    @Test fun openingTimesOutWhenTheHostsUserNeverAnswers() = runBlocking {
+        val h = host(); val c = connection(h, newDevice(), creds(h))
+        val seen = mutableListOf<HostConnection.State>(); c.onStateChange = { synchronized(seen) { seen += it } }
+        assertEquals(HostError.Timeout, refusal(c, 3_000))
+        assertTrue("states: $seen", synchronized(seen) { HostConnection.State.AwaitingHostApproval in seen })
+        // The real wire reports its own teardown, so the state does not stay "awaiting approval".
+        repeat(40) { if (c.state !is HostConnection.State.Closed) delay(50) }
+        assertTrue("state after the timeout: ${c.state}", c.state is HostConnection.State.Closed)
+    }
+
+    // the whole journey
+
+    @Test fun firstConnectApprovalTerminalReconnectAndReplay() = runBlocking {
+        val h = host(); val id = newDevice()
+        val conn = connection(h, id, creds(h))
+        val states = mutableListOf<HostConnection.State>(); conn.onStateChange = { synchronized(states) { states += it } }
+        val approver = async(Dispatchers.IO) { approve(id.deviceId, h) }
+        conn.open(30_000)
+        assertTrue("the host listed us as pending and took the approval", approver.await())
+        assertEquals(listOf(HostConnection.State.Connecting, HostConnection.State.AwaitingHostApproval, HostConnection.State.Admitted), states)
+
+        assertTrue(TerminalSession.list(conn).isEmpty())
+        val term = TerminalSession.create(conn, "junit", h.workdir)
+        val box = Box(); term.onData = box::add; term.onReset = { box.resets++ }
+        val seqs = mutableListOf<Int>()
+        val spy = conn.on("output") { items ->
+            val d = items.firstOrNull() as? JSONObject
+            if (d != null && !d.optBoolean("replay") && d.opt("seq") is Number) synchronized(seqs) { seqs += d.getInt("seq") }
+        }
+        val info = term.join(100, 30)
+        assertTrue(info.total >= 0); assertEquals("reset once before the replay", 1, box.resets)
+        fun contiguous() = synchronized(seqs) { seqs.zipWithNext().all { (a, b) -> b == a + 1 } }
+
+        term.input("echo JU_$((6*7))\n")
+        assertTrue("output: ${box.text.takeLast(200)}", waitFor("JU_42", box))
+        assertTrue(seqs.isNotEmpty()); assertTrue("contiguous: $seqs", contiguous())
+
+        term.input("head -c 60000 /dev/zero | tr '\\0' 'y'; echo; echo JU_BIG_DONE\n")
+        assertTrue(waitFor("JU_BIG_DONE", box, 20))
+        assertTrue("no byte lost in the burst", box.text.count { it == 'y' } >= 60_000)
+        assertTrue("still contiguous after the burst", contiguous())
+
+        term.resize(90, 25)
+        assertTrue(term.livePosition() >= synchronized(seqs) { seqs.max() })
+        spy.cancel()
+
+        // drop the connection; the PTY survives on the host
+        term.detach(); conn.close(); delay(600)
+
+        // the same device again: already approved, so no waiting this time
+        val conn2 = connection(h, id, creds(h))
+        val states2 = mutableListOf<HostConnection.State>(); conn2.onStateChange = { synchronized(states2) { states2 += it } }
+        conn2.open(20_000)
+        assertEquals("an approved device is not asked again", listOf(HostConnection.State.Connecting, HostConnection.State.Admitted), states2)
+        assertTrue(TerminalSession.list(conn2).any { it.id == term.id })
+
+        val again = TerminalSession.attach(term.id, conn2)
+        val box2 = Box(); again.onData = box2::add; again.onReset = { box2.resets++ }
+        val info2 = again.join(100, 30)
+        assertTrue(info2.replaySize > 0)
+        assertTrue("scrollback replayed: ${box2.text.takeLast(160)}", waitFor("JU_42", box2))
+        assertEquals(1, box2.resets)
+        delay(300)
+        assertEquals("the scrollback is replayed once", 1, box2.text.split("JU_42").size - 1)
+
+        again.input("echo JU_AFTER_$((1+1))\n")
+        assertTrue(waitFor("JU_AFTER_2", box2))
+        delay(300)
+        assertEquals("typed once, shown once", 1, box2.text.split("JU_AFTER_2").size - 1)
+
+        again.destroy()
+        assertFalse(TerminalSession.list(conn2).any { it.id == term.id })
+        conn2.close()
+    }
+
+    // pairing with a one-time code (needs --backend)
+
+    private fun backendHost(): Pair<Host, BackendClient> {
+        val h = host()
+        assumeTrue("needs run-with-host.mjs --backend", h.backend != null)
+        return h to BackendClient(h.backend!!)
+    }
+
+    /** What the host's own screen shows: its UI asks the host for a one-time code. */
+    private suspend fun mintCode(h: Host): String {
+        val reply = api(h, "POST", "api/key/one-time")
+        val code = reply?.optString("oneTimeKey")?.takeIf { it.isNotEmpty() } ?: run { fail("host answered $reply"); "" }
+        assertEquals("6 temp key + 2 tail + 2 check", 10, code.length)
+        assertEquals(code.takeLast(2), reply!!.optString("fp2"))
+        return code
+    }
+
+    @Test fun pairWithTheCodeThenLogInWithoutIt() = runBlocking {
+        val (h, backend) = backendHost()
+        val code = mintCode(h)
+        val paired = PairingFlow.pair(code, backend)
+        assertEquals(h.x25519, paired.hostKeys.x25519); assertEquals(h.ed25519, paired.hostKeys.ed25519)
+        assertEquals(h.head, paired.apiKeyHead)
+        assertEquals(h.url.toString().trimEnd('/'), paired.address.toString().trimEnd('/'))
+        assertEquals("the real host mints the keyed check", code,
+            paired.tempKey + paired.codeTail + HostFingerprint.pairingCheck(paired.codeTail, h.ed25519, h.x25519))
+
+        val id = newDevice()
+        val first = connection(h, id, Credentials(paired.apiKeyHead, paired.codeTail, paired.hostKeys.x25519, tempKey = paired.tempKey), paired.address)
+        var issued: String? = null; first.onKeyIssued = { issued = it }
+        val approver = async(Dispatchers.IO) { approve(id.deviceId, h) }
+        first.open(30_000)
+        assertTrue("the host's user was asked", approver.await())
+        assertEquals(HostConnection.State.Admitted, first.state)
+        repeat(60) { if (issued == null) delay(50) }
+        assertEquals("the host hands over the long-term tail", h.tail, issued)
+        first.close()
+
+        val again = backend.resolveHead(paired.apiKeyHead)
+        PairingFlow.confirmPinned(again, paired.hostKeys)
+        val second = connection(h, id, Credentials(paired.apiKeyHead, issued!!, paired.hostKeys.x25519), again.address)
+        val approver2 = async(Dispatchers.IO) { approve(id.deviceId, h) }
+        second.open(30_000); approver2.cancel()
+        assertEquals(HostConnection.State.Admitted, second.state)
+        second.close()
+    }
+
+    @Test fun aWrongCodeTailBurnsTheCode() = runBlocking {
+        val (h, backend) = backendHost()
+        val code = mintCode(h)
+        val paired = PairingFlow.pair(code, backend)
+        val wrong = if (paired.codeTail == "AA") "BB" else "AA"
+        val bad = connection(h, newDevice(), Credentials(paired.apiKeyHead, wrong, paired.hostKeys.x25519, tempKey = paired.tempKey), paired.address)
+        assertEquals(RejectReason.Mismatch, rejection(bad))
+        val retry = connection(h, newDevice(), Credentials(paired.apiKeyHead, paired.codeTail, paired.hostKeys.x25519, tempKey = paired.tempKey), paired.address)
+        assertTrue("the code was burned", refusal(retry) is HostError.Rejected)
+        val e = runCatching { PairingFlow.pair(code, backend) }.exceptionOrNull()
+        assertTrue("the backend dropped it: $e", e is PairingError.Backend && e.error == BackendError.InvalidCode)
+    }
+
+    @Test fun theRealCodeRefusesSwappedKeysAndMistypedChecks() = runBlocking {
+        val (h, backend) = backendHost()
+        val code = mintCode(h)
+        val input = cc.ninevibe.protocol.PairingInput.parse(code)!!
+        val real = backend.resolve(input.tempKey)
+        PairingFlow.verify(input, real)
+        val rnd = SecureRandom(); val b64 = Base64.getEncoder()
+        var attacker: HostKeys
+        do { attacker = HostKeys(b64.encodeToString(ByteArray(32).also(rnd::nextBytes)), b64.encodeToString(ByteArray(32).also(rnd::nextBytes))) }
+        while (HostFingerprint.pairingCheck(input.tail!!, attacker.ed25519, attacker.x25519) == input.fp2)
+        val e = runCatching { PairingFlow.verify(input, real.copy(hostKeys = attacker)) }.exceptionOrNull()
+        assertEquals(PairingError.CheckMismatch, e)
+        val alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+        val typo = code.dropLast(2) + alphabet.first { it != input.fp2!![0] } + input.fp2!![1]
+        assertEquals(PairingError.CheckMismatch, runCatching { PairingFlow.pair(typo, backend) }.exceptionOrNull())
+        assertNotNull(real.hostKeys)
+    }
+}
