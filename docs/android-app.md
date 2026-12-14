@@ -37,6 +37,15 @@ The RTC codec of protocol section 2 is not ported: the iOS app does not use that
 | A4 | Remote desktop: image tiles, then hardware video (MediaCodec, HEVC and H.264), zoom crop of 1.7, input | Picture and input on the phone; the same numbers as the iPhone's data panel |
 | A5 | Direct connection: WebRTC DataChannels, answer signature check, hole punching | Same Wi-Fi without the relay; 5G direct where the iPhone gets it |
 | A6 | Owner's phone, Wi-Fi and 5G | Measured like the iPhone rounds in `roadmap.md` |
+| A7 | Home and workspaces: hub (grid and list), several computers, canvas layouts (stacked, main and stack, grid, windows), notes, tabs, host-side workspace sync | Same screens and gestures as the iPhone app |
+| A8 | Conversation: a Kotlin port of `VibeConversation` (all engines, model picker and favourites, rewind, paging, attachments), usage and quota sheets, global session search, transcript viewer | Same as the iPhone app against the same host |
+| A9 | Files (browse, edit, pictures) and Git (status, commit, PR) | Same as the iPhone app |
+| A10 | Remote browser and dev-server ports | Same as the iPhone app |
+| A11 | Account (email code, Google, GitHub; Apple through its web sign-in), end-to-end encrypted cloud sync, cloud connect | Signing in on Android and iPhone shows the same computers and workspaces |
+| A12 | Look and settings: welcome animation, app and terminal themes and gallery, terminal settings, 24 languages, task alerts, clipboard sync, foldable phones (the iPhone Duo layouts) | Screenshots side by side with the iPhone app |
+| A13 | Release: licence screen, release signing, distribution | Installable by people other than the owner |
+
+**Parity (owner, 2026-12-14):** after the phone test the owner asked for every feature of the iPhone app, the same on Android. A7 to A13 cover it. Same features, layout, colours, icons and wording; the parts the system owns (back gesture, share sheet, keyboard, permission prompts, notifications) behave as Android does. Features added to the iPhone app from now on need an Android counterpart too. Scale: the iPhone app and its packages are about 56,000 lines of Swift; the Android code is about 2,800 lines of Kotlin today.
 
 How the app is distributed (APK, Google Play, other stores) is decided later.
 
@@ -80,7 +89,9 @@ Verified (2026-12-14):
 Not verified:
 - The soft keyboard: the device tool replaces the input method with its own invisible one, and the emulator has a hardware keyboard, so neither the on-screen keyboard nor the layout above it (`imePadding`) was seen. The IME's own suggestions/auto-correct in the terminal are not checked either.
 - QR scanning (no camera picture in the emulator) and the camera permission prompt.
-- Anything over the real relay, a tunnel or the real backend; a real phone; the owner's Mac. Next: the owner's phone against the owner's Mac.
+- (Superseded the same day, see below.) Anything over the real relay, a tunnel or the real backend; a real phone; the owner's Mac.
+
+Owner's phone (2026-12-14): the debug APK (`app-debug.apk`, built from `4eb2843`, sent as a file) installed on the owner's Android phone and run against the owner's Mac through the real backend and relay; the owner reported it worked with no problems. The owner did not list which of the suggested checks (QR scan, soft keyboard, extra keys, minutes in the background, Wi-Fi and 5G) were done, so those stay unconfirmed one by one.
 - Background behaviour over minutes or with the screen off (whether Android keeps the socket, the probe on return finding a dead link, catch-up of missed output); only a short switch to another app was tried.
 - Paste, Esc, Tab and the left/right arrows were not pressed in the run; the other languages of the iOS app; tablets and landscape.
 - No in-app licence notices yet (needed before the APK goes to anyone else).
