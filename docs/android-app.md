@@ -63,6 +63,19 @@ node shared/tools/run-with-host.mjs --backend -- sh -c 'cd android && ./gradlew 
 
 ## Log
 
+### 2026-12-14 — A4: remote desktop (code complete, not run yet)
+
+Done:
+- `transport`: `RemoteDesktopSession` (port of the iOS session: start/stop, tile and video acks, video-key pacing, input queue, owed releases, `input:rejected`, monitors, quality, `click-withheld`, `typing-place`/`typing-watch`, `desktop-windows`/`desktop-show`), `DesktopFrames` (tiles-bin-v2, video-bin-v1, `TileImageGuard`, stats), `DesktopInput` (touch policy, taps, long-press drag, two-finger gesture, trackpad scroll and momentum, pointer acceleration, modifier latch, refused shortcuts), `DesktopZoom`.
+- `app/desktop`: `DesktopScreen` laid out after the iPhone's `RemoteDesktopView` (top bar with pointer mode, clarity, more, maximise, keyboard; touchpad and direct modes; pinch zoom; momentum scroll; key row; landscape rail; maximised mode with draggable restore button; notices, accessibility banner, image-mode hint, stats readout; clarity / more / windows sheets; auto zoom for withheld clicks and typing). `LandscapeKeyboard` + `PinyinIme` (port of `LandscapeDesktopKeyboardView` and `PinyinIMEEngine`). `DesktopVideoPlayer` (MediaCodec, HEVC with a hardware decoder, H.264), `TileCanvas` (capped at 8 MP, 16 queued batches). Settings use the iPhone's keys.
+- One reviewer pass; fixed: tile canvas size cap and queue cap (OOM / 100 MB draw limit), button left down when a drag gesture was cancelled, surface released while the decoder drew into it, unbounded video queue, unanswered video pictures (1.5 s sweep), long press with a still finger, stray video-key after video-stopped.
+
+Verified: `./gradlew :transport:test :app:testDebugUnitTest :app:assembleDebug` green (transport 137 tests, 8 live skipped; PinyinIme 13).
+
+Not verified: nothing of A4 has run on a phone or against a host; no picture seen. Owner decided to test everything together after all stages.
+
+Not done (later): video region / zoom crop (1.7) is not sent; switching computer inside the desktop (with A7); 20 s grace when the screen is hidden; typing-follow fallback to the last click; the "Direct" path line in stats (A5); `connected` parameter of `DesktopScreen` is always true (disposal path handles a lost link).
+
 ### 2026-12-14 — A3: the app (pairing, computers, terminal)
 
 What was built: the `app` module above; the toolchain moved from Gradle 8.11.1 / AGP 8 to the versions above (protocol and transport unchanged apart from two warnings: results of `runCatching` that were ignored, now `try`/`catch`; `okhttp` is now part of the transport module's API since `BackendClient` takes an `OkHttpClient`; socket.io-client's own copy of `org.json` is no longer bundled, Android has it). The sandbox tool now sends the host's heartbeat every 2 minutes like the CLI does (`shared/tools/lib/sandbox.mjs`): without it the backend called the sandbox host offline 5 minutes after the start, which the first emulator run hit.

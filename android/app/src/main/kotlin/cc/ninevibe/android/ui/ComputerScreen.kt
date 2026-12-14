@@ -56,6 +56,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import cc.ninevibe.android.R
+import cc.ninevibe.android.desktop.DesktopScreen
+import androidx.compose.runtime.saveable.rememberSaveable
 import cc.ninevibe.android.model.AppModel
 import cc.ninevibe.android.model.ComputerSession
 import cc.ninevibe.android.model.Failure
@@ -70,6 +72,7 @@ import org.connectbot.terminal.VTermKey
 fun ComputerScreen(model: AppModel, session: ComputerSession, onBack: () -> Unit, onPairAgain: () -> Unit) {
     val stored = model.computers.firstOrNull { it.id == session.computer.id } ?: session.computer
     var menu by remember { mutableStateOf(false) }
+    var desktop by rememberSaveable { mutableStateOf(false) }
     var confirmClose by remember { mutableStateOf<TerminalController?>(null) }
     val snackbar = remember { SnackbarHostState() }
     val noticeText = session.notice?.let { noticeString(it) }
@@ -104,7 +107,13 @@ fun ComputerScreen(model: AppModel, session: ComputerSession, onBack: () -> Unit
         // The bar's insets are already in `inner`: consumed, so the keyboard's padding does not add them twice.
         Column(Modifier.fillMaxSize().padding(inner).consumeWindowInsets(inner).imePadding()) {
             when (val phase = session.phase) {
-                Phase.Connected -> Terminals(session)
+                Phase.Connected -> {
+                    Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilterChip(selected = !desktop, onClick = { desktop = false }, label = { Text(stringResource(R.string.tab_terminal)) })
+                        FilterChip(selected = desktop, onClick = { desktop = true }, label = { Text(stringResource(R.string.tab_desktop)) })
+                    }
+                    if (desktop) DesktopScreen(session.desktop, connected = true, computerKey = session.computer.id) else Terminals(session)
+                }
                 Phase.Idle, Phase.Connecting -> Status(progress = true, title = stringResource(R.string.phase_connecting))
                 Phase.AwaitingApproval -> Status(progress = true, title = stringResource(R.string.phase_awaiting), body = stringResource(R.string.phase_awaiting_body))
                 is Phase.Failed -> Status(

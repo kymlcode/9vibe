@@ -101,6 +101,14 @@ class ComputerSession(
 
     val selected: TerminalController? get() = terminals.firstOrNull { it.terminalId == selectedId }
 
+    /** The admitted connection, null while there is none (the remote desktop asks for it on every start). */
+    val liveConnection: HostConnection? get() = connection?.takeIf { phase == Phase.Connected }
+
+    /** The computer's screen; made on first use and kept with this computer. */
+    val desktop: cc.ninevibe.android.desktop.RemoteDesktopModel
+        get() = desktopModel ?: cc.ninevibe.android.desktop.RemoteDesktopModel { liveConnection }.also { desktopModel = it }
+    private var desktopModel: cc.ninevibe.android.desktop.RemoteDesktopModel? = null
+
     // connecting
 
     /** From a button or the screen opening: does nothing while an attempt runs or the link is up. */
@@ -291,6 +299,7 @@ class ComputerSession(
         disconnect()
         terminals.forEach { it.close() }
         terminals.clear()
+        desktopModel?.release(); desktopModel = null
         selectedId = null
     }
 
