@@ -73,6 +73,12 @@ struct RemoteDesktopView: View {
     /// Touches reach the computer only when the picture is showing and (in a block) the block is focused.
     private var controlling: Bool { model.isStreaming && !hidden && (!embedded || focused) }
 
+    /// The control rail moves to the left of the picture whenever the app's navigation docks on the right: the hub
+    /// says so, and on an iPhone Duo (whose navigation docks on the right in landscape) a canvas block does too.
+    private var railOnLeading: Bool {
+        navigationRailOnTrailing || DuoPostureManager.shared.layoutState(activeTabIsDesktop: true).isNavTrailing
+    }
+
     private var anyKeyboardVisible: Bool { model.keyboardVisible || sideKeyboardVisible }
 
     private var theme: AppTheme { TerminalSettings.shared.appTheme }
@@ -308,7 +314,7 @@ struct RemoteDesktopView: View {
             }
 
             HStack(spacing: 0) {
-                if landscape && !isImmersive && navigationRailOnTrailing && !sideKeyboardVisible {
+                if landscape && !isImmersive && railOnLeading && !sideKeyboardVisible {
                     landscapeRightControlRail
                         .frame(width: 58)
                         .frame(maxHeight: .infinity)
@@ -334,7 +340,7 @@ struct RemoteDesktopView: View {
                         .frame(width: sideWidth)
                         .frame(maxHeight: .infinity)
                         .transition(.move(edge: .trailing).combined(with: .opacity))
-                    } else if !navigationRailOnTrailing {
+                    } else if !railOnLeading {
                         landscapeRightControlRail
                             .frame(width: 58)
                             .frame(maxHeight: .infinity)

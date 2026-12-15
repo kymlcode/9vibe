@@ -18,10 +18,16 @@ class FoldPolicyTest {
         assertFalse(resolve(false, HingeStatus.Unavailable, 400f, 850f).isFlexLaptopMode)
     }
 
-    @Test fun theOuterScreenDocksTheNavigationOnTheTrailingSideInBothOrientations() {
-        listOf(400f to 850f, 850f to 400f).forEach { (w, h) ->
-            val s = resolve(true, HingeStatus.Closed, w, h)
-            assertEquals(DisplaySurface.FoldOuter, s.displaySurface); assertEquals(NavPlacement.TrailingRail, s.navigationPlacement); assertFalse(s.isFlexLaptopMode)
+    @Test fun theOuterScreenInPortraitIsLaidOutAsAnOrdinaryPhone() {
+        val s = resolve(true, HingeStatus.Closed, 400f, 850f)
+        assertEquals(DisplaySurface.FoldOuter, s.displaySurface); assertEquals(NavPlacement.BottomBar, s.navigationPlacement); assertFalse(s.isFlexLaptopMode)
+        assertEquals(NavPlacement.BottomBar, resolve(true, HingeStatus.Unknown, 400f, 850f, desktop = true).navigationPlacement)
+        assertEquals(NavPlacement.TrailingRail, resolve(true, HingeStatus.Closed, 850f, 400f).navigationPlacement)
+    }
+
+    @Test fun theRemoteDesktopInLandscapeDocksLeadingOnEveryScreen() {
+        listOf(HingeStatus.Closed, HingeStatus.FullyOpen, HingeStatus.PartiallyOpen, HingeStatus.Unknown).forEach {
+            assertEquals(NavPlacement.LeadingRail, resolve(true, it, 850f, 400f, desktop = true).navigationPlacement)
         }
     }
 

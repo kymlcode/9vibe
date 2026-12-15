@@ -216,6 +216,7 @@ fun OtpStep(flow: EmailFlowState, palette: WelcomePalette, submitLabel: String) 
 @Composable
 private fun OtpBoxes(flow: EmailFlowState, palette: WelcomePalette) {
     val focus = remember { FocusRequester() }
+    val keyboard = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
     var focused by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) { focus.requestFocus() }
     val digits = flow.code.take(6)
@@ -229,7 +230,10 @@ private fun OtpBoxes(flow: EmailFlowState, palette: WelcomePalette) {
             textStyle = TextStyle(color = Color.Transparent), cursorBrush = SolidColor(Color.Transparent),
             modifier = Modifier.fillMaxWidth().height(54.dp).alpha(0.02f).focusRequester(focus).onFocusChanged { focused = it.isFocused },
         )
-        Row(Modifier.fillMaxWidth().clickable(indication = null, interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }) { focus.requestFocus() }, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(Modifier.fillMaxWidth().clickable(indication = null, interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }) {
+            // The field keeps focus after the keyboard is dismissed, so asking for focus alone does not bring it back.
+            focus.requestFocus(); keyboard?.show()
+        }, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             for (i in 0 until 6) {
                 val active = focused && (i == digits.length || (digits.length == 6 && i == 5))
                 Box(

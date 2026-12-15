@@ -500,7 +500,9 @@ struct DesktopSurface: UIViewRepresentable {
             return g === scrollPan && other === view?.pinchGestureRecognizer
         }
 
-        private func windowPoint(_ g: UIGestureRecognizer) -> CGPoint { g.location(in: nil) }
+        /// In the coordinates of the view that holds the picture, which turn with the interface and do not scroll. The
+        /// window's (`in: nil`) gave a landscape finger's travel on the wrong axes on iPhone (owner report 2026-12-15).
+        private func windowPoint(_ g: UIGestureRecognizer) -> CGPoint { g.location(in: view?.superview) }
 
         @objc private func padPanned(_ g: UIPanGestureRecognizer) {
             guard let view else { return }
@@ -536,6 +538,8 @@ struct DesktopSurface: UIViewRepresentable {
             // A tap in the black margin around the picture is not a tap on the screen.
             let target: CGPoint? = direct ? view.percent(of: g.contentLocation) : nil
             if direct && target == nil { return }
+            // With the trackpad the click goes where the cursor is, so that is what is checked for being too small.
+            let aimed: CGPoint? = target ?? model.cursor
             let atOnce = model.screen?.clickAtOnce == true
             switch sequencer.tap(x: Double(g.windowLocation.x), y: Double(g.windowLocation.y), time: now) {
             case .double:
@@ -548,20 +552,20 @@ struct DesktopSurface: UIViewRepresentable {
             case .deferSingle(let token):
                 // While the picture moves to a place it was sent to, the finger is not on what it was aimed at.
                 guard !(direct && view.isMoving) else { sequencer.cancel(); return }
-                lastTap = target.map { target in
+                lastTap = aimed.map { target in
                     let inView = view.contentView.convert(point(of: target, in: view), to: view)
                     return (target, CGPoint(x: inView.x - view.bounds.minX, y: inView.y - view.bounds.minY), false)
                 }
                 doubleTapTask?.cancel()
                 if atOnce {
-                    clickOnce(at: target, in: view)
+                    clickOnce(at: target, aimed: aimed, in: view)
                     break
                 }
                 // A double click must not be preceded by a single one: the single click waits for the second tap.
                 doubleTapTask = Task { [weak self] in
                     try? await Task.sleep(nanoseconds: UInt64(TouchPolicy.doubleTapWindow * 1_000_000_000))
                     guard !Task.isCancelled, let self, let view = self.view else { return }
-                    if self.sequencer.windowEnded(token: token) { self.clickOnce(at: target, in: view) }
+                    if self.sequencer.windowEnded(token: token) { self.clickOnce(at: target, aimed: aimed, in: view) }
                 }
             }
             view.placeCursor(percent: model.cursor, follow: false)
@@ -571,9 +575,9 @@ struct DesktopSurface: UIViewRepresentable {
             CGPoint(x: percent.x / 100 * view.contentView.bounds.width, y: percent.y / 100 * view.contentView.bounds.height)
         }
 
-        private func clickOnce(at target: CGPoint?, in view: DesktopScrollView) {
+        private func clickOnce(at target: CGPoint?, aimed: CGPoint?, in view: DesktopScrollView) {
             var smallest: DesktopZoom.Size?
-            if target != nil, model.autoZoom, let computer = model.computerSize {
+            if aimed != nil, model.autoZoom, let computer = model.computerSize {
                 smallest = DesktopZoom(computer: computer, view: view.viewSize).smallestTarget(at: view.scale(of: computer))
             }
             model.click(at: target, smallest: smallest)
@@ -654,7 +658,7 @@ struct DesktopSurface: UIViewRepresentable {
                 // Placing two fingers down immediately brakes any active momentum coast (1:1 Apple Trackpad behavior).
                 stopMomentum(sendEnd: true)
                 guard g.numberOfTouches == 2 else { return }
-                let (a, b) = (g.location(ofTouch: 0, in: nil), g.location(ofTouch: 1, in: nil))
+                let (a, b) = (g.location(ofTouch: 0, in: view.superview), g.location(ofTouch: 1, in: view.superview))
                 let cx = Double((a.x + b.x) / 2), cy = Double((a.y + b.y) / 2)
                 scrollStartCentroid = CGPoint(x: cx, y: cy)
                 twoFinger = TwoFingerGesture(distance: Double(hypot(a.x - b.x, a.y - b.y)), centroidX: cx,
@@ -670,17 +674,17 @@ struct DesktopSurface: UIViewRepresentable {
                 }
                 trackpadScroll.reset()
                 scrollMomentum.reset()
-                g.setTranslation(.zero, in: nil)
+                g.setTranslation(.zero, in: view.superview)
             case .changed:
                 guard var gesture = twoFinger, g.numberOfTouches == 2 else { return }
-                let (a, b) = (g.location(ofTouch: 0, in: nil), g.location(ofTouch: 1, in: nil))
+                let (a, b) = (g.location(ofTouch: 0, in: view.superview), g.location(ofTouch: 1, in: view.superview))
                 let cx = Double((a.x + b.x) / 2), cy = Double((a.y + b.y) / 2)
                 let time = now
                 let intent = gesture.update(distance: Double(hypot(a.x - b.x, a.y - b.y)), centroidX: cx,
                                             centroidY: cy, time: time)
                 twoFinger = gesture
                 // Undecided and pinch send nothing: no scroll, and no mouse move either.
-                guard intent == .scroll, model.isStreaming else { g.setTranslation(.zero, in: nil); return }
+                guard intent == .scroll, model.isStreaming else { g.setTranslation(.zero, in: view.superview); return }
                 if !scrollStarted {
                     scrollStarted = true
                     // Lock UIScrollView pan & pinch for the duration of this two-finger scroll and restore any tiny
@@ -704,11 +708,11 @@ struct DesktopSurface: UIViewRepresentable {
                     let step = trackpadScroll.add(dx: initDX, dy: initDY, time: time)
                     scrollMomentum.record(scaledDX: step.scaledDX, scaledDY: step.scaledDY, time: time)
                     model.scrollTrackpad(deltaX: step.dx, deltaY: step.dy, phase: .began, momentumPhase: .none)
-                    g.setTranslation(.zero, in: nil)
+                    g.setTranslation(.zero, in: view.superview)
                     return
                 }
-                let t = g.translation(in: nil)
-                g.setTranslation(.zero, in: nil)
+                let t = g.translation(in: view.superview)
+                g.setTranslation(.zero, in: view.superview)
                 let step = trackpadScroll.add(dx: Double(t.x), dy: Double(t.y), time: time)
                 scrollMomentum.record(scaledDX: step.scaledDX, scaledDY: step.scaledDY, time: time)
                 if step.dx != 0 || step.dy != 0 {

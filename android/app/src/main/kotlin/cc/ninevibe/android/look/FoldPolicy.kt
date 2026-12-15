@@ -37,10 +37,10 @@ data class FoldLayoutState(
 
 /**
  * The layout rules of the iPhone Duo (`DuoLayoutPolicy`) for folding Android phones, with the same product rules:
- * 1. The outer screen docks the navigation on the trailing side in both orientations.
+ * 1. The outer screen is laid out as an ordinary phone (owner, 2026-12-15): bottom bar in portrait.
  * 2. The inner screen, open or half open: trailing side in landscape, bottom in portrait.
  * 3. The inner screen half open and upright: the remote desktop splits across the hinge (flex mode); every other page is as when flat.
- * 4. Other phones and tablets: a leading rail only for the remote desktop in landscape, the bottom bar everywhere else.
+ * 4. The remote desktop in landscape, on any screen: a leading rail, so the desktop's own control rail on the right has that side alone.
  */
 object FoldLayoutPolicy {
     /** The outer screen's short side is far below the inner one's; 560 dp tells them apart (the iPhone's threshold, in points). */
@@ -63,10 +63,10 @@ object FoldLayoutPolicy {
             }
         }
 
-        val placement = when (surface) {
-            DisplaySurface.FoldOuter -> NavPlacement.TrailingRail
-            DisplaySurface.FoldInnerFull, DisplaySurface.FoldInnerHalfFolded -> if (isLandscape) NavPlacement.TrailingRail else NavPlacement.BottomBar
-            DisplaySurface.Standard -> if (activeTabIsDesktop && isLandscape) NavPlacement.LeadingRail else NavPlacement.BottomBar
+        val placement = when {
+            activeTabIsDesktop && isLandscape -> NavPlacement.LeadingRail
+            surface == DisplaySurface.FoldInnerFull || surface == DisplaySurface.FoldInnerHalfFolded -> if (isLandscape) NavPlacement.TrailingRail else NavPlacement.BottomBar
+            else -> if (isLandscape && surface == DisplaySurface.FoldOuter) NavPlacement.TrailingRail else NavPlacement.BottomBar
         }
         val flex = surface == DisplaySurface.FoldInnerHalfFolded && !isLandscape
         return FoldLayoutState(surface, isLandscape, placement, flex, if (flex) FLEX_UPPER_SPLIT_RATIO else 1f, if (flex) FLEX_HINGE_GUTTER_DP else 0f)
