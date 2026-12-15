@@ -1,5 +1,6 @@
 package cc.ninevibe.android.ui
 
+import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -8,6 +9,7 @@ import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -65,21 +67,22 @@ fun loadingStage(kind: LoadingKind, elapsedSeconds: Double): Int = when (kind) {
 
 /** The thin bar with a gliding highlight and a floor that rises while it waits. */
 @Composable
-fun CalmProgressTrack(modifier: Modifier = Modifier, height: Dp = 2.dp, baseline: Float = 0f) {
+fun CalmProgressTrack(modifier: Modifier = Modifier, height: Dp = 2.dp, baseline: Float = 0f, ink: Color? = null) {
     val c = Hub.colors
+    val inkColor = ink ?: c.foreground
     val shuttle by rememberInfiniteTransition(label = "track").animateFloat(
         initialValue = 0f, targetValue = 1f,
-        animationSpec = infiniteRepeatable(tween(1450, easing = LinearEasing), RepeatMode.Restart), label = "shuttle",
+        animationSpec = infiniteRepeatable(tween(1450, easing = androidx.compose.animation.core.CubicBezierEasing(0.42f, 0f, 0.58f, 1f)), RepeatMode.Restart), label = "shuttle",
     )
     Canvas(modifier.fillMaxWidth().height(height)) {
         val h = size.height; val w = size.width
         val round = CornerRadius(h / 2, h / 2)
-        drawRoundRect(c.foreground.copy(alpha = 0.10f), Offset.Zero, size, round)
-        if (baseline > 0f) drawRoundRect(c.foreground.copy(alpha = if (c.isLight) 0.18f else 0.22f), Offset.Zero, Size(max(h, w * baseline), h), round)
+        drawRoundRect(inkColor.copy(alpha = 0.10f), Offset.Zero, size, round)
+        if (baseline > 0f) drawRoundRect(inkColor.copy(alpha = if (c.isLight) 0.18f else 0.22f), Offset.Zero, Size(max(h, w * baseline), h), round)
         val sw = max(28.dp.toPx(), w * 0.32f)
         val x = -sw + (w + sw) * shuttle
         drawRoundRect(
-            Brush.horizontalGradient(0f to Color.Transparent, 0.45f to c.foreground.copy(alpha = 0.55f), 0.55f to c.foreground.copy(alpha = 0.72f), 1f to Color.Transparent, startX = x, endX = x + sw),
+            Brush.horizontalGradient(0f to Color.Transparent, 0.45f to inkColor.copy(alpha = 0.55f), 0.55f to inkColor.copy(alpha = 0.72f), 1f to Color.Transparent, startX = x, endX = x + sw),
             Offset(x, 0f), Size(sw, h), round,
         )
     }
@@ -121,21 +124,23 @@ fun PatientLoading(kind: LoadingKind, modifier: Modifier = Modifier, compact: Bo
         LoadingKind.Reconnecting -> listOf(R.string.loading_stage_restore, R.string.loading_stage_background, R.string.loading_stage_background)
     }[loadingStage(kind, elapsed)])
     val baseline = loadingBaseline(elapsed).toFloat()
+    // Text swaps with a soft cross-fade (`contentTransition(.opacity)`, 0.25 to 0.28 s).
     if (compact) {
         Column(modifier.padding(horizontal = 6.dp, vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                GeometricLoader(15.dp, c.foreground.copy(alpha = 0.88f))
-                Text(title, Modifier.padding(start = 8.dp), fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = c.foreground, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Box(Modifier.size(15.dp), contentAlignment = Alignment.Center) { GeometricLoader(15.dp, c.foreground.copy(alpha = 0.88f)) }
+                Text(title, style = ts(13f, c.foreground, FontWeight.SemiBold), maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
             }
             CalmProgressTrack(baseline = baseline)
-            Text(stage, fontSize = 11.5.sp, color = c.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Crossfade(stage, animationSpec = tween(250), label = "stage") { Text(it, style = ts(11.5f, c.muted), maxLines = 1, overflow = TextOverflow.Ellipsis) }
         }
     } else {
         Column(modifier.widthIn(max = 276.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(16.dp)) {
-            GeometricLoader(25.dp, c.foreground.copy(alpha = 0.88f))
+            // MinimalConnectionMark(size: 56): the loader at 44 percent of a 56 frame, at least 20.
+            Box(Modifier.size(56.dp), contentAlignment = Alignment.Center) { GeometricLoader(maxOf(20f, 56f * 0.44f).dp, c.foreground.copy(alpha = 0.88f)) }
             Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                Text(title, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = c.foreground, textAlign = TextAlign.Center)
-                Text(stage, fontSize = 13.sp, color = c.muted, textAlign = TextAlign.Center)
+                Text(title, style = ts(16f, c.foreground, FontWeight.SemiBold).copy(letterSpacing = (-0.25).sp), textAlign = TextAlign.Center)
+                Crossfade(stage, animationSpec = tween(280), label = "stage") { Text(it, style = ts(13f, c.muted), textAlign = TextAlign.Center) }
             }
             CalmProgressTrack(Modifier.width(132.dp), baseline = baseline)
         }

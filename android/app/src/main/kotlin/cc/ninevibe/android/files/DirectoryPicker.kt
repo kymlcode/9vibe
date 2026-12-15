@@ -1,7 +1,5 @@
 package cc.ninevibe.android.files
 
-import cc.ninevibe.android.design.ContinuousShape
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -11,12 +9,14 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -25,15 +25,10 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.ArrowUpward
-import androidx.compose.material.icons.filled.Cancel
-import androidx.compose.material.icons.filled.ChevronRight
-import androidx.compose.material.icons.filled.Folder
-import androidx.compose.material.icons.filled.Home
-import androidx.compose.material.icons.filled.Search
-import androidx.compose.material3.Icon
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -47,29 +42,37 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import cc.ninevibe.android.R
-import cc.ninevibe.android.conversation.ConvSheet
+import cc.ninevibe.android.design.ContinuousShape
+import cc.ninevibe.android.design.VibeType
 import cc.ninevibe.android.model.ComputerSession
 import cc.ninevibe.android.ui.GeometricLoader
-import cc.ninevibe.android.ui.Hub
+import cc.ninevibe.android.ui.SfButton
+import cc.ninevibe.android.ui.SfIcon
+import cc.ninevibe.android.ui.secondaryLabel
+import cc.ninevibe.android.ui.tertiaryLabel
+import cc.ninevibe.android.ui.ts
+import cc.ninevibe.android.ui.with
 import cc.ninevibe.transport.RemoteFiles
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
 /**
  * Pick a real folder on the computer to make a workspace of (the iPhone's `DirectoryPickerSheet`): breadcrumbs with Up and
- * Home, a search and path-jump field, the folders of the recent workspaces, and a "Choose" button at the bottom.
+ * Home, a search and path-jump field, the folders of the recent workspaces, and a "Choose" button at the bottom. Like the iPhone's
+ * it is always dark (`preferredColorScheme(.dark)`, background 22/22/26, terracotta button), whatever look the app has.
  */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun DirectoryPickerSheet(session: ComputerSession, onDismiss: () -> Unit, onChoose: suspend (name: String, path: String) -> Unit) {
-    val c = Hub.colors
+    val sheetBg = Color(22 / 255f, 22 / 255f, 26 / 255f)
+    val accent = Color(217 / 255f, 119 / 255f, 87 / 255f)
+    val white = Color.White
+    val sec = secondaryLabel(false)
     val scope = rememberCoroutineScope()
     var currentPath by remember { mutableStateOf("") }
     var parentPath by remember { mutableStateOf<String?>(null) }
@@ -99,103 +102,123 @@ fun DirectoryPickerSheet(session: ComputerSession, onDismiss: () -> Unit, onChoo
     val shown = if (q.isEmpty() || q.startsWith("/") || q.startsWith("~")) folders else folders.filter { it.name.contains(q, ignoreCase = true) }
     val recent = session.folders.filter { !it.path.isNullOrEmpty() }
 
-    ConvSheet(stringResource(R.string.fl_new_workspace_folder), onDismiss) {
-        Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            val up = parentPath
-            Box(Modifier.size(28.dp).clip(CircleShape).clickable(enabled = up != null) { up?.let { scope.launch { load(it) } } }, contentAlignment = Alignment.Center) {
-                Icon(Icons.Default.ArrowUpward, stringResource(R.string.fl_parent_folder), tint = if (up != null) c.foreground.copy(alpha = 0.85f) else c.muted.copy(alpha = 0.4f), modifier = Modifier.size(17.dp))
+    ModalBottomSheet(
+        onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        containerColor = sheetBg, contentColor = white, shape = androidx.compose.foundation.shape.RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
+    ) {
+        Column(Modifier.navigationBarsPadding().fillMaxHeight(0.92f)) {
+            // Header: headline, close, a hairline of white 8 percent.
+            Row(Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(stringResource(R.string.fl_new_workspace_folder), style = VibeType.headline.with(white), modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                SfButton("xmark", 15f, sec, 32f, 32f, stringResource(R.string.close), onClick = onDismiss)
             }
-            Box(Modifier.size(28.dp).clip(CircleShape).clickable { scope.launch { load(null) } }, contentAlignment = Alignment.Center) {
-                Icon(Icons.Default.Home, stringResource(R.string.fl_home_folder), tint = c.foreground.copy(alpha = 0.85f), modifier = Modifier.size(17.dp))
-            }
-            val crumbs = remember(currentPath) { breadcrumbs(currentPath) }
-            val scroll = rememberScrollState()
-            LaunchedEffect(currentPath) { scroll.scrollTo(scroll.maxValue) }
-            Row(Modifier.weight(1f).horizontalScroll(scroll), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-                crumbs.forEachIndexed { i, (label, path) ->
-                    if (i > 0) Icon(Icons.Default.ChevronRight, null, tint = c.muted, modifier = Modifier.size(12.dp))
-                    val last = i == crumbs.lastIndex
-                    Text(label, fontSize = 12.sp, fontWeight = if (last) FontWeight.SemiBold else FontWeight.Normal, color = if (last) c.foreground else c.muted, maxLines = 1,
-                        modifier = Modifier.clip(ContinuousShape(4.dp)).clickable { scope.launch { load(path) } }.padding(horizontal = 3.dp, vertical = 4.dp))
+            Box(Modifier.fillMaxWidth().height(0.5.dp).background(white.copy(alpha = 0.08f)))
+            // Breadcrumbs: Up, Home, the path.
+            Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                val up = parentPath
+                Box(Modifier.size(28.dp).clip(CircleShape).clickable(enabled = up != null) { up?.let { scope.launch { load(it) } } }, contentAlignment = Alignment.Center) {
+                    SfIcon("arrow.up", 14f, if (up != null) white.copy(alpha = 0.85f) else sec.copy(alpha = 0.4f), description = stringResource(R.string.fl_parent_folder))
                 }
-            }
-        }
-        Row(
-            Modifier.fillMaxWidth().padding(horizontal = 14.dp).padding(bottom = 10.dp).height(36.dp).clip(ContinuousShape(8.dp)).background(c.elevated)
-                .border(BorderStroke(1.dp, c.border), ContinuousShape(8.dp)).padding(horizontal = 12.dp),
-            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Icon(Icons.Default.Search, null, tint = c.muted, modifier = Modifier.size(17.dp))
-            Box(Modifier.weight(1f)) {
-                if (query.isEmpty()) Text(stringResource(R.string.fl_picker_search), fontSize = 14.sp, color = c.muted.copy(alpha = 0.75f), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                BasicTextField(
-                    query, { query = it }, singleLine = true, textStyle = TextStyle(color = c.foreground, fontSize = 14.sp), cursorBrush = SolidColor(c.accent),
-                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go, autoCorrectEnabled = false),
-                    keyboardActions = KeyboardActions(onGo = { if (q.startsWith("/") || q.startsWith("~")) scope.launch { load(q) } }), modifier = Modifier.fillMaxWidth(),
-                )
-            }
-            if (query.isNotEmpty()) Icon(Icons.Default.Cancel, stringResource(R.string.fl_clear), tint = c.muted, modifier = Modifier.size(18.dp).clip(CircleShape).clickable { query = "" })
-        }
-        if (recent.isNotEmpty()) Column(Modifier.padding(bottom = 8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text(stringResource(R.string.fl_recent), fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold, color = c.muted, modifier = Modifier.padding(horizontal = 16.dp))
-            Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 14.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                recent.forEach { ws ->
-                    val path = ws.path ?: return@forEach
-                    Row(
-                        Modifier.widthIn(max = 170.dp).clip(ContinuousShape(8.dp)).background(c.surface).border(BorderStroke(1.dp, c.border), ContinuousShape(8.dp))
-                            .clickable { scope.launch { load(path) } }.padding(horizontal = 10.dp, vertical = 7.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Icon(Icons.Default.Folder, null, tint = c.muted, modifier = Modifier.size(14.dp))
-                        Spacer(Modifier.width(7.dp))
-                        Column {
-                            Text(ws.name, fontSize = 12.sp, fontWeight = FontWeight.Medium, color = c.foreground, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Text(path, fontSize = 10.sp, fontFamily = FontFamily.Monospace, color = c.muted, maxLines = 1, overflow = TextOverflow.StartEllipsis)
-                        }
+                Box(Modifier.size(28.dp).clip(CircleShape).clickable { scope.launch { load(null) } }, contentAlignment = Alignment.Center) {
+                    SfIcon("house", 14f, white.copy(alpha = 0.85f), description = stringResource(R.string.fl_home_folder))
+                }
+                val crumbs = remember(currentPath) { breadcrumbs(currentPath) }
+                val scroll = rememberScrollState()
+                LaunchedEffect(currentPath) { scroll.scrollTo(scroll.maxValue) }
+                Row(Modifier.weight(1f).horizontalScroll(scroll), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    crumbs.forEachIndexed { i, (label, path) ->
+                        if (i > 0) SfIcon("chevron.right", 9f, sec)
+                        val last = i == crumbs.lastIndex
+                        Text(label, style = VibeType.caption.with(if (last) white else sec, if (last) FontWeight.SemiBold else FontWeight.Normal), maxLines = 1,
+                            modifier = Modifier.clickable { scope.launch { load(path) } })
                     }
                 }
             }
-        }
-        error?.let { Text(it, fontSize = 12.sp, color = Color(0xFFFF3B30), modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 6.dp)) }
-        Box(Modifier.weight(1f).fillMaxWidth()) {
-            when {
-                loading && folders.isEmpty() -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { GeometricLoader(36.dp, c.accent) }
-                shown.isEmpty() -> Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
-                    Icon(Icons.Default.Folder, null, tint = c.muted, modifier = Modifier.size(26.dp))
-                    Spacer(Modifier.height(6.dp))
-                    Text(stringResource(R.string.fl_no_subfolders), fontSize = 14.sp, color = c.muted)
+            // Search or jump to a path.
+            val fieldShape = ContinuousShape(8.dp)
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = 14.dp).padding(bottom = 10.dp).height(36.dp).clip(fieldShape).background(white.copy(alpha = 0.06f))
+                    .border(1.dp, white.copy(alpha = 0.1f), fieldShape).padding(horizontal = 12.dp),
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                SfIcon("magnifyingglass", 15f, sec)
+                Box(Modifier.weight(1f)) {
+                    if (query.isEmpty()) Text(stringResource(R.string.fl_picker_search), style = VibeType.subheadline.with(sec), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    BasicTextField(
+                        query, { query = it }, singleLine = true, textStyle = VibeType.subheadline.with(white), cursorBrush = SolidColor(white),
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go, autoCorrectEnabled = false),
+                        keyboardActions = KeyboardActions(onGo = { if (q.startsWith("/") || q.startsWith("~")) scope.launch { load(q) } }), modifier = Modifier.fillMaxWidth(),
+                    )
                 }
-                else -> LazyColumn(Modifier.fillMaxSize()) {
-                    items(shown, key = { it.path }) { entry ->
-                        Row(Modifier.fillMaxWidth().clickable { query = ""; scope.launch { load(entry.path) } }.padding(horizontal = 16.dp, vertical = 11.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                            Icon(Icons.Default.Folder, null, tint = c.muted, modifier = Modifier.size(22.dp))
-                            Text(entry.name, fontSize = 16.sp, color = c.foreground.copy(alpha = 0.92f), maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-                            Icon(Icons.Default.ChevronRight, null, tint = c.muted.copy(alpha = 0.6f), modifier = Modifier.size(14.dp))
-                        }
-                    }
-                }
+                if (query.isNotEmpty()) Box(Modifier.clip(CircleShape).clickable { query = "" }) { SfIcon("xmark.circle.fill", 15f, sec, description = stringResource(R.string.fl_clear)) }
             }
-        }
-        Column(Modifier.fillMaxWidth().background(c.surface).padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            if (currentPath.isNotEmpty()) Text(currentPath, fontSize = 11.sp, fontFamily = FontFamily.Monospace, color = c.muted, maxLines = 1, overflow = TextOverflow.StartEllipsis)
-            val enabled = !creating && currentPath.isNotEmpty()
-            Box(
-                Modifier.fillMaxWidth().height(44.dp).clip(ContinuousShape(10.dp)).background(c.accent.copy(alpha = if (currentPath.isEmpty()) 0.4f else 1f))
-                    .clickable(enabled = enabled) {
-                        if (currentPath.isEmpty()) return@clickable
-                        creating = true
-                        error = null
-                        scope.launch {
-                            try { onChoose(currentName, currentPath); onDismiss() } catch (e: CancellationException) { throw e } catch (e: Exception) {
-                                error = e.message ?: e.toString()
-                                creating = false
+            // The folders of the recent workspaces.
+            if (recent.isNotEmpty()) Column(Modifier.padding(bottom = 8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(stringResource(R.string.fl_recent), style = ts(10.5f, sec, FontWeight.SemiBold), modifier = Modifier.padding(horizontal = 16.dp))
+                Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 14.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    recent.forEach { ws ->
+                        val path = ws.path ?: return@forEach
+                        Row(
+                            Modifier.widthIn(max = 170.dp).clip(fieldShape).background(white.copy(alpha = 0.05f)).border(1.dp, white.copy(alpha = 0.1f), fieldShape)
+                                .clickable { scope.launch { load(path) } }.padding(horizontal = 10.dp, vertical = 7.dp),
+                            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp),
+                        ) {
+                            SfIcon("folder", 12f, sec)
+                            Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                                Text(ws.name, style = VibeType.caption.with(white, FontWeight.Medium), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(path, style = ts(10f, sec, mono = true), maxLines = 1, overflow = TextOverflow.StartEllipsis)
                             }
                         }
-                    },
-                contentAlignment = Alignment.Center,
-            ) {
-                if (creating) GeometricLoader(20.dp, Color.White)
-                else Text(stringResource(R.string.fl_choose, currentName), fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = Color.White)
+                    }
+                }
+            }
+            error?.let { Text(it, style = VibeType.caption.with(Color(0xFFFF453A)), modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 6.dp)) }
+            Box(Modifier.weight(1f).fillMaxWidth()) {
+                when {
+                    loading && folders.isEmpty() -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { GeometricLoader(17.dp, white.copy(alpha = 0.88f)) }
+                    shown.isEmpty() -> Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterVertically), horizontalAlignment = Alignment.CenterHorizontally) {
+                        SfIcon("folder", 22f, sec)
+                        Text(stringResource(R.string.fl_no_subfolders), style = VibeType.subheadline.with(sec))
+                    }
+                    else -> LazyColumn(Modifier.fillMaxSize()) {
+                        items(shown, key = { it.path }) { entry ->
+                            Row(
+                                Modifier.fillMaxWidth().heightIn(min = 44.dp).clickable { query = ""; scope.launch { load(entry.path) } }.padding(horizontal = 16.dp, vertical = 3.dp),
+                                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            ) {
+                                SfIcon("folder", 17f, sec)
+                                Text(entry.name, style = VibeType.body.with(white.copy(alpha = 0.92f)), maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                                SfIcon("chevron.right", 11f, tertiaryLabel(false))
+                            }
+                        }
+                    }
+                }
+            }
+            // The Choose button.
+            Column(Modifier.fillMaxWidth().background(Color.Black.copy(alpha = 0.24f)), verticalArrangement = Arrangement.spacedBy(0.dp)) {
+                Box(Modifier.fillMaxWidth().height(0.5.dp).background(white.copy(alpha = 0.08f)))
+                Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (currentPath.isNotEmpty()) Text(currentPath, style = ts(11f, sec, mono = true), maxLines = 1, overflow = TextOverflow.StartEllipsis)
+                    val enabled = !creating && currentPath.isNotEmpty()
+                    Box(
+                        Modifier.fillMaxWidth().height(44.dp).clip(ContinuousShape(10.dp)).background(accent.copy(alpha = if (currentPath.isEmpty()) 0.4f else 1f))
+                            .clickable(enabled = enabled) {
+                                if (currentPath.isEmpty()) return@clickable
+                                creating = true
+                                error = null
+                                scope.launch {
+                                    try { onChoose(currentName, currentPath); onDismiss() } catch (e: CancellationException) { throw e } catch (e: Exception) {
+                                        error = e.message ?: e.toString()
+                                        creating = false
+                                    }
+                                }
+                            },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        if (creating) GeometricLoader(13.dp, white)
+                        else Text(stringResource(R.string.fl_choose, currentName), style = VibeType.subheadline.with(white, FontWeight.SemiBold))
+                    }
+                }
             }
         }
     }

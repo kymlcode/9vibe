@@ -15,9 +15,18 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Icon
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.text.font.FontWeight
+import cc.ninevibe.android.design.VibeMaterial
+import cc.ninevibe.android.design.VibeType
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -34,7 +43,6 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.unit.sp
 import cc.ninevibe.android.R
 import cc.ninevibe.android.model.AppModel
 import cc.ninevibe.android.store.Computer
@@ -62,7 +70,7 @@ private fun Modifier.place(r: Rect): Modifier = this.offset(r.x.dp(), r.y.dp()).
 
 /** The canvas: the blocks of the workspace laid out by its mode (tabs, tiled in one of its shapes, floating windows). */
 @Composable
-internal fun CanvasBody(model: AppModel, ws: WorkspaceModel, onPairAgain: (Computer) -> Unit, showMenu: (MenuSpec) -> Unit, onHud: (String?) -> Unit, modifier: Modifier = Modifier) {
+internal fun CanvasBody(model: AppModel, ws: WorkspaceModel, onPairAgain: (Computer) -> Unit, showMenu: (MenuSpec) -> Unit, onHud: (ResizeHud?) -> Unit, modifier: Modifier = Modifier) {
     @Suppress("UNUSED_EXPRESSION") model.workspaceTick
     BoxWithConstraints(modifier.fillMaxSize()) {
         val rect = Rect(0.0, 0.0, maxWidth.value.toDouble(), maxHeight.value.toDouble())
@@ -104,7 +112,7 @@ internal fun CanvasBody(model: AppModel, ws: WorkspaceModel, onPairAgain: (Compu
 
 @Composable
 private fun StructuredCanvas(
-    model: AppModel, ws: WorkspaceModel, layout: cc.ninevibe.workspace.StructuredTiledLayout, canvas: Rect, onHud: (String?) -> Unit,
+    model: AppModel, ws: WorkspaceModel, layout: cc.ninevibe.workspace.StructuredTiledLayout, canvas: Rect, onHud: (ResizeHud?) -> Unit,
     block: @Composable (UUID, Rect) -> Unit,
 ) {
     layout.pinnedFrames.forEach { block(it.id, it.frame) }
@@ -118,52 +126,70 @@ private fun StructuredCanvas(
     layout.pinnedDividers.forEach { StructuredDividerHandle(model, ws, it, onHud) }
 }
 
-/** The metric the resize label shows next to the mode: the share a column or row has, in percent. */
-internal fun dividerMetric(div: StructuredDivider, sizing: TiledSizing): String = when (val role = div.role) {
-    is StructuredDivider.Role.RowBoundary -> sizing.normalizedRowUnits(role.rowCount).getOrNull(role.index)?.let { "${Math.round(it * 100)}%" } ?: ""
-    is StructuredDivider.Role.GridColumn -> sizing.normalizedColumnRatios(role.rowCount).getOrNull(role.rowIndex)?.let { "${Math.round(it * 100)}%" } ?: ""
-    StructuredDivider.Role.MainColumn -> "${Math.round(TiledSizing.clampMainRatio(sizing.mainColumnRatio) * 100)}%"
+/** What the live label of a border drag shows: the mode, and the metric (a row height in points, or the two shares in percent). */
+internal data class ResizeHud(val synced: Boolean, val metric: String?)
+
+internal fun dividerMetric(div: StructuredDivider, sizing: TiledSizing): String? = when (val role = div.role) {
+    is StructuredDivider.Role.RowBoundary -> {
+        val units = sizing.normalizedRowUnits(role.rowCount)
+        units.getOrNull(minOf(role.index, maxOf(0, role.rowCount - 1)))?.let { "${Math.round(div.baseSlotHeight * it)}pt" }
+    }
+    is StructuredDivider.Role.GridColumn -> {
+        val ratios = sizing.normalizedColumnRatios(role.rowCount)
+        ratios.getOrNull(minOf(role.rowIndex, maxOf(0, role.rowCount - 1)))?.let { val pct = Math.round(it * 100); "$pct% / ${100 - pct}%" }
+    }
+    StructuredDivider.Role.MainColumn -> { val pct = Math.round(TiledSizing.clampMainRatio(sizing.mainColumnRatio) * 100); "$pct% / ${100 - pct}%" }
 }
 
 @Composable
-private fun StructuredDividerHandle(model: AppModel, ws: WorkspaceModel, divider: StructuredDivider, onHud: (String?) -> Unit) {
+private fun StructuredDividerHandle(model: AppModel, ws: WorkspaceModel, divider: StructuredDivider, onHud: (ResizeHud?) -> Unit) {
     val c = Hub.colors
     val current by rememberUpdatedState(divider)
     val synced = model.syncAllBorders
     val syncedNow by rememberUpdatedState(synced)
     val density = LocalDensity.current
     val vertical = divider.axis == Axis.Vertical          // a horizontal line between rows
-    val hit = 10.dp
     val f = divider.frame
-    val label = stringResource(if (synced) R.string.cv_sync_all else R.string.cv_resize_single)
-    val box = if (vertical) Modifier.offset(f.x.dp(), f.y.dp() - hit).size(f.width.dp(), f.height.dp() + hit * 2)
-    else Modifier.offset(f.x.dp() - hit, f.y.dp()).size(f.width.dp() + hit * 2, f.height.dp())
+    var active by remember(divider.id) { mutableStateOf(false) }
+    // The touch area is 28 by 64..120 (or 84..144 by 28) around the middle of the gap; the pill grows from 4 by 44 to 5.5 by 56 while held.
+    val hitW = if (vertical) (f.width * 0.48).coerceIn(84.0, 144.0).dp() else 28.dp
+    val hitH = if (vertical) 28.dp else (f.height * 0.55).coerceIn(64.0, 120.0).dp()
+    val pillLong by animateDpAsState(if (active) 56.dp else 44.dp, tween(120), label = "pillLong")
+    val pillThick by animateDpAsState(if (active) 5.5.dp else 4.dp, tween(120), label = "pillThick")
+    val pillColor = if (active) c.accent else if (synced) c.accent.copy(alpha = 0.68f) else c.foreground.copy(alpha = 0.48f)
+    val centreX = (f.x + f.width / 2).dp()
+    val centreY = (f.y + f.height / 2).dp()
+    if (active) {
+        // The line the border will have, drawn under the pill while it is held.
+        val line = Modifier.offset(centreX - (if (vertical) (f.width.dp() - 8.dp).coerceAtLeast(0.dp) else 2.5.dp) / 2, centreY - (if (vertical) 2.5.dp else (f.height.dp() - 8.dp).coerceAtLeast(0.dp)) / 2)
+            .size(if (vertical) (f.width.dp() - 8.dp).coerceAtLeast(0.dp) else 2.5.dp, if (vertical) 2.5.dp else (f.height.dp() - 8.dp).coerceAtLeast(0.dp))
+        Box(line.clip(RoundedCornerShape(1.5.dp)).background(c.accent.copy(alpha = 0.55f)))
+    }
     Box(
-        box.pointerInput(divider.id) { detectTapGestures(onDoubleTap = { ws.update { it.resetTiledSizing() } }) }
+        Modifier.offset(centreX - hitW / 2, centreY - hitH / 2).size(hitW, hitH)
+            .pointerInput(divider.id) { detectTapGestures(onDoubleTap = { ws.update { it.resetTiledSizing() } }) }
             .pointerInput(divider.id) {
                 var start = TiledSizing(); var tx = 0f; var ty = 0f
                 detectDragGestures(
-                    onDragStart = { start = ws.workspace.tiledSizing; tx = 0f; ty = 0f },
-                    onDragEnd = { ws.persist(); onHud(null) },
-                    onDragCancel = { ws.persist(); onHud(null) },
+                    onDragStart = { start = ws.workspace.tiledSizing; tx = 0f; ty = 0f; active = true; onHud(ResizeHud(syncedNow, dividerMetric(current, start))) },
+                    onDragEnd = { ws.persist(); active = false; onHud(null) },
+                    onDragCancel = { ws.persist(); active = false; onHud(null) },
                 ) { change, amount ->
                     change.consume(); tx += amount.x; ty += amount.y
                     ws.update(save = false) { it.applyDividerDrag(current, tx.toDouble() / density.density, ty.toDouble() / density.density, start, syncedNow) }
-                    val metric = dividerMetric(current, ws.workspace.tiledSizing)
-                    onHud(if (syncedNow) label else "$label · $metric")
+                    onHud(ResizeHud(syncedNow, dividerMetric(current, ws.workspace.tiledSizing)))
                 }
             },
         contentAlignment = Alignment.Center,
     ) {
-        Box(Modifier.then(if (vertical) Modifier.size(width = 28.dp, height = 4.dp) else Modifier.size(width = 4.dp, height = 28.dp))
-            .clip(ContinuousShape(2.dp)).background(c.foreground.copy(alpha = 0.32f)))
+        Box(Modifier.size(if (vertical) pillLong else pillThick, if (vertical) pillThick else pillLong).clip(CircleShape).background(pillColor))
     }
 }
 
 // the classic split tree (a layout made before, or by docking)
 
 @Composable
-private fun ClassicTiled(ws: WorkspaceModel, rect: Rect, onHud: (String?) -> Unit, block: @Composable (UUID, Rect, WindowChrome) -> Unit) {
+private fun ClassicTiled(ws: WorkspaceModel, rect: Rect, onHud: (ResizeHud?) -> Unit, block: @Composable (UUID, Rect, WindowChrome) -> Unit) {
     val c = Hub.colors
     val layout = ws.workspace.tiledLayout(rect.insetBy(4.0, 4.0))
     val layoutNow by rememberUpdatedState(layout)
@@ -205,11 +231,12 @@ private fun ClassicTiled(ws: WorkspaceModel, rect: Rect, onHud: (String?) -> Uni
         key(div.path) {
             val current by rememberUpdatedState(div)
             val density = LocalDensity.current
-            val hit = 8.dp
             val f = div.frame
             val horizontal = div.axis == Axis.Horizontal
-            val box = if (horizontal) Modifier.offset(f.x.dp() - hit, f.y.dp()).size(f.width.dp() + hit * 2, f.height.dp())
-            else Modifier.offset(f.x.dp(), f.y.dp() - hit).size(f.width.dp(), f.height.dp() + hit * 2)
+            // 22 across and at most 76 along, centred on the gap (the iPhone's `classicDividerHandle`).
+            val hitW = if (horizontal) 22.dp else minOf(f.width, 76.0).dp()
+            val hitH = if (horizontal) minOf(f.height, 76.0).dp() else 22.dp
+            val box = Modifier.offset((f.x + f.width / 2).dp() - hitW / 2, (f.y + f.height / 2).dp() - hitH / 2).size(hitW, hitH)
             Box(
                 box.pointerInput(div.path) {
                     var tx = 0f; var ty = 0f
@@ -222,8 +249,7 @@ private fun ClassicTiled(ws: WorkspaceModel, rect: Rect, onHud: (String?) -> Uni
                 },
                 contentAlignment = Alignment.Center,
             ) {
-                Box(Modifier.then(if (horizontal) Modifier.size(width = 4.dp, height = 28.dp) else Modifier.size(width = 28.dp, height = 4.dp))
-                    .clip(ContinuousShape(2.dp)).background(c.foreground.copy(alpha = 0.32f)))
+                Box(Modifier.size(if (horizontal) 4.dp else 40.dp, if (horizontal) 40.dp else 4.dp).clip(CircleShape).background(c.accent.copy(alpha = 0.65f)))
             }
         }
     }
@@ -271,12 +297,16 @@ private fun androidx.compose.foundation.layout.BoxScope.WindowsCanvas(model: App
     val minimised = w.minimisedIds
     if (minimised.isNotEmpty()) {
         val c = Hub.colors
-        Row(Modifier.align(Alignment.BottomCenter).padding(bottom = 8.dp).clip(ContinuousShape(14.dp)).background(c.elevated.copy(alpha = 0.95f)).padding(6.dp)) {
+        // Thin-material capsules, footnote medium, 12 by 7, 8 apart, 8 above the bottom edge.
+        Row(Modifier.align(Alignment.BottomCenter).horizontalScroll(rememberScrollState()).padding(start = 12.dp, end = 12.dp, bottom = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             minimised.forEach { id ->
                 val b = w.block(id) ?: return@forEach
-                Row(Modifier.padding(horizontal = 2.dp).clip(ContinuousShape(10.dp)).background(c.surface).clickable { ws.update { it.restore(id) } }.padding(horizontal = 10.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Icon(blockIcon(b.kind), null, tint = c.muted, modifier = Modifier.size(14.dp))
-                    Text(blockTitle(model, ws, b), Modifier.padding(start = 6.dp).width(72.dp), fontSize = 11.sp, color = c.foreground, maxLines = 1)
+                Row(
+                    Modifier.clip(CircleShape).background(VibeMaterial.color(VibeMaterial.Thickness.Thin, c.isLight)).clickable { ws.update { it.restore(id) } }.padding(horizontal = 12.dp, vertical = 7.dp),
+                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    BlockMark(model, ws, b, c.foreground, 13f)
+                    Text(blockTitle(model, ws, b), style = VibeType.footnote.with(c.foreground, FontWeight.Medium), maxLines = 1)
                 }
             }
         }
