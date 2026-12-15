@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Strings of the pairing, account and settings screens added for the iPhone design parity (docs/android-design-parity.md). The texts are the iPhone catalog's keys. -->
+<resources>
+    <string name="pg_explain">Open TAO on your computer and click the menu bar icon to show a QR code or 10-character pairing code.</string>
+    <string name="pg_or_enter">Or enter pairing code</string>
+    <string name="pg_or_enter_sub">10-character code, pairing link, or Cloud Sync key</string>
+    <string name="pg_paste">Paste</string>
+    <string name="pg_no_install">Haven\'t installed the computer app yet?</string>
+    <string name="pg_scan_prompt">Point the camera at a pairing QR code or a Cloud Sync QR code.</string>
+    <string name="pg_camera_denied">Camera access is off for TAO. Turn it on in Settings, or type the code instead.</string>
+    <string name="pg_camera_missing">This device has no camera to scan with. Type or paste the code instead.</string>
+    <string name="pg_share_install">Send install link to computer</string>
+    <string name="pg_share_subject">TAO Computer Installer</string>
+    <string name="pg_share_message">Install TAO on your computer to pair with your phone: %1$s</string>
+</resources>

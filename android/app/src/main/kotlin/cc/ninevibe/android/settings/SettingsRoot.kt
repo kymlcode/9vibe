@@ -66,6 +66,8 @@ import cc.ninevibe.android.model.AppModel.SettingsPane
 import cc.ninevibe.android.store.Computer
 import cc.ninevibe.android.ui.BarButton
 import cc.ninevibe.android.ui.Hub
+import cc.ninevibe.android.design.VibeAlpha
+import cc.ninevibe.android.design.VibeType
 
 /** One row of the settings list: where it goes, its icon and name, and the words a search finds it by (English and Chinese, as on the iPhone). */
 private class IndexRow(val pane: SettingsPane, val icon: ImageVector, val label: String, val terms: List<String>, val detail: String?)
@@ -118,25 +120,25 @@ private fun SettingsIndex(model: AppModel, selected: SettingsPane?, onOpen: (Set
     val off = stringResource(R.string.st_off)
     val groups = listOf(
         IndexGroup("connections", stringResource(R.string.st_connections), listOf(
-            IndexRow(SettingsPane.Account, Icons.Default.AccountCircle, stringResource(R.string.ac_account),
+            IndexRow(SettingsPane.Account, sfIcon("person.crop.circle"), stringResource(R.string.ac_account),
                 listOf("account", "profile", "sign in", "login", "email", "apple", "google", "github", "subscription", "账号", "账户", "登录", "订阅", "个人"), account),
-            IndexRow(SettingsPane.Computers, Icons.Default.Laptop, stringResource(R.string.computers_title),
+            IndexRow(SettingsPane.Computers, sfIcon("laptopcomputer"), stringResource(R.string.computers_title),
                 listOf("computers", "hosts", "environments", "mac", "clipboard", "pair", "电脑", "主机", "设备", "剪贴板", "连接"), "${model.computers.size}"),
-            IndexRow(SettingsPane.Alerts, Icons.Default.NotificationsActive, stringResource(R.string.st_notifications),
+            IndexRow(SettingsPane.Alerts, sfIcon("bell.badge"), stringResource(R.string.st_notifications),
                 listOf("notifications", "alerts", "sound", "agent", "push", "通知", "提醒", "声音", "推送"), if (model.alerts.isAuthorized) on else off),
         )),
         IndexGroup("preferences", null, listOf(
-            IndexRow(SettingsPane.Themes, Icons.Default.Brush, stringResource(R.string.st_appearance),
+            IndexRow(SettingsPane.Themes, sfIcon("paintbrush"), stringResource(R.string.st_appearance),
                 listOf("appearance", "theme", "themes", "dark", "light", "color", "scheme", "terminal", "外观", "主题", "配色", "深色", "浅色"), model.look.activePresetName),
-            IndexRow(SettingsPane.Language, Icons.Default.Language, stringResource(R.string.st_language),
+            IndexRow(SettingsPane.Language, sfIcon("globe"), stringResource(R.string.st_language),
                 listOf("language", "languages", "translation", "english", "chinese", "语言", "中文", "英文", "翻译"), model.language.choiceName ?: stringResource(R.string.st_system)),
-            IndexRow(SettingsPane.Font, Icons.Default.TextFields, stringResource(R.string.st_terminal_font),
+            IndexRow(SettingsPane.Font, sfIcon("textformat.size"), stringResource(R.string.st_terminal_font),
                 listOf("font", "font size", "text", "terminal", "pt", "字体", "字号", "终端"), "${model.look.fontSize} pt"),
-            IndexRow(SettingsPane.CloudSync, Icons.Default.CloudUpload, stringResource(R.string.ac_sync_title),
+            IndexRow(SettingsPane.CloudSync, sfIcon("icloud.and.arrow.up"), stringResource(R.string.ac_sync_title),
                 listOf("cloud", "sync", "vault", "backup", "qr", "9vsync", "encrypt", "云同步", "同步", "加密", "备份"), if (model.cloud.isEnabled) on else off),
         )),
         IndexGroup("app", null, listOf(
-            IndexRow(SettingsPane.About, Icons.Default.Info, stringResource(R.string.hub_about),
+            IndexRow(SettingsPane.About, sfIcon("info.circle"), stringResource(R.string.hub_about),
                 listOf("about", "version", "legal", "terms", "privacy", "license", "关于", "版本", "条款", "隐私"), BuildConfig.VERSION_NAME),
         )),
     )
@@ -147,20 +149,20 @@ private fun SettingsIndex(model: AppModel, selected: SettingsPane?, onOpen: (Set
     }
     Column(Modifier.fillMaxSize()) {
         Column(Modifier.background(c.background), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Text(stringResource(R.string.hub_tab_settings), Modifier.padding(start = 20.dp, end = 20.dp, top = 10.dp), fontSize = 30.sp, fontWeight = FontWeight.Bold, color = c.foreground)
+            Text(stringResource(R.string.hub_tab_settings), Modifier.padding(start = 20.dp, end = 20.dp, top = 10.dp), style = VibeType.system(30f, FontWeight.Bold), color = c.foreground)
             SearchField(query, { query = it }, Modifier.padding(start = 20.dp, end = 20.dp, bottom = 6.dp))
         }
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
             if (shown.isEmpty()) Column(Modifier.fillMaxWidth().padding(top = 64.dp, start = 32.dp, end = 32.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Icon(Icons.Default.Search, null, tint = c.muted.copy(alpha = 0.7f), modifier = Modifier.size(28.dp))
-                Text(stringResource(R.string.st_no_results), fontSize = 17.sp, fontWeight = FontWeight.SemiBold, color = c.foreground)
-                Text(stringResource(R.string.st_no_match, query.trim()), fontSize = 13.sp, color = c.muted, textAlign = TextAlign.Center)
+                Icon(sfIcon("magnifyingglass"), null, tint = c.muted.copy(alpha = 0.7f), modifier = Modifier.size(26.dp).padding(bottom = 2.dp))
+                Text(stringResource(R.string.st_no_results), style = VibeType.headline, color = c.foreground)
+                Text(stringResource(R.string.st_no_match, query.trim()), style = VibeType.footnote, color = c.muted, textAlign = TextAlign.Center)
             } else Column(Modifier.padding(start = 20.dp, end = 20.dp, top = 10.dp, bottom = 112.dp), verticalArrangement = Arrangement.spacedBy(18.dp)) {
                 shown.forEach { g ->
                     SettingsSection(title = g.title) {
                         g.rows.forEachIndexed { i, row ->
                             if (i > 0) SettingsDivider()
-                            val highlight = if (row.pane == selected) Modifier.background(c.accent.copy(alpha = if (c.isLight) 0.08f else 0.14f)) else Modifier
+                            val highlight = if (row.pane == selected) Modifier.background(c.accent.copy(alpha = if (c.isLight) 0.08f else VibeAlpha.accentTintStrong)) else Modifier
                             if (row.pane == SettingsPane.Account && model.authState.user != null) {
                                 SettingsRow(row.label, highlight, detail = row.detail, onClick = { onOpen(row.pane) }) { UserAvatar(model.authState.user!!, model.avatars, 25.dp) }
                             } else SettingsRow(row.icon, row.label, highlight, detail = row.detail, onClick = { onOpen(row.pane) })
@@ -179,15 +181,15 @@ private fun SearchField(query: String, onChange: (String) -> Unit, modifier: Mod
         modifier.fillMaxWidth().height(40.dp).clip(CircleShape).background(groupedCardColor()).padding(horizontal = 13.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        Icon(Icons.Default.Search, null, tint = c.muted, modifier = Modifier.size(16.dp))
+        Icon(sfIcon("magnifyingglass"), null, tint = c.muted, modifier = Modifier.size(15.dp))
         Box(Modifier.weight(1f)) {
-            if (query.isEmpty()) Text(stringResource(R.string.st_search_settings), fontSize = 15.sp, color = c.muted)
+            if (query.isEmpty()) Text(stringResource(R.string.st_search_settings), style = VibeType.subheadline, color = c.muted)
             BasicTextField(
-                query, onChange, singleLine = true, textStyle = TextStyle(fontSize = 15.sp, color = c.foreground), cursorBrush = SolidColor(c.accent),
+                query, onChange, singleLine = true, textStyle = VibeType.subheadline.copy(color = c.foreground), cursorBrush = SolidColor(c.accent),
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search, autoCorrectEnabled = false), modifier = Modifier.fillMaxWidth(),
             )
         }
-        if (query.isNotEmpty()) Icon(Icons.Default.Cancel, stringResource(R.string.st_clear_search), tint = c.muted, modifier = Modifier.size(18.dp).clip(CircleShape).clickable { onChange("") })
+        if (query.isNotEmpty()) Icon(sfIcon("xmark.circle.fill"), stringResource(R.string.st_clear_search), tint = c.muted, modifier = Modifier.size(17.dp).clip(CircleShape).clickable { onChange("") })
     }
 }
 
@@ -198,9 +200,9 @@ private fun SettingsSubpage(model: AppModel, pane: SettingsPane, onAdd: () -> Un
     if (showBack) BackHandler { model.settingsPane = null }
     Column(Modifier.fillMaxSize().background(c.background)) {
         Box(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp).height(44.dp), contentAlignment = Alignment.Center) {
-            if (showBack) Box(Modifier.align(Alignment.CenterStart)) { BarButton(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.ac_back)) { model.settingsPane = null } }
-            Text(paneTitle(pane), fontSize = 17.sp, fontWeight = FontWeight.SemiBold, color = c.foreground)
-            if (pane == SettingsPane.Computers) Box(Modifier.align(Alignment.CenterEnd)) { BarButton(Icons.Default.Add, stringResource(R.string.add_computer), onAdd) }
+            if (showBack) Box(Modifier.align(Alignment.CenterStart)) { BarButton(sfIcon("chevron.left"), stringResource(R.string.ac_back)) { model.settingsPane = null } }
+            Text(paneTitle(pane), style = VibeType.headline, color = c.foreground)
+            if (pane == SettingsPane.Computers) Box(Modifier.align(Alignment.CenterEnd)) { BarButton(sfIcon("plus"), stringResource(R.string.add_computer), onAdd) }
         }
         HorizontalDivider(color = c.border.copy(alpha = 0.5f), thickness = 0.5.dp)
         Box(Modifier.weight(1f)) {

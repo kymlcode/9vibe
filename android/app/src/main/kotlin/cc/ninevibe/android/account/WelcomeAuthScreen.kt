@@ -1,5 +1,10 @@
 package cc.ninevibe.android.account
 
+import cc.ninevibe.android.design.VibeIcons
+import cc.ninevibe.android.design.VibeRadius
+import cc.ninevibe.android.design.VibeShadowSpec
+import cc.ninevibe.android.design.vibeShadow
+import cc.ninevibe.android.design.VibeType
 import cc.ninevibe.android.design.TaoHorizontal
 import cc.ninevibe.android.design.ContinuousShape
 import android.provider.Settings
@@ -138,14 +143,14 @@ fun WelcomeAuthScreen(model: AppModel, gate: Boolean, reason: String?) {
                             },
                     )
                     Column(Modifier.padding(bottom = 16.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Text(stringResource(R.string.ac_welcome_tagline), fontSize = 14.5.sp, fontWeight = FontWeight.Medium, color = palette.muted, textAlign = TextAlign.Center, modifier = Modifier.padding(horizontal = 24.dp))
+                        Text(stringResource(R.string.ac_welcome_tagline), style = VibeType.system(14.5f, FontWeight.Medium), color = palette.muted, textAlign = TextAlign.Center, modifier = Modifier.padding(horizontal = 24.dp))
                         if (gate && !reason.isNullOrEmpty()) {
                             Row(
                                 Modifier.padding(horizontal = 24.dp).clip(CircleShape).background(palette.subtle).border(0.8.dp, palette.outline, CircleShape).padding(horizontal = 14.dp, vertical = 7.dp),
                                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp),
                             ) {
-                                Icon(Icons.Default.Lock, null, tint = palette.accent, modifier = Modifier.size(12.dp))
-                                Text(reason, fontSize = 13.sp, fontWeight = FontWeight.Medium, color = palette.muted, textAlign = TextAlign.Center)
+                                Icon(requireNotNull(VibeIcons.sf("lock.shield")), null, tint = palette.accent, modifier = Modifier.size(13.dp))
+                                Text(reason, style = VibeType.system(13f, FontWeight.Medium), color = palette.muted, textAlign = TextAlign.Center)
                             }
                         }
                     }
@@ -161,15 +166,15 @@ fun WelcomeAuthScreen(model: AppModel, gate: Boolean, reason: String?) {
                         }
                         if (oauthBusy != null) {
                             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
-                                Text(stringResource(R.string.ac_oauth_wait), fontSize = 12.sp, color = palette.muted)
-                                Text(stringResource(R.string.ac_oauth_cancel), fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = palette.accent, modifier = Modifier.padding(start = 8.dp).clickable { model.cancelOAuth() })
+                                Text(stringResource(R.string.ac_oauth_wait), style = VibeType.system(12f), color = palette.muted)
+                                Text(stringResource(R.string.ac_oauth_cancel), style = VibeType.system(12f, FontWeight.SemiBold), color = palette.accent, modifier = Modifier.padding(start = 8.dp).clickable { model.cancelOAuth() })
                             }
                         }
                         Box(
                             Modifier.fillMaxWidth().height(52.dp).clip(CircleShape).background(palette.emailFill).border(1.dp, palette.outline, CircleShape)
-                                .alpha(if (working) 0.55f else 1f).clickable(enabled = !working) { errorMessage = null; flow.error = null; flow.info = null; flow.step = EmailStep.EmailInput },
+                                .alpha(if (working) 0.55f else 1f).pillClickable(enabled = !working) { errorMessage = null; flow.error = null; flow.info = null; flow.step = EmailStep.EmailInput },
                             contentAlignment = Alignment.Center,
-                        ) { Text(stringResource(R.string.ac_email_pill), fontSize = 16.sp, color = palette.emailPlaceholder) }
+                        ) { Text(stringResource(R.string.ac_email_pill), style = VibeType.system(16f), color = palette.emailPlaceholder) }
                         TermsFooter(palette) { legal = it }
                     }
                 }
@@ -195,13 +200,13 @@ private fun TopBar(model: AppModel, gate: Boolean, flow: EmailFlowState, palette
         TaoHorizontal(palette.isLight, 30.dp)
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             if (flow.step != EmailStep.Landing) {
-                Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.ac_back), tint = palette.foreground, modifier = Modifier.size(36.dp).clip(CircleShape).clickable { flow.back() }.padding(8.dp))
+                Icon(requireNotNull(VibeIcons.sf("chevron.left")), stringResource(R.string.ac_back), tint = palette.foreground, modifier = Modifier.size(36.dp).clickable { flow.back() }.padding(9.dp))
             } else if (gate) {
-                Icon(Icons.Default.Close, stringResource(R.string.ac_close), tint = palette.muted, modifier = Modifier.size(36.dp).clip(CircleShape).background(palette.subtle).clickable { model.cancelOAuth(); model.dismissAuthSheet() }.padding(8.dp))
+                Icon(requireNotNull(VibeIcons.sf("xmark")), stringResource(R.string.ac_close), tint = palette.muted, modifier = Modifier.size(36.dp).clip(CircleShape).background(palette.subtle).clickable { model.cancelOAuth(); model.dismissAuthSheet() }.padding(10.dp))
             }
             Spacer(Modifier.weight(1f))
             if (!gate && flow.step == EmailStep.Landing) {
-                Text(stringResource(R.string.ac_skip), fontSize = 15.sp, fontWeight = FontWeight.Medium, color = palette.muted, modifier = Modifier.clip(ContinuousShape(18.dp)).clickable { model.cancelOAuth(); model.skipAuthOnboarding() }.padding(horizontal = 12.dp, vertical = 8.dp))
+                Text(stringResource(R.string.ac_skip), style = VibeType.system(15f, FontWeight.Medium), color = palette.muted, modifier = Modifier.clip(ContinuousShape(18.dp)).clickable { model.cancelOAuth(); model.skipAuthOnboarding() }.padding(horizontal = 12.dp, vertical = 8.dp))
             }
         }
     }
@@ -210,15 +215,15 @@ private fun TopBar(model: AppModel, gate: Boolean, flow: EmailFlowState, palette
 @Composable
 private fun ProviderPill(provider: AuthProviderKind, title: String, busy: Boolean, working: Boolean, palette: WelcomePalette, onClick: () -> Unit) {
     Box(
-        Modifier.fillMaxWidth().height(52.dp).shadow(if (palette.isLight) 2.dp else 0.dp, CircleShape, clip = false, ambientColor = Color.Black.copy(alpha = 0.05f), spotColor = Color.Black.copy(alpha = 0.05f))
+        Modifier.fillMaxWidth().height(52.dp).vibeShadow(VibeShadowSpec(Color.Black.copy(alpha = 0.05f), Color.Transparent, 4.dp, y = 1.5.dp), palette.isLight, CircleShape)
             .clip(CircleShape).background(palette.pillFill).border(if (palette.isLight) 1.dp else 0.dp, palette.pillBorder, CircleShape)
-            .alpha(if (working && !busy) 0.55f else 1f).clickable(enabled = !working, onClick = onClick),
+            .alpha(if (working && !busy) 0.55f else 1f).pillClickable(enabled = !working, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
             if (busy) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = palette.pillForeground)
             else AuthProviderGlyph(provider, 19.dp, tint = palette.pillForeground)
-            Text(title, fontSize = 16.sp, fontWeight = FontWeight.Medium, color = palette.pillForeground)
+            Text(title, style = VibeType.system(16f, FontWeight.Medium), color = palette.pillForeground)
         }
     }
 }
@@ -240,7 +245,7 @@ private fun TermsFooter(palette: WelcomePalette, open: (LegalDocument) -> Unit) 
             append(sentence.substring(at))
         }
     }
-    Text(text, fontSize = 11.5.sp, color = palette.muted, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 0.dp).padding(top = 8.dp))
+    Text(text, style = VibeType.system(11.5f), color = palette.muted, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 0.dp).padding(top = 8.dp))
 }
 
 @Composable
@@ -252,13 +257,13 @@ internal fun LegalSheet(doc: LegalDocument, c: cc.ninevibe.android.ui.HubColors,
     )
     Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(20.dp).navigationBarsPadding(), verticalArrangement = Arrangement.spacedBy(14.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Text(stringResource(if (doc == LegalDocument.Terms) R.string.ac_terms else R.string.ac_privacy), Modifier.weight(1f), fontSize = 20.sp, fontWeight = FontWeight.SemiBold, color = c.foreground)
-            Text(stringResource(R.string.ac_done), fontSize = 15.sp, fontWeight = FontWeight.Medium, color = c.accent, modifier = Modifier.clickable(onClick = close).padding(8.dp))
+            Text(stringResource(if (doc == LegalDocument.Terms) R.string.ac_terms else R.string.ac_privacy), Modifier.weight(1f), style = VibeType.headline, color = c.foreground)
+            Text(stringResource(R.string.ac_done), style = VibeType.body.copy(fontWeight = FontWeight.SemiBold), color = c.accent, modifier = Modifier.clickable(onClick = close).padding(8.dp))
         }
         sections.forEach { (h, b) ->
-            Column(Modifier.fillMaxWidth().clip(ContinuousShape(20.dp)).background(c.elevated).padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text(stringResource(h), fontSize = 17.sp, fontWeight = FontWeight.SemiBold, color = c.foreground)
-                Text(stringResource(b), fontSize = 14.sp, color = c.muted)
+            Column(Modifier.fillMaxWidth().clip(ContinuousShape(VibeRadius.panel)).background(c.elevated).padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(stringResource(h), style = VibeType.headline, color = c.foreground)
+                Text(stringResource(b), style = VibeType.subheadline, color = c.muted)
             }
         }
     }

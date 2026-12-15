@@ -40,6 +40,11 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import cc.ninevibe.android.design.VibeAlpha
+import cc.ninevibe.android.design.VibeRadius
+import cc.ninevibe.android.design.VibeShadows
+import cc.ninevibe.android.design.VibeType
+import cc.ninevibe.android.design.vibeShadow
 import cc.ninevibe.android.ui.Hub
 import cc.ninevibe.transport.auth.AuthProviderKind
 import cc.ninevibe.transport.auth.AuthUser
@@ -106,7 +111,7 @@ fun UserAvatar(user: AuthUser, cache: AvatarCache, size: Dp = 32.dp) {
     Box(Modifier.size(size).clip(CircleShape).background(tint.copy(alpha = if (c.isLight) 0.12f else 0.22f)).border(0.8.dp, c.border, CircleShape), contentAlignment = Alignment.Center) {
         val img = image
         if (img != null) Image(img, null, Modifier.size(size), contentScale = ContentScale.Crop)
-        else Text(user.initials, fontSize = maxOf(10f, size.value * 0.38f).sp, fontWeight = FontWeight.SemiBold, color = if (c.isLight) tint else Color(0xFF93C5FD))
+        else Text(user.initials, style = VibeType.system(maxOf(10f, size.value * 0.38f), FontWeight.SemiBold), color = if (c.isLight) tint else Color(0xFF93C5FD))
     }
 }
 
@@ -121,12 +126,12 @@ fun openInCustomTab(context: Context, url: String) {
 
 /** A card of the account and sync panes: 24-dp corners like the iPhone's. */
 fun Modifier.accountCard(c: cc.ninevibe.android.ui.HubColors): Modifier =
-    this.clip(cc.ninevibe.android.design.ContinuousShape(24.dp)).background(c.elevated)
-        .border(0.6.dp, c.border.copy(alpha = if (c.isLight) 0.55f else 0.72f), cc.ninevibe.android.design.ContinuousShape(24.dp))
+    this.vibeShadow(VibeShadows.card, c.isLight, ContinuousShape(VibeRadius.group)).clip(ContinuousShape(VibeRadius.group)).background(c.elevated)
+        .border(0.6.dp, c.border.copy(alpha = VibeAlpha.cardBorder(c.isLight)), ContinuousShape(VibeRadius.group))
 
 @Composable
 fun AccountSectionLabel(text: String) {
-    Text(text, fontSize = 13.sp, fontWeight = FontWeight.Medium, color = Hub.colors.muted, modifier = Modifier.padding(horizontal = 8.dp))
+    Text(text, style = VibeType.footnote.copy(fontWeight = FontWeight.Medium), color = Hub.colors.muted, modifier = Modifier.padding(horizontal = 8.dp))
 }
 
 /** A filled (default) or outlined capsule button. */
@@ -139,18 +144,19 @@ fun CapsuleButton(
     enabled: Boolean = true,
     icon: androidx.compose.ui.graphics.vector.ImageVector? = null,
     tint: Color? = null,
+    fill: Color? = null,
     onClick: () -> Unit,
 ) {
     val c = Hub.colors
-    val bg = if (filled) c.foreground else c.background
+    val bg = fill ?: if (filled) c.foreground else c.background
     val fg = tint ?: if (filled) c.background else c.foreground
     androidx.compose.foundation.layout.Row(
         modifier.height(height).clip(CircleShape).background(if (enabled) bg else bg.copy(alpha = 0.5f))
-            .then(if (filled) Modifier else Modifier.border(0.8.dp, c.border, CircleShape))
+            .then(if (filled) Modifier else Modifier.border(0.8.dp, c.border.copy(alpha = VibeAlpha.cardBorder(c.isLight)), CircleShape))
             .clickable(enabled = enabled, onClick = onClick).padding(horizontal = 14.dp),
         horizontalArrangement = androidx.compose.foundation.layout.Arrangement.Center, verticalAlignment = Alignment.CenterVertically,
     ) {
-        if (icon != null) { Icon(icon, null, tint = fg, modifier = Modifier.size(16.dp)); androidx.compose.foundation.layout.Spacer(Modifier.size(7.dp)) }
-        Text(text, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = fg, maxLines = 1)
+        if (icon != null) { Icon(icon, null, tint = fg, modifier = Modifier.size(16.dp)); androidx.compose.foundation.layout.Spacer(Modifier.size(8.dp)) }
+        Text(text, style = VibeType.system(15.5f, FontWeight.SemiBold), color = fg, maxLines = 1)
     }
 }

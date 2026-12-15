@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="pg_explain">在电脑上打开 TAO，点击菜单栏图标获取配对二维码或 10 位配对码。</string>
+    <string name="pg_or_enter">或输入配对码</string>
+    <string name="pg_or_enter_sub">10 位配对码、配对链接或云同步密钥</string>
+    <string name="pg_paste">粘贴</string>
+    <string name="pg_no_install">还没有安装电脑端？</string>
+    <string name="pg_scan_prompt">请将镜头对准电脑配对二维码或另一台设备的云同步二维码。</string>
+    <string name="pg_camera_denied">TAO 的相机权限已关闭。请在“设置”中开启，或直接输入配对码。</string>
+    <string name="pg_camera_missing">此设备没有可用于扫描的相机。请输入或粘贴配对码。</string>
+    <string name="pg_share_install">转发安装链接到电脑</string>
+    <string name="pg_share_subject">TAO 电脑端安装链接</string>
+    <string name="pg_share_message">在电脑上打开链接安装 TAO，即可与手机配对：%1$s</string>
+</resources>

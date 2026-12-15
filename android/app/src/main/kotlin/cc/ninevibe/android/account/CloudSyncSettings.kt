@@ -1,5 +1,7 @@
 package cc.ninevibe.android.account
 
+import cc.ninevibe.android.design.VibeRadius
+import cc.ninevibe.android.settings.sfIcon
 import cc.ninevibe.android.design.ContinuousShape
 import android.content.ClipData
 import android.content.ClipboardManager
@@ -70,6 +72,7 @@ import cc.ninevibe.android.model.AppModel
 import cc.ninevibe.android.model.CloudError
 import cc.ninevibe.android.model.CloudSyncKeyException
 import cc.ninevibe.android.model.CloudSyncStatus
+import cc.ninevibe.android.design.VibeType
 import cc.ninevibe.android.ui.Hub
 import cc.ninevibe.protocol.SyncVaultKey
 import com.google.zxing.BarcodeFormat
@@ -130,7 +133,8 @@ fun CloudSyncSettingsPane(model: AppModel) {
             catch (e: CloudSyncKeyException) { error = if (e.kind == CloudSyncKeyException.Kind.InvalidKey) bad else saveFail }
         }
     }
-    val scanner = rememberLauncherForActivityResult(ScanContract()) { result -> result.contents?.let { joinText = it.trim(); model.requireSignIn(gateJoin) { join(it.trim()) } } }
+    var showScanner by remember { mutableStateOf(false) }
+    if (showScanner) cc.ninevibe.android.ui.QrScannerOverlay(prompt = scanPrompt, onCode = { text -> showScanner = false; joinText = text.trim(); model.requireSignIn(gateJoin) { join(text.trim()) } }, onCancel = { showScanner = false })
     LaunchedEffect(showQr) { if (showQr) { delay(60); scroll.animateScrollTo(scroll.maxValue) } }
     LaunchedEffect(copied) { if (copied) { delay(2000); copied = false } }
 
@@ -149,7 +153,7 @@ fun CloudSyncSettingsPane(model: AppModel) {
             }
             val joinCard: @Composable (Boolean) -> Unit = { prominent ->
                 JoinCard(prominent, joinText, { joinText = it; error = null }, error,
-                    onScan = { model.requireSignIn(gateJoin) { scanner.launch(ScanOptions().apply { setDesiredBarcodeFormats(ScanOptions.QR_CODE); setPrompt(scanPrompt); setBeepEnabled(false); setOrientationLocked(false) }) } },
+                    onScan = { model.requireSignIn(gateJoin) { showScanner = true } },
                     onJoin = { model.requireSignIn(gateJoin) { join(joinText.trim()) } })
             }
             if (hasComputers) { create(); joinCard(false) } else { joinCard(true); create() }
@@ -168,7 +172,7 @@ private fun FeatureRow(icon: ImageVector, text: String) {
     val c = Hub.colors
     Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
         Icon(icon, null, tint = c.foreground.copy(alpha = 0.72f), modifier = Modifier.size(18.dp))
-        Text(text, fontSize = 12.sp, color = c.foreground.copy(alpha = 0.86f))
+        Text(text, style = VibeType.system(12f), color = c.foreground.copy(alpha = 0.86f))
     }
 }
 
@@ -177,29 +181,29 @@ private fun CreateCard(hasComputers: Boolean, error: String?, onEnable: () -> Un
     val c = Hub.colors
     Column(Modifier.fillMaxWidth().accountCard(c).padding(18.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.size(42.dp).clip(ContinuousShape(12.dp)).background(c.background).border(0.7.dp, c.border, ContinuousShape(12.dp)), contentAlignment = Alignment.Center) {
-                Icon(Icons.Default.Lock, null, tint = c.foreground.copy(alpha = if (hasComputers) 1f else 0.62f), modifier = Modifier.size(20.dp))
+            Box(Modifier.size(42.dp).clip(ContinuousShape(VibeRadius.row)).background(c.background).border(0.7.dp, c.border, ContinuousShape(VibeRadius.row)), contentAlignment = Alignment.Center) {
+                Icon(sfIcon("lock.icloud"), null, tint = c.foreground.copy(alpha = if (hasComputers) 1f else 0.62f), modifier = Modifier.size(21.dp))
             }
             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(stringResource(R.string.ac_sync_card_title), fontSize = 16.5.sp, fontWeight = FontWeight.SemiBold, color = c.foreground)
-                Text(stringResource(R.string.ac_sync_card_sub), fontSize = 12.sp, color = c.muted)
+                Text(stringResource(R.string.ac_sync_card_title), style = VibeType.system(16.5f, FontWeight.SemiBold), color = c.foreground)
+                Text(stringResource(R.string.ac_sync_card_sub), style = VibeType.system(12f), color = c.muted)
             }
         }
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            FeatureRow(Icons.Default.Laptop, stringResource(R.string.ac_sync_f1))
-            FeatureRow(Icons.Default.Key, stringResource(R.string.ac_sync_f2))
-            FeatureRow(Icons.Default.Lock, stringResource(R.string.ac_sync_f3))
+            FeatureRow(sfIcon("laptopcomputer"), stringResource(R.string.ac_sync_f1))
+            FeatureRow(sfIcon("key"), stringResource(R.string.ac_sync_f2))
+            FeatureRow(sfIcon("lock.shield"), stringResource(R.string.ac_sync_f3))
         }
         if (hasComputers) {
-            CapsuleButton(stringResource(R.string.ac_sync_enable), Modifier.fillMaxWidth(), icon = Icons.Default.CloudUpload, onClick = onEnable)
-            error?.let { Text(it, fontSize = 12.sp, color = dangerColor(c.isLight)) }
+            CapsuleButton(stringResource(R.string.ac_sync_enable), Modifier.fillMaxWidth(), icon = sfIcon("icloud.and.arrow.up"), onClick = onEnable)
+            error?.let { Text(it, style = VibeType.system(12f), color = dangerColor(c.isLight)) }
         } else {
-            Column(Modifier.fillMaxWidth().clip(ContinuousShape(16.dp)).background(c.background).border(0.6.dp, c.border, ContinuousShape(16.dp)).padding(14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Column(Modifier.fillMaxWidth().clip(ContinuousShape(VibeRadius.card)).background(c.background).border(0.6.dp, c.border, ContinuousShape(VibeRadius.card)).padding(14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.Top) {
-                    Icon(Icons.Default.Info, null, tint = c.muted, modifier = Modifier.padding(top = 1.dp).size(14.dp))
-                    Text(stringResource(R.string.ac_sync_need_computer), fontSize = 12.sp, color = c.muted)
+                    Icon(sfIcon("info.circle"), null, tint = c.muted, modifier = Modifier.padding(top = 1.5.dp).size(13.dp))
+                    Text(stringResource(R.string.ac_sync_need_computer), style = VibeType.system(12f), color = c.muted)
                 }
-                CapsuleButton(stringResource(R.string.ac_add_computer), Modifier.fillMaxWidth(), filled = false, height = 44.dp, icon = Icons.Default.QrCodeScanner, onClick = onAdd)
+                CapsuleButton(stringResource(R.string.ac_add_computer), Modifier.fillMaxWidth(), filled = false, height = 44.dp, icon = sfIcon("qrcode.viewfinder"), onClick = onAdd)
             }
         }
     }
@@ -211,31 +215,31 @@ private fun JoinCard(prominent: Boolean, text: String, onText: (String) -> Unit,
     val trimmed = text.trim()
     Column(Modifier.fillMaxWidth().accountCard(c).padding(18.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text(stringResource(R.string.ac_join_title), fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = c.foreground)
-            Text(stringResource(R.string.ac_join_body), fontSize = 12.sp, color = c.muted)
+            Text(stringResource(R.string.ac_join_title), style = VibeType.system(16f, FontWeight.SemiBold), color = c.foreground)
+            Text(stringResource(R.string.ac_join_body), style = VibeType.system(12f), color = c.muted)
         }
         Row(horizontalArrangement = Arrangement.spacedBy(9.dp), verticalAlignment = Alignment.CenterVertically) {
             androidx.compose.foundation.text.BasicTextField(
                 value = text, onValueChange = onText, singleLine = true,
-                textStyle = androidx.compose.ui.text.TextStyle(fontSize = 13.5.sp, fontWeight = FontWeight.Medium, fontFamily = FontFamily.Monospace, color = c.foreground),
+                textStyle = VibeType.system(13.5f, FontWeight.Medium, mono = true).copy(color = c.foreground),
                 cursorBrush = androidx.compose.ui.graphics.SolidColor(c.accent),
                 keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Characters, autoCorrectEnabled = false),
                 modifier = Modifier.weight(1f).height(46.dp).clip(CircleShape).background(c.background).border(0.8.dp, c.border, CircleShape),
-                decorationBox = { inner -> Box(Modifier.padding(horizontal = 14.dp), contentAlignment = Alignment.CenterStart) { if (text.isEmpty()) Text(stringResource(R.string.ac_join_field), fontSize = 13.5.sp, fontFamily = FontFamily.Monospace, color = c.muted); inner() } },
+                decorationBox = { inner -> Box(Modifier.padding(horizontal = 14.dp), contentAlignment = Alignment.CenterStart) { if (text.isEmpty()) Text(stringResource(R.string.ac_join_field), style = VibeType.system(13.5f, FontWeight.Normal, mono = true), color = c.muted); inner() } },
             )
             Box(
                 Modifier.size(46.dp).clip(CircleShape).background(if (prominent) c.foreground else c.background).then(if (prominent) Modifier else Modifier.border(0.8.dp, c.border, CircleShape)).clickable(onClick = onScan),
                 contentAlignment = Alignment.Center,
-            ) { Icon(Icons.Default.QrCodeScanner, stringResource(R.string.ac_scan_qr), tint = if (prominent) c.background else c.foreground, modifier = Modifier.size(20.dp)) }
+            ) { Icon(sfIcon("qrcode.viewfinder"), stringResource(R.string.ac_scan_qr), tint = if (prominent) c.background else c.foreground, modifier = Modifier.size(20.dp)) }
         }
-        error?.let { Text(it, fontSize = 12.sp, color = dangerColor(c.isLight)) }
+        error?.let { Text(it, style = VibeType.system(12f), color = dangerColor(c.isLight)) }
         val enabled = trimmed.isNotEmpty()
         Box(
             Modifier.fillMaxWidth().height(46.dp).clip(CircleShape)
                 .background(if (!enabled) c.background else if (prominent) c.foreground else c.surface)
                 .then(if (!enabled || !prominent) Modifier.border(0.8.dp, c.border, CircleShape) else Modifier).clickable(enabled = enabled, onClick = onJoin),
             contentAlignment = Alignment.Center,
-        ) { Text(stringResource(R.string.ac_join_button), fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = if (!enabled) c.muted else if (prominent) c.background else c.foreground) }
+        ) { Text(stringResource(R.string.ac_join_button), style = VibeType.system(15f, FontWeight.SemiBold), color = if (!enabled) c.muted else if (prominent) c.background else c.foreground) }
     }
 }
 
@@ -243,8 +247,8 @@ private fun JoinCard(prominent: Boolean, text: String, onText: (String) -> Unit,
 private fun MetaRow(label: String, value: String) {
     val c = Hub.colors
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Text(label, Modifier.weight(1f), fontSize = 12.sp, color = c.muted)
-        Text(value, fontSize = 12.sp, fontWeight = FontWeight.Medium, fontFamily = FontFamily.Monospace, color = c.foreground)
+        Text(label, Modifier.weight(1f), style = VibeType.system(12f), color = c.muted)
+        Text(value, style = VibeType.system(12f, FontWeight.Medium, mono = true), color = c.foreground)
     }
 }
 
@@ -284,37 +288,37 @@ private fun EnabledCards(
                         is CloudSyncStatus.Error -> stringResource(R.string.ac_head_error)
                         CloudSyncStatus.Idle -> stringResource(R.string.ac_head_ready)
                         CloudSyncStatus.Disabled -> stringResource(R.string.ac_sync_title)
-                    }, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = c.foreground,
+                    }, style = VibeType.system(14f, FontWeight.SemiBold), color = c.foreground,
                 )
                 Text(
                     when {
                         syncing -> stringResource(R.string.ac_checking)
                         status is CloudSyncStatus.Synced && status.atMs != null -> DateUtils.getRelativeTimeSpanString(status.atMs, System.currentTimeMillis(), DateUtils.SECOND_IN_MILLIS).toString()
                         else -> stringResource(R.string.ac_ready)
-                    }, fontSize = 11.sp, color = c.muted, modifier = Modifier.height(14.dp),
+                    }, style = VibeType.system(11f), color = c.muted, modifier = Modifier.height(14.dp),
                 )
             }
             if (syncing) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = c.foreground)
         }
         if (status is CloudSyncStatus.Error) {
             val orange = Color(0xFFFF9500)
-            Row(Modifier.fillMaxWidth().clip(ContinuousShape(14.dp)).background(orange.copy(alpha = 0.10f)).border(0.7.dp, orange.copy(alpha = 0.26f), ContinuousShape(14.dp)).padding(12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Default.Warning, null, tint = orange, modifier = Modifier.size(14.dp))
-                Text(cloudErrorText(status), fontSize = 12.sp, color = c.foreground.copy(alpha = 0.9f))
+            Row(Modifier.fillMaxWidth().clip(ContinuousShape(VibeRadius.tile)).background(orange.copy(alpha = 0.10f)).border(0.7.dp, orange.copy(alpha = 0.26f), ContinuousShape(VibeRadius.tile)).padding(12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Icon(sfIcon("exclamationmark.triangle.fill"), null, tint = orange, modifier = Modifier.size(13.dp))
+                Text(cloudErrorText(status), style = VibeType.system(12f), color = c.foreground.copy(alpha = 0.9f))
             }
         }
         if (!vaultHasContent) {
-            Column(Modifier.fillMaxWidth().clip(ContinuousShape(16.dp)).background(c.background).border(0.6.dp, c.border, ContinuousShape(16.dp)).padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text(stringResource(R.string.ac_empty_vault_note), fontSize = 12.sp, color = c.foreground.copy(alpha = 0.86f))
-                CapsuleButton(stringResource(R.string.ac_add_computer), filled = false, height = 30.dp, icon = Icons.Default.QrCodeScanner) { model.requestAddComputer() }
+            Column(Modifier.fillMaxWidth().clip(ContinuousShape(VibeRadius.card)).background(c.background).border(0.6.dp, c.border, ContinuousShape(VibeRadius.card)).padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(stringResource(R.string.ac_empty_vault_note), style = VibeType.system(12f), color = c.foreground.copy(alpha = 0.86f))
+                CapsuleButton(stringResource(R.string.ac_add_computer), filled = false, height = 30.dp, icon = sfIcon("qrcode.viewfinder")) { model.requestAddComputer() }
             }
         } else if (model.computers.isEmpty() && cloud.workspaceCount > 0) {
-            Column(Modifier.fillMaxWidth().clip(ContinuousShape(16.dp)).background(c.background).border(0.6.dp, c.border, ContinuousShape(16.dp)).padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text(stringResource(R.string.ac_ready_ws_note), fontSize = 12.sp, color = c.foreground.copy(alpha = 0.88f))
-                CapsuleButton(stringResource(R.string.ac_add_computer), filled = false, height = 30.dp, icon = Icons.Default.Laptop) { model.requestAddComputer() }
+            Column(Modifier.fillMaxWidth().clip(ContinuousShape(VibeRadius.card)).background(c.background).border(0.6.dp, c.border, ContinuousShape(VibeRadius.card)).padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(stringResource(R.string.ac_ready_ws_note), style = VibeType.system(12f), color = c.foreground.copy(alpha = 0.88f))
+                CapsuleButton(stringResource(R.string.ac_add_computer), filled = false, height = 30.dp, icon = sfIcon("laptopcomputer")) { model.requestAddComputer() }
             }
         }
-        Column(Modifier.fillMaxWidth().clip(ContinuousShape(16.dp)).background(c.background).border(0.6.dp, c.border, ContinuousShape(16.dp)).padding(14.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
+        Column(Modifier.fillMaxWidth().clip(ContinuousShape(VibeRadius.card)).background(c.background).border(0.6.dp, c.border, ContinuousShape(VibeRadius.card)).padding(14.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
             MetaRow(stringResource(R.string.ac_vault_id), "#${key.shortFingerprint}")
             HorizontalDivider(color = c.border.copy(alpha = 0.5f), thickness = 0.5.dp)
             MetaRow(stringResource(R.string.ac_synced_computers), "${cloud.computerCount}")
@@ -323,7 +327,7 @@ private fun EnabledCards(
             HorizontalDivider(color = c.border.copy(alpha = 0.5f), thickness = 0.5.dp)
             MetaRow(stringResource(R.string.ac_encryption), "AES-256-GCM · Ed25519")
         }
-        CapsuleButton(if (syncing) stringResource(R.string.ac_syncing) else stringResource(R.string.ac_sync_now), Modifier.fillMaxWidth(), height = 46.dp, enabled = !syncing, icon = Icons.Default.Refresh) {
+        CapsuleButton(if (syncing) stringResource(R.string.ac_syncing) else stringResource(R.string.ac_sync_now), Modifier.fillMaxWidth(), height = 46.dp, enabled = !syncing, icon = sfIcon("arrow.triangle.2.circlepath")) {
             feedback = null
             scope.launch {
                 cloud.syncNow(silent = false)
@@ -334,43 +338,43 @@ private fun EnabledCards(
                 }
             }
         }
-        feedback?.let { Text(it, Modifier.fillMaxWidth(), fontSize = 12.sp, color = c.muted, textAlign = TextAlign.Center) }
+        feedback?.let { Text(it, Modifier.fillMaxWidth(), style = VibeType.system(12f), color = c.muted, textAlign = TextAlign.Center) }
     }
 
     // The key and its QR code are not shown when the vault is empty, so that nobody shares a key to nothing.
     if (vaultHasContent) Column(Modifier.fillMaxWidth().accountCard(c).padding(18.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
         Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-            Text(stringResource(R.string.ac_sync_key), fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = c.foreground)
-            Text(stringResource(R.string.ac_sync_key_warn), fontSize = 12.sp, color = c.muted)
+            Text(stringResource(R.string.ac_sync_key), style = VibeType.system(16f, FontWeight.SemiBold), color = c.foreground)
+            Text(stringResource(R.string.ac_sync_key_warn), style = VibeType.system(12f), color = c.muted)
         }
-        Row(Modifier.fillMaxWidth().clip(ContinuousShape(16.dp)).background(c.background).border(0.7.dp, c.border, ContinuousShape(16.dp)).padding(horizontal = 14.dp, vertical = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text(if (reveal) key.formatted else "9VSYNC-•••••-•••••-•••••-…-${key.shortFingerprint}", Modifier.weight(1f), fontSize = 12.sp, fontFamily = FontFamily.Monospace, color = c.foreground, maxLines = if (reveal) 3 else 1)
-            Icon(if (reveal) Icons.Default.VisibilityOff else Icons.Default.Visibility, stringResource(if (reveal) R.string.ac_hide else R.string.ac_reveal), tint = c.muted, modifier = Modifier.size(30.dp).clip(CircleShape).clickable { setReveal(!reveal) }.padding(5.dp))
+        Row(Modifier.fillMaxWidth().clip(ContinuousShape(VibeRadius.card)).background(c.background).border(0.7.dp, c.border, ContinuousShape(VibeRadius.card)).padding(horizontal = 14.dp, vertical = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(if (reveal) key.formatted else "9VSYNC-•••••-•••••-•••••-…-${key.shortFingerprint}", Modifier.weight(1f), style = VibeType.system(12f, FontWeight.Normal, mono = true), color = c.foreground, maxLines = if (reveal) 3 else 1)
+            Icon(sfIcon(if (reveal) "eye.slash" else "eye"), stringResource(if (reveal) R.string.ac_hide else R.string.ac_reveal), tint = c.muted, modifier = Modifier.size(30.dp).clickable { setReveal(!reveal) }.padding(6.dp))
         }
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            CapsuleButton(if (copied) stringResource(R.string.ac_copied) else stringResource(R.string.ac_copy_key), Modifier.weight(1f), filled = false, height = 42.dp, tint = if (copied) Color(0xFF16A34A) else null) {
+            CapsuleButton(if (copied) stringResource(R.string.ac_copied) else stringResource(R.string.ac_copy_key), Modifier.weight(1f), filled = false, height = 42.dp, icon = sfIcon(if (copied) "checkmark" else "doc.on.doc"), tint = if (copied) Color(0xFF16A34A) else null) {
                 (context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText(null, key.formatted)); onCopied()
             }
-            CapsuleButton(if (showQr) stringResource(R.string.ac_hide_qr) else stringResource(R.string.ac_show_qr), Modifier.weight(1f), filled = showQr, height = 42.dp) { setShowQr(!showQr) }
+            CapsuleButton(if (showQr) stringResource(R.string.ac_hide_qr) else stringResource(R.string.ac_show_qr), Modifier.weight(1f), filled = showQr, height = 42.dp, icon = sfIcon("qrcode")) { setShowQr(!showQr) }
         }
         if (showQr) {
             val qr = remember(key.formatted) { qrBitmap(key.formatted) }
             Column(Modifier.fillMaxWidth().padding(top = 4.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Image(qr, null, Modifier.size(200.dp).clip(ContinuousShape(16.dp)).background(Color.White).padding(12.dp), filterQuality = androidx.compose.ui.graphics.FilterQuality.None)
-                Text(stringResource(R.string.ac_scan_other), fontSize = 12.sp, color = c.muted)
+                Image(qr, null, Modifier.size(200.dp).clip(ContinuousShape(VibeRadius.card)).background(Color.White).padding(12.dp), filterQuality = androidx.compose.ui.graphics.FilterQuality.None)
+                Text(stringResource(R.string.ac_scan_other), style = VibeType.system(12f), color = c.muted)
             }
         }
     }
 
     Column(Modifier.fillMaxWidth().accountCard(c)) {
         Row(Modifier.fillMaxWidth().clickable(onClick = onDisconnect).padding(horizontal = 18.dp, vertical = 15.dp), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-            Icon(Icons.Default.CloudOff, null, tint = c.foreground.copy(alpha = 0.8f), modifier = Modifier.size(18.dp))
-            Text(stringResource(R.string.ac_disconnect), fontSize = 14.sp, fontWeight = FontWeight.Medium, color = c.foreground)
+            Icon(sfIcon("icloud.slash"), null, tint = c.foreground.copy(alpha = 0.8f), modifier = Modifier.size(18.dp))
+            Text(stringResource(R.string.ac_disconnect), style = VibeType.system(14f, FontWeight.Medium), color = c.foreground)
         }
         HorizontalDivider(Modifier.padding(start = 46.dp), color = c.border.copy(alpha = 0.5f), thickness = 0.5.dp)
         Row(Modifier.fillMaxWidth().clickable(onClick = onWipe).padding(horizontal = 18.dp, vertical = 15.dp), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-            Icon(Icons.Default.Delete, null, tint = dangerColor(c.isLight), modifier = Modifier.size(18.dp))
-            Text(stringResource(R.string.ac_wipe), fontSize = 14.sp, fontWeight = FontWeight.Medium, color = dangerColor(c.isLight))
+            Icon(sfIcon("trash"), null, tint = dangerColor(c.isLight), modifier = Modifier.size(18.dp))
+            Text(stringResource(R.string.ac_wipe), style = VibeType.system(14f, FontWeight.Medium), color = dangerColor(c.isLight))
         }
     }
 }

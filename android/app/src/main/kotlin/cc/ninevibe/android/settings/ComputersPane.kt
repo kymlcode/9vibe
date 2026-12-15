@@ -46,6 +46,9 @@ import cc.ninevibe.android.model.HubTab
 import cc.ninevibe.android.model.Phase
 import cc.ninevibe.android.store.Computer
 import cc.ninevibe.android.ui.Hub
+import cc.ninevibe.android.design.VibeType
+import cc.ninevibe.android.design.VibeSystemColors
+import androidx.compose.foundation.layout.offset
 import cc.ninevibe.android.ui.displayName
 
 /** Settings, Computers (the iPhone's `T3SettingsComputersPane`): the paired computers, adding one, and the clipboard sync. */
@@ -56,18 +59,18 @@ internal fun ComputersPane(model: AppModel, onAdd: () -> Unit, rename: (Computer
         SettingsSection(title = stringResource(R.string.computers_title)) {
             if (model.computers.isEmpty()) {
                 Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text(stringResource(R.string.no_computers_title), fontSize = 16.sp, fontWeight = FontWeight.Medium, color = c.foreground)
-                    Text(stringResource(R.string.st_no_computers_body), fontSize = 13.sp, color = c.muted)
+                    Text(stringResource(R.string.no_computers_title), style = VibeType.body.copy(fontWeight = FontWeight.Medium), color = c.foreground)
+                    Text(stringResource(R.string.st_no_computers_body), style = VibeType.footnote, color = c.muted)
                 }
             } else model.computers.forEachIndexed { i, comp ->
                 if (i > 0) SettingsDivider()
                 ComputerRow(model, comp, rename, delete)
             }
             SettingsDivider()
-            SettingsRow(Icons.Default.Add, stringResource(R.string.add_computer), showChevron = false, onClick = onAdd)
+            SettingsRow(sfIcon("plus"), stringResource(R.string.add_computer), showChevron = false, onClick = onAdd)
         }
         SettingsSection(title = stringResource(R.string.cv_clipboard_section), footer = stringResource(R.string.cv_clipboard_footer)) {
-            SettingsSwitchRow(Icons.Default.ContentPaste, stringResource(R.string.cv_clipboard_sync), null, model.clipboardSyncEnabled, model::chooseClipboardSync)
+            SettingsSwitchRow(sfIcon("doc.on.clipboard"), stringResource(R.string.cv_clipboard_sync), null, model.clipboardSyncEnabled, model::chooseClipboardSync)
         }
     }
 }
@@ -86,22 +89,22 @@ private fun ComputerRow(model: AppModel, comp: Computer, rename: (Computer) -> U
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Box(Modifier.size(24.dp), contentAlignment = Alignment.Center) {
-            Icon(Icons.Default.DesktopMac, null, tint = c.foreground.copy(alpha = 0.92f), modifier = Modifier.size(22.dp))
-            Box(Modifier.align(Alignment.BottomEnd).size(7.dp).clip(CircleShape).background(if (connected) Color(0xFF34C759) else c.muted.copy(alpha = 0.45f)))
+            Icon(sfIcon("desktopcomputer"), null, tint = c.foreground.copy(alpha = 0.92f), modifier = Modifier.size(21.dp))
+            Box(Modifier.align(Alignment.BottomEnd).offset(2.dp, 2.dp).size(7.dp).clip(CircleShape).background(if (connected) VibeSystemColors.green.of(c.isLight) else c.muted.copy(alpha = 0.45f)))
         }
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(displayName(comp), fontSize = 16.sp, color = c.foreground, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(comp.serverUrl, fontSize = 13.sp, color = c.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(displayName(comp), style = VibeType.body, color = c.foreground, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(comp.serverUrl, style = VibeType.footnote, color = c.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
-        if (connected) Text(stringResource(R.string.st_connected), fontSize = 12.sp, fontWeight = FontWeight.Medium, color = Color(0xFF34C759))
+        if (connected) Text(stringResource(R.string.st_connected), style = VibeType.caption.copy(fontWeight = FontWeight.Medium), color = VibeSystemColors.green.of(c.isLight))
         Box {
-            Box(Modifier.size(32.dp).clip(CircleShape).clickable { menu = true }, contentAlignment = Alignment.Center) {
-                Icon(Icons.Default.MoreHoriz, null, tint = c.muted, modifier = Modifier.size(20.dp))
+            Box(Modifier.size(32.dp).clickable { menu = true }, contentAlignment = Alignment.Center) {
+                Icon(sfIcon("ellipsis"), null, tint = c.muted, modifier = Modifier.size(18.dp))
             }
             DropdownMenu(menu, { menu = false }) {
-                DropdownMenuItem({ Text(stringResource(R.string.st_open_in_workspace)) }, { menu = false; openIt() }, leadingIcon = { Icon(Icons.Default.Bolt, null) })
-                DropdownMenuItem({ Text(stringResource(R.string.hub_rename_computer)) }, { menu = false; rename(comp) }, leadingIcon = { Icon(Icons.Default.Edit, null) })
-                DropdownMenuItem({ Text(stringResource(R.string.hub_delete), color = Color(0xFFFF3B30)) }, { menu = false; delete(comp) }, leadingIcon = { Icon(Icons.Default.Delete, null, tint = Color(0xFFFF3B30)) })
+                DropdownMenuItem({ Text(stringResource(R.string.st_open_in_workspace)) }, { menu = false; openIt() }, leadingIcon = { Icon(sfIcon("bolt.fill"), null) })
+                DropdownMenuItem({ Text(stringResource(R.string.hub_rename_computer)) }, { menu = false; rename(comp) }, leadingIcon = { Icon(sfIcon("pencil"), null) })
+                DropdownMenuItem({ Text(stringResource(R.string.hub_delete), color = VibeSystemColors.red.of(c.isLight)) }, { menu = false; delete(comp) }, leadingIcon = { Icon(sfIcon("trash"), null, tint = VibeSystemColors.red.of(c.isLight)) })
             }
         }
     }

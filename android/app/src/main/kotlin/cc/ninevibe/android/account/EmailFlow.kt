@@ -1,5 +1,9 @@
 package cc.ninevibe.android.account
 
+import cc.ninevibe.android.design.VibeFonts
+import cc.ninevibe.android.design.VibeIcons
+import cc.ninevibe.android.design.VibeRadius
+import cc.ninevibe.android.design.VibeType
 import cc.ninevibe.android.design.ContinuousShape
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -123,13 +127,13 @@ fun rememberEmailFlow(model: AppModel, link: Boolean, onSuccess: () -> Unit): Em
 fun StatusBanner(text: String, isError: Boolean, palette: WelcomePalette, onDismiss: () -> Unit) {
     val tint = if (isError) palette.danger else palette.success
     Row(
-        Modifier.fillMaxWidth().clip(ContinuousShape(14.dp)).background(tint.copy(alpha = if (palette.isLight) 0.09f else 0.15f))
-            .border(1.dp, tint.copy(alpha = 0.32f), ContinuousShape(14.dp)).padding(horizontal = 14.dp, vertical = 11.dp),
+        Modifier.fillMaxWidth().clip(ContinuousShape(VibeRadius.tile)).background(tint.copy(alpha = if (palette.isLight) 0.09f else 0.15f))
+            .border(1.dp, tint.copy(alpha = 0.32f), ContinuousShape(VibeRadius.tile)).padding(horizontal = 14.dp, vertical = 11.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.Top,
     ) {
-        Icon(if (isError) Icons.Default.Warning else Icons.Default.CheckCircle, null, tint = tint, modifier = Modifier.padding(top = 1.dp).size(16.dp))
-        Text(text, Modifier.weight(1f), fontSize = 13.sp, color = palette.foreground)
-        Icon(Icons.Default.Close, null, tint = palette.muted, modifier = Modifier.size(14.dp).clickable(onClick = onDismiss))
+        Icon(requireNotNull(VibeIcons.sf(if (isError) "exclamationmark.triangle.fill" else "checkmark.circle.fill")), null, tint = tint, modifier = Modifier.padding(top = 1.dp).size(15.dp))
+        Text(text, Modifier.weight(1f), style = VibeType.footnote, color = palette.foreground)
+        Icon(requireNotNull(VibeIcons.sf("xmark")), null, tint = palette.muted, modifier = Modifier.size(11.dp).clickable(onClick = onDismiss))
     }
 }
 
@@ -137,12 +141,12 @@ fun StatusBanner(text: String, isError: Boolean, palette: WelcomePalette, onDism
 private fun SubmitButton(label: String, enabled: Boolean, busy: Boolean, palette: WelcomePalette, onClick: () -> Unit) {
     Box(
         Modifier.fillMaxWidth().height(52.dp).clip(CircleShape).background(if (enabled) palette.submitFill else palette.submitFill.copy(alpha = 0.35f))
-            .clickable(enabled = enabled && !busy, onClick = onClick),
+            .pillClickable(enabled = enabled && !busy, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
             if (busy) CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp, color = palette.submitForeground)
-            Text(label, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = palette.submitForeground)
+            Text(label, style = VibeType.system(16f, FontWeight.SemiBold), color = palette.submitForeground)
         }
     }
 }
@@ -156,13 +160,13 @@ fun EmailInputStep(flow: EmailFlowState, palette: WelcomePalette, title: String,
     Column(Modifier.fillMaxWidth().padding(horizontal = 22.dp), verticalArrangement = Arrangement.spacedBy(22.dp)) {
         Spacer(Modifier.height(2.dp))
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(title, fontSize = 26.sp, fontWeight = FontWeight.SemiBold, color = palette.foreground)
-            Text(blurb, fontSize = 14.sp, color = palette.muted)
+            Text(title, style = VibeType.system(26f, FontWeight.SemiBold), color = palette.foreground)
+            Text(blurb, style = VibeType.subheadline, color = palette.muted)
         }
         flow.error?.let { StatusBanner(it, true, palette) { flow.error = null } }
         BasicTextField(
             value = flow.email, onValueChange = { flow.email = it }, enabled = !flow.busy, singleLine = true,
-            textStyle = TextStyle(fontSize = 16.sp, color = palette.foreground), cursorBrush = SolidColor(palette.accent),
+            textStyle = VibeType.system(16f).copy(color = palette.foreground), cursorBrush = SolidColor(palette.accent),
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email, imeAction = ImeAction.Go, autoCorrectEnabled = false),
             keyboardActions = KeyboardActions(onGo = { if (flow.canSend) flow.send { "" } }),
             modifier = Modifier.fillMaxWidth().height(54.dp).clip(CircleShape).background(palette.emailFill)
@@ -170,7 +174,7 @@ fun EmailInputStep(flow: EmailFlowState, palette: WelcomePalette, title: String,
                 .focusRequester(focus).onFocusChanged { focused = it.isFocused },
             decorationBox = { inner ->
                 Box(Modifier.padding(horizontal = 18.dp), contentAlignment = Alignment.CenterStart) {
-                    if (flow.email.isEmpty()) Text(stringResource(R.string.ac_email_pill), fontSize = 16.sp, color = palette.emailPlaceholder)
+                    if (flow.email.isEmpty()) Text(stringResource(R.string.ac_email_pill), style = VibeType.system(16f), color = palette.emailPlaceholder)
                     inner()
                 }
             },
@@ -187,8 +191,8 @@ fun OtpStep(flow: EmailFlowState, palette: WelcomePalette, submitLabel: String) 
     Column(Modifier.fillMaxWidth().padding(horizontal = 22.dp), verticalArrangement = Arrangement.spacedBy(22.dp)) {
         Spacer(Modifier.height(2.dp))
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(stringResource(R.string.ac_check_email), fontSize = 26.sp, fontWeight = FontWeight.SemiBold, color = palette.foreground)
-            Text(stringResource(R.string.ac_otp_blurb), fontSize = 14.sp, color = palette.muted)
+            Text(stringResource(R.string.ac_check_email), style = VibeType.system(26f, FontWeight.SemiBold), color = palette.foreground)
+            Text(stringResource(R.string.ac_otp_blurb), style = VibeType.subheadline, color = palette.muted)
         }
         flow.error?.let { StatusBanner(it, true, palette) { flow.error = null } }
         flow.info?.let { StatusBanner(it, false, palette) { flow.info = null } }
@@ -196,14 +200,14 @@ fun OtpStep(flow: EmailFlowState, palette: WelcomePalette, submitLabel: String) 
             Modifier.clip(CircleShape).background(palette.subtle).border(1.dp, palette.outline, CircleShape).padding(horizontal = 14.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Text(flow.email.trim(), fontSize = 13.sp, fontWeight = FontWeight.Medium, color = palette.foreground, maxLines = 1)
-            Icon(Icons.Default.Edit, null, tint = palette.accent, modifier = Modifier.size(14.dp).clickable { flow.back() })
+            Text(flow.email.trim(), style = VibeType.footnote.copy(fontWeight = FontWeight.Medium), color = palette.foreground, maxLines = 1)
+            Icon(requireNotNull(VibeIcons.sf("pencil")), null, tint = palette.accent, modifier = Modifier.size(13.dp).clickable { flow.back() })
         }
         OtpBoxes(flow, palette)
         Row(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text(stringResource(R.string.ac_no_code), fontSize = 13.sp, color = palette.muted)
-            if (flow.countdown > 0) Text(stringResource(R.string.ac_resend_count, flow.countdown), fontSize = 13.sp, fontWeight = FontWeight.Medium, color = palette.muted, fontFamily = FontFamily.Monospace)
-            else Text(stringResource(R.string.ac_resend), fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = palette.accent, modifier = Modifier.clickable(enabled = !flow.busy) { flow.send { sentText.replace("%s", it) } })
+            Text(stringResource(R.string.ac_no_code), style = VibeType.system(13f), color = palette.muted)
+            if (flow.countdown > 0) Text(stringResource(R.string.ac_resend_count, flow.countdown), style = VibeType.footnote.copy(fontWeight = FontWeight.Medium, fontFeatureSettings = VibeFonts.TABULAR_DIGITS), color = palette.muted)
+            else Text(stringResource(R.string.ac_resend), style = VibeType.system(13f, FontWeight.SemiBold), color = palette.accent, modifier = Modifier.clickable(enabled = !flow.busy) { flow.send { sentText.replace("%s", it) } })
         }
         SubmitButton(submitLabel, flow.code.length == 6, flow.busy, palette) { flow.verify() }
     }
@@ -229,10 +233,10 @@ private fun OtpBoxes(flow: EmailFlowState, palette: WelcomePalette) {
             for (i in 0 until 6) {
                 val active = focused && (i == digits.length || (digits.length == 6 && i == 5))
                 Box(
-                    Modifier.weight(1f).height(54.dp).clip(ContinuousShape(10.dp)).background(palette.emailFill)
-                        .border(BorderStroke(if (active) 1.5.dp else 1.dp, if (active) palette.accent else palette.outline), ContinuousShape(10.dp)),
+                    Modifier.weight(1f).height(54.dp).clip(ContinuousShape(VibeRadius.tile)).background(palette.emailFill)
+                        .border(BorderStroke(if (active) 1.5.dp else 1.dp, if (active) palette.accent else palette.outline), ContinuousShape(VibeRadius.tile)),
                     contentAlignment = Alignment.Center,
-                ) { Text(if (i < digits.length) digits[i].toString() else "", fontSize = 20.sp, fontWeight = FontWeight.SemiBold, fontFamily = FontFamily.Monospace, color = palette.foreground, textAlign = TextAlign.Center) }
+                ) { Text(if (i < digits.length) digits[i].toString() else "", style = VibeType.title3.copy(fontWeight = FontWeight.SemiBold, fontFamily = VibeFonts.mono), color = palette.foreground, textAlign = TextAlign.Center) }
             }
         }
     }
