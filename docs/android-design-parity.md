@@ -1,0 +1,309 @@
+# Android design parity with the iPhone app
+
+Phase 1 of making the Android app look exactly like the iPhone app (owner request, 2026-12-15): the name, the logos and the shared design system. Phase 2 goes screen by screen with the checklist in section 5.
+
+The product is called **TAO** (`CFBundleDisplayName` in `ios/App/project.yml`). Internal ids stay: the package `cc.ninevibe.android`, the `ninevibe://` scheme, file and class names (`Theme.NineVibe`, `HubColors`, ...).
+
+## 1. What phase 1 changed
+
+- **Name.** `app_name` is `TAO` (not translatable, so every language and the launcher show it). Every user-visible Android string that said "9Vibe" now says "TAO" (`res/values*/strings.xml`, `assets/licenses/NOTICE.txt`). `shared/tools/gen-android-strings.mjs` no longer swaps "TAO" for "9Vibe": the catalog's brand is used as it is, so a run reproduces the files (`--check` is clean). The generator's header and `docs/android-app.md` said "iOS TAO read as 9Vibe"; that was the earlier stage's choice and is gone.
+- **Launcher icon.** Adaptive icon from `docs/brand/tao-brand-assets-kit/01_app_icons`: `ic_launcher_foreground` (mark and TAO wordmark, from `android-adaptive-foreground.svg`), `ic_launcher_background` (the kit's gradient `#14151B` to `#0B0C10`), `ic_launcher_monochrome` (the same shapes in one colour, for Android 13 themed icons); `ic_launcher` and `ic_launcher_round` share them (`mipmap-anydpi-v26`; min SDK is 26, so there is no legacy PNG set). The foreground keeps the kit's own 0.76 scale: the artwork sits inside the 72 dp visible circle of the 108 dp icon (the wordmark's bottom corners come closest to its edge, 331 of 341 units on the kit's 1024 grid).
+- **In-app logos.** `tao_mark_*`, `tao_horizontal_*`, `tao_vertical_*` (`_light_bg`, `_dark_bg`) are VectorDrawables made from the very SVG files of the iPhone's `Tao*.imageset` (`node shared/tools/gen-android-logos.mjs`, `--check` for drift). Composables: `TaoMark`, `TaoHorizontal`, `TaoVertical` (`design/Brand.kt`), picking light or dark by the look the logo sits on, like `theme.isLight ? "TaoVerticalLightBg" : ...`. Placed where the iPhone places them: hub top bar (horizontal, 22), welcome page top bar (horizontal, 30), account card signed out (horizontal, 24), About (vertical, 64), install-guide card (mark, 28), pairing screen (vertical, 80). `HeroLogos.png` (login animation) was already `res/drawable-nodpi/hero_logos.png`.
+- **Launch screen.** The iPhone's launch screen is the colour `LaunchBackground` only (`UILaunchScreen: UIColorName`): `#FAF9F5` light, `#141413` dark. Android: `launch_background` in `values` and `values-night`, used as the window background (Android 8 to 11) and as the system splash screen's background on Android 12 and later with an empty icon (`values-v31/themes.xml`, `splash_empty.xml`), so there is no logo flash, as on the iPhone. No `core-splashscreen` library was added: the theme attributes do the same without a new dependency. Once the app draws, `VibeTheme` sets the window background to the app theme's own background.
+- **Notification icon.** `ic_notification` is the mark of the tray kit (`tao-tray-mono-white.svg`) filled to the 24 dp glyph box; the alert colour is the brand purple `#A15FFC`.
+- **Design system layer** (`app/src/main/kotlin/cc/ninevibe/android/design`, sections 2 to 4) and its theme wiring (`ui/Theme.kt`): Inter as the app font through `MaterialTheme.typography`, the iPhone's text styles, the Material shape slots at the iPhone's radii, and `ContinuousShape` (the iPhone's `style: .continuous` corner) in place of every `RoundedCornerShape(N.dp)` of the app (196 uses in 32 files, by script).
+- **Tests.** `design/ContinuousCornerTest` (the corner geometry joins up, stays in the box, shrinks to fit) and `design/DesignTokensTest` (reads the iPhone's source: launch colours, radii used five times or more are tokens, no bundled font on the iPhone, every `systemName:` / `systemImage:` literal has an Android icon).
+
+## 2. Tokens
+
+The iPhone has no token file: its numbers are inline in the views. These were counted over `ios/App/Sources` on 2026-12-15 and put in `design/Tokens.kt` and `design/Typography.kt`; the counts say which are the real ones.
+
+### 2.1 Colours
+
+Already in `look/ThemeCatalog.kt` (generated from `TerminalSettings.swift`, parity-tested by `ThemeCatalogParityTest`): the 18 terminal themes with their 16 ANSI colours, the app's night and day palettes (`AppTheme.Night`: background `#0A0A0D`, surface `#111116`, elevated `#1A1A22`, border `#2C2C36`, foreground `#F2F2F7`, muted `#8E8E98`, accent `#3B82F6`; `Day`: `#F4F4F7`, `#EAEAEF`, `#FFFFFF`, `#D5D5DC`, `#1C1C1E`, `#6E6E73`, `#007AFF`) and the six presets (T3 Code, T3 Chat, Grove, Ocean, Ember, Iris), each with its light and dark look. `ui/HubTheme.kt` (`HubColors`, read as `Hub.colors`) hands them to the screens, and `VibeTheme` maps them to the Material colour scheme.
+
+Added in `design/Tokens.kt`:
+- `VibeSystemColors`: what SwiftUI's `.red .orange .yellow .green .cyan .blue .purple .pink .gray` resolve to in the light and dark look (`#FF3B30`/`#FF453A`, `#FF9500`/`#FF9F0A`, `#FFCC00`/`#FFD60A`, `#34C759`/`#30D158`, `#32ADE6`/`#64D2FF`, `#007AFF`/`#0A84FF`, `#AF52DE`/`#BF5AF2`, `#FF2D55`/`#FF375F`, `#8E8E93`). Counts in the iPhone source: white 144, black 81, secondary 57, orange 34, green 33, red 16, primary 11, purple 7, cyan 5.
+- `VibeBrand`: the mark's purple (`#A15FFC` on dark, `#8B46F6` on light), the ink `#14151B`, the launch colours, the welcome page's spark `#D97757`, destructive `#FF3B30`.
+- `VibeAlpha`: the alphas the iPhone puts on palette colours: card border 0.55 light / 0.72 dark (12 uses), separator 0.5 / 0.45, accent tint 0.12 to 0.14, subtle foreground 0.06, pressed row 0.05 black or 0.06 white.
+- The welcome page palette (`WelcomeAuthPalette`) is `account/AccountParts.kt` `WelcomePalette`; the legacy sign-in sheet's `T3MobileAuthPalette` is not ported (the legacy sheet is not part of the Android app).
+
+### 2.2 Typography
+
+The iPhone app bundles **no font**: it uses SF Pro (text) and SF Mono (`.monospaced`, 52 uses; `.rounded` 2), through SwiftUI's text styles (`.caption` 86, `.subheadline` 43, `.caption2` 36, `.footnote` 29, `.body` 11, `.title2` 10, `.headline` 10) and explicit sizes `.font(.system(size:weight:))` (most used: 11, 13, 15, 16, 12, 11.5, 14, 13.5, 10.5, 10; weights `.semibold` and `.medium`). SF fonts are Apple-licensed and are not bundled.
+
+Android uses **Inter 4.1** (variable, SIL OFL 1.1, `res/font/inter_variable.ttf`, 0.9 MB, licence in `NOTICE.txt` and `legal.md`): the open typeface drawn closest to SF Pro, with the weights 400, 500, 600 and 700 from one file. Monospace: the system's monospace font (Roboto Mono or Droid Sans Mono; SF Mono is Apple-licensed). Scripts Inter lacks fall back to the system font, as SF does on the iPhone. `VibeType` holds SwiftUI's styles at the default Dynamic Type size (large title 34/41, title 28/34, title2 22/28, title3 20/25, headline 17/22 semibold, body 17/22, callout 16/21, subheadline 15/20, footnote 13/18, caption 12/16, caption2 11/13), `VibeType.system(size, weight, mono)` for the explicit sizes, and `material()` assigns them to Material's slots so default text is the iPhone's body. Sizes are sp, so the Android font scale plays the part of Dynamic Type.
+
+Differences that stay: Inter's glyph shapes and widths are not SF's (lines wrap at slightly different places), and SF's size-dependent tracking is not applied (Inter has its own spacing). Line spacing: the iPhone uses `.lineSpacing(2)` in 8 places (3 in 3), set per text.
+
+### 2.3 Corner radii
+
+`cornerRadius:` values by use: 10 (51), 8 (41), 24 (31), 14 (30), 7 (26), 12 (23), 6 (22), 16 (22), 22 (19), 9 (14), 11 (12), 3 (11), 4 (7), 20 (7), 5 (6), 2 (4); rare: 15, 1.5, 2.5, 11.5, 1.2. 324 of the rounded rectangles are `style: .continuous` (the iOS smooth corner). `VibeRadius` has them all (`r2` to `r24`, and the roles: chip 6, icon tile 7, control 8, field 10, row 12, tile 14, card 16, panel 20, hero 22, group 24 = the grouped settings card and big cards). `ContinuousShape(radius)` draws the continuous corner (60 percent smoothing, the figure that matches iOS; a radius that reaches half the short side is the plain pill or circle). Material's `Shapes` slots take the same radii as plain arcs (a bottom sheet takes its top corners only from an arc-based shape).
+
+### 2.4 Spacing, sizes, lines
+
+Stack spacing, by use: 8 (105), 6 (91), 0 (78), 10 (58), 4 (43), 12 (39), 3 (36), 2 (35), 5 (34), 14 (25), 16, 7, 9. Paddings: horizontal 12 (43), 8 (39), 14 (36), 10 (29), 16 (27), 20 (19), 6, 7; vertical 6 (25), 4 (22), 8 and 5 (19), 3 (16), 12 (13); all round 16 (17), 14, 18, 12, 10. `VibeSpace` has `s1` to `s24` and `screen` = 16. Control heights the iPhone uses: 46 (12), 44 (7), 52 (6), 40 (6), 50 (5), the 54 dp code boxes, 28/30/32/36 dp icon tiles and avatars. Line widths: 0.8 (56), 1 (42), 0.6 (29), 0.7 (27), 0.9 (10), 1.4 (3); `VibeStroke`: hairline 0.5 (dividers), thin 0.8, normal 1, active 1.5.
+
+### 2.5 Shadows
+
+22 distinct `.shadow` calls; the ones that repeat are in `VibeShadows`: card (day 3.5 percent black, none at night, blur 14, y 4; 13 uses), card soft (12, y 3), raised (8 percent, 10, y 4), floating (day 5 / night 28 percent, 22, y 10), popover (14 / 45 percent, 14, y 5), overlay, small, key cap (0.5, y 1). `Modifier.vibeShadow(spec, isLight, shape)` draws them as a blurred, offset copy of the shape (the iPhone's blur radius converted to Android's). Android 8.0 and 8.1 cannot draw this under non-text content in hardware: there the system elevation shadow stands in.
+
+### 2.6 Materials and blur
+
+The iPhone uses `.ultraThinMaterial` (3 places), `.thinMaterial` (6, mostly the pills on the remote desktop and in the workspace) and `.regularMaterial` (2, the desktop's panels), plus one `.blur(radius: 2.6)` (the theme gallery's orbs). `VibeMaterial` is the tint of each as a translucent fill. Compose has no backdrop blur, so what is behind shows through sharp: this cannot match (section 6).
+
+### 2.7 Motion
+
+Springs: `.spring(response: 0.30, dampingFraction: 0.88)` (8 uses with .86), 0.28/0.86, 0.34/0.88, the welcome pill's 0.20/0.78 and the dock tab's 0.25/0.54; eased: 0.16 s (8), 0.20 s (7), 0.18, 0.32, 0.45. `VibeMotion.spring(response, dampingFraction)` converts a SwiftUI spring to Compose's (stiffness (2π / response) squared); pressed pill: scale 0.98 and opacity 0.90, pressed dock tab: scale 0.88.
+
+### 2.8 Sheets and navigation
+
+Sheets: `presentationDragIndicator(.visible)` (10), detents large (4), medium and large (3), medium (1), `.height(260)`, `.fraction(0.64)`. Android: `ModalBottomSheet` with the drag handle, `skipPartiallyExpanded` for large, partial for medium; `VibeMenuSheet` (`ui/MenuSheet.kt`) is the one menu shape for the hub, the canvas and blocks. Navigation: `NavigationStack` with inline titles (13), `toolbarBackground` in the surface or the background colour, `scrollContentBackground(.hidden)` (12: lists on the app's own background). Android has no navigation bar widget; the back arrow and the title are drawn in a top bar of the screen (phase 2 checks the heights per screen). Back gesture, share sheet, keyboard and permission prompts stay the system's.
+
+## 3. Logos and launch
+
+See section 1. Sources: the six `Tao*.imageset` SVGs of the iPhone (identical to `02_in_app_ui` of the brand kit, where the kit also has 512 px and 1200 by 360 PNGs), `01_app_icons/android-adaptive-*.svg`, `04_windows_tray_and_ico/tao-tray-mono-white.svg`. The Play Store icon (512 px) is `app-icon-rounded-512.png` of the kit when the listing is made. Regenerate the vectors with `node shared/tools/gen-android-logos.mjs`.
+
+## 4. SF Symbols to Android icons
+
+SF Symbols are Apple-licensed and are not bundled. 178 symbols are named by the iPhone source (found by matching every string literal against the system's SF Symbols name list on 2026-12-15; the literal `systemName:`/`systemImage:` ones are also tested). Each maps to a Material icon (Apache-2.0, `material-icons-extended`, outlined for the plain symbol and filled for `.fill`) or to a drawing of our own (`design/CustomIcons.kt`). Ask by name: `VibeIcons.sf("folder.badge.plus")`. Quality: **exact** the same idea and shape, **close** the same idea with a different drawing, **approx** the nearest idea (a part of the symbol is missing), **custom** drawn here. 107 exact, 33 close, 20 approx, 18 custom.
+
+Not icons (string literals that are also SF names): `a` (a key cap letter, not an icon), `left` (key label), `right` (key label), `clear` (key label), `space` (key label), `escape` (key label), `k` (key label), `pi` (key label), `swift` (Swift's logo is a brand glyph (an agent icon); see AgentIcons.kt), `fan` (found as a word, not drawn as a symbol), `environments` (found as a word, not drawn as a symbol).
+
+| SF Symbol | Uses | Android | Match | Note |
+|---|---|---|---|---|
+| `xmark` | 28 | `Icons.Outlined.Close` | exact |  |
+| `terminal` | 27 | `Icons.Outlined.Terminal` | close | SF terminal is a prompt in a rounded square; Material's is the same idea |
+| `folder` | 21 | `Icons.Outlined.Folder` | exact |  |
+| `desktopcomputer` | 20 | `Icons.Outlined.DesktopMac` | close | an all-in-one computer |
+| `chevron.down` | 16 | `Icons.Outlined.ExpandMore` | exact |  |
+| `checkmark` | 16 | `Icons.Outlined.Check` | exact |  |
+| `chevron.right` | 14 | `Icons.Outlined.ChevronRight` | exact |  |
+| `display` | 14 | `Icons.Outlined.Monitor` | close | a monitor on a stand |
+| `arrow.clockwise` | 13 | `Icons.Outlined.Refresh` | exact |  |
+| `plus` | 12 | `Icons.Outlined.Add` | exact |  |
+| `arrow.triangle.branch` | 12 | `Icons.Outlined.CallSplit` | approx | a branching arrow; no triangle head |
+| `checkmark.circle.fill` | 11 | `Icons.Filled.CheckCircle` | exact |  |
+| `magnifyingglass` | 11 | `Icons.Outlined.Search` | exact |  |
+| `doc.on.doc` | 11 | `Icons.Outlined.ContentCopy` | exact |  |
+| `pencil` | 11 | `Icons.Outlined.Edit` | exact |  |
+| `trash` | 11 | `Icons.Outlined.Delete` | exact |  |
+| `arrow.up` | 10 | `Icons.Outlined.ArrowUpward` | exact |  |
+| `lock.shield` | 9 | `Icons.Outlined.Security` | approx | a shield with a keyhole |
+| `clock.arrow.circlepath` | 8 | `Icons.Outlined.History` | exact |  |
+| `doc.text` | 8 | `Icons.Outlined.Description` | exact |  |
+| `arrow.down` | 7 | `Icons.Outlined.ArrowDownward` | exact |  |
+| `arrow.right` | 7 | `Icons.Outlined.ArrowForward` | exact |  |
+| `xmark.circle.fill` | 7 | `Icons.Filled.Cancel` | exact |  |
+| `exclamationmark.triangle.fill` | 7 | `Icons.Filled.Warning` | exact |  |
+| `photo` | 7 | `Icons.Outlined.Image` | close |  |
+| `sparkles` | 7 | `Icons.Outlined.AutoAwesome` | exact |  |
+| `info.circle` | 7 | `Icons.Outlined.Info` | exact |  |
+| `quote.opening` | 7 | `Icons.Outlined.FormatQuote` | close |  |
+| `arrow.left` | 6 | `Icons.Outlined.ArrowBack` | exact |  |
+| `keyboard.chevron.compact.down` | 6 | `Icons.Outlined.KeyboardHide` | close |  |
+| `chevron.left` | 6 | `Icons.Outlined.ChevronLeft` | exact |  |
+| `qrcode.viewfinder` | 6 | `Icons.Outlined.QrCodeScanner` | exact |  |
+| `keyboard` | 6 | `Icons.Outlined.Keyboard` | exact |  |
+| `ellipsis` | 6 | `Icons.Outlined.MoreHoriz` | exact |  |
+| `exclamationmark.triangle` | 6 | `Icons.Outlined.Warning` | exact |  |
+| `network` | 6 | `Icons.Outlined.Lan` | close |  |
+| `globe` | 5 | `Icons.Outlined.Language` | exact |  |
+| `wand.and.stars` | 5 | `Icons.Outlined.AutoFixHigh` | close |  |
+| `ellipsis.circle` | 5 | `CustomIcons.ellipsisCircle` (own drawing) | custom | drawn: three dots in a circle |
+| `arrow.triangle.2.circlepath` | 5 | `Icons.Outlined.Sync` | exact |  |
+| `square.and.arrow.up` | 4 | `Icons.Outlined.IosShare` | exact | Material's own share-up glyph |
+| `paperclip` | 4 | `Icons.Outlined.AttachFile` | exact |  |
+| `laptopcomputer` | 4 | `Icons.Outlined.Laptop` | exact |  |
+| `doc.text.magnifyingglass` | 4 | `Icons.Outlined.FindInPage` | close |  |
+| `chevron.up` | 3 | `Icons.Outlined.ExpandLess` | exact |  |
+| `return` | 3 | `Icons.Outlined.KeyboardReturn` | exact |  |
+| `doc.on.clipboard` | 3 | `Icons.Outlined.ContentPaste` | exact |  |
+| `clock` | 3 | `Icons.Outlined.Schedule` | exact |  |
+| `bell.badge` | 3 | `Icons.Outlined.NotificationsActive` | approx | a bell with waves instead of a badge dot |
+| `textformat.size` | 3 | `Icons.Outlined.FormatSize` | exact |  |
+| `bolt.fill` | 3 | `Icons.Filled.Bolt` | exact |  |
+| `macwindow.on.rectangle` | 3 | `CustomIcons.macwindowOnRectangle` (own drawing) | custom | drawn: a window in front of a second one |
+| `arrow.up.left.and.arrow.down.right` | 3 | `Icons.Outlined.OpenInFull` | exact |  |
+| `folder.badge.plus` | 3 | `Icons.Outlined.CreateNewFolder` | exact |  |
+| `link` | 3 | `Icons.Outlined.Link` | exact |  |
+| `arrow.up.and.down` | 3 | `Icons.Outlined.UnfoldMore` | close |  |
+| `square.grid.2x2` | 3 | `Icons.Outlined.GridView` | exact |  |
+| `rectangle.split.2x2` | 3 | `CustomIcons.splitTwoByTwo` (own drawing) | custom | drawn: a rectangle cut in four |
+| `xmark.circle` | 3 | `Icons.Outlined.Cancel` | exact |  |
+| `gearshape` | 3 | `Icons.Outlined.Settings` | close |  |
+| `camera.fill` | 2 | `Icons.Filled.PhotoCamera` | exact |  |
+| `text.magnifyingglass` | 2 | `Icons.Outlined.ManageSearch` | close |  |
+| `exclamationmark.circle.fill` | 2 | `Icons.Filled.Error` | exact |  |
+| `apple.terminal` | 2 | `Icons.Outlined.Terminal` | close | the Apple Terminal glyph is Apple artwork; the generic prompt is used |
+| `checkmark.square.fill` | 2 | `Icons.Filled.CheckBox` | exact |  |
+| `square` | 2 | `Icons.Outlined.CheckBoxOutlineBlank` | exact |  |
+| `doc` | 2 | `Icons.Outlined.InsertDriveFile` | exact |  |
+| `exclamationmark.bubble.fill` | 2 | `CustomIcons.exclamationBubbleFilled` (own drawing) | custom | drawn: a speech bubble with an exclamation mark cut out |
+| `person.crop.circle` | 2 | `Icons.Outlined.AccountCircle` | exact |  |
+| `clipboard` | 2 | `Icons.Outlined.Assignment` | close |  |
+| `paintbrush` | 2 | `Icons.Outlined.Brush` | exact |  |
+| `icloud.and.arrow.up` | 2 | `Icons.Outlined.CloudUpload` | exact |  |
+| `sun.max` | 2 | `Icons.Outlined.LightMode` | exact |  |
+| `moon` | 2 | `Icons.Outlined.DarkMode` | exact |  |
+| `minus` | 2 | `Icons.Outlined.Remove` | exact |  |
+| `hand.tap` | 2 | `Icons.Outlined.TouchApp` | exact |  |
+| `gauge.with.dots.needle.67percent` | 2 | `Icons.Outlined.Speed` | exact |  |
+| `display.2` | 2 | `CustomIcons.displayTwo` (own drawing) | custom | drawn: two monitors |
+| `arrow.down.right.and.arrow.up.left` | 2 | `Icons.Outlined.CloseFullscreen` | exact |  |
+| `house` | 2 | `Icons.Outlined.Home` | exact |  |
+| `eye` | 2 | `Icons.Outlined.Visibility` | exact |  |
+| `bubble.left.and.bubble.right` | 2 | `Icons.Outlined.Forum` | exact |  |
+| `rectangle.3.group` | 2 | `CustomIcons.threeGroup` (own drawing) | custom | drawn: one tall and two short rectangles |
+| `icloud.slash` | 2 | `Icons.Outlined.CloudOff` | exact |  |
+| `note.text` | 2 | `Icons.Outlined.StickyNote2` | close |  |
+| `plus.rectangle.on.rectangle` | 2 | `CustomIcons.plusRectangleOnRectangle` (own drawing) | custom | drawn: two overlapping rectangles and a plus |
+| `key` | 2 | `Icons.Outlined.Key` | exact |  |
+| `chart.xyaxis.line` | 2 | `Icons.Outlined.ShowChart` | close |  |
+| `hand.raised.fill` | 2 | `Icons.Filled.PanTool` | exact |  |
+| `wrench.and.screwdriver` | 2 | `Icons.Outlined.Build` | approx | a wrench; no screwdriver |
+| `star.fill` | 2 | `Icons.Filled.Star` | exact |  |
+| `star` | 2 | `Icons.Outlined.StarBorder` | exact |  |
+| `checkmark.circle` | 2 | `Icons.Outlined.CheckCircle` | exact |  |
+| `arrow.uturn.backward` | 2 | `Icons.Outlined.Undo` | exact |  |
+| `plus.circle` | 2 | `Icons.Outlined.AddCircle` | exact |  |
+| `wave.3.right` | 2 | `Icons.Outlined.Sensors` | close |  |
+| `arrow.down.to.line` | 1 | `Icons.Outlined.Download` | close |  |
+| `pin` | 1 | `Icons.Outlined.PushPin` | exact |  |
+| `capslock.fill` | 1 | `Icons.Filled.KeyboardCapslock` | exact |  |
+| `shift.fill` | 1 | `CustomIcons.shiftFilled` (own drawing) | custom | drawn: the shift arrow, filled |
+| `shift` | 1 | `CustomIcons.shift` (own drawing) | custom | drawn: the shift arrow, hollow |
+| `delete.left` | 1 | `Icons.Outlined.Backspace` | exact |  |
+| `character.cursor.ibeam` | 1 | `Icons.Outlined.TextFields` | approx | text; no I-beam |
+| `checkmark.shield` | 1 | `Icons.Outlined.GppGood` | close |  |
+| `chevron.up.chevron.down` | 1 | `Icons.Outlined.UnfoldMore` | exact |  |
+| `arrow.uturn.forward` | 1 | `Icons.Outlined.Redo` | exact |  |
+| `circle.fill` | 1 | `Icons.Filled.Circle` | exact |  |
+| `cloud` | 1 | `Icons.Outlined.Cloud` | exact |  |
+| `app` | 1 | `CustomIcons.appSquare` (own drawing) | custom | drawn: a rounded square |
+| `minus.circle.fill` | 1 | `Icons.Filled.RemoveCircle` | exact |  |
+| `plus.circle.fill` | 1 | `Icons.Filled.AddCircle` | exact |  |
+| `hand.raised` | 1 | `Icons.Outlined.PanTool` | exact |  |
+| `arrow.down.right.and.arrow.up.left.rectangle` | 1 | `Icons.Outlined.CloseFullscreen` | approx | without the rectangle |
+| `menubar.dock.rectangle` | 1 | `CustomIcons.menubarDock` (own drawing) | custom | drawn: a screen with a menu bar and a dock |
+| `macwindow` | 1 | `CustomIcons.macwindow` (own drawing) | custom | drawn: a window with a title bar and two dots |
+| `cursorarrow.motionlines` | 1 | `Icons.Outlined.NearMe` | approx | a pointer arrow; no motion lines |
+| `sparkles.tv` | 1 | `Icons.Outlined.Tv` | approx | a television; no sparkles |
+| `tv` | 1 | `Icons.Outlined.Tv` | exact |  |
+| `rectangle.on.rectangle` | 1 | `CustomIcons.rectangleOnRectangle` (own drawing) | custom | drawn: two overlapping rectangles |
+| `bolt` | 1 | `Icons.Outlined.Bolt` | exact |  |
+| `viewfinder` | 1 | `Icons.Outlined.CropFree` | close |  |
+| `plus.magnifyingglass` | 1 | `Icons.Outlined.ZoomIn` | exact |  |
+| `lock.shield.fill` | 1 | `Icons.Filled.Security` | approx | a shield with a keyhole |
+| `lock.display` | 1 | `Icons.Outlined.ScreenLockLandscape` | close |  |
+| `doc.zipper` | 1 | `Icons.Outlined.FolderZip` | close |  |
+| `folder.badge.gearshape` | 1 | `Icons.Outlined.FolderSpecial` | approx | a folder with a star; no gear |
+| `doc.badge.plus` | 1 | `Icons.Outlined.NoteAdd` | exact |  |
+| `hand.point.up.left` | 1 | `Icons.Outlined.TouchApp` | approx |  |
+| `cursorarrow.click` | 1 | `Icons.Outlined.AdsClick` | close |  |
+| `hand.pinch.fill` | 1 | `Icons.Outlined.Pinch` | approx | outline pinch gesture |
+| `hand.draw` | 1 | `Icons.Outlined.Gesture` | approx |  |
+| `cursorarrow.click.2` | 1 | `Icons.Outlined.AdsClick` | close |  |
+| `minus.rectangle` | 1 | `Icons.Outlined.IndeterminateCheckBox` | close |  |
+| `rectangle.portrait.and.arrow.right` | 1 | `Icons.Outlined.Logout` | exact |  |
+| `exclamationmark.icloud` | 1 | `Icons.Outlined.ErrorOutline` | approx | an exclamation circle; no cloud |
+| `checkmark.icloud` | 1 | `Icons.Outlined.CloudDone` | exact |  |
+| `rectangle.topthird.inset.filled` | 1 | `CustomIcons.topThirdFilled` (own drawing) | custom | drawn: a rectangle with the top third filled |
+| `square.dashed` | 1 | `CustomIcons.squareDashed` (own drawing) | custom | drawn: a dashed square |
+| `arrow.counterclockwise` | 1 | `Icons.Outlined.Replay` | close |  |
+| `list.bullet` | 1 | `Icons.Outlined.FormatListBulleted` | exact |  |
+| `bolt.slash` | 1 | `Icons.Outlined.FlashOff` | close |  |
+| `exclamationmark.circle` | 1 | `Icons.Outlined.ErrorOutline` | exact |  |
+| `rectangle.inset.filled` | 1 | `CustomIcons.insetFilled` (own drawing) | custom | drawn: a rectangle with a filled inset |
+| `lock.icloud` | 1 | `Icons.Outlined.Lock` | approx | a padlock; no cloud |
+| `checkmark.seal` | 1 | `Icons.Outlined.Verified` | exact |  |
+| `qrcode` | 1 | `Icons.Outlined.QrCode` | exact |  |
+| `gearshape.fill` | 1 | `Icons.Filled.Settings` | close |  |
+| `checklist` | 1 | `Icons.Outlined.Checklist` | exact |  |
+| `icloud.and.arrow.down` | 1 | `Icons.Outlined.CloudDownload` | exact |  |
+| `bolt.horizontal.circle` | 1 | `Icons.Outlined.OfflineBolt` | close |  |
+| `slider.horizontal.3` | 1 | `Icons.Outlined.Tune` | exact |  |
+| `iphone` | 1 | `Icons.Outlined.PhoneIphone` | exact |  |
+| `server.rack` | 1 | `Icons.Outlined.Dns` | close |  |
+| `envelope` | 1 | `Icons.Outlined.Mail` | exact |  |
+| `arrow.up.circle` | 1 | `Icons.Outlined.ArrowCircleUp` | exact |  |
+| `folder.fill` | 1 | `Icons.Filled.Folder` | exact |  |
+| `doc.fill` | 1 | `Icons.Filled.InsertDriveFile` | exact |  |
+| `command` | 1 | `Icons.Outlined.KeyboardCommandKey` | exact |  |
+| `curlybraces` | 1 | `Icons.Outlined.DataObject` | exact |  |
+| `doc.badge.gearshape` | 1 | `Icons.Outlined.SettingsApplications` | approx |  |
+| `doc.richtext` | 1 | `Icons.Outlined.Article` | close |  |
+| `arrow.right.circle` | 1 | `Icons.Outlined.ArrowCircleRight` | exact |  |
+| `person.fill` | 1 | `Icons.Filled.Person` | exact |  |
+| `brain` | 1 | `Icons.Outlined.Psychology` | close |  |
+| `minus.circle` | 1 | `Icons.Outlined.RemoveCircle` | exact |  |
+| `bell.badge.fill` | 1 | `Icons.Filled.NotificationsActive` | approx |  |
+| `bell.slash.fill` | 1 | `Icons.Filled.NotificationsOff` | exact |  |
+| `paperplane` | 1 | `Icons.Outlined.Send` | exact |  |
+| `exclamationmark.bubble` | 1 | `CustomIcons.exclamationBubble` (own drawing) | custom | drawn: a speech bubble with an exclamation mark |
+| `speaker.wave.2` | 1 | `Icons.Outlined.VolumeUp` | exact |  |
+| `bell` | 1 | `Icons.Outlined.Notifications` | exact |  |
+| `note` | 1 | `Icons.Outlined.StickyNote2` | close |  |
+| `desktopcomputer.trianglebadge.exclamationmark` | 1 | `Icons.Outlined.DesktopAccessDisabled` | approx |  |
+| `arrow.down.right` | 1 | `Icons.Outlined.SouthEast` | exact |  |
+| `rectangle.split.2x1` | 1 | `CustomIcons.splitTwoByOne` (own drawing) | custom | drawn: a rectangle cut in two |
+| `arrow.up.left.and.down.right.magnifyingglass` | 1 | `Icons.Outlined.ZoomOutMap` | approx |  |
+| `arrow.up.doc.on.clipboard` | 1 | `Icons.Outlined.ContentPasteGo` | approx |  |
+| `eye.slash` | 1 | `Icons.Outlined.VisibilityOff` | exact |  |
+
+The agent icons (Claude, Codex, Gemini, Kimi and the others) are the iPhone's own vector drawings, already ported (`conversation/AgentIconPaths.kt`).
+
+## 5. Screens: iPhone file to Android file
+
+Status column: `[ ]` not yet checked side by side, `[~]` phase 1 touched it (logo, font, corners, name), `[x]` matches the iPhone (set in phase 2 with screenshots of both). Phase 1 moved the whole app onto the shared layer (font, corner shape, name, logos), so every row has the same base; what is left per screen is layout, sizes, icons and wording against the iPhone source.
+
+| iPhone (`ios/App/Sources/...`) | What | Android (`android/app/src/main/kotlin/cc/ninevibe/android/...`) | Status | Phase 2 notes |
+|---|---|---|---|---|
+| `VibeApp.swift` (`RootView`) | root, launch, language | `MainActivity.kt`, `ui/AppRoot.kt` | [~] launch screen done | |
+| `Views/HomeHubView.swift` (`HomeHubView`) | hub: top bar, sessions list and grid, desktop tab, settings tab, dock | `ui/HubScreen.kt`, `ui/HubTabs.kt`, `ui/HubParts.kt`, `ui/SwipeActionsRow.kt` | [~] top bar logo | the dock (`T3FloatingTabButtonStyle`), the empty hub |
+| `Views/HomeHubView.swift` (`HostLinkIllustrationView`, `PixelOnboardingStepGlyph`) | connect-computer illustration with the mark badge, two-step glyphs | `account/CloudHubCards.kt` (cards only) | [ ] | the illustration is not ported; its centre badge is `TaoMark(17)` in a 32 circle |
+| `Views/HomeHubView.swift` (`DirectoryPickerSheet`) | folder picker | `files/DirectoryPicker.kt` | [ ] | |
+| `Views/WorkspaceView.swift` (`WorkspaceView`, `LayoutPickerSheet`) | canvas, tabs, layouts, windows | `ui/CanvasScreen.kt`, `ui/CanvasLayouts.kt` | [ ] | split glyphs now in `CustomIcons` |
+| `Views/BlockView.swift` (`BlockView`, `TerminalMenu`) | a block's chrome and menu | `ui/BlockView.kt`, `ui/MenuSheet.kt` | [~] | |
+| `Views/NoteBlockView.swift` | note block | `ui/BlockView.kt` (note) | [ ] | |
+| `Views/SessionView.swift` (`SessionView`, `StatusView`) | terminal session screen | `ui/BlockView.kt`, `ui/Common.kt` (`ExtraKeys`) | [ ] | |
+| `Terminal/TerminalHost.swift`, `Views/TerminalCommandBar.swift` | terminal view, key bar | `term/TerminalController.kt`, `ui/Common.kt` | [ ] | the key bar is Material chips now |
+| `Views/VibeMenuSheet.swift` | the menu sheet | `ui/MenuSheet.kt` | [~] | |
+| `Views/PatientLoadingView.swift` | loaders (`TaoGeometricLoader`, `MinimalConnectionMark`) | `ui/Loading.kt` | [ ] | |
+| `Views/HostsView.swift`, `T3SettingsComputersPane` | computers list | `settings/ComputersPane.kt` | [ ] | |
+| `Views/AddHostView.swift` (`AddHostView`) | pairing screen | `ui/PairScreen.kt` | [~] logo | still Material fields and buttons; the iPhone has its own layout |
+| `Views/AddHostView.swift` (`InstallTAOGuideCard`, `OnboardingDotMatrixBackdrop`) | install guide | `account/CloudHubCards.kt` (`InstallGuideCard`) | [~] mark | the dot-matrix backdrop is not ported |
+| `Views/QRScannerView.swift` | QR scanner | ZXing's scanner activity (`PairScreen.kt` launches it) | [ ] | the system's scanner UI; the iPhone's overlay differs |
+| `Views/IOSWelcomeAuthView.swift` | welcome and sign-in, legal sheets | `account/WelcomeAuthScreen.kt`, `account/EmailFlow.kt` | [~] logo | |
+| `LoginHero/*` | login animation | `account/hero/*` | [ ] | ported line by line; pending side by side |
+| `Views/AccountViews.swift` (`IOSAuthSheetView`, `IOSAccountSettingsPane`, `IOSUserAvatarView`, `AuthProviderGlyph`) | account pane, avatar, provider glyphs | `account/AccountSettings.kt`, `account/AccountParts.kt` | [~] logo | the legacy sign-in sheet (`T3MobileAuthPalette`) is not ported |
+| `Views/AccountViews.swift` (cloud sync section) | Cloud Sync pane | `account/CloudSyncSettings.kt` | [ ] | |
+| `Views/T3SettingsViews.swift` (`T3SettingsRootView`, sections, rows) | settings root and rows | `settings/SettingsRoot.kt`, `settings/SettingsParts.kt` | [~] | |
+| `Views/T3SettingsViews.swift` (`T3SettingsFontPane`, `T3SettingsLanguagePane`, `T3SettingsAboutPane`) | font, language, about | `settings/SmallPanes.kt` | [~] about logo | |
+| `Views/ThemeGalleryView.swift` | theme gallery | `settings/AppearancePane.kt` | [ ] | |
+| `Views/AlertsSettingsPane.swift` | task alerts | `settings/AlertsPane.kt` | [ ] | |
+| `Views/IOSConversationView.swift` (conversation, timeline entries, bubbles, tool groups, terminal block, model picker, citation sheet, skill preview, lightbox) | conversation | `conversation/ConversationScreen.kt`, `TimelineViews.kt`, `ConversationSheets.kt`, `Markdown.kt` | [~] | |
+| `Views/AgentIconView.swift` | agent icons, status dot and badge | `conversation/AgentIcons.kt`, `AgentIconPaths.kt` | [ ] | |
+| `Views/NewTerminalSheet.swift` | new terminal | `conversation/NewTerminalSheet.kt` | [ ] | |
+| `Views/TranscriptViewerSheet.swift` | transcript | `conversation/TranscriptViewerSheet.kt` | [ ] | |
+| `Views/GlobalSessionSearchSheet.swift` | session search | `conversation/GlobalSessionSearchSheet.kt` | [ ] | |
+| `Views/QuotaDashboardSheet.swift` | Usage and Host | `conversation/UsageSheet.kt` | [ ] | |
+| `Views/FilesView.swift` | files, viewer | `files/FilesScreen.kt`, `files/FileViewer.kt` | [~] | |
+| `Views/GitView.swift`, `Views/WorkingFoldersSheet.swift` | Git, working folders | `git/GitSheet.kt`, `git/WorkingFolders.kt` | [~] | |
+| `Views/PortPageView.swift` | port page | `browser/PortPage.kt` | [~] | |
+| `Views/RemoteDesktopView.swift`, `DesktopSurface.swift`, `DesktopScrollView.swift`, `DesktopKeyInputView.swift` | remote desktop | `desktop/DesktopScreen.kt`, `TileCanvas.kt`, `DesktopVideoPlayer.kt` | [~] | the thin and regular material pills |
+| `Views/LandscapeDesktopKeyboardView.swift` | landscape keyboard | `desktop/LandscapeKeyboard.kt` | [ ] | |
+| `Views/DuoFlexComponents.swift`, `Model/DuoPostureManager.swift` | foldable layouts | `desktop/FlexLaptop.kt`, `look/FoldPolicy.kt`, `look/FoldTracker.kt` | [ ] | |
+
+## 6. What cannot match the iPhone, and why
+
+- **San Francisco.** Apple-licensed; Inter stands in. Glyph shapes, widths and the tracking differ slightly, so a few lines wrap differently.
+- **SF Symbols.** Apple-licensed; Material icons and own drawings stand in (section 4; {approx} are only approximate, {custom} are drawn by hand and will differ in detail from Apple's).
+- **Continuous corners on system parts.** Surfaces drawn by the app have the iPhone's continuous corner; the parts the system draws (the bottom sheet's top corners, dialogs, menus, the date picker) keep Material's circular corners and radii.
+- **Materials.** There is no backdrop blur in Compose, so the thin and regular material pills are translucent fills over a sharp picture.
+- **Shadows on Android 8.0 and 8.1** fall back to the system's elevation shadow.
+- **Navigation bars, large titles and swipe-back.** The iPhone's `NavigationStack` has an edge swipe and a collapsing large title; Android has the back gesture and draws its own top bar.
+- **Haptics, sheets' spring detents, keyboard and permission prompts, notification look, the share sheet** are the system's on each platform.
+- **The Dynamic Island, safe areas and the home indicator** have Android counterparts (display cutout, gesture bar) that are not the same shape.
+- **Launch screen.** Android 12 and later always show the system splash screen; its icon is empty and its background is the launch colour, so the two launches look alike, but the system chooses the exit animation.
+- **Apple sign-in** is left out on Android (`android-app.md`, A11).

@@ -58,6 +58,7 @@ What the APK bundles (`./gradlew :app:dependencies --configuration releaseRuntim
 | `com.google.android.material:material`, AndroidX, Jetpack Compose, Kotlin stdlib, kotlinx.coroutines | | Apache-2.0 | |
 | `com.google.errorprone:error_prone_annotations`, `com.google.guava:listenablefuture` | 2.15.0, 1.0 | Apache-2.0 | pulled in by AndroidX |
 | LLVM libc++ (inside termlib's native library) | | Apache-2.0 with LLVM exception | statically linked by the NDK |
+| Inter typeface (`res/font/inter_variable.ttf`, the UI font of the Android app, 2026-12-15) | 4.1 | SIL Open Font License 1.1 | From the project's release zip (github.com/rsms/inter, `InterVariable.ttf`, unmodified, with its LICENSE.txt). The OFL allows bundling and use in an app; the font may not be sold on its own and the copyright line and licence travel with it (both are in `NOTICE.txt`). It stands in for Apple's SF Pro, which is Apple-licensed and is not bundled. |
 
 Rejected: the Termux terminal libraries (`terminal-emulator`, `terminal-view`). The Termux app is GPLv3 and the libraries carry no licence file of their own (its LICENSE.md only says parts come from Apache-2.0 code by jackpal), which is too unclear for a closed-source app.
 

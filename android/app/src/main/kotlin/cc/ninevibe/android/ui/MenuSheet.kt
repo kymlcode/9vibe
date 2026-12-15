@@ -1,5 +1,6 @@
 package cc.ninevibe.android.ui
 
+import cc.ninevibe.android.design.ContinuousShape
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -16,7 +17,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
@@ -89,10 +89,10 @@ fun VibeMenuSheet(spec: MenuSpec, onDismiss: () -> Unit) {
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         section.title?.let { Text(it.uppercase(), fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = c.muted, modifier = Modifier.padding(horizontal = 4.dp)) }
                         section.info.forEach { line ->
-                            Text(line, fontSize = 12.sp, color = c.muted, modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(c.elevated).padding(horizontal = 14.dp, vertical = 10.dp))
+                            Text(line, fontSize = 12.sp, color = c.muted, modifier = Modifier.fillMaxWidth().clip(ContinuousShape(12.dp)).background(c.elevated).padding(horizontal = 14.dp, vertical = 10.dp))
                         }
                         if (section.items.isNotEmpty()) {
-                            Surface(shape = RoundedCornerShape(12.dp), color = c.elevated, border = BorderStroke(1.dp, c.border)) {
+                            Surface(shape = ContinuousShape(12.dp), color = c.elevated, border = BorderStroke(1.dp, c.border)) {
                                 Column {
                                     section.items.forEachIndexed { i, item ->
                                         if (i > 0) HorizontalDivider(Modifier.padding(start = 50.dp), color = c.border.copy(alpha = 0.75f), thickness = 0.5.dp)
@@ -121,7 +121,7 @@ private fun MenuRow(item: MenuItem, onClick: () -> Unit) {
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (item.icon != null) {
-            Box(Modifier.size(28.dp).clip(RoundedCornerShape(7.dp)).background(tint.copy(alpha = if (item.destructive) 0.14f else 0.12f)), contentAlignment = Alignment.Center) {
+            Box(Modifier.size(28.dp).clip(ContinuousShape(7.dp)).background(tint.copy(alpha = if (item.destructive) 0.14f else 0.12f)), contentAlignment = Alignment.Center) {
                 Icon(item.icon, null, tint = tint, modifier = Modifier.size(16.dp))
             }
             Spacer(Modifier.width(10.dp))

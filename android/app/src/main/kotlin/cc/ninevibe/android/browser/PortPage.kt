@@ -1,5 +1,6 @@
 package cc.ninevibe.android.browser
 
+import cc.ninevibe.android.design.ContinuousShape
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -16,7 +17,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -170,7 +170,7 @@ private fun TopBar(
         Row(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             // Port switcher
             Row(
-                Modifier.height(30.dp).clip(RoundedCornerShape(8.dp)).background(if (active != null) c.accent else c.elevated).clickable(onClick = onPicker).padding(horizontal = 9.dp),
+                Modifier.height(30.dp).clip(ContinuousShape(8.dp)).background(if (active != null) c.accent else c.elevated).clickable(onClick = onPicker).padding(horizontal = 9.dp),
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp),
             ) {
                 val fg = if (active != null) Color.White else c.foreground
@@ -179,7 +179,7 @@ private fun TopBar(
                 Icon(Icons.Default.KeyboardArrowDown, null, tint = fg, modifier = Modifier.size(11.dp))
             }
             // Path bar
-            val pathBarShape = RoundedCornerShape(8.dp)
+            val pathBarShape = ContinuousShape(8.dp)
             Row(
                 Modifier.weight(1f).height(30.dp).clip(pathBarShape).background(c.elevated).border(0.7.dp, c.border, pathBarShape).padding(horizontal = 8.dp),
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp),
@@ -239,12 +239,12 @@ private fun SetupPage(model: PortPageModel, computerName: String) {
         }
 
         model.errorMessage?.let {
-            Text(it, Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).background(Red.copy(alpha = 0.12f)).padding(10.dp), fontSize = 12.sp, color = Red)
+            Text(it, Modifier.fillMaxWidth().clip(ContinuousShape(8.dp)).background(Red.copy(alpha = 0.12f)).padding(10.dp), fontSize = 12.sp, color = Red)
         }
 
         // Add and open
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-            val shape = RoundedCornerShape(10.dp)
+            val shape = ContinuousShape(10.dp)
             Box(Modifier.weight(1f).height(38.dp).clip(shape).background(c.elevated).border(0.8.dp, c.border, shape).padding(horizontal = 12.dp), contentAlignment = Alignment.CenterStart) {
                 if (model.newPortInput.isEmpty()) Text(stringResource(R.string.br_port_hint), fontSize = 14.sp, fontFamily = mono, color = c.muted.copy(alpha = 0.7f))
                 BasicTextField(
@@ -325,7 +325,7 @@ private fun SetupPage(model: PortPageModel, computerName: String) {
 @Composable
 private fun Card(content: @Composable androidx.compose.foundation.layout.RowScope.() -> Unit) {
     val c = Hub.colors
-    val shape = RoundedCornerShape(10.dp)
+    val shape = ContinuousShape(10.dp)
     Row(
         Modifier.fillMaxWidth().clip(shape).background(c.elevated).border(0.8.dp, c.border, shape).padding(10.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp), content = content,
@@ -335,7 +335,7 @@ private fun Card(content: @Composable androidx.compose.foundation.layout.RowScop
 @Composable
 private fun AccentButton(text: String, height: Dp, radius: Dp, fontSize: Float, horizontal: Dp, onClick: () -> Unit) {
     val c = Hub.colors
-    Box(Modifier.height(height).clip(RoundedCornerShape(radius)).background(c.accent).clickable(onClick = onClick).padding(horizontal = horizontal), contentAlignment = Alignment.Center) {
+    Box(Modifier.height(height).clip(ContinuousShape(radius)).background(c.accent).clickable(onClick = onClick).padding(horizontal = horizontal), contentAlignment = Alignment.Center) {
         Text(text, fontSize = fontSize.sp, fontWeight = FontWeight.SemiBold, color = Color.White, maxLines = 1)
     }
 }

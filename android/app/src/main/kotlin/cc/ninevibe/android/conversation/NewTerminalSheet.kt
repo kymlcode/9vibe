@@ -1,5 +1,6 @@
 package cc.ninevibe.android.conversation
 
+import cc.ninevibe.android.design.ContinuousShape
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -17,7 +18,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -165,7 +165,7 @@ fun NewTerminalSheet(
                         pair.forEach { item ->
                             val on = engine == item
                             Row(
-                                Modifier.weight(1f).clip(RoundedCornerShape(10.dp)).background(c.elevated).border(1.dp, if (on) Terracotta.copy(alpha = 0.8f) else c.border, RoundedCornerShape(10.dp))
+                                Modifier.weight(1f).clip(ContinuousShape(10.dp)).background(c.elevated).border(1.dp, if (on) Terracotta.copy(alpha = 0.8f) else c.border, ContinuousShape(10.dp))
                                     .clickable { engine = item }.padding(horizontal = 12.dp, vertical = 12.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
@@ -200,7 +200,7 @@ fun NewTerminalSheet(
                             var picking by remember { mutableStateOf(false) }
                             val currentState = stringResource(R.string.gt_current_state)
                             Row(
-                                Modifier.fillMaxWidth().height(42.dp).clip(RoundedCornerShape(10.dp)).background(c.elevated).clickable { picking = true }.padding(horizontal = 12.dp),
+                                Modifier.fillMaxWidth().height(42.dp).clip(ContinuousShape(10.dp)).background(c.elevated).clickable { picking = true }.padding(horizontal = 12.dp),
                                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
                             ) {
                                 Text(stringResource(R.string.gt_start_from), fontSize = 14.sp, color = c.muted)
@@ -225,7 +225,7 @@ fun NewTerminalSheet(
                 }
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text(stringResource(R.string.cv_name_optional), fontSize = 12.sp, color = c.muted)
-                    Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(c.elevated).padding(horizontal = 12.dp, vertical = 11.dp)) {
+                    Box(Modifier.fillMaxWidth().clip(ContinuousShape(10.dp)).background(c.elevated).padding(horizontal = 12.dp, vertical = 11.dp)) {
                         if (name.isEmpty()) Text(engine.placeholder(nextNumber), fontSize = 15.sp, color = c.muted.copy(alpha = 0.7f))
                         BasicTextField(name, { name = it }, singleLine = true, textStyle = TextStyle(color = c.foreground, fontSize = 15.sp), cursorBrush = SolidColor(c.accent), modifier = Modifier.fillMaxWidth())
                     }
@@ -234,9 +234,9 @@ fun NewTerminalSheet(
             error?.let { Text(it, fontSize = 12.sp, color = Color(0xFFFF3B30), modifier = Modifier.padding(horizontal = 16.dp)) }
             Row(Modifier.fillMaxWidth().padding(16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text(stringResource(R.string.cancel), fontSize = 15.sp, fontWeight = FontWeight.Medium, color = c.foreground, textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-                    modifier = Modifier.weight(1f).clip(RoundedCornerShape(10.dp)).background(c.elevated).clickable(onClick = onDismiss).padding(vertical = 12.dp))
+                    modifier = Modifier.weight(1f).clip(ContinuousShape(10.dp)).background(c.elevated).clickable(onClick = onDismiss).padding(vertical = 12.dp))
                 Box(
-                    Modifier.weight(1f).clip(RoundedCornerShape(10.dp)).background(Terracotta).clickable(enabled = !creating) {
+                    Modifier.weight(1f).clip(ContinuousShape(10.dp)).background(Terracotta).clickable(enabled = !creating) {
                         creating = true; error = null
                         val finalName = name.trim().ifEmpty { engine.placeholder(nextNumber) }
                         creation = scope.launch {

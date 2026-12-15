@@ -1,5 +1,6 @@
 package cc.ninevibe.android.files
 
+import cc.ninevibe.android.design.ContinuousShape
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -28,7 +29,6 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -294,7 +294,7 @@ private fun BreadcrumbBar(
                 if (i > 0) Icon(Icons.Default.ChevronRight, null, tint = c.muted, modifier = Modifier.size(12.dp))
                 val last = i == crumbs.lastIndex
                 Text(label, fontSize = 12.sp, fontWeight = if (last) FontWeight.SemiBold else FontWeight.Normal, color = if (last) c.foreground else c.muted, maxLines = 1,
-                    modifier = Modifier.clip(RoundedCornerShape(4.dp)).clickable { onOpen(path) }.padding(horizontal = 3.dp, vertical = 4.dp))
+                    modifier = Modifier.clip(ContinuousShape(4.dp)).clickable { onOpen(path) }.padding(horizontal = 3.dp, vertical = 4.dp))
             }
         }
         ToolButton(Icons.Default.AccountTree, stringResource(R.string.fl_source_control), side, onClick = onGit)
@@ -310,7 +310,7 @@ private fun SearchBar(
     val c = Hub.colors
     Column(Modifier.fillMaxWidth().padding(start = if (compact) 10.dp else 14.dp, end = if (compact) 10.dp else 14.dp, bottom = if (compact) 5.dp else 9.dp), verticalArrangement = Arrangement.spacedBy(if (compact) 4.dp else 7.dp)) {
         Row(
-            Modifier.fillMaxWidth().height(if (compact) 28.dp else 36.dp).clip(RoundedCornerShape(8.dp)).background(c.elevated).border(BorderStroke(1.dp, c.border), RoundedCornerShape(8.dp)).padding(horizontal = if (compact) 9.dp else 12.dp),
+            Modifier.fillMaxWidth().height(if (compact) 28.dp else 36.dp).clip(ContinuousShape(8.dp)).background(c.elevated).border(BorderStroke(1.dp, c.border), ContinuousShape(8.dp)).padding(horizontal = if (compact) 9.dp else 12.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Icon(Icons.Default.Search, null, tint = c.muted, modifier = Modifier.size(if (compact) 14.dp else 17.dp))
@@ -327,7 +327,7 @@ private fun SearchBar(
             }
             if (scope == FilesModel.SearchScope.Code) Text(
                 "Aa", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = if (caseSensitive) Color.White else c.muted,
-                modifier = Modifier.clip(RoundedCornerShape(5.dp)).background(if (caseSensitive) c.accent else c.surface).clickable(onClick = onCase).padding(horizontal = 6.dp, vertical = 3.dp),
+                modifier = Modifier.clip(ContinuousShape(5.dp)).background(if (caseSensitive) c.accent else c.surface).clickable(onClick = onCase).padding(horizontal = 6.dp, vertical = 3.dp),
             )
             if (query.isNotEmpty()) Icon(Icons.Default.Cancel, stringResource(R.string.fl_clear), tint = c.muted, modifier = Modifier.size(18.dp).clip(CircleShape).clickable(onClick = onClear))
         }
@@ -355,7 +355,7 @@ private fun RecentFolders(session: ComputerSession, onOpen: (String) -> Unit) {
             recent.forEach { ws ->
                 val path = ws.path ?: return@forEach
                 Row(
-                    Modifier.widthIn(max = 170.dp).clip(RoundedCornerShape(8.dp)).background(c.surface).border(BorderStroke(1.dp, c.border), RoundedCornerShape(8.dp))
+                    Modifier.widthIn(max = 170.dp).clip(ContinuousShape(8.dp)).background(c.surface).border(BorderStroke(1.dp, c.border), ContinuousShape(8.dp))
                         .clickable { onOpen(path) }.padding(horizontal = 10.dp, vertical = 7.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
@@ -454,7 +454,7 @@ private fun ProjectSearchResults(model: FilesModel, scope: FilesModel.SearchScop
                             Text("${result.matches.size}", fontSize = 11.sp, fontFamily = FontFamily.Monospace, color = c.muted)
                         }
                         result.matches.take(5).forEach { m ->
-                            Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(6.dp)).background(c.elevated).clickable { open(result.asEntry) }.padding(horizontal = 6.dp, vertical = 3.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Row(Modifier.fillMaxWidth().clip(ContinuousShape(6.dp)).background(c.elevated).clickable { open(result.asEntry) }.padding(horizontal = 6.dp, vertical = 3.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                 Text(":${m.line}", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, fontFamily = FontFamily.Monospace, color = c.accent, textAlign = TextAlign.End, modifier = Modifier.widthIn(min = 34.dp))
                                 Text(m.lineText.trim(), fontSize = 11.5.sp, fontFamily = FontFamily.Monospace, color = c.foreground.copy(alpha = 0.9f), maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
                             }

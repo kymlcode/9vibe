@@ -1,5 +1,6 @@
 package cc.ninevibe.android.account
 
+import cc.ninevibe.android.design.ContinuousShape
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -15,7 +16,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -123,8 +123,8 @@ fun rememberEmailFlow(model: AppModel, link: Boolean, onSuccess: () -> Unit): Em
 fun StatusBanner(text: String, isError: Boolean, palette: WelcomePalette, onDismiss: () -> Unit) {
     val tint = if (isError) palette.danger else palette.success
     Row(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(tint.copy(alpha = if (palette.isLight) 0.09f else 0.15f))
-            .border(1.dp, tint.copy(alpha = 0.32f), RoundedCornerShape(14.dp)).padding(horizontal = 14.dp, vertical = 11.dp),
+        Modifier.fillMaxWidth().clip(ContinuousShape(14.dp)).background(tint.copy(alpha = if (palette.isLight) 0.09f else 0.15f))
+            .border(1.dp, tint.copy(alpha = 0.32f), ContinuousShape(14.dp)).padding(horizontal = 14.dp, vertical = 11.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.Top,
     ) {
         Icon(if (isError) Icons.Default.Warning else Icons.Default.CheckCircle, null, tint = tint, modifier = Modifier.padding(top = 1.dp).size(16.dp))
@@ -229,8 +229,8 @@ private fun OtpBoxes(flow: EmailFlowState, palette: WelcomePalette) {
             for (i in 0 until 6) {
                 val active = focused && (i == digits.length || (digits.length == 6 && i == 5))
                 Box(
-                    Modifier.weight(1f).height(54.dp).clip(RoundedCornerShape(10.dp)).background(palette.emailFill)
-                        .border(BorderStroke(if (active) 1.5.dp else 1.dp, if (active) palette.accent else palette.outline), RoundedCornerShape(10.dp)),
+                    Modifier.weight(1f).height(54.dp).clip(ContinuousShape(10.dp)).background(palette.emailFill)
+                        .border(BorderStroke(if (active) 1.5.dp else 1.dp, if (active) palette.accent else palette.outline), ContinuousShape(10.dp)),
                     contentAlignment = Alignment.Center,
                 ) { Text(if (i < digits.length) digits[i].toString() else "", fontSize = 20.sp, fontWeight = FontWeight.SemiBold, fontFamily = FontFamily.Monospace, color = palette.foreground, textAlign = TextAlign.Center) }
             }

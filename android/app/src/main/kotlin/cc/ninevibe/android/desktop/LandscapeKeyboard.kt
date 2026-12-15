@@ -1,5 +1,6 @@
 package cc.ninevibe.android.desktop
 
+import cc.ninevibe.android.design.ContinuousShape
 import android.content.ClipboardManager
 import android.content.Context
 import android.view.HapticFeedbackConstants
@@ -235,7 +236,7 @@ fun LandscapeKeyboard(model: RemoteDesktopModel, modifier: Modifier, onClose: ()
             for ((m, label) in listOf(LandscapeInputMode.Pinyin to "中·拼音", LandscapeInputMode.English to "English",
                 LandscapeInputMode.Japanese to "日·かな", LandscapeInputMode.HostIme to (if (zh) "电脑输入法" else "Computer's input method"))) {
                 val sel = m == mode
-                Box(Modifier.weight(1f).background(if (sel) modeColor(m) else KSpecial, RoundedCornerShape(6.dp))
+                Box(Modifier.weight(1f).background(if (sel) modeColor(m) else KSpecial, ContinuousShape(6.dp))
                     .clickable { haptic(); flushComposing(); setMode(m); picker = false }.padding(vertical = 5.dp).testTag("landscape-kb-mode-${m.wire}"),
                     contentAlignment = Alignment.Center) {
                     Text(label, color = if (sel) Color.White else KForeground, fontSize = 10.5.sp,
@@ -245,8 +246,8 @@ fun LandscapeKeyboard(model: RemoteDesktopModel, modifier: Modifier, onClose: ()
         }
         HorizontalDivider(thickness = 0.5.dp, color = KBorder)
         // (c) draft card
-        Column(Modifier.fillMaxWidth().padding(8.dp).background(KElevated, RoundedCornerShape(10.dp))
-            .border(if (editing) 1.4.dp else 0.9.dp, if (editing) accent.copy(alpha = 0.92f) else KBorder, RoundedCornerShape(10.dp))) {
+        Column(Modifier.fillMaxWidth().padding(8.dp).background(KElevated, ContinuousShape(10.dp))
+            .border(if (editing) 1.4.dp else 0.9.dp, if (editing) accent.copy(alpha = 0.92f) else KBorder, ContinuousShape(10.dp))) {
             Box(Modifier.fillMaxWidth().heightIn(min = 44.dp, max = 72.dp).clickable { editing = true }
                 .verticalScroll(rememberScrollState()).padding(horizontal = 11.dp, vertical = 8.dp).testTag("landscape-kb-input")) {
                 if (draft.isEmpty()) Text(if (zh) mode.placeholderZh else mode.placeholderEn, color = KMuted.copy(alpha = 0.78f), fontSize = 12.sp)
@@ -270,13 +271,13 @@ fun LandscapeKeyboard(model: RemoteDesktopModel, modifier: Modifier, onClose: ()
             horizontalArrangement = Arrangement.spacedBy(5.dp)) {
             when {
                 composing.isNotEmpty() && (mode == LandscapeInputMode.Pinyin || mode == LandscapeInputMode.Japanese) -> {
-                    Box(Modifier.background(accent, RoundedCornerShape(5.dp)).padding(horizontal = 6.dp, vertical = 3.dp).testTag("landscape-kb-preedit")) {
+                    Box(Modifier.background(accent, ContinuousShape(5.dp)).padding(horizontal = 6.dp, vertical = 3.dp).testTag("landscape-kb-preedit")) {
                         Text(if (mode == LandscapeInputMode.Pinyin) PinyinIme.formattedPreedit(composing) else composing,
                             color = Color.White, fontSize = 11.5.sp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace)
                     }
                     Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                         candidates.forEachIndexed { i, c ->
-                            Box(Modifier.background(if (i == 0) accent.copy(alpha = 0.14f) else KSpecial, RoundedCornerShape(5.dp))
+                            Box(Modifier.background(if (i == 0) accent.copy(alpha = 0.14f) else KSpecial, ContinuousShape(5.dp))
                                 .clickable { haptic(); choose(c) }.padding(horizontal = 8.dp, vertical = 4.dp).testTag("landscape-kb-cand-$i")) {
                                 Text(c.text, color = if (i == 0) accent else KForeground, fontSize = 13.5.sp,
                                     fontWeight = if (i == 0) FontWeight.SemiBold else FontWeight.Normal)
@@ -286,7 +287,7 @@ fun LandscapeKeyboard(model: RemoteDesktopModel, modifier: Modifier, onClose: ()
                     Text("⊗", color = KMuted, fontSize = 14.sp, modifier = Modifier.clickable { composing = "" }.semantics { contentDescription = "Clear" })
                 }
                 mode == LandscapeInputMode.HostIme -> {
-                    Row(Modifier.weight(1f).background(if (pulse) KAccent else KGreen, RoundedCornerShape(6.dp))
+                    Row(Modifier.weight(1f).background(if (pulse) KAccent else KGreen, ContinuousShape(6.dp))
                         .clickable { haptic(); pulse = true; model.input { press("space", listOf(Key.Control)) } }
                         .padding(horizontal = 8.dp, vertical = 4.dp).testTag("landscape-kb-cycle-mac-ime"), verticalAlignment = Alignment.CenterVertically) {
                         Text("🌐 " + (if (zh) "切换 Mac 语言" else "Switch Mac language"), color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
@@ -343,11 +344,11 @@ fun LandscapeKeyboard(model: RemoteDesktopModel, modifier: Modifier, onClose: ()
                     haptic(); flushComposing()
                     setMode(LandscapeInputMode.entries[(mode.ordinal + 1) % LandscapeInputMode.entries.size])
                 }
-                Box(Modifier.weight(1f).fillMaxHeight().background(KLetter, RoundedCornerShape(6.dp)).clickable { space() }
+                Box(Modifier.weight(1f).fillMaxHeight().background(KLetter, ContinuousShape(6.dp)).clickable { space() }
                     .testTag("landscape-kb-space"), contentAlignment = Alignment.Center) {
                     Text(candidates.firstOrNull()?.text ?: mode.spaceLabel, color = KForeground, fontSize = 12.sp, maxLines = 1)
                 }
-                Box(Modifier.width(60.dp).fillMaxHeight().background(KAccent, RoundedCornerShape(7.dp)).clickable { enter() }
+                Box(Modifier.width(60.dp).fillMaxHeight().background(KAccent, ContinuousShape(7.dp)).clickable { enter() }
                     .testTag("landscape-kb-return"), contentAlignment = Alignment.Center) {
                     Text(if (zh) "换行" else "Return", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                 }
@@ -360,7 +361,7 @@ fun LandscapeKeyboard(model: RemoteDesktopModel, modifier: Modifier, onClose: ()
 private fun Arrows(model: RemoteDesktopModel, refused: (String) -> Unit, haptic: () -> Unit) {
     Row(Modifier.testTag("landscape-kb-arrow-pad"), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
         for ((glyph, name) in listOf("←" to "left", "↑" to "up", "↓" to "down", "→" to "right")) {
-            Box(Modifier.size(width = 28.dp, height = 26.dp).background(KSpecial, RoundedCornerShape(6.dp))
+            Box(Modifier.size(width = 28.dp, height = 26.dp).background(KSpecial, ContinuousShape(6.dp))
                 .clickable { haptic(); model.pressThrough(name, refused = refused) }.testTag("landscape-kb-arrow-$name")
                 .semantics { contentDescription = name }, contentAlignment = Alignment.Center) {
                 Text(glyph, color = KForeground, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
@@ -371,7 +372,7 @@ private fun Arrows(model: RemoteDesktopModel, refused: (String) -> Unit, haptic:
 
 @Composable
 private fun Mini(label: String, active: Boolean = false, onClick: () -> Unit) {
-    Box(Modifier.widthIn(min = 30.dp).height(26.dp).background(if (active) KAccent else KSpecial, RoundedCornerShape(6.dp))
+    Box(Modifier.widthIn(min = 30.dp).height(26.dp).background(if (active) KAccent else KSpecial, ContinuousShape(6.dp))
         .clickable(onClick = onClick).padding(horizontal = 8.dp), contentAlignment = Alignment.Center) {
         Text(label, color = if (active) Color.White else KForeground, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
     }
@@ -379,7 +380,7 @@ private fun Mini(label: String, active: Boolean = false, onClick: () -> Unit) {
 
 @Composable
 private fun Action(label: String, tag: String, enabled: Boolean = true, fill: Color = KSpecial, onClick: () -> Unit) {
-    Box(Modifier.height(26.dp).background(fill.copy(alpha = if (enabled) fill.alpha else fill.alpha * 0.4f), RoundedCornerShape(6.dp))
+    Box(Modifier.height(26.dp).background(fill.copy(alpha = if (enabled) fill.alpha else fill.alpha * 0.4f), ContinuousShape(6.dp))
         .clickable(enabled = enabled, onClick = onClick).padding(horizontal = 10.dp).testTag(tag), contentAlignment = Alignment.Center) {
         Text(label, color = (if (fill == KSpecial) KForeground else Color.White).copy(alpha = if (enabled) 1f else 0.45f),
             fontSize = 11.5.sp, fontWeight = FontWeight.Medium)
@@ -388,7 +389,7 @@ private fun Action(label: String, tag: String, enabled: Boolean = true, fill: Co
 
 @Composable
 private fun RowScope.CharKey(raw: String, upper: Boolean, onTap: (String) -> Unit) {
-    Box(Modifier.weight(1f).fillMaxHeight().background(KLetter, RoundedCornerShape(6.dp)).clickable { onTap(raw) }
+    Box(Modifier.weight(1f).fillMaxHeight().background(KLetter, ContinuousShape(6.dp)).clickable { onTap(raw) }
         .testTag("landscape-kb-key-$raw"), contentAlignment = Alignment.Center) {
         Text(if (upper) raw.uppercase() else raw, color = KForeground, fontSize = 15.sp, fontWeight = FontWeight.Medium)
     }
@@ -396,7 +397,7 @@ private fun RowScope.CharKey(raw: String, upper: Boolean, onTap: (String) -> Uni
 
 @Composable
 private fun Special(label: String, width: Int, tag: String, active: Boolean = false, onClick: () -> Unit) {
-    Box(Modifier.widthIn(min = width.dp).fillMaxHeight().background(if (active) KAccent else KSpecial, RoundedCornerShape(7.dp))
+    Box(Modifier.widthIn(min = width.dp).fillMaxHeight().background(if (active) KAccent else KSpecial, ContinuousShape(7.dp))
         .clickable(onClick = onClick).padding(horizontal = 4.dp).testTag(tag), contentAlignment = Alignment.Center) {
         Text(label, color = if (active) Color.White else KForeground, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
     }

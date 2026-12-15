@@ -1,5 +1,6 @@
 package cc.ninevibe.android.account
 
+import cc.ninevibe.android.design.ContinuousShape
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -21,7 +22,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -177,7 +177,7 @@ private fun CreateCard(hasComputers: Boolean, error: String?, onEnable: () -> Un
     val c = Hub.colors
     Column(Modifier.fillMaxWidth().accountCard(c).padding(18.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.size(42.dp).clip(RoundedCornerShape(12.dp)).background(c.background).border(0.7.dp, c.border, RoundedCornerShape(12.dp)), contentAlignment = Alignment.Center) {
+            Box(Modifier.size(42.dp).clip(ContinuousShape(12.dp)).background(c.background).border(0.7.dp, c.border, ContinuousShape(12.dp)), contentAlignment = Alignment.Center) {
                 Icon(Icons.Default.Lock, null, tint = c.foreground.copy(alpha = if (hasComputers) 1f else 0.62f), modifier = Modifier.size(20.dp))
             }
             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -194,7 +194,7 @@ private fun CreateCard(hasComputers: Boolean, error: String?, onEnable: () -> Un
             CapsuleButton(stringResource(R.string.ac_sync_enable), Modifier.fillMaxWidth(), icon = Icons.Default.CloudUpload, onClick = onEnable)
             error?.let { Text(it, fontSize = 12.sp, color = dangerColor(c.isLight)) }
         } else {
-            Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(c.background).border(0.6.dp, c.border, RoundedCornerShape(16.dp)).padding(14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Column(Modifier.fillMaxWidth().clip(ContinuousShape(16.dp)).background(c.background).border(0.6.dp, c.border, ContinuousShape(16.dp)).padding(14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.Top) {
                     Icon(Icons.Default.Info, null, tint = c.muted, modifier = Modifier.padding(top = 1.dp).size(14.dp))
                     Text(stringResource(R.string.ac_sync_need_computer), fontSize = 12.sp, color = c.muted)
@@ -298,23 +298,23 @@ private fun EnabledCards(
         }
         if (status is CloudSyncStatus.Error) {
             val orange = Color(0xFFFF9500)
-            Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(orange.copy(alpha = 0.10f)).border(0.7.dp, orange.copy(alpha = 0.26f), RoundedCornerShape(14.dp)).padding(12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.fillMaxWidth().clip(ContinuousShape(14.dp)).background(orange.copy(alpha = 0.10f)).border(0.7.dp, orange.copy(alpha = 0.26f), ContinuousShape(14.dp)).padding(12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 Icon(Icons.Default.Warning, null, tint = orange, modifier = Modifier.size(14.dp))
                 Text(cloudErrorText(status), fontSize = 12.sp, color = c.foreground.copy(alpha = 0.9f))
             }
         }
         if (!vaultHasContent) {
-            Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(c.background).border(0.6.dp, c.border, RoundedCornerShape(16.dp)).padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(Modifier.fillMaxWidth().clip(ContinuousShape(16.dp)).background(c.background).border(0.6.dp, c.border, ContinuousShape(16.dp)).padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(stringResource(R.string.ac_empty_vault_note), fontSize = 12.sp, color = c.foreground.copy(alpha = 0.86f))
                 CapsuleButton(stringResource(R.string.ac_add_computer), filled = false, height = 30.dp, icon = Icons.Default.QrCodeScanner) { model.requestAddComputer() }
             }
         } else if (model.computers.isEmpty() && cloud.workspaceCount > 0) {
-            Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(c.background).border(0.6.dp, c.border, RoundedCornerShape(16.dp)).padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(Modifier.fillMaxWidth().clip(ContinuousShape(16.dp)).background(c.background).border(0.6.dp, c.border, ContinuousShape(16.dp)).padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(stringResource(R.string.ac_ready_ws_note), fontSize = 12.sp, color = c.foreground.copy(alpha = 0.88f))
                 CapsuleButton(stringResource(R.string.ac_add_computer), filled = false, height = 30.dp, icon = Icons.Default.Laptop) { model.requestAddComputer() }
             }
         }
-        Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(c.background).border(0.6.dp, c.border, RoundedCornerShape(16.dp)).padding(14.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
+        Column(Modifier.fillMaxWidth().clip(ContinuousShape(16.dp)).background(c.background).border(0.6.dp, c.border, ContinuousShape(16.dp)).padding(14.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
             MetaRow(stringResource(R.string.ac_vault_id), "#${key.shortFingerprint}")
             HorizontalDivider(color = c.border.copy(alpha = 0.5f), thickness = 0.5.dp)
             MetaRow(stringResource(R.string.ac_synced_computers), "${cloud.computerCount}")
@@ -343,7 +343,7 @@ private fun EnabledCards(
             Text(stringResource(R.string.ac_sync_key), fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = c.foreground)
             Text(stringResource(R.string.ac_sync_key_warn), fontSize = 12.sp, color = c.muted)
         }
-        Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(c.background).border(0.7.dp, c.border, RoundedCornerShape(16.dp)).padding(horizontal = 14.dp, vertical = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.fillMaxWidth().clip(ContinuousShape(16.dp)).background(c.background).border(0.7.dp, c.border, ContinuousShape(16.dp)).padding(horizontal = 14.dp, vertical = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(if (reveal) key.formatted else "9VSYNC-•••••-•••••-•••••-…-${key.shortFingerprint}", Modifier.weight(1f), fontSize = 12.sp, fontFamily = FontFamily.Monospace, color = c.foreground, maxLines = if (reveal) 3 else 1)
             Icon(if (reveal) Icons.Default.VisibilityOff else Icons.Default.Visibility, stringResource(if (reveal) R.string.ac_hide else R.string.ac_reveal), tint = c.muted, modifier = Modifier.size(30.dp).clip(CircleShape).clickable { setReveal(!reveal) }.padding(5.dp))
         }
@@ -356,7 +356,7 @@ private fun EnabledCards(
         if (showQr) {
             val qr = remember(key.formatted) { qrBitmap(key.formatted) }
             Column(Modifier.fillMaxWidth().padding(top = 4.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Image(qr, null, Modifier.size(200.dp).clip(RoundedCornerShape(16.dp)).background(Color.White).padding(12.dp), filterQuality = androidx.compose.ui.graphics.FilterQuality.None)
+                Image(qr, null, Modifier.size(200.dp).clip(ContinuousShape(16.dp)).background(Color.White).padding(12.dp), filterQuality = androidx.compose.ui.graphics.FilterQuality.None)
                 Text(stringResource(R.string.ac_scan_other), fontSize = 12.sp, color = c.muted)
             }
         }

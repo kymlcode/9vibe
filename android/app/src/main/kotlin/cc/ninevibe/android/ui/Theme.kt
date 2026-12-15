@@ -1,6 +1,7 @@
 package cc.ninevibe.android.ui
 
 import android.app.Activity
+import android.graphics.drawable.ColorDrawable
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
@@ -8,8 +9,11 @@ import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.SideEffect
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalView
 import androidx.core.view.WindowCompat
+import cc.ninevibe.android.design.VibeShapes
+import cc.ninevibe.android.design.VibeType
 import cc.ninevibe.android.look.FoldTracker
 import cc.ninevibe.android.look.LocalFoldState
 import cc.ninevibe.android.look.LocalLook
@@ -34,7 +38,11 @@ fun VibeTheme(model: AppModel, content: @Composable () -> Unit) {
     SideEffect {
         val window = (view.context as? Activity)?.window ?: return@SideEffect
         WindowCompat.getInsetsController(window, view).apply { isAppearanceLightStatusBars = c.isLight; isAppearanceLightNavigationBars = c.isLight }
+        // Behind the app: its own background, so a resize or the keyboard never shows the launch colour of the other look.
+        window.setBackgroundDrawable(ColorDrawable(c.background.toArgb()))
     }
     val fold = FoldTracker.rememberState()
-    CompositionLocalProvider(LocalHubColors provides c, LocalLook provides look, LocalFoldState provides fold) { MaterialTheme(colorScheme = scheme, content = content) }
+    CompositionLocalProvider(LocalHubColors provides c, LocalLook provides look, LocalFoldState provides fold) {
+        MaterialTheme(colorScheme = scheme, typography = VibeType.material(), shapes = VibeShapes, content = content)
+    }
 }

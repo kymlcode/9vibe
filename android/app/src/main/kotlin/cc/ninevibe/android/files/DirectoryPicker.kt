@@ -1,5 +1,6 @@
 package cc.ninevibe.android.files
 
+import cc.ninevibe.android.design.ContinuousShape
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -21,7 +22,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -116,13 +116,13 @@ fun DirectoryPickerSheet(session: ComputerSession, onDismiss: () -> Unit, onChoo
                     if (i > 0) Icon(Icons.Default.ChevronRight, null, tint = c.muted, modifier = Modifier.size(12.dp))
                     val last = i == crumbs.lastIndex
                     Text(label, fontSize = 12.sp, fontWeight = if (last) FontWeight.SemiBold else FontWeight.Normal, color = if (last) c.foreground else c.muted, maxLines = 1,
-                        modifier = Modifier.clip(RoundedCornerShape(4.dp)).clickable { scope.launch { load(path) } }.padding(horizontal = 3.dp, vertical = 4.dp))
+                        modifier = Modifier.clip(ContinuousShape(4.dp)).clickable { scope.launch { load(path) } }.padding(horizontal = 3.dp, vertical = 4.dp))
                 }
             }
         }
         Row(
-            Modifier.fillMaxWidth().padding(horizontal = 14.dp).padding(bottom = 10.dp).height(36.dp).clip(RoundedCornerShape(8.dp)).background(c.elevated)
-                .border(BorderStroke(1.dp, c.border), RoundedCornerShape(8.dp)).padding(horizontal = 12.dp),
+            Modifier.fillMaxWidth().padding(horizontal = 14.dp).padding(bottom = 10.dp).height(36.dp).clip(ContinuousShape(8.dp)).background(c.elevated)
+                .border(BorderStroke(1.dp, c.border), ContinuousShape(8.dp)).padding(horizontal = 12.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Icon(Icons.Default.Search, null, tint = c.muted, modifier = Modifier.size(17.dp))
@@ -142,7 +142,7 @@ fun DirectoryPickerSheet(session: ComputerSession, onDismiss: () -> Unit, onChoo
                 recent.forEach { ws ->
                     val path = ws.path ?: return@forEach
                     Row(
-                        Modifier.widthIn(max = 170.dp).clip(RoundedCornerShape(8.dp)).background(c.surface).border(BorderStroke(1.dp, c.border), RoundedCornerShape(8.dp))
+                        Modifier.widthIn(max = 170.dp).clip(ContinuousShape(8.dp)).background(c.surface).border(BorderStroke(1.dp, c.border), ContinuousShape(8.dp))
                             .clickable { scope.launch { load(path) } }.padding(horizontal = 10.dp, vertical = 7.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
@@ -180,7 +180,7 @@ fun DirectoryPickerSheet(session: ComputerSession, onDismiss: () -> Unit, onChoo
             if (currentPath.isNotEmpty()) Text(currentPath, fontSize = 11.sp, fontFamily = FontFamily.Monospace, color = c.muted, maxLines = 1, overflow = TextOverflow.StartEllipsis)
             val enabled = !creating && currentPath.isNotEmpty()
             Box(
-                Modifier.fillMaxWidth().height(44.dp).clip(RoundedCornerShape(10.dp)).background(c.accent.copy(alpha = if (currentPath.isEmpty()) 0.4f else 1f))
+                Modifier.fillMaxWidth().height(44.dp).clip(ContinuousShape(10.dp)).background(c.accent.copy(alpha = if (currentPath.isEmpty()) 0.4f else 1f))
                     .clickable(enabled = enabled) {
                         if (currentPath.isEmpty()) return@clickable
                         creating = true

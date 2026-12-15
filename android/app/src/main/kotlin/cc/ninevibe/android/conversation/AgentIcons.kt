@@ -1,5 +1,6 @@
 package cc.ninevibe.android.conversation
 
+import cc.ninevibe.android.design.ContinuousShape
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
@@ -17,7 +18,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.CheckCircle
@@ -105,12 +105,12 @@ fun AgentIcon(brand: AgentBrand, size: Dp = 16.dp, modifier: Modifier = Modifier
             AgentBrand.Gemini -> Canvas(Modifier.size(size)) {
                 fitPath(GeminiPath, 0f, 0f, 24f, 24f, brush = Brush.linearGradient(listOf(Color(0xFF4285F4), Color(0xFF9B72CB), Color(0xFFD96570)), Offset.Zero, Offset(this.size.width, this.size.height)))
             }
-            AgentBrand.Kimi -> Box(Modifier.size(size).clip(RoundedCornerShape(4.dp)).background((if (dark) Color.White else Color.Black).copy(alpha = if (dark) 0.14f else 0.08f)), contentAlignment = Alignment.Center) {
+            AgentBrand.Kimi -> Box(Modifier.size(size).clip(ContinuousShape(4.dp)).background((if (dark) Color.White else Color.Black).copy(alpha = if (dark) 0.14f else 0.08f)), contentAlignment = Alignment.Center) {
                 Text("K", fontSize = (size.value * 0.62f).sp, fontWeight = FontWeight.Black, color = if (dark) Color.White else Color.Black)
             }
             AgentBrand.Omp, AgentBrand.Pi, AgentBrand.Devin, AgentBrand.Hermes ->
                 Icon(Icons.Default.AutoAwesome, null, tint = if (dark) Color.White.copy(alpha = 0.88f) else Color.Black.copy(alpha = 0.82f), modifier = Modifier.size(size * 0.76f))
-            AgentBrand.Terminal -> Box(Modifier.size(size).clip(RoundedCornerShape(4.dp)).background((if (dark) Color.White else Color.Black).copy(alpha = 0.14f)), contentAlignment = Alignment.Center) {
+            AgentBrand.Terminal -> Box(Modifier.size(size).clip(ContinuousShape(4.dp)).background((if (dark) Color.White else Color.Black).copy(alpha = 0.14f)), contentAlignment = Alignment.Center) {
                 Text(">_", fontSize = (size.value * 0.5f).sp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace, color = (if (dark) Color.White else Color.Black).copy(alpha = 0.9f))
             }
         }

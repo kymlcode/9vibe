@@ -1,5 +1,6 @@
 package cc.ninevibe.android.desktop
 
+import cc.ninevibe.android.design.ContinuousShape
 import android.graphics.SurfaceTexture
 import android.view.HapticFeedbackConstants
 import android.view.Surface
@@ -380,8 +381,8 @@ private fun enterImmersive(model: RemoteDesktopModel, ui: DesktopUi) {
 @Composable
 private fun LandscapeRail(model: RemoteDesktopModel, ui: DesktopUi) {
     Column(Modifier.padding(end = 6.dp, top = 6.dp, bottom = 6.dp).width(48.dp).fillMaxHeight()
-        .background(Tone.elevated.copy(alpha = 0.95f), RoundedCornerShape(24.dp))
-        .border(1.dp, Tone.border, RoundedCornerShape(24.dp))
+        .background(Tone.elevated.copy(alpha = 0.95f), ContinuousShape(24.dp))
+        .border(1.dp, Tone.border, ContinuousShape(24.dp))
         .padding(vertical = 9.dp).testTag("desktop-landscape-right-rail"),
         horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Box(Modifier.size(36.dp).background(Tone.surface, CircleShape).border(0.8.dp, Tone.border, CircleShape)
@@ -587,7 +588,7 @@ private fun Loader(notice: Notice) {
 
 @Composable
 private fun Card(glyph: String, title: String, detail: String, extra: String?, retry: () -> Unit) {
-    M3Surface(Modifier.widthIn(max = 380.dp).padding(24.dp), shape = RoundedCornerShape(16.dp), color = Tone.elevated.copy(alpha = 0.96f)) {
+    M3Surface(Modifier.widthIn(max = 380.dp).padding(24.dp), shape = ContinuousShape(16.dp), color = Tone.elevated.copy(alpha = 0.96f)) {
         Column(Modifier.padding(22.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Column(Modifier.testTag("desktop-status"), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(glyph, color = Tone.muted, fontSize = 34.sp)
@@ -604,8 +605,8 @@ private fun Card(glyph: String, title: String, detail: String, extra: String?, r
 private fun AccessibilityBanner(model: RemoteDesktopModel, modifier: Modifier) {
     val view = LocalView.current
     Row(modifier.padding(horizontal = 12.dp).padding(top = 8.dp)
-        .background(Tone.elevated.copy(alpha = 0.96f), RoundedCornerShape(14.dp))
-        .border(0.9.dp, Color(0xFFFF9500).copy(alpha = 0.45f), RoundedCornerShape(14.dp))
+        .background(Tone.elevated.copy(alpha = 0.96f), ContinuousShape(14.dp))
+        .border(0.9.dp, Color(0xFFFF9500).copy(alpha = 0.45f), ContinuousShape(14.dp))
         .padding(horizontal = 12.dp, vertical = 8.dp).testTag("desktop-accessibility-banner"),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         Text("🛡", color = Color(0xFFFF9500), fontSize = 13.sp)
@@ -624,7 +625,7 @@ private fun StatsReadout(model: RemoteDesktopModel, modifier: Modifier) {
     val s = model.stats ?: return
     @Composable fun line(text: String, alpha: Float = 1f) =
         Text(text, color = Color.White.copy(alpha = alpha), fontSize = 10.5.sp, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Medium)
-    Column(modifier.background(Color.Black.copy(alpha = 0.6f), RoundedCornerShape(8.dp)).padding(horizontal = 8.dp, vertical = 5.dp)
+    Column(modifier.background(Color.Black.copy(alpha = 0.6f), ContinuousShape(8.dp)).padding(horizontal = 8.dp, vertical = 5.dp)
         .testTag("desktop-stats-readout"), verticalArrangement = Arrangement.spacedBy(1.dp)) {
         line(s.rateText)
         s.delayMs?.let { line(stringResource(R.string.dk_delay, it)) }
@@ -1052,7 +1053,7 @@ private fun KeyRow(model: RemoteDesktopModel) {
 
 @Composable
 private fun KeyCap(label: String, tag: String, active: Boolean = false, onClick: () -> Unit) {
-    val shape = RoundedCornerShape(7.dp)
+    val shape = ContinuousShape(7.dp)
     Box(Modifier.heightIn(min = 34.dp).widthIn(min = 40.dp)
         .background(if (active) Tone.accent else Tone.elevated, shape)
         .then(if (active) Modifier else Modifier.border(0.8.dp, Tone.border, shape))

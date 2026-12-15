@@ -1,5 +1,6 @@
 package cc.ninevibe.android.files
 
+import cc.ninevibe.android.design.ContinuousShape
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -25,7 +26,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
@@ -266,7 +266,7 @@ private fun ImageBody(image: DecodedImage, name: String) {
         if (image.wasShrunk) Text(
             stringResource(R.string.fl_reduced, image.originalWidth, image.originalHeight),
             fontSize = 12.sp, color = c.foreground, textAlign = TextAlign.Center,
-            modifier = Modifier.align(Alignment.BottomCenter).padding(16.dp).clip(RoundedCornerShape(8.dp)).background(c.surface.copy(alpha = 0.92f)).padding(8.dp),
+            modifier = Modifier.align(Alignment.BottomCenter).padding(16.dp).clip(ContinuousShape(8.dp)).background(c.surface.copy(alpha = 0.92f)).padding(8.dp),
         )
     }
 }

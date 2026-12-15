@@ -1,5 +1,7 @@
 package cc.ninevibe.android.settings
 
+import cc.ninevibe.android.design.TaoVertical
+import cc.ninevibe.android.design.ContinuousShape
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -17,7 +19,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
@@ -111,7 +112,7 @@ internal fun FontPane(look: LookSettings) {
     fun ansi(i: Int) = argb(term.previewColor(i, keep))
     val haptics = LocalHapticFeedback.current
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(start = 20.dp, end = 20.dp, top = 16.dp, bottom = 44.dp), verticalArrangement = Arrangement.spacedBy(20.dp)) {
-        Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).border(0.8.dp, c.border.copy(alpha = 0.65f), RoundedCornerShape(24.dp))) {
+        Column(Modifier.fillMaxWidth().clip(ContinuousShape(24.dp)).border(0.8.dp, c.border.copy(alpha = 0.65f), ContinuousShape(24.dp))) {
             Row(Modifier.fillMaxWidth().background(argb(term.surface)).padding(horizontal = 14.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 listOf(1, 3, 2).forEach { Box(Modifier.size(9.dp).clip(CircleShape).background(ansi(it))) }
                 Box(Modifier.weight(1f))
@@ -149,7 +150,7 @@ internal fun FontPane(look: LookSettings) {
                     LookSettings.FONT_PRESETS.forEach { preset ->
                         val active = look.fontSize == preset
                         Box(
-                            Modifier.weight(1f).clip(RoundedCornerShape(10.dp)).background(if (active) c.accent else c.background)
+                            Modifier.weight(1f).clip(ContinuousShape(10.dp)).background(if (active) c.accent else c.background)
                                 .clickable { haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove); look.chooseFontSize(preset) }.padding(vertical = 8.dp),
                             contentAlignment = Alignment.Center,
                         ) { Text("$preset", fontSize = 12.sp, fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium, color = if (active) Color.White else c.foreground) }
@@ -169,7 +170,7 @@ internal fun AboutPane(look: LookSettings) {
     var licences by remember { mutableStateOf(false) }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(start = 20.dp, end = 20.dp, top = 16.dp, bottom = 44.dp), verticalArrangement = Arrangement.spacedBy(20.dp)) {
         Column(Modifier.fillMaxWidth().padding(vertical = 8.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(stringResource(R.string.app_name), fontSize = 30.sp, fontWeight = FontWeight.Bold, color = c.foreground)
+            TaoVertical(c.isLight, 64.dp)
             Text(stringResource(R.string.ab_tagline), fontSize = 13.sp, fontWeight = FontWeight.Medium, color = c.muted)
         }
         SettingsSection(title = stringResource(R.string.ab_app)) {

@@ -1,5 +1,6 @@
 package cc.ninevibe.android.desktop
 
+import cc.ninevibe.android.design.ContinuousShape
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -22,7 +23,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Keyboard
 import androidx.compose.material.icons.filled.KeyboardHide
@@ -173,7 +173,7 @@ internal fun FlexTrackpadDeck(model: RemoteDesktopModel, controlling: Boolean, k
             DeckKey("⌫") { key("backspace") }
             DeckKey("↵") { key("enter") }
         }
-        val shape = RoundedCornerShape(16.dp)
+        val shape = ContinuousShape(16.dp)
         Box(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 12.dp).clip(shape).background(c.elevated.copy(alpha = 0.92f)).border(1.dp, c.border, shape)) {
             TrackpadSurface(model, controlling)
             Column(Modifier.align(Alignment.Center), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -197,7 +197,7 @@ internal fun FlexTrackpadDeck(model: RemoteDesktopModel, controlling: Boolean, k
 @Composable
 private fun DeckKey(label: String, armed: Boolean = false, onClick: () -> Unit) {
     val c = Tone
-    val shape = RoundedCornerShape(8.dp)
+    val shape = ContinuousShape(8.dp)
     Box(
         Modifier.heightIn(min = 28.dp).widthIn(min = 32.dp).clip(shape).background(if (armed) c.accent else c.elevated).border(0.7.dp, c.border, shape)
             .clickable(onClick = onClick).padding(horizontal = 7.dp),
@@ -208,7 +208,7 @@ private fun DeckKey(label: String, armed: Boolean = false, onClick: () -> Unit) 
 @Composable
 private fun DeckButton(title: String?, modifier: Modifier, active: Boolean = false, icon: androidx.compose.ui.graphics.vector.ImageVector? = null, description: String? = null, onClick: () -> Unit) {
     val c = Tone
-    val shape = RoundedCornerShape(11.dp)
+    val shape = ContinuousShape(11.dp)
     Box(
         modifier.height(38.dp).clip(shape).background(if (active) c.accent else c.elevated).border(0.8.dp, c.border, shape).clickable(onClick = onClick),
         contentAlignment = Alignment.Center,

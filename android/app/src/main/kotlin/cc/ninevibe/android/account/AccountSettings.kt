@@ -1,5 +1,7 @@
 package cc.ninevibe.android.account
 
+import cc.ninevibe.android.design.TaoHorizontal
+import cc.ninevibe.android.design.ContinuousShape
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -21,7 +23,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
@@ -195,7 +196,7 @@ private fun PaneBanner(text: String, isError: Boolean, onDismiss: () -> Unit) {
     val c = Hub.colors
     val tint = if (isError) dangerColor(c.isLight) else Color(0xFF16A34A)
     Row(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(tint.copy(alpha = if (c.isLight) 0.08f else 0.14f)).border(0.8.dp, tint.copy(alpha = 0.28f), RoundedCornerShape(16.dp)).padding(14.dp),
+        Modifier.fillMaxWidth().clip(ContinuousShape(16.dp)).background(tint.copy(alpha = if (c.isLight) 0.08f else 0.14f)).border(0.8.dp, tint.copy(alpha = 0.28f), ContinuousShape(16.dp)).padding(14.dp),
         horizontalArrangement = Arrangement.spacedBy(9.dp), verticalAlignment = Alignment.Top,
     ) {
         Icon(if (isError) Icons.Default.Warning else Icons.Default.CheckCircle, null, tint = tint, modifier = Modifier.padding(top = 1.dp).size(16.dp))
@@ -208,14 +209,14 @@ private fun PaneBanner(text: String, isError: Boolean, onDismiss: () -> Unit) {
 private fun SignedOutCard(model: AppModel) {
     val c = Hub.colors
     Column(Modifier.fillMaxWidth().accountCard(c).padding(20.dp), verticalArrangement = Arrangement.spacedBy(18.dp)) {
-        Text(stringResource(R.string.app_name), fontSize = 22.sp, fontWeight = FontWeight.Bold, color = c.foreground)
+        TaoHorizontal(c.isLight, 24.dp)
         Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
             Text(stringResource(R.string.ac_account_title), fontSize = 19.sp, fontWeight = FontWeight.SemiBold, color = c.foreground)
             Text(stringResource(R.string.ac_signed_out_blurb), fontSize = 13.sp, color = c.muted)
         }
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             PROVIDERS.forEach { p ->
-                Box(Modifier.size(36.dp).clip(RoundedCornerShape(10.dp)).background(c.background).border(0.7.dp, c.border, RoundedCornerShape(10.dp)), contentAlignment = Alignment.Center) { AuthProviderGlyph(p, 16.dp) }
+                Box(Modifier.size(36.dp).clip(ContinuousShape(10.dp)).background(c.background).border(0.7.dp, c.border, ContinuousShape(10.dp)), contentAlignment = Alignment.Center) { AuthProviderGlyph(p, 16.dp) }
             }
         }
         CapsuleButton(stringResource(R.string.ac_sign_in_up), Modifier.fillMaxWidth(), height = 50.dp) { model.openAuthSheet() }
@@ -260,7 +261,7 @@ private fun ConnectedAccounts(model: AppModel, busy: AuthProviderKind?, onLinkEm
                 val identity = linked[p]
                 if (i > 0) Box(Modifier.padding(start = 62.dp).fillMaxWidth().height(0.5.dp).background(c.border.copy(alpha = 0.5f)))
                 Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 13.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Box(Modifier.size(34.dp).clip(RoundedCornerShape(10.dp)).background(c.background).border(0.6.dp, c.border, RoundedCornerShape(10.dp)), contentAlignment = Alignment.Center) { AuthProviderGlyph(p, 16.dp) }
+                    Box(Modifier.size(34.dp).clip(ContinuousShape(10.dp)).background(c.background).border(0.6.dp, c.border, ContinuousShape(10.dp)), contentAlignment = Alignment.Center) { AuthProviderGlyph(p, 16.dp) }
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             Text(providerName(p), fontSize = 14.sp, fontWeight = FontWeight.Medium, color = c.foreground)
@@ -333,7 +334,7 @@ private fun DevicesCard(model: AppModel, onSignOutOthers: () -> Unit, onRevoke: 
             sessions.forEachIndexed { i, s ->
                 if (i > 0) Box(Modifier.padding(start = 62.dp).fillMaxWidth().height(0.5.dp).background(c.border.copy(alpha = 0.5f)))
                 Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 13.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Box(Modifier.size(34.dp).clip(RoundedCornerShape(10.dp)).background(c.background).border(0.6.dp, c.border, RoundedCornerShape(10.dp)), contentAlignment = Alignment.Center) {
+                    Box(Modifier.size(34.dp).clip(ContinuousShape(10.dp)).background(c.background).border(0.6.dp, c.border, ContinuousShape(10.dp)), contentAlignment = Alignment.Center) {
                         Icon(platformIcon(s.platform), null, tint = c.foreground.copy(alpha = 0.78f), modifier = Modifier.size(16.dp))
                     }
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {

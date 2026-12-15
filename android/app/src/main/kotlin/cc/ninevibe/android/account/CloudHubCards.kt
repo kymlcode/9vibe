@@ -1,5 +1,7 @@
 package cc.ninevibe.android.account
 
+import cc.ninevibe.android.design.TaoMark
+import cc.ninevibe.android.design.ContinuousShape
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -19,7 +21,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
@@ -63,7 +64,7 @@ private const val DOWNLOAD_URL = "https://9vibe.cc/download"
 @Composable
 fun SignInRequiredBanner(model: AppModel, modifier: Modifier = Modifier) {
     val c = Hub.colors
-    Column(modifier.fillMaxWidth().clip(RoundedCornerShape(22.dp)).background(c.elevated).border(0.6.dp, c.border, RoundedCornerShape(22.dp)).padding(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+    Column(modifier.fillMaxWidth().clip(ContinuousShape(22.dp)).background(c.elevated).border(0.6.dp, c.border, ContinuousShape(22.dp)).padding(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
             Icon(Icons.Default.Lock, null, tint = c.accent, modifier = Modifier.size(18.dp))
             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -92,7 +93,7 @@ fun EmptyComputersView(model: AppModel) {
             }
         }
         Row(
-            Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(c.elevated).border(0.6.dp, c.border, RoundedCornerShape(20.dp)).clickable { model.openCloudSyncSettings() }.padding(horizontal = 16.dp, vertical = 13.dp),
+            Modifier.fillMaxWidth().clip(ContinuousShape(20.dp)).background(c.elevated).border(0.6.dp, c.border, ContinuousShape(20.dp)).clickable { model.openCloudSyncSettings() }.padding(horizontal = 16.dp, vertical = 13.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically,
         ) {
             Icon(Icons.Default.CloudDownload, null, tint = c.foreground.copy(alpha = 0.76f), modifier = Modifier.size(24.dp))
@@ -108,7 +109,7 @@ fun EmptyComputersView(model: AppModel) {
 @Composable
 private fun CardBox(content: @Composable () -> Unit) {
     val c = Hub.colors
-    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(22.dp)).background(c.elevated).border(0.6.dp, c.border, RoundedCornerShape(22.dp)).padding(horizontal = 22.dp, vertical = 24.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(14.dp)) { content() }
+    Column(Modifier.fillMaxWidth().clip(ContinuousShape(22.dp)).background(c.elevated).border(0.6.dp, c.border, ContinuousShape(22.dp)).padding(horizontal = 22.dp, vertical = 24.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(14.dp)) { content() }
 }
 
 @Composable
@@ -135,7 +136,7 @@ private fun PreviouslyPairedCard(model: AppModel) {
 @Composable
 private fun ConnectableHostsCard(model: AppModel, hosts: List<AuthLinkedHost>) {
     val c = Hub.colors
-    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(22.dp)).background(c.elevated).border(0.6.dp, c.border, RoundedCornerShape(22.dp)).padding(18.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+    Column(Modifier.fillMaxWidth().clip(ContinuousShape(22.dp)).background(c.elevated).border(0.6.dp, c.border, ContinuousShape(22.dp)).padding(18.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                 Text(stringResource(R.string.ac_linked_computers), fontSize = 17.sp, fontWeight = FontWeight.SemiBold, color = c.foreground)
@@ -149,7 +150,7 @@ private fun ConnectableHostsCard(model: AppModel, hosts: List<AuthLinkedHost>) {
                 val busy = model.connectingCloudHostHead == host.apiKeyHead
                 Row(Modifier.fillMaxWidth().padding(vertical = 11.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
                     Box {
-                        Icon(Icons.Default.DesktopMac, null, tint = c.foreground.copy(alpha = 0.86f), modifier = Modifier.size(30.dp).clip(RoundedCornerShape(8.dp)).background(c.foreground.copy(alpha = 0.06f)).padding(5.dp))
+                        Icon(Icons.Default.DesktopMac, null, tint = c.foreground.copy(alpha = 0.86f), modifier = Modifier.size(30.dp).clip(ContinuousShape(8.dp)).background(c.foreground.copy(alpha = 0.06f)).padding(5.dp))
                         Box(Modifier.align(Alignment.BottomEnd).size(7.dp).clip(CircleShape).background(if (host.isOnline) Color(0xFF34C759) else c.muted.copy(alpha = 0.5f)))
                     }
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -169,7 +170,7 @@ private fun ConnectableHostsCard(model: AppModel, hosts: List<AuthLinkedHost>) {
         }
         model.cloudConnectError?.takeIf { it.isNotEmpty() }?.let { Text(it, fontSize = 12.sp, color = c.muted) }
         Row(
-            Modifier.fillMaxWidth().height(38.dp).clip(RoundedCornerShape(12.dp)).background(c.foreground.copy(alpha = 0.05f)).border(0.6.dp, c.border.copy(alpha = 0.7f), RoundedCornerShape(12.dp)).clickable { model.requestAddComputer() },
+            Modifier.fillMaxWidth().height(38.dp).clip(ContinuousShape(12.dp)).background(c.foreground.copy(alpha = 0.05f)).border(0.6.dp, c.border.copy(alpha = 0.7f), ContinuousShape(12.dp)).clickable { model.requestAddComputer() },
             horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically,
         ) {
             Icon(Icons.Default.QrCodeScanner, null, tint = c.foreground.copy(alpha = 0.75f), modifier = Modifier.size(15.dp))
@@ -198,7 +199,7 @@ private fun StepBadge(step: Int, title: String, completed: Boolean, active: Bool
     val c = Hub.colors
     val violet = if (c.isLight) Color(139, 70, 246) else Color(161, 95, 252)
     Row(horizontalArrangement = Arrangement.spacedBy(7.dp), verticalAlignment = Alignment.CenterVertically) {
-        Box(Modifier.size(18.dp).clip(RoundedCornerShape(3.dp)).background(if (completed) violet else Color.Transparent).border(1.dp, if (active || completed) violet else c.border, RoundedCornerShape(3.dp)), contentAlignment = Alignment.Center) {
+        Box(Modifier.size(18.dp).clip(ContinuousShape(3.dp)).background(if (completed) violet else Color.Transparent).border(1.dp, if (active || completed) violet else c.border, ContinuousShape(3.dp)), contentAlignment = Alignment.Center) {
             if (completed) Icon(Icons.Default.Check, null, tint = Color.White, modifier = Modifier.size(12.dp)) else Text("$step", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = if (active) c.foreground else c.muted)
         }
         Text(title, fontSize = 12.sp, fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium, color = if (active) c.foreground else c.muted, maxLines = 1)
@@ -212,12 +213,15 @@ fun InstallGuideCard(onReadyToPair: () -> Unit) {
     val context = LocalContext.current
     var copied by remember { mutableStateOf(false) }
     LaunchedEffect(copied) { if (copied) { delay(2000); copied = false } }
-    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(c.elevated).border(0.6.dp, c.border, RoundedCornerShape(24.dp))) {
+    Column(Modifier.fillMaxWidth().clip(ContinuousShape(24.dp)).background(c.elevated).border(0.6.dp, c.border, ContinuousShape(24.dp))) {
         Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(15.dp)) {
-            Text(stringResource(R.string.ac_install_title), fontSize = 19.sp, fontWeight = FontWeight.SemiBold, color = c.foreground)
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(11.dp)) {
+                TaoMark(c.isLight, 28.dp)
+                Text(stringResource(R.string.ac_install_title), fontSize = 19.sp, fontWeight = FontWeight.SemiBold, color = c.foreground)
+            }
             Text(stringResource(R.string.ac_install_body), fontSize = 13.sp, color = c.muted)
             Row(
-                Modifier.fillMaxWidth().height(46.dp).clip(RoundedCornerShape(14.dp)).background(c.background).border(0.8.dp, c.border, RoundedCornerShape(14.dp)).padding(start = 14.dp, end = 10.dp),
+                Modifier.fillMaxWidth().height(46.dp).clip(ContinuousShape(14.dp)).background(c.background).border(0.8.dp, c.border, ContinuousShape(14.dp)).padding(start = 14.dp, end = 10.dp),
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 Text(DOWNLOAD_URL, Modifier.weight(1f), fontSize = 14.sp, fontWeight = FontWeight.Medium, fontFamily = FontFamily.Monospace, color = c.foreground, maxLines = 1, overflow = TextOverflow.Ellipsis)

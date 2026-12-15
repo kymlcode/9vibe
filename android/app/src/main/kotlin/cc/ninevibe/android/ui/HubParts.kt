@@ -1,5 +1,6 @@
 package cc.ninevibe.android.ui
 
+import cc.ninevibe.android.design.ContinuousShape
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -11,7 +12,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -60,6 +60,6 @@ fun Pill(
 
 /** A rounded elevated card with the thin border the iPhone uses for its status cards. */
 fun Modifier.hubCard(c: HubColors, radius: Dp = 11.dp): Modifier =
-    this.clip(RoundedCornerShape(radius)).background(c.elevated).border(BorderStroke(0.9.dp, c.border), RoundedCornerShape(radius))
+    this.clip(ContinuousShape(radius)).background(c.elevated).border(BorderStroke(0.9.dp, c.border), ContinuousShape(radius))
 
 val Color.dim: Color get() = copy(alpha = 0.5f)

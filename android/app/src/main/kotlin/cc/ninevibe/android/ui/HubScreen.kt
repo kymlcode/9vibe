@@ -1,5 +1,7 @@
 package cc.ninevibe.android.ui
 
+import cc.ninevibe.android.design.TaoHorizontal
+import cc.ninevibe.android.design.ContinuousShape
 import androidx.compose.material.icons.filled.AccountCircle
 import androidx.compose.material.icons.filled.AccountTree
 import androidx.compose.material.icons.filled.AutoAwesome
@@ -36,7 +38,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ChevronRight
@@ -168,8 +169,8 @@ fun HubScreen(model: AppModel, onAdd: () -> Unit, onPairAgain: (Computer) -> Uni
 private fun HubTopBar(model: AppModel, onAdd: () -> Unit) {
     val c = Hub.colors
     Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text(stringResource(R.string.app_name), fontSize = 20.sp, fontWeight = FontWeight.Bold, color = c.foreground)
-        Spacer(Modifier.width(8.dp))
+        TaoHorizontal(c.isLight, 22.dp)
+        Spacer(Modifier.width(7.dp))
         StatusDot(CalmStatus.tone(model.activeSession))
         Spacer(Modifier.weight(1f))
         model.computers.firstOrNull { model.session(it.id)?.phase == Phase.Connected }?.let { first ->
@@ -198,7 +199,7 @@ internal fun BarButton(icon: ImageVector, label: String, onClick: () -> Unit) {
 @Composable
 private fun HubDock(model: AppModel, vertical: Boolean, modifier: Modifier) {
     val c = Hub.colors
-    val shape = if (vertical) RoundedCornerShape(28.dp) else CircleShape
+    val shape = if (vertical) ContinuousShape(28.dp) else CircleShape
     val items: @Composable () -> Unit = {
         DockItem(Icons.Default.Terminal, stringResource(R.string.hub_tab_sessions), model.tab == HubTab.Sessions) { model.tab = HubTab.Sessions }
         DockItem(Icons.Default.ViewQuilt, stringResource(R.string.hub_tab_canvas), false) {
@@ -541,7 +542,7 @@ private fun SessionRow(
     val title = HubGrouping.displayTitle(t.name, stringResource(R.string.tab_terminal))
     val spec = sessionMenu(model, computer, session, group, t, inCanvas, ask)
     Row(
-        Modifier.fillMaxWidth().padding(start = 18.dp, top = 2.dp, bottom = 2.dp).alphaIf(dimmed).clip(RoundedCornerShape(10.dp))
+        Modifier.fillMaxWidth().padding(start = 18.dp, top = 2.dp, bottom = 2.dp).alphaIf(dimmed).clip(ContinuousShape(10.dp))
             .clickable(enabled = !dimmed) { model.openTerminal(computer, t.id) }.padding(start = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -617,8 +618,8 @@ private fun SessionCard(
     val ctx = androidx.compose.ui.platform.LocalContext.current
     val age = HubGrouping.relativeTime(t.createdAt, System.currentTimeMillis(), justNow, { n -> ctx.getString(R.string.hub_minutes_short, n) }, { n -> ctx.getString(R.string.hub_hours_short, n) })
     Column(
-        Modifier.fillMaxWidth().alphaIf(dimmed).clip(RoundedCornerShape(10.dp)).background(c.elevated)
-            .border(if (inCanvas) 1.dp else 0.7.dp, if (inCanvas) c.accent.copy(alpha = 0.6f) else c.border, RoundedCornerShape(10.dp))
+        Modifier.fillMaxWidth().alphaIf(dimmed).clip(ContinuousShape(10.dp)).background(c.elevated)
+            .border(if (inCanvas) 1.dp else 0.7.dp, if (inCanvas) c.accent.copy(alpha = 0.6f) else c.border, ContinuousShape(10.dp))
             .clickable(enabled = !dimmed) { model.openTerminal(computer, t.id) },
     ) {
         Row(Modifier.fillMaxWidth().height(28.dp).background(c.surface).padding(start = 8.dp), verticalAlignment = Alignment.CenterVertically) {

@@ -168,7 +168,7 @@ class AgentNotifier(private val context: Context, private val settings: LookSett
     }
 
     private fun builder(channelId: String) = NotificationCompat.Builder(context, channelId)
-        .setSmallIcon(R.drawable.ic_notification).setColor(0xFF3B82F6.toInt()).setOnlyAlertOnce(false)
+        .setSmallIcon(R.drawable.ic_notification).setColor(0xFFA15FFC.toInt()).setOnlyAlertOnce(false)
 
     private fun openApp(computerId: String?, terminalId: String?, requestCode: Int): PendingIntent {
         val intent = Intent(context, MainActivity::class.java).setAction(ACTION_OPEN_TERMINAL)

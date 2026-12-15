@@ -1,5 +1,6 @@
 package cc.ninevibe.android.ui
 
+import cc.ninevibe.android.design.TaoVertical
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -123,7 +124,10 @@ fun PairScreen(model: AppModel, onDone: (Computer) -> Unit, onBack: () -> Unit) 
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             Spacer(Modifier.height(4.dp))
-            Text(stringResource(R.string.pair_explain), color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                TaoVertical(Hub.colors.isLight, 80.dp)
+                Text(stringResource(R.string.pair_explain), color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+            }
             OutlinedButton(
                 onClick = {
                     scanner.launch(ScanOptions().apply {

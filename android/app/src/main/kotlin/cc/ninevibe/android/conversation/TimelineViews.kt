@@ -1,5 +1,6 @@
 package cc.ninevibe.android.conversation
 
+import cc.ninevibe.android.design.ContinuousShape
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearOutSlowInEasing
@@ -20,7 +21,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Build
@@ -122,8 +122,8 @@ fun UserBubble(text: String, pending: Boolean, onCite: ((Selection) -> Unit)?, h
     LaunchedEffect(copied) { if (copied) { delay(1200); copied = false } }
     Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.End) {
         Box(
-            Modifier.padding(start = 28.dp).clip(RoundedCornerShape(16.dp)).background(c.elevated.copy(alpha = if (pending) 0.55f else 1f)).pulse(pulse)
-                .border(0.7.dp, c.border.copy(alpha = 0.65f), RoundedCornerShape(16.dp)).padding(horizontal = 13.dp, vertical = 9.dp),
+            Modifier.padding(start = 28.dp).clip(ContinuousShape(16.dp)).background(c.elevated.copy(alpha = if (pending) 0.55f else 1f)).pulse(pulse)
+                .border(0.7.dp, c.border.copy(alpha = 0.65f), ContinuousShape(16.dp)).padding(horizontal = 13.dp, vertical = 9.dp),
         ) {
             SelectableText(text, if (pending) c.muted else c.foreground, GuiFontSize, citeLabel = if (pending) null else stringResource(R.string.cv_cite), onCite = onCite)
         }
@@ -143,7 +143,7 @@ fun UserBubble(text: String, pending: Boolean, onCite: ((Selection) -> Unit)?, h
 
 @Composable
 internal fun SmallAction(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, tint: Color, onClick: () -> Unit) {
-    Row(Modifier.clip(RoundedCornerShape(6.dp)).clickable(onClick = onClick).padding(horizontal = 3.dp, vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.clip(ContinuousShape(6.dp)).clickable(onClick = onClick).padding(horizontal = 3.dp, vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
         Icon(icon, null, tint = tint, modifier = Modifier.size(11.dp))
         Spacer(Modifier.width(3.dp))
         Text(label, fontSize = 11.sp, color = tint)
@@ -159,7 +159,7 @@ fun AssistantMessage(text: String, highlight: Int = 0, onCite: (Int, Selection) 
     val link = c.accent.toArgb()
     val muted = c.muted.toArgb()
     val cite = stringResource(R.string.cv_cite)
-    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).pulse(pulse).padding(horizontal = 4.dp, vertical = 3.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    Column(Modifier.fillMaxWidth().clip(ContinuousShape(8.dp)).pulse(pulse).padding(horizontal = 4.dp, vertical = 3.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         blocks.forEachIndexed { index, block ->
             when (block) {
                 is MdBlock.Text -> {
@@ -178,7 +178,7 @@ fun CodeCard(language: String, code: String, onCite: (Selection) -> Unit) {
     var copied by remember { mutableStateOf(false) }
     val clipboard = LocalClipboardManager.current
     LaunchedEffect(copied) { if (copied) { delay(1200); copied = false } }
-    cc.ninevibe.android.look.KeepsLeftToRight { Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(9.dp)).background(c.surface).border(0.7.dp, c.border, RoundedCornerShape(9.dp))) {
+    cc.ninevibe.android.look.KeepsLeftToRight { Column(Modifier.fillMaxWidth().clip(ContinuousShape(9.dp)).background(c.surface).border(0.7.dp, c.border, ContinuousShape(9.dp))) {
         Row(Modifier.fillMaxWidth().background(c.elevated.copy(alpha = 0.6f)).padding(horizontal = 10.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(language.ifEmpty { "code" }, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = c.muted, modifier = Modifier.weight(1f))
             SmallAction(Icons.Default.FormatQuote, stringResource(R.string.cv_cite), c.muted) { onCite(Selection(code, 0, code.length, "", "")) }
@@ -262,7 +262,7 @@ private fun ToolStep(item: TranscriptItem) {
         }
         if (!item.detail.isNullOrEmpty()) {
             Text(stringResource(if (detail) R.string.cv_hide_output else R.string.cv_show_output), fontSize = 11.sp, fontWeight = FontWeight.Medium, color = c.accent, modifier = Modifier.clickable { detail = !detail })
-            if (detail) Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(6.dp)).background(c.surface).padding(8.dp)) {
+            if (detail) Box(Modifier.fillMaxWidth().clip(ContinuousShape(6.dp)).background(c.surface).padding(8.dp)) {
                 SelectableText(item.detail!!, c.muted, maxOf(9.5f, GuiFontSize - 3f), monospace = true, lineSpacingExtra = 1.5f)
             }
         }
@@ -273,7 +273,7 @@ private fun ToolStep(item: TranscriptItem) {
 fun TerminalBlock(title: String?, text: String, highlight: Int = 0, onCite: (Selection) -> Unit) {
     val c = Hub.colors
     val pulse = rememberPulse(highlight, BlockPulse, 1600)
-    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(9.dp)).background(c.surface).pulse(pulse).border(BorderStroke(0.7.dp, c.border), RoundedCornerShape(9.dp)).padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+    Column(Modifier.fillMaxWidth().clip(ContinuousShape(9.dp)).background(c.surface).pulse(pulse).border(BorderStroke(0.7.dp, c.border), ContinuousShape(9.dp)).padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         if (title != null) Row(verticalAlignment = Alignment.CenterVertically) {
             Text(title, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = c.muted, modifier = Modifier.weight(1f))
             Icon(Icons.Default.FormatQuote, stringResource(R.string.cv_cite), tint = c.muted, modifier = Modifier.size(14.dp).clickable { onCite(Selection(text, 0, text.length, "", "")) })

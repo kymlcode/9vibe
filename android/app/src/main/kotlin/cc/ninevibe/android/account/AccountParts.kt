@@ -1,5 +1,6 @@
 package cc.ninevibe.android.account
 
+import cc.ninevibe.android.design.ContinuousShape
 import android.content.Context
 import android.content.Intent
 import android.graphics.BitmapFactory
@@ -120,8 +121,8 @@ fun openInCustomTab(context: Context, url: String) {
 
 /** A card of the account and sync panes: 24-dp corners like the iPhone's. */
 fun Modifier.accountCard(c: cc.ninevibe.android.ui.HubColors): Modifier =
-    this.clip(androidx.compose.foundation.shape.RoundedCornerShape(24.dp)).background(c.elevated)
-        .border(0.6.dp, c.border.copy(alpha = if (c.isLight) 0.55f else 0.72f), androidx.compose.foundation.shape.RoundedCornerShape(24.dp))
+    this.clip(cc.ninevibe.android.design.ContinuousShape(24.dp)).background(c.elevated)
+        .border(0.6.dp, c.border.copy(alpha = if (c.isLight) 0.55f else 0.72f), cc.ninevibe.android.design.ContinuousShape(24.dp))
 
 @Composable
 fun AccountSectionLabel(text: String) {

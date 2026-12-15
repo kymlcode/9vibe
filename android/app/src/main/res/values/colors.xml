@@ -1,4 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="launcher_background">#FF1C1C1E</color>
+    <!-- The iPhone's LaunchBackground colour set (Assets.xcassets): the colour of the first screen, so nothing flashes before the app draws. -->
+    <color name="launch_background">#FFFAF9F5</color>
+    <!-- The brand purple of the mark's square (the notification colour). -->
+    <color name="brand_purple">#FFA15FFC</color>
 </resources>

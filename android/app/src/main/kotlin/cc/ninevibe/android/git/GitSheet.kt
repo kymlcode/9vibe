@@ -1,5 +1,6 @@
 package cc.ninevibe.android.git
 
+import cc.ninevibe.android.design.ContinuousShape
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -28,7 +29,6 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
@@ -195,7 +195,7 @@ private fun Header(model: GitModel, onRepos: () -> Unit, onRefresh: () -> Unit, 
     Row(Modifier.fillMaxWidth().background(c.surface).padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         Icon(Icons.Default.AccountTree, null, tint = c.accent, modifier = Modifier.size(18.dp))
         val multi = model.repos.size > 1
-        Row(Modifier.weight(1f).then(if (multi) Modifier.clip(RoundedCornerShape(6.dp)).clickable(onClick = onRepos) else Modifier), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.weight(1f).then(if (multi) Modifier.clip(ContinuousShape(6.dp)).clickable(onClick = onRepos) else Modifier), verticalAlignment = Alignment.CenterVertically) {
             Text(model.activeRepoName, fontSize = 17.sp, fontWeight = FontWeight.SemiBold, color = c.foreground, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
             if (multi) Icon(Icons.Default.ExpandMore, null, tint = c.muted, modifier = Modifier.size(16.dp))
         }
@@ -272,12 +272,12 @@ private fun ChangesBody(
     Column(Modifier.fillMaxSize()) {
         Column(Modifier.padding(horizontal = 14.dp).padding(bottom = 10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.weight(1f).height(38.dp).clip(RoundedCornerShape(9.dp)).background(c.elevated).border(BorderStroke(0.9.dp, c.border), RoundedCornerShape(9.dp)).padding(horizontal = 11.dp), contentAlignment = Alignment.CenterStart) {
+                Box(Modifier.weight(1f).height(38.dp).clip(ContinuousShape(9.dp)).background(c.elevated).border(BorderStroke(0.9.dp, c.border), ContinuousShape(9.dp)).padding(horizontal = 11.dp), contentAlignment = Alignment.CenterStart) {
                     if (message.isEmpty()) Text(stringResource(R.string.gt_commit_hint), fontSize = 14.sp, color = c.muted.copy(alpha = 0.75f), maxLines = 1)
                     BasicTextField(message, onMessage, singleLine = true, textStyle = TextStyle(color = c.foreground, fontSize = 14.sp), cursorBrush = SolidColor(c.accent), modifier = Modifier.fillMaxWidth())
                 }
                 Box(
-                    Modifier.height(38.dp).clip(RoundedCornerShape(9.dp)).background(c.accent.copy(alpha = if (canCommit) 1f else 0.45f)).clickable(enabled = canCommit, onClick = onCommit).padding(horizontal = 14.dp),
+                    Modifier.height(38.dp).clip(ContinuousShape(9.dp)).background(c.accent.copy(alpha = if (canCommit) 1f else 0.45f)).clickable(enabled = canCommit, onClick = onCommit).padding(horizontal = 14.dp),
                     contentAlignment = Alignment.Center,
                 ) { Text(stringResource(R.string.gt_commit), fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = Color.White) }
             }
@@ -323,7 +323,7 @@ private fun statusColor(status: RemoteGit.FileStatus): Color = when (status) {
 private fun ChangedFileRow(file: RemoteGit.ChangedFile, onClick: () -> Unit) {
     val c = Hub.colors
     Row(Modifier.fillMaxWidth().background(c.background).clickable(onClick = onClick).padding(horizontal = 16.dp, vertical = 9.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        Box(Modifier.size(22.dp).clip(RoundedCornerShape(5.dp)).background(statusColor(file.status)), contentAlignment = Alignment.Center) {
+        Box(Modifier.size(22.dp).clip(ContinuousShape(5.dp)).background(statusColor(file.status)), contentAlignment = Alignment.Center) {
             Text(file.status.raw, fontSize = 11.sp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace, color = Color.White)
         }
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -366,7 +366,7 @@ private fun HistoryBody(model: GitModel) {
                 ) {
                     Text(
                         commit.hash.take(7), fontSize = 12.sp, fontWeight = FontWeight.SemiBold, fontFamily = FontFamily.Monospace, color = c.accent,
-                        modifier = Modifier.clip(RoundedCornerShape(5.dp)).background(c.accent.copy(alpha = 0.12f)).padding(horizontal = 6.dp, vertical = 3.dp),
+                        modifier = Modifier.clip(ContinuousShape(5.dp)).background(c.accent.copy(alpha = 0.12f)).padding(horizontal = 6.dp, vertical = 3.dp),
                     )
                     Text(commit.message, fontSize = 14.sp, color = c.foreground, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
                 }
@@ -470,7 +470,7 @@ private fun BranchesSheet(model: GitModel, onDismiss: () -> Unit) {
     val canCreate = newName.isNotBlank() && !busy
     ConvSheet(stringResource(R.string.gt_branches), onDismiss) {
         Row(Modifier.fillMaxWidth().padding(14.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.weight(1f).height(38.dp).clip(RoundedCornerShape(9.dp)).background(c.elevated).border(BorderStroke(0.9.dp, c.border), RoundedCornerShape(9.dp)).padding(horizontal = 11.dp), contentAlignment = Alignment.CenterStart) {
+            Box(Modifier.weight(1f).height(38.dp).clip(ContinuousShape(9.dp)).background(c.elevated).border(BorderStroke(0.9.dp, c.border), ContinuousShape(9.dp)).padding(horizontal = 11.dp), contentAlignment = Alignment.CenterStart) {
                 if (newName.isEmpty()) Text(stringResource(R.string.gt_new_branch_hint), fontSize = 14.sp, color = c.muted.copy(alpha = 0.75f), maxLines = 1)
                 BasicTextField(newName, { newName = it }, singleLine = true, textStyle = TextStyle(color = c.foreground, fontSize = 14.sp), cursorBrush = SolidColor(c.accent),
                     keyboardOptions = KeyboardOptions(autoCorrectEnabled = false), modifier = Modifier.fillMaxWidth())

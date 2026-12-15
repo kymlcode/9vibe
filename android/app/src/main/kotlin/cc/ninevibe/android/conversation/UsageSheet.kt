@@ -1,5 +1,6 @@
 package cc.ninevibe.android.conversation
 
+import cc.ninevibe.android.design.ContinuousShape
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -205,11 +206,11 @@ fun UsageSheet(model: AppModel, computerId: String, onDismiss: () -> Unit) {
 @Composable
 private fun <T> Segmented(items: List<T>, current: T, label: @Composable (T) -> String, onPick: (T) -> Unit) {
     val c = Hub.colors
-    Row(Modifier.clip(RoundedCornerShape(9.dp)).background(c.elevated).border(0.8.dp, c.border, RoundedCornerShape(9.dp)).padding(2.dp), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+    Row(Modifier.clip(ContinuousShape(9.dp)).background(c.elevated).border(0.8.dp, c.border, ContinuousShape(9.dp)).padding(2.dp), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
         items.forEach { item ->
             val active = item == current
             Text(label(item), fontSize = 12.sp, fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal, color = if (active) c.foreground else c.muted,
-                modifier = Modifier.clip(RoundedCornerShape(7.dp)).background(if (active) c.foreground.copy(alpha = 0.11f) else Color.Transparent).clickable { onPick(item) }.padding(horizontal = 9.dp, vertical = 5.dp))
+                modifier = Modifier.clip(ContinuousShape(7.dp)).background(if (active) c.foreground.copy(alpha = 0.11f) else Color.Transparent).clickable { onPick(item) }.padding(horizontal = 9.dp, vertical = 5.dp))
         }
     }
 }
@@ -218,7 +219,7 @@ private fun <T> Segmented(items: List<T>, current: T, label: @Composable (T) -> 
 private fun Card(modifier: Modifier = Modifier, content: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit) {
     val c = Hub.colors
     Column(
-        modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(c.elevated).border(1.dp, c.border, RoundedCornerShape(14.dp)).padding(14.dp),
+        modifier.fillMaxWidth().clip(ContinuousShape(14.dp)).background(c.elevated).border(1.dp, c.border, ContinuousShape(14.dp)).padding(14.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp), content = content,
     )
 }
@@ -338,7 +339,7 @@ private fun UsageProviderChart(periods: List<RemoteUsage.PeriodTotals>, provider
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         selected?.takeIf { it in periods.indices }?.let { idx ->
             val p = periods[idx]
-            Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(6.dp)).background(c.background).padding(horizontal = 8.dp, vertical = 4.dp)) {
+            Row(Modifier.fillMaxWidth().clip(ContinuousShape(6.dp)).background(c.background).padding(horizontal = 8.dp, vertical = 4.dp)) {
                 Text(periodLabel(p.dateMs, hourly), fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = c.foreground, modifier = Modifier.weight(1f))
                 Text(format(if (tokens) p.totalTokens.toDouble() else p.costUsd), fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = c.foreground, style = Tabular)
             }
@@ -487,7 +488,7 @@ private fun ShareBarCard(s: RemoteUsage.Summary, tokens: Boolean) {
         FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             visible.forEach { seg ->
                 Row(Modifier.widthIn(min = 120.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Box(Modifier.size(8.dp).clip(RoundedCornerShape(2.dp)).background(c.foreground.copy(alpha = seg.shade)))
+                    Box(Modifier.size(8.dp).clip(ContinuousShape(2.dp)).background(c.foreground.copy(alpha = seg.shade)))
                     Text(seg.label, fontSize = 11.sp, color = c.muted)
                     Text(format(seg.value), fontSize = 11.sp, color = c.foreground, style = Tabular)
                 }
@@ -508,11 +509,11 @@ private fun BreakdownCard(s: RemoteUsage.Summary, tokens: Boolean, tab: Breakdow
         Row(verticalAlignment = Alignment.CenterVertically) {
             CardTitle(stringResource(R.string.cv_ud_breakdown))
             Spacer(Modifier.weight(1f))
-            Row(Modifier.clip(RoundedCornerShape(8.dp)).background(c.background).padding(2.dp), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+            Row(Modifier.clip(ContinuousShape(8.dp)).background(c.background).padding(2.dp), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
                 listOf(Breakdown.Model to stringResource(R.string.cv_ud_model), Breakdown.Time to stringResource(if (s.isHourly) R.string.cv_ud_hour else R.string.cv_ud_day)).forEach { (t, label) ->
                     val active = tab == t
                     Text(label, fontSize = 11.sp, fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal, color = if (active) c.foreground else c.muted,
-                        modifier = Modifier.clip(RoundedCornerShape(6.dp)).background(if (active) c.foreground.copy(alpha = 0.11f) else Color.Transparent).clickable { onTab(t) }.padding(horizontal = 8.dp, vertical = 4.dp))
+                        modifier = Modifier.clip(ContinuousShape(6.dp)).background(if (active) c.foreground.copy(alpha = 0.11f) else Color.Transparent).clickable { onTab(t) }.padding(horizontal = 8.dp, vertical = 4.dp))
                 }
             }
         }
@@ -568,7 +569,7 @@ private fun HostRuntime(session: cc.ninevibe.android.model.ComputerSession, togg
     val info = session.hostServerInfo
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         CardTitle(stringResource(R.string.cv_ud_host_runtime))
-        Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(c.elevated).border(1.dp, c.border, RoundedCornerShape(14.dp))) {
+        Column(Modifier.fillMaxWidth().clip(ContinuousShape(14.dp)).background(c.elevated).border(1.dp, c.border, ContinuousShape(14.dp))) {
             InfoRow(stringResource(R.string.cv_ud_computer), session.computer.name.ifEmpty { stringResource(R.string.default_computer_name) })
             Rule()
             InfoRow(stringResource(R.string.cv_ud_platform), info?.platformLabel ?: "—")

@@ -1,5 +1,6 @@
 package cc.ninevibe.android.ui
 
+import cc.ninevibe.android.design.ContinuousShape
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -21,7 +22,6 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -372,8 +372,8 @@ private fun LayoutPickerSheet(model: AppModel, ws: WorkspaceModel, onDismiss: ()
                 val enabled = canSplit || choice == LayoutChoice.Tabs || choice == LayoutChoice.Windows
                 val selected = choice == current
                 Row(
-                    Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(if (selected) c.accent.copy(alpha = 0.10f) else c.elevated)
-                        .border(1.dp, if (selected) c.accent else c.border, RoundedCornerShape(12.dp))
+                    Modifier.fillMaxWidth().clip(ContinuousShape(12.dp)).background(if (selected) c.accent.copy(alpha = 0.10f) else c.elevated)
+                        .border(1.dp, if (selected) c.accent else c.border, ContinuousShape(12.dp))
                         .clickable(enabled = enabled) {
                             ws.update {
                                 when (choice) {
@@ -398,7 +398,7 @@ private fun LayoutPickerSheet(model: AppModel, ws: WorkspaceModel, onDismiss: ()
                 }
             }
             if (!canSplit) Text(stringResource(R.string.cv_layout_need_two), fontSize = 12.sp, color = c.muted, modifier = Modifier.padding(horizontal = 4.dp))
-            Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(c.elevated).padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.fillMaxWidth().clip(ContinuousShape(12.dp)).background(c.elevated).padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Text(stringResource(R.string.cv_sync_all), fontSize = 14.sp, fontWeight = FontWeight.Medium, color = c.foreground)
                     Text(stringResource(if (model.syncAllBorders) R.string.cv_sync_all_on else R.string.cv_sync_all_off), fontSize = 11.sp, color = c.muted)

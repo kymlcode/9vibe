@@ -1,5 +1,6 @@
 package cc.ninevibe.android.conversation
 
+import cc.ninevibe.android.design.ContinuousShape
 import android.graphics.Bitmap
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -23,7 +24,6 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -104,16 +104,16 @@ fun CitationEditorSheet(quote: String, initialComment: String, onDismiss: () -> 
     var comment by remember { mutableStateOf(initialComment) }
     ConvSheet(stringResource(R.string.cv_cite_title), onDismiss) {
         Column(Modifier.padding(16.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(c.elevated).padding(12.dp)) {
+            Row(Modifier.fillMaxWidth().clip(ContinuousShape(10.dp)).background(c.elevated).padding(12.dp)) {
                 Box(Modifier.width(3.dp).height(36.dp).background(c.accent))
                 Spacer(Modifier.width(10.dp))
                 Text(quote, fontSize = 14.sp, color = c.foreground, maxLines = 12, overflow = TextOverflow.Ellipsis)
             }
-            Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(c.elevated).border(0.8.dp, c.border, RoundedCornerShape(10.dp)).padding(12.dp)) {
+            Box(Modifier.fillMaxWidth().clip(ContinuousShape(10.dp)).background(c.elevated).border(0.8.dp, c.border, ContinuousShape(10.dp)).padding(12.dp)) {
                 if (comment.isEmpty()) Text(stringResource(R.string.cv_cite_comment), fontSize = 15.sp, color = c.muted.copy(alpha = 0.7f))
                 BasicTextField(comment, { comment = it }, textStyle = TextStyle(color = c.foreground, fontSize = 15.sp), cursorBrush = SolidColor(c.accent), minLines = 2, maxLines = 6, modifier = Modifier.fillMaxWidth())
             }
-            Text(stringResource(R.string.cv_cite_add), fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = Color.White, modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(c.accent).clickable { onSave(comment) }.padding(vertical = 12.dp), textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+            Text(stringResource(R.string.cv_cite_add), fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = Color.White, modifier = Modifier.fillMaxWidth().clip(ContinuousShape(10.dp)).background(c.accent).clickable { onSave(comment) }.padding(vertical = 12.dp), textAlign = androidx.compose.ui.text.style.TextAlign.Center)
         }
     }
 }
@@ -132,7 +132,7 @@ fun SkillPreviewSheet(name: String, skill: RemoteSkill?, onDismiss: () -> Unit, 
                 }
                 Text(skill.description.trim().ifEmpty { stringResource(R.string.cv_skill_no_description) }, fontSize = 14.sp, color = c.muted)
                 if (skill.path.isNotEmpty()) Row(
-                    Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(c.accent).clickable { onViewInstructions(skill.path) }.padding(vertical = 12.dp),
+                    Modifier.fillMaxWidth().clip(ContinuousShape(10.dp)).background(c.accent).clickable { onViewInstructions(skill.path) }.padding(vertical = 12.dp),
                     horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Icon(Icons.Default.Description, null, tint = Color.White, modifier = Modifier.size(16.dp))
@@ -223,14 +223,14 @@ internal fun ModelPickerSheet(
                 sections.forEach { s -> RailButton(selected == s.engine, { selected = s.engine }, dim = !s.available) { AgentIcon(s.brand, 22.dp) } }
             }
             Column(Modifier.weight(1f).fillMaxHeight()) {
-                Box(Modifier.fillMaxWidth().padding(10.dp).clip(RoundedCornerShape(10.dp)).background(c.elevated).padding(horizontal = 12.dp, vertical = 9.dp)) {
+                Box(Modifier.fillMaxWidth().padding(10.dp).clip(ContinuousShape(10.dp)).background(c.elevated).padding(horizontal = 12.dp, vertical = 9.dp)) {
                     if (query.isEmpty()) Text(stringResource(R.string.cv_search_models), fontSize = 14.sp, color = c.muted.copy(alpha = 0.7f))
                     BasicTextField(query, { query = it }, singleLine = true, textStyle = TextStyle(color = c.foreground, fontSize = 14.sp), cursorBrush = SolidColor(c.accent), modifier = Modifier.fillMaxWidth())
                 }
                 if (selected != "*" && section != null && !section.available) Text(section.unavailableReason ?: stringResource(R.string.cv_provider_unavailable, section.label), fontSize = 12.sp, color = Color(0xFFFF9500), modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp))
                 LazyColumn(Modifier.weight(1f).fillMaxWidth(), contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 8.dp)) {
                     if (showCustom) item(key = "custom") {
-                        Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).clickable { onApplyCustom(slug, customTarget); onDismiss() }.padding(horizontal = 10.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Row(Modifier.fillMaxWidth().clip(ContinuousShape(10.dp)).clickable { onApplyCustom(slug, customTarget); onDismiss() }.padding(horizontal = 10.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                             Text(stringResource(R.string.cv_switch_to, slug), fontSize = 14.sp, fontWeight = FontWeight.Medium, color = c.accent, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                     }
@@ -239,7 +239,7 @@ internal fun ModelPickerSheet(
                         val isCurrent = m.engine.equals(activeEngine, true) && current?.id.equals(m.id, true)
                         val fav = conv.isFavoriteModel(sec.engine, m.id)
                         Row(
-                            Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(if (isCurrent) c.accent.copy(alpha = 0.12f) else Color.Transparent)
+                            Modifier.fillMaxWidth().clip(ContinuousShape(10.dp)).background(if (isCurrent) c.accent.copy(alpha = 0.12f) else Color.Transparent)
                                 .clickable(enabled = sec.available) { onApplyModel(m); onDismiss() }.padding(horizontal = 10.dp, vertical = 9.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
@@ -278,8 +278,8 @@ private fun Modifier.horizontalScrollCompat(): Modifier = this.then(Modifier.hor
 private fun RailButton(selected: Boolean, onClick: () -> Unit, dim: Boolean = false, content: @Composable () -> Unit) {
     val c = Hub.colors
     Box(
-        Modifier.size(40.dp).clip(RoundedCornerShape(10.dp)).background(if (selected) c.accent.copy(alpha = 0.18f) else Color.Transparent)
-            .border(if (selected) 1.dp else 0.dp, if (selected) c.accent.copy(alpha = 0.5f) else Color.Transparent, RoundedCornerShape(10.dp)).clickable(onClick = onClick),
+        Modifier.size(40.dp).clip(ContinuousShape(10.dp)).background(if (selected) c.accent.copy(alpha = 0.18f) else Color.Transparent)
+            .border(if (selected) 1.dp else 0.dp, if (selected) c.accent.copy(alpha = 0.5f) else Color.Transparent, ContinuousShape(10.dp)).clickable(onClick = onClick),
         contentAlignment = Alignment.Center,
     ) { Box(Modifier.then(if (dim) Modifier.background(Color.Transparent) else Modifier)) { content() } }
 }

@@ -1,5 +1,6 @@
 package cc.ninevibe.android.settings
 
+import cc.ninevibe.android.design.ContinuousShape
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -21,7 +22,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
@@ -95,9 +95,9 @@ internal fun AppearancePane(look: LookSettings) {
                 ).forEach { (mode, label, _) ->
                     val selected = look.appearanceMode == mode
                     Column(
-                        Modifier.weight(1f).clip(RoundedCornerShape(22.dp))
+                        Modifier.weight(1f).clip(ContinuousShape(22.dp))
                             .background(if (selected) c.accent.copy(alpha = if (c.isLight) 0.08f else 0.14f) else c.elevated)
-                            .border(if (selected) 2.dp else 1.dp, if (selected) c.accent else c.border.copy(alpha = 0.85f), RoundedCornerShape(22.dp))
+                            .border(if (selected) 2.dp else 1.dp, if (selected) c.accent else c.border.copy(alpha = 0.85f), ContinuousShape(22.dp))
                             .semantics { this.selected = selected }
                             .clickable(role = Role.RadioButton) {
                                 tick(); look.chooseAppearanceMode(mode)
@@ -126,7 +126,7 @@ internal fun AppearancePane(look: LookSettings) {
         // 3. Terminal
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             SectionLabel(stringResource(R.string.ap_terminal))
-            val shape = RoundedCornerShape(20.dp)
+            val shape = ContinuousShape(20.dp)
             Column(Modifier.fillMaxWidth().clip(shape).background(c.elevated).border(1.dp, c.border.copy(alpha = 0.85f), shape)) {
                 val editing = if (slot == LookSettings.Slot.Day) look.dayTheme else look.nightTheme
                 LiveTerminalPreview(editing, look)
@@ -204,7 +204,7 @@ private fun LiveTerminalPreview(theme: TerminalTheme, look: LookSettings) {
             }, fontSize = size, fontFamily = mono,
         )
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text(" READY ", Modifier.clip(RoundedCornerShape(3.dp)).background(ansi(2)).padding(horizontal = 3.dp, vertical = 1.dp), fontSize = maxOf(10f, size.value - 1.5f).sp, fontWeight = FontWeight.Bold, fontFamily = mono, color = argb(theme.background))
+            Text(" READY ", Modifier.clip(ContinuousShape(3.dp)).background(ansi(2)).padding(horizontal = 3.dp, vertical = 1.dp), fontSize = maxOf(10f, size.value - 1.5f).sp, fontWeight = FontWeight.Bold, fontFamily = mono, color = argb(theme.background))
             Text(theme.name, fontSize = size, fontFamily = mono, color = argb(theme.muted))
             Text("▏", fontSize = size, fontFamily = mono, color = argb(theme.accent))
         }
@@ -217,8 +217,8 @@ private fun FontSizeRow(look: LookSettings, tick: () -> Unit) {
     Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         Icon(Icons.Default.TextFields, null, tint = c.muted, modifier = Modifier.size(22.dp))
         Text(stringResource(R.string.ap_font_size), Modifier.weight(1f), fontSize = 15.sp, color = c.foreground)
-        Text("${look.fontSize} pt", Modifier.clip(RoundedCornerShape(7.dp)).background(c.surface).padding(horizontal = 8.dp, vertical = 3.dp), fontSize = 13.sp, fontWeight = FontWeight.Medium, fontFamily = FontFamily.Monospace, color = c.muted)
-        val shape = RoundedCornerShape(8.dp)
+        Text("${look.fontSize} pt", Modifier.clip(ContinuousShape(7.dp)).background(c.surface).padding(horizontal = 8.dp, vertical = 3.dp), fontSize = 13.sp, fontWeight = FontWeight.Medium, fontFamily = FontFamily.Monospace, color = c.muted)
+        val shape = ContinuousShape(8.dp)
         Row(Modifier.clip(shape).background(c.surface).border(0.8.dp, c.border, shape), verticalAlignment = Alignment.CenterVertically) {
             val canLess = look.fontSize > LookSettings.MIN_FONT_SIZE
             val canMore = look.fontSize < LookSettings.MAX_FONT_SIZE
@@ -232,7 +232,7 @@ private fun FontSizeRow(look: LookSettings, tick: () -> Unit) {
 @Composable
 private fun SlotCard(slot: LookSettings.Slot, editing: Boolean, title: String, bound: TerminalTheme, modifier: Modifier, onClick: () -> Unit) {
     val c = Hub.colors
-    val shape = RoundedCornerShape(12.dp)
+    val shape = ContinuousShape(12.dp)
     Row(
         modifier.clip(shape).background(if (editing) c.accent.copy(alpha = if (c.isLight) 0.09f else 0.15f) else c.surface)
             .border(if (editing) 1.5.dp else 0.8.dp, if (editing) c.accent else c.border.copy(alpha = 0.8f), shape)
@@ -266,7 +266,7 @@ private fun FilterPill(title: String, count: Int, selected: Boolean, onClick: ()
 @Composable
 private fun ThemeCard(theme: TerminalTheme, selected: Boolean, modifier: Modifier, onClick: () -> Unit) {
     val c = Hub.colors
-    val shape = RoundedCornerShape(12.dp)
+    val shape = ContinuousShape(12.dp)
     Row(
         modifier.clip(shape).background(if (selected) c.accent.copy(alpha = if (c.isLight) 0.08f else 0.14f) else c.surface)
             .border(if (selected) 1.5.dp else 0.8.dp, if (selected) c.accent else c.border.copy(alpha = 0.7f), shape)
@@ -293,7 +293,7 @@ private fun PresetCard(preset: AppThemePreset, look: LookSettings, modifier: Mod
     val lightSelected = look.lightAppPresetId == preset.id
     val darkSelected = look.darkAppPresetId == preset.id
     val both = lightSelected && darkSelected
-    val shape = RoundedCornerShape(22.dp)
+    val shape = ContinuousShape(22.dp)
     val borderColor by animateColorAsState(if (lightSelected || darkSelected) c.accent.copy(alpha = if (both) 0.9f else 0.45f) else c.border.copy(alpha = 0.85f), label = "presetBorder")
     Column(
         modifier.clip(shape).background(if (both) c.accent.copy(alpha = if (c.isLight) 0.07f else 0.12f) else c.elevated).border(if (both) 1.6.dp else 1.dp, borderColor, shape)
@@ -347,9 +347,9 @@ private fun PreviewOrb(spec: PreviewSpec, isLight: Boolean, modifier: Modifier) 
 /** A small phone drawn in the colours of an app theme: a split of day and night for "system", or one of them. */
 @Composable
 private fun PhoneModePreview(mode: LookSettings.AppearanceMode, lightSpec: PreviewSpec, darkSpec: PreviewSpec, bezelBorder: Color, bezelFill: Color) {
-    val shape = RoundedCornerShape(15.dp)
+    val shape = ContinuousShape(15.dp)
     Box(Modifier.size(56.dp, 92.dp).clip(shape).background(bezelFill).border(1.4.dp, bezelBorder, shape), contentAlignment = Alignment.BottomCenter) {
-        Box(Modifier.fillMaxSize().padding(3.dp).clip(RoundedCornerShape(11.5.dp))) {
+        Box(Modifier.fillMaxSize().padding(3.dp).clip(ContinuousShape(11.5.dp))) {
             when (mode) {
                 LookSettings.AppearanceMode.System -> Row(Modifier.fillMaxSize()) {
                     Box(Modifier.weight(1f).fillMaxHeight()) { PhoneScreenHalf(lightSpec, true, true) }

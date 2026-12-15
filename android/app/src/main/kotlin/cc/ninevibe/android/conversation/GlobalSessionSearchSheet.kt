@@ -1,5 +1,6 @@
 package cc.ninevibe.android.conversation
 
+import cc.ninevibe.android.design.ContinuousShape
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -15,7 +16,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
@@ -91,7 +91,7 @@ fun GlobalSessionSearchSheet(model: AppModel, onDismiss: () -> Unit) {
         remote = all; truncated = trunc; searching = false
     }
     ConvSheet(stringResource(R.string.cv_search_sessions), onDismiss) {
-        Row(Modifier.fillMaxWidth().padding(14.dp).clip(RoundedCornerShape(10.dp)).background(c.elevated).padding(horizontal = 12.dp, vertical = 9.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.fillMaxWidth().padding(14.dp).clip(ContinuousShape(10.dp)).background(c.elevated).padding(horizontal = 12.dp, vertical = 9.dp), verticalAlignment = Alignment.CenterVertically) {
             Icon(Icons.Default.Search, null, tint = c.muted, modifier = Modifier.size(16.dp))
             Spacer(Modifier.width(8.dp))
             Box(Modifier.weight(1f)) {

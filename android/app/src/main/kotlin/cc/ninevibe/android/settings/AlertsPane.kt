@@ -1,5 +1,6 @@
 package cc.ninevibe.android.settings
 
+import cc.ninevibe.android.design.ContinuousShape
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -13,7 +14,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ChevronRight
@@ -72,9 +72,9 @@ internal fun AlertsPane(model: AppModel) {
         val authorized = alerts.isAuthorized
         val denied = status == AgentNotifier.Authorization.Denied
         val tint = if (authorized) Color(0xFF34C759) else if (denied) Color(0xFFFF9500) else c.accent
-        Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(groupedCardColor()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        Column(Modifier.fillMaxWidth().clip(ContinuousShape(24.dp)).background(groupedCardColor()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                Box(Modifier.size(44.dp).clip(RoundedCornerShape(12.dp)).background(tint.copy(alpha = 0.15f)), contentAlignment = Alignment.Center) {
+                Box(Modifier.size(44.dp).clip(ContinuousShape(12.dp)).background(tint.copy(alpha = 0.15f)), contentAlignment = Alignment.Center) {
                     Icon(if (authorized) Icons.Default.NotificationsActive else if (denied) Icons.Default.NotificationsOff else Icons.Default.Notifications, null, tint = tint, modifier = Modifier.size(22.dp))
                 }
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -115,7 +115,7 @@ internal fun AlertsPane(model: AppModel) {
 @Composable
 private fun ActionButton(icon: androidx.compose.ui.graphics.vector.ImageVector, text: String, modifier: Modifier, fill: Color, foreground: Color, onClick: () -> Unit) {
     Row(
-        modifier.height(40.dp).clip(RoundedCornerShape(12.dp)).background(fill).clickable(onClick = onClick).padding(horizontal = 10.dp),
+        modifier.height(40.dp).clip(ContinuousShape(12.dp)).background(fill).clickable(onClick = onClick).padding(horizontal = 10.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp, Alignment.CenterHorizontally),
     ) {
         Icon(icon, null, tint = foreground, modifier = Modifier.size(14.dp))
@@ -134,14 +134,14 @@ private fun RecentAlerts(model: AppModel) {
             if (feed.recent.isNotEmpty()) Text(stringResource(R.string.al_clear), Modifier.clickable { feed.clear() }, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = c.accent)
         }
         if (feed.recent.isEmpty()) {
-            Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(groupedCardColor()).padding(vertical = 20.dp, horizontal = 14.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Column(Modifier.fillMaxWidth().clip(ContinuousShape(24.dp)).background(groupedCardColor()).padding(vertical = 20.dp, horizontal = 14.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Icon(Icons.Default.Notifications, null, tint = c.muted.copy(alpha = 0.7f), modifier = Modifier.size(22.dp))
                 Text(stringResource(R.string.al_none), fontSize = 15.sp, fontWeight = FontWeight.Medium, color = c.muted)
                 Text(stringResource(R.string.al_none_sub), fontSize = 12.sp, color = c.muted.copy(alpha = 0.8f), textAlign = TextAlign.Center)
             }
         } else {
             val now = System.currentTimeMillis()
-            Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(groupedCardColor())) {
+            Column(Modifier.fillMaxWidth().clip(ContinuousShape(24.dp)).background(groupedCardColor())) {
                 feed.recent.forEachIndexed { i, item ->
                     if (i > 0) SettingsDivider(44.dp)
                     Row(

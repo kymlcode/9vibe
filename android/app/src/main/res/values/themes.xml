@@ -1,7 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <style name="Theme.NineVibe" parent="Theme.AppCompat.NoActionBar">
-        <item name="android:windowBackground">@android:color/black</item>
+    <!-- The first screen is the iPhone's launch look: one flat colour (LaunchBackground, light or dark by the system), no picture.
+         Android 12 and later put the system splash screen on it (values-v31), earlier versions show the window background. -->
+    <style name="Theme.NineVibe" parent="Theme.AppCompat.DayNight.NoActionBar">
+        <item name="android:windowBackground">@color/launch_background</item>
         <item name="android:statusBarColor">@android:color/transparent</item>
         <item name="android:navigationBarColor">@android:color/transparent</item>
     </style>

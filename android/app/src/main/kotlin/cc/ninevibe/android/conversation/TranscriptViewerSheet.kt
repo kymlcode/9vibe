@@ -1,5 +1,6 @@
 package cc.ninevibe.android.conversation
 
+import cc.ninevibe.android.design.ContinuousShape
 import android.content.Intent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -19,7 +20,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AutoAwesome
@@ -134,7 +134,7 @@ fun TranscriptViewerSheet(session: ComputerSession, terminalId: String, title: S
             }
             else -> {
                 Column(Modifier.padding(horizontal = 14.dp, vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(c.elevated).padding(horizontal = 12.dp, vertical = 9.dp)) {
+                    Box(Modifier.fillMaxWidth().clip(ContinuousShape(10.dp)).background(c.elevated).padding(horizontal = 12.dp, vertical = 9.dp)) {
                         if (query.isEmpty()) Text(stringResource(R.string.cv_search_transcript), fontSize = 14.sp, color = c.muted.copy(alpha = 0.7f))
                         BasicTextField(query, { query = it }, singleLine = true, textStyle = TextStyle(color = c.foreground, fontSize = 14.sp), cursorBrush = SolidColor(c.accent), modifier = Modifier.fillMaxWidth())
                     }
@@ -182,7 +182,7 @@ private fun ItemCard(item: TranscriptItem, expandedFlag: Boolean, isCopied: Bool
         TranscriptItem.Role.Tool -> R.string.cv_tool; TranscriptItem.Role.Terminal -> R.string.cv_role_terminal
     }
     val bg = when (item.role) { TranscriptItem.Role.User -> c.accent.copy(alpha = if (c.isLight) 0.08f else 0.14f); TranscriptItem.Role.Assistant, TranscriptItem.Role.Terminal -> c.elevated; else -> c.surface }
-    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(11.dp)).background(bg).border(0.9.dp, if (item.role == TranscriptItem.Role.User) c.accent.copy(alpha = 0.35f) else c.border, RoundedCornerShape(11.dp)).padding(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    Column(Modifier.fillMaxWidth().clip(ContinuousShape(11.dp)).background(bg).border(0.9.dp, if (item.role == TranscriptItem.Role.User) c.accent.copy(alpha = 0.35f) else c.border, ContinuousShape(11.dp)).padding(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Icon(icon, null, tint = tint, modifier = Modifier.size(13.dp))
             Spacer(Modifier.width(6.dp))

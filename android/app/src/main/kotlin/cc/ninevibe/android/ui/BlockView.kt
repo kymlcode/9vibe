@@ -1,5 +1,6 @@
 package cc.ninevibe.android.ui
 
+import cc.ninevibe.android.design.ContinuousShape
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -17,7 +18,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.History
@@ -136,7 +136,7 @@ fun BlockView(
     LaunchedEffect(computerId, session == null) { if (computer != null && session == null) model.connect(computer) }
     var hadConnected by remember(block.id, computerId) { mutableStateOf(false) }
     if (session?.phase == Phase.Connected) hadConnected = true
-    val shape = RoundedCornerShape(if (edgeToEdge) 0.dp else 10.dp)
+    val shape = ContinuousShape(if (edgeToEdge) 0.dp else 10.dp)
     val isCli = block.kind is BlockKind.Terminal && ws.displayMode(block.id) == TerminalDisplayMode.Cli
     Column(
         modifier.then(if (edgeToEdge) Modifier else Modifier.shadow(3.dp, shape)).clip(shape)
@@ -162,8 +162,8 @@ fun BlockView(
                 else -> ComputerStateView(model, computer, session, onPairAgain, if (block.kind.isDesktop) LoadingKind.Screen else LoadingKind.Computer(displayName(computer)))
             }
             if (mode == Workspace.Mode.Windows && !maximised && chrome != null) {
-                Box(Modifier.align(Alignment.BottomEnd).padding(3.dp).size(28.dp).clip(RoundedCornerShape(6.dp)).background(c.elevated.copy(alpha = 0.92f))
-                    .border(0.8.dp, c.border, RoundedCornerShape(6.dp)).then(chrome.resizeModifier), contentAlignment = Alignment.Center) {
+                Box(Modifier.align(Alignment.BottomEnd).padding(3.dp).size(28.dp).clip(ContinuousShape(6.dp)).background(c.elevated.copy(alpha = 0.92f))
+                    .border(0.8.dp, c.border, ContinuousShape(6.dp)).then(chrome.resizeModifier), contentAlignment = Alignment.Center) {
                     Icon(Icons.Default.SouthEast, stringResource(R.string.cv_resize), tint = c.foreground.copy(alpha = 0.78f), modifier = Modifier.size(14.dp))
                 }
             }

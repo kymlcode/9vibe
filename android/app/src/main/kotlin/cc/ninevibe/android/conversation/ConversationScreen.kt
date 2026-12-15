@@ -1,5 +1,6 @@
 package cc.ninevibe.android.conversation
 
+import cc.ninevibe.android.design.ContinuousShape
 import android.content.ClipboardManager
 import android.content.Context
 import android.graphics.Bitmap
@@ -512,7 +513,7 @@ private fun EmptyConversation(brand: cc.ninevibe.conversation.AgentBrand, onSwit
 private fun ApprovalBanner(conv: ConversationModel, status: AgentStatus?, onSwitchToCli: () -> Unit, modifier: Modifier = Modifier) {
     val c = Hub.colors
     val msg = conv.activePermission?.summary ?: status?.message ?: stringResource(R.string.cv_agent_waiting)
-    Column(modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(Orange.copy(alpha = 0.12f)).border(1.dp, Orange.copy(alpha = 0.32f), RoundedCornerShape(12.dp)).padding(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    Column(modifier.fillMaxWidth().clip(ContinuousShape(12.dp)).background(Orange.copy(alpha = 0.12f)).border(1.dp, Orange.copy(alpha = 0.32f), ContinuousShape(12.dp)).padding(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Icon(Icons.Default.PanTool, null, tint = Orange, modifier = Modifier.size(14.dp))
             Spacer(Modifier.width(6.dp))
@@ -533,7 +534,7 @@ private fun BannerButton(text: String?, icon: androidx.compose.ui.graphics.vecto
     val c = Hub.colors
     val fg = if (filled) Color.White else if (destructive) Color(0xFFFF3B30) else c.foreground
     Row(
-        Modifier.clip(RoundedCornerShape(8.dp)).background(if (filled) Orange else c.elevated).border(0.7.dp, if (filled) Orange else c.border, RoundedCornerShape(8.dp)).clickable(onClick = onClick).padding(horizontal = 10.dp, vertical = 6.dp),
+        Modifier.clip(ContinuousShape(8.dp)).background(if (filled) Orange else c.elevated).border(0.7.dp, if (filled) Orange else c.border, ContinuousShape(8.dp)).clickable(onClick = onClick).padding(horizontal = 10.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (icon != null) Icon(icon, label, tint = fg, modifier = Modifier.size(13.dp))
@@ -560,7 +561,7 @@ private fun NoticeBanner(error: String?, notice: String?, onDismissError: () -> 
 @Composable
 private fun CommandDrawer(kind: ComposerTriggerDetector.Kind, items: List<DrawerItem>, loading: Boolean, onDismiss: () -> Unit, onPick: (DrawerItem) -> Unit, modifier: Modifier = Modifier) {
     val c = Hub.colors
-    Column(modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(c.elevated).border(1.dp, c.border, RoundedCornerShape(14.dp))) {
+    Column(modifier.fillMaxWidth().clip(ContinuousShape(14.dp)).background(c.elevated).border(1.dp, c.border, ContinuousShape(14.dp))) {
         Row(Modifier.padding(horizontal = 12.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(stringResource(when (kind) { ComposerTriggerDetector.Kind.File -> R.string.cv_drawer_files; ComposerTriggerDetector.Kind.Skill -> R.string.cv_drawer_skills; else -> R.string.cv_drawer_commands }), fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = c.muted, modifier = Modifier.weight(1f))
             Icon(Icons.Default.Close, stringResource(R.string.close), tint = c.muted, modifier = Modifier.size(16.dp).clickable(onClick = onDismiss))
@@ -582,7 +583,7 @@ private fun CommandDrawer(kind: ComposerTriggerDetector.Kind, items: List<Drawer
 @Composable
 private fun DrawerRow(item: DrawerItem, onClick: () -> Unit) {
     val c = Hub.colors
-    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).clickable(onClick = onClick).padding(horizontal = 9.dp, vertical = 7.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.fillMaxWidth().clip(ContinuousShape(8.dp)).clickable(onClick = onClick).padding(horizontal = 9.dp, vertical = 7.dp), verticalAlignment = Alignment.CenterVertically) {
         when (item) {
             is DrawerItem.File -> {
                 Icon(if (item.isDir) Icons.Default.Folder else Icons.Default.Description, null, tint = if (item.isDir) c.accent else c.muted, modifier = Modifier.size(16.dp))
@@ -624,7 +625,7 @@ private fun Composer(
     val c = Hub.colors
     val ctx = LocalContext.current
     val mentions = remember(tfv.text) { InlineMention.extract(tfv.text) }
-    val shape = RoundedCornerShape(20.dp)
+    val shape = ContinuousShape(20.dp)
     val model = currentModelOf(conv, brand)
     val efforts = supportedEffortsOf(conv, brand)
     val effort = effectiveEffortOf(conv, brand)
@@ -632,7 +633,7 @@ private fun Composer(
         if (attachments.isNotEmpty()) Row(Modifier.horizontalScroll(rememberScrollState()).padding(start = 10.dp, end = 10.dp, top = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             attachments.forEach { a ->
                 Box(Modifier.size(56.dp)) {
-                    Box(Modifier.size(54.dp).clip(RoundedCornerShape(8.dp)).background(c.surface).clickable(enabled = a.thumbnail != null) { a.thumbnail?.let(onLightbox) }, contentAlignment = Alignment.Center) {
+                    Box(Modifier.size(54.dp).clip(ContinuousShape(8.dp)).background(c.surface).clickable(enabled = a.thumbnail != null) { a.thumbnail?.let(onLightbox) }, contentAlignment = Alignment.Center) {
                         if (a.thumbnail != null) androidx.compose.foundation.Image(a.thumbnail.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = androidx.compose.ui.layout.ContentScale.Crop)
                         else Column(horizontalAlignment = Alignment.CenterHorizontally) {
                             Icon(Icons.Default.Description, null, tint = c.muted, modifier = Modifier.size(18.dp))
@@ -672,7 +673,7 @@ private fun Composer(
         }
         Row(Modifier.fillMaxWidth().padding(start = 6.dp, end = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             Box {
-                Box(Modifier.size(32.dp).clip(RoundedCornerShape(8.dp)).clickable { onAttachMenu(true) }, contentAlignment = Alignment.Center) { Icon(Icons.Default.AttachFile, stringResource(R.string.cv_attach), tint = c.muted, modifier = Modifier.size(18.dp)) }
+                Box(Modifier.size(32.dp).clip(ContinuousShape(8.dp)).clickable { onAttachMenu(true) }, contentAlignment = Alignment.Center) { Icon(Icons.Default.AttachFile, stringResource(R.string.cv_attach), tint = c.muted, modifier = Modifier.size(18.dp)) }
                 androidx.compose.material3.DropdownMenu(attachMenu, { onAttachMenu(false) }) {
                     androidx.compose.material3.DropdownMenuItem(text = { Text(stringResource(R.string.cv_attach_photo)) }, leadingIcon = { Icon(Icons.Default.Image, null) }, onClick = { onAttachMenu(false); onPhoto() })
                     androidx.compose.material3.DropdownMenuItem(text = { Text(stringResource(R.string.cv_attach_file)) }, leadingIcon = { Icon(Icons.Default.Description, null) }, onClick = { onAttachMenu(false); onFile() })
@@ -682,7 +683,7 @@ private fun Composer(
             Spacer(Modifier.weight(1f))
             if (conv.availableProviders.isNotEmpty() || conv.modelOptions.isNotEmpty() || brand != cc.ninevibe.conversation.AgentBrand.Terminal) {
                 Row(
-                    Modifier.clip(RoundedCornerShape(8.dp)).background(c.foreground.copy(alpha = if (c.isLight) 0.04f else 0.06f)).clickable(onClick = onOpenModelPicker).padding(horizontal = 8.dp, vertical = 6.dp),
+                    Modifier.clip(ContinuousShape(8.dp)).background(c.foreground.copy(alpha = if (c.isLight) 0.04f else 0.06f)).clickable(onClick = onOpenModelPicker).padding(horizontal = 8.dp, vertical = 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     AgentIcon(brand, 15.dp)
@@ -700,13 +701,13 @@ private fun Composer(
             if (isRunningOrPending || stoppingPending) Box(
                 Modifier.size(32.dp).clip(CircleShape).background(StopRed.copy(alpha = if (stoppingPending) 0.55f else 0.94f)).clickable(enabled = !stoppingPending, onClick = onStop),
                 contentAlignment = Alignment.Center,
-            ) { Box(Modifier.size(11.dp).clip(RoundedCornerShape(2.5.dp)).background(Color.White)) }
+            ) { Box(Modifier.size(11.dp).clip(ContinuousShape(2.5.dp)).background(Color.White)) }
         }
         if (showQuickKeys) {
             Box(Modifier.fillMaxWidth().height(0.5.dp).background(c.foreground.copy(alpha = 0.07f)))
             Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 10.dp, vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                 listOf("Esc" to "\u001b", "⌃C" to "\u0003", "↑" to "\u001b[A", "↓" to "\u001b[B", "Tab" to "\t", "⏎" to "\r").forEach { (title, bytes) ->
-                    Text(title, fontSize = 12.sp, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Medium, color = c.foreground, modifier = Modifier.clip(RoundedCornerShape(7.dp)).background(c.foreground.copy(alpha = 0.07f)).clickable { onKey(bytes) }.padding(horizontal = 10.dp, vertical = 6.dp))
+                    Text(title, fontSize = 12.sp, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Medium, color = c.foreground, modifier = Modifier.clip(ContinuousShape(7.dp)).background(c.foreground.copy(alpha = 0.07f)).clickable { onKey(bytes) }.padding(horizontal = 10.dp, vertical = 6.dp))
                 }
             }
         }
@@ -716,12 +717,12 @@ private fun Composer(
 /** The citation chip of the composer (the iPhone's `citationChip`): the quote jumps to its message, the pencil edits the note, the cross removes it. */
 @Composable
 private fun CitationChip(label: String, tint: Color, muted: Color, onJump: () -> Unit, onEdit: () -> Unit, onRemove: () -> Unit) {
-    Row(Modifier.clip(RoundedCornerShape(7.dp)).background(tint.copy(alpha = 0.12f)).padding(horizontal = 8.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+    Row(Modifier.clip(ContinuousShape(7.dp)).background(tint.copy(alpha = 0.12f)).padding(horizontal = 8.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
         Row(Modifier.clickable(onClick = onJump), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             Icon(Icons.Default.FormatQuote, null, tint = tint, modifier = Modifier.size(11.dp))
             Text(label, fontSize = 12.sp, fontWeight = FontWeight.Medium, color = tint, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 220.dp))
         }
-        Box(Modifier.size(20.dp).clip(RoundedCornerShape(4.dp)).background(tint.copy(alpha = 0.14f)).clickable(onClick = onEdit), contentAlignment = Alignment.Center) {
+        Box(Modifier.size(20.dp).clip(ContinuousShape(4.dp)).background(tint.copy(alpha = 0.14f)).clickable(onClick = onEdit), contentAlignment = Alignment.Center) {
             Icon(Icons.Default.Edit, null, tint = tint.copy(alpha = 0.9f), modifier = Modifier.size(11.dp))
         }
         Box(Modifier.size(16.dp).clickable(onClick = onRemove), contentAlignment = Alignment.Center) { Icon(Icons.Default.Close, null, tint = muted, modifier = Modifier.size(10.dp)) }

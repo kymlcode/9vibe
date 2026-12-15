@@ -8,19 +8,19 @@ Chinese has hand-written texts for most of them (earlier stages); they were not 
 
 | Name | English | zh-Hans |
 |---|---|---|
-| `no_computers_body` | On your computer, open 9Vibe and show the pairing code. Then add the computer here. | hand-written |
-| `pair_explain` | 9Vibe on your computer shows the code. It works once. | hand-written |
+| `no_computers_body` | On your computer, open TAO and show the pairing code. Then add the computer here. | hand-written |
+| `pair_explain` | TAO on your computer shows the code. It works once. | hand-written |
 | `pair_scan_prompt` | Point the camera at the QR code on your computer | hand-written |
 | `pair_backend_label` | Service address (debug build) | hand-written |
 | `err_not_a_code` | That is not a pairing code. | hand-written |
-| `err_missing_check` | This code comes from an older 9Vibe on the computer. Update it there and show a new code. | hand-written |
+| `err_missing_check` | This code comes from an older TAO on the computer. Update it there and show a new code. | hand-written |
 | `err_invalid_code` | The code is wrong or was already used. Show a new code on the computer. | hand-written |
 | `err_expired_code` | The code has expired. Show a new code on the computer. | hand-written |
 | `err_no_session` | The service does not know this computer. | hand-written |
-| `err_offline` | The computer is offline. Make sure 9Vibe is running on it. | hand-written |
+| `err_offline` | The computer is offline. Make sure TAO is running on it. | hand-written |
 | `err_unreachable` | Cannot reach the service. Check the network. | hand-written |
 | `err_check_mismatch` | The keys do not match the code: another computer may be posing as yours. Nothing was sent. Show a new code and try again. | hand-written |
-| `err_host_keys_missing` | The computer has not registered its keys. Update 9Vibe on the computer. | hand-written |
+| `err_host_keys_missing` | The computer has not registered its keys. Update TAO on the computer. | hand-written |
 | `err_wrong_computer` | Another computer answered. Try again with a new code. | hand-written |
 | `err_storage` | The key could not be saved on this phone. | hand-written |
 | `err_other` | Something went wrong (%1$s). | hand-written |
@@ -46,8 +46,8 @@ Chinese has hand-written texts for most of them (earlier stages); they were not 
 | `notice_create` | Could not create a terminal. | hand-written |
 | `notice_close` | Could not close the terminal. | hand-written |
 | `desktop_waiting` | Waiting for the computer’s screen… | hand-written |
-| `desktop_still_waiting` | Still waiting for the screen. The computer may be slow, or 9Vibe there may lack the Screen Recording permission. | hand-written |
-| `desktop_no_frames` | The computer sends no picture. On the computer, allow 9Vibe to record the screen (System Settings → Privacy & Security → Screen Recording). | hand-written |
+| `desktop_still_waiting` | Still waiting for the screen. The computer may be slow, or TAO there may lack the Screen Recording permission. | hand-written |
+| `desktop_no_frames` | The computer sends no picture. On the computer, allow TAO to record the screen (System Settings → Privacy & Security → Screen Recording). | hand-written |
 | `desktop_unavailable` | The computer cannot share its screen. | hand-written |
 | `desktop_stopped` | Sharing was stopped on the computer. | hand-written |
 | `desktop_capture_failed` | The computer could not capture its screen (%1$s). | hand-written |
@@ -94,7 +94,7 @@ Chinese has hand-written texts for most of them (earlier stages); they were not 
 | `ac_apple_note` | Sign in with Apple is not available in the Android app. If your account has an Apple sign-in, it is shown here but cannot be added from this phone. | hand-written |
 | `ac_avatar` | Profile picture | hand-written |
 | `ac_err_bad_reply` | Cloud sync server sent an unexpected answer. | hand-written |
-| `ac_err_unreadable` | The synced data on the server cannot be read by this version of 9Vibe, so nothing was uploaded over it. Update the app, then sync again. | hand-written |
+| `ac_err_unreadable` | The synced data on the server cannot be read by this version of TAO, so nothing was uploaded over it. Update the app, then sync again. | hand-written |
 | `ac_err_other` | Cloud sync failed. | hand-written |
 | `al_status_denied` | Blocked in Android Settings — allow notifications to receive task alerts | English |
 | `al_open_settings` | Open Android Settings | English |

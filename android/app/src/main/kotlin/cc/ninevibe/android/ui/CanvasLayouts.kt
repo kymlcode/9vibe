@@ -1,5 +1,6 @@
 package cc.ninevibe.android.ui
 
+import cc.ninevibe.android.design.ContinuousShape
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -15,7 +16,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -156,7 +156,7 @@ private fun StructuredDividerHandle(model: AppModel, ws: WorkspaceModel, divider
         contentAlignment = Alignment.Center,
     ) {
         Box(Modifier.then(if (vertical) Modifier.size(width = 28.dp, height = 4.dp) else Modifier.size(width = 4.dp, height = 28.dp))
-            .clip(RoundedCornerShape(2.dp)).background(c.foreground.copy(alpha = 0.32f)))
+            .clip(ContinuousShape(2.dp)).background(c.foreground.copy(alpha = 0.32f)))
     }
 }
 
@@ -198,7 +198,7 @@ private fun ClassicTiled(ws: WorkspaceModel, rect: Rect, onHud: (String?) -> Uni
                 DockEdge.Top -> Rect(f.x, f.y, f.width, f.height / 2)
                 DockEdge.Bottom -> Rect(f.x, f.y + f.height / 2, f.width, f.height / 2)
             }
-            Box(Modifier.place(half).clip(RoundedCornerShape(8.dp)).background(c.accent.copy(alpha = 0.3f)).border(2.dp, c.accent, RoundedCornerShape(8.dp)))
+            Box(Modifier.place(half).clip(ContinuousShape(8.dp)).background(c.accent.copy(alpha = 0.3f)).border(2.dp, c.accent, ContinuousShape(8.dp)))
         }
     }
     layout.dividers.forEach { div ->
@@ -223,7 +223,7 @@ private fun ClassicTiled(ws: WorkspaceModel, rect: Rect, onHud: (String?) -> Uni
                 contentAlignment = Alignment.Center,
             ) {
                 Box(Modifier.then(if (horizontal) Modifier.size(width = 4.dp, height = 28.dp) else Modifier.size(width = 28.dp, height = 4.dp))
-                    .clip(RoundedCornerShape(2.dp)).background(c.foreground.copy(alpha = 0.32f)))
+                    .clip(ContinuousShape(2.dp)).background(c.foreground.copy(alpha = 0.32f)))
             }
         }
     }
@@ -271,10 +271,10 @@ private fun androidx.compose.foundation.layout.BoxScope.WindowsCanvas(model: App
     val minimised = w.minimisedIds
     if (minimised.isNotEmpty()) {
         val c = Hub.colors
-        Row(Modifier.align(Alignment.BottomCenter).padding(bottom = 8.dp).clip(RoundedCornerShape(14.dp)).background(c.elevated.copy(alpha = 0.95f)).padding(6.dp)) {
+        Row(Modifier.align(Alignment.BottomCenter).padding(bottom = 8.dp).clip(ContinuousShape(14.dp)).background(c.elevated.copy(alpha = 0.95f)).padding(6.dp)) {
             minimised.forEach { id ->
                 val b = w.block(id) ?: return@forEach
-                Row(Modifier.padding(horizontal = 2.dp).clip(RoundedCornerShape(10.dp)).background(c.surface).clickable { ws.update { it.restore(id) } }.padding(horizontal = 10.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                Row(Modifier.padding(horizontal = 2.dp).clip(ContinuousShape(10.dp)).background(c.surface).clickable { ws.update { it.restore(id) } }.padding(horizontal = 10.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                     Icon(blockIcon(b.kind), null, tint = c.muted, modifier = Modifier.size(14.dp))
                     Text(blockTitle(model, ws, b), Modifier.padding(start = 6.dp).width(72.dp), fontSize = 11.sp, color = c.foreground, maxLines = 1)
                 }

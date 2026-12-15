@@ -9,7 +9,7 @@
 // and, once, android/app/src/main/res/xml/locales_config.xml and docs/android-english-only-strings.md (what has no iPhone twin).
 //
 // A string is matched by its English text: the Android placeholders (%1$s, %2$d) become the catalog's (%@, %lld) in order, and the
-// brand "9Vibe" is looked up as the iPhone's "TAO" (and put back in the translation). Placeholders in the translation are written
+// brand is "TAO" in both apps (the product name; an earlier stage wrote "9Vibe" and swapped it). Placeholders in the translation are written
 // with the type the Android string has at that position (an Android %s may stand where the iPhone has %lld). A string without a twin
 // is left out, so Android falls back to English, except in Simplified Chinese, whose hand-written texts of earlier stages are kept:
 // they are read from the files written last time.
@@ -73,7 +73,6 @@ for (const key of Object.keys(catalog)) {
 function findEntry(text) {
   const key = toKey(text);
   const tries = [[key, false]];
-  if (key.includes("9Vibe")) tries.push([key.replaceAll("9Vibe", "TAO"), true]);
   for (const [k, brand] of tries) if (catalog[k]) return { key: k, brand };
   // The same text with another placeholder type (an Android %s where the iPhone has %lld).
   for (const [k, brand] of tries) {
@@ -85,7 +84,7 @@ function findEntry(text) {
 
 // The iPhone translation as Android text: placeholders positional and typed as the Android string has them.
 function convert(translation, specs, brand) {
-  let t = brand ? translation.replaceAll("TAO", "9Vibe") : translation;
+  let t = translation;
   let n = 0;
   let bad = false;
   const byPos = new Map(specs.map((s) => [s.pos, s.type]));

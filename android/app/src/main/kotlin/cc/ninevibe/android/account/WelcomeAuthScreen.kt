@@ -1,5 +1,7 @@
 package cc.ninevibe.android.account
 
+import cc.ninevibe.android.design.TaoHorizontal
+import cc.ninevibe.android.design.ContinuousShape
 import android.provider.Settings
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
@@ -23,7 +25,6 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -191,7 +192,7 @@ fun WelcomeAuthScreen(model: AppModel, gate: Boolean, reason: String?) {
 @Composable
 private fun TopBar(model: AppModel, gate: Boolean, flow: EmailFlowState, palette: WelcomePalette) {
     Box(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(top = 10.dp, bottom = 8.dp), contentAlignment = Alignment.Center) {
-        Text(stringResource(R.string.app_name), fontSize = 22.sp, fontWeight = FontWeight.Bold, color = palette.foreground)
+        TaoHorizontal(palette.isLight, 30.dp)
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             if (flow.step != EmailStep.Landing) {
                 Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.ac_back), tint = palette.foreground, modifier = Modifier.size(36.dp).clip(CircleShape).clickable { flow.back() }.padding(8.dp))
@@ -200,7 +201,7 @@ private fun TopBar(model: AppModel, gate: Boolean, flow: EmailFlowState, palette
             }
             Spacer(Modifier.weight(1f))
             if (!gate && flow.step == EmailStep.Landing) {
-                Text(stringResource(R.string.ac_skip), fontSize = 15.sp, fontWeight = FontWeight.Medium, color = palette.muted, modifier = Modifier.clip(RoundedCornerShape(18.dp)).clickable { model.cancelOAuth(); model.skipAuthOnboarding() }.padding(horizontal = 12.dp, vertical = 8.dp))
+                Text(stringResource(R.string.ac_skip), fontSize = 15.sp, fontWeight = FontWeight.Medium, color = palette.muted, modifier = Modifier.clip(ContinuousShape(18.dp)).clickable { model.cancelOAuth(); model.skipAuthOnboarding() }.padding(horizontal = 12.dp, vertical = 8.dp))
             }
         }
     }
@@ -255,7 +256,7 @@ internal fun LegalSheet(doc: LegalDocument, c: cc.ninevibe.android.ui.HubColors,
             Text(stringResource(R.string.ac_done), fontSize = 15.sp, fontWeight = FontWeight.Medium, color = c.accent, modifier = Modifier.clickable(onClick = close).padding(8.dp))
         }
         sections.forEach { (h, b) ->
-            Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(c.elevated).padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Column(Modifier.fillMaxWidth().clip(ContinuousShape(20.dp)).background(c.elevated).padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text(stringResource(h), fontSize = 17.sp, fontWeight = FontWeight.SemiBold, color = c.foreground)
                 Text(stringResource(b), fontSize = 14.sp, color = c.muted)
             }

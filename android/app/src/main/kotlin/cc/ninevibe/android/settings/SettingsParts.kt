@@ -1,5 +1,6 @@
 package cc.ninevibe.android.settings
 
+import cc.ninevibe.android.design.ContinuousShape
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -13,7 +14,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material3.HorizontalDivider
@@ -45,7 +45,7 @@ internal fun SettingsSection(title: String? = null, footer: String? = null, cont
     val c = Hub.colors
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         if (title != null) Text(title, Modifier.padding(horizontal = 8.dp), fontSize = 13.sp, fontWeight = FontWeight.Medium, color = c.muted)
-        Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(groupedCardColor()), content = content)
+        Column(Modifier.fillMaxWidth().clip(ContinuousShape(24.dp)).background(groupedCardColor()), content = content)
         if (footer != null) Text(footer, Modifier.padding(horizontal = 14.dp), fontSize = 13.sp, color = c.muted)
     }
 }
