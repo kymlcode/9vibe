@@ -1515,3 +1515,12 @@ Before, each frame laid out only the typed part of a headline and pushed it to t
 
 - **Verified**: `LoginHeroTests` 12 tests on iPad Pro 13 (M5) (iOS 27.2), 4 new (typed letters do not move in en/ar/he/fa scenes 1 and 3, cursor on the writing side, kicker square before the text, en and zh keep their sizes); the old drawing fails the first with 103 stray-pixel cases (ar 47, fa 41, he 15). Full `VibeAppTests`: 224 tests, 1 skipped, 0 failures.
 - **Not verified**: not looked at on a simulator or a real iPhone after this change.
+
+## 2026-12-16 — TestFlight build 0.1.59 (1): owner's phone-test fixes
+
+`65b0779`. Trackpad drag reads finger travel in the coordinates of the picture's holder view instead of the window (`DesktopSurface.windowPoint`, two-finger scroll too): the owner saw the axes swapped in landscape. A trackpad click checks the spot under the cursor for being too small and zooms in first, as a touch-mode tap does. On an iPhone Duo in landscape the control rail sits left of the picture whenever the navigation docks on the right, in a canvas block too (`RemoteDesktopView.railOnLeading`).
+
+- Gate: `VibeAppTests` on iPhone 18 Pro and iPad Pro 13-inch (M5): 224, 1 skipped, 0 failures each; iPhone Duo failed to launch the runner once ("No such process"), passed on a rerun alone. The app installed and started on all three; the welcome screen looked at.
+- Archive with real signing (API key, no `CODE_SIGNING_ALLOWED=NO`), `com.apple.developer.applesignin` present; `Upload succeeded` 00:56 JST.
+
+**Not verified:** the landscape axis cause was not reproduced (code reading only); nothing of this on a real iPhone yet.

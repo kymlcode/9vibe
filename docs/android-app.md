@@ -485,3 +485,7 @@ Not verified:
 - Not run through the real relay or a tunnel (`cf-connecting-ip`), only on loopback.
 - Catch-up and gap requests are tested against a scripted host only; the live run produces no gap on loopback.
 
+
+## 2026-12-16 — Owner's phone-test fixes (`65b0779`)
+
+One-time-code boxes call `LocalSoftwareKeyboardController.show()` on tap (the hidden field kept focus after the keyboard was dismissed, so `requestFocus` alone did nothing). `FoldLayoutPolicy`: the outer screen in portrait uses the bottom bar like an ordinary phone (owner decision 2026-12-15); the remote desktop in landscape docks the navigation leading on every screen, so its control rail has the right side. `FoldPolicyTest` updated; `:app:testDebugUnitTest` and `:app:assembleDebug` pass. Debug APK given to the owner for a phone test. **Not verified:** a real phone.
