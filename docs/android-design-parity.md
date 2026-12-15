@@ -260,16 +260,16 @@ Status column: `[ ]` not yet checked side by side, `[~]` phase 1 touched it (log
 | iPhone (`ios/App/Sources/...`) | What | Android (`android/app/src/main/kotlin/cc/ninevibe/android/...`) | Status | Phase 2 notes |
 |---|---|---|---|---|
 | `VibeApp.swift` (`RootView`) | root, launch, language | `MainActivity.kt`, `ui/AppRoot.kt` | [~] launch screen done | |
-| `Views/HomeHubView.swift` (`HomeHubView`) | hub: top bar, sessions list and grid, desktop tab, settings tab, dock | `ui/HubScreen.kt`, `ui/HubTabs.kt`, `ui/HubParts.kt`, `ui/SwipeActionsRow.kt` | [~] top bar logo | the dock (`T3FloatingTabButtonStyle`), the empty hub |
-| `Views/HomeHubView.swift` (`HostLinkIllustrationView`, `PixelOnboardingStepGlyph`) | connect-computer illustration with the mark badge, two-step glyphs | `account/CloudHubCards.kt` (cards only) | [ ] | the illustration is not ported; its centre badge is `TaoMark(17)` in a 32 circle |
-| `Views/HomeHubView.swift` (`DirectoryPickerSheet`) | folder picker | `files/DirectoryPicker.kt` | [ ] | |
-| `Views/WorkspaceView.swift` (`WorkspaceView`, `LayoutPickerSheet`) | canvas, tabs, layouts, windows | `ui/CanvasScreen.kt`, `ui/CanvasLayouts.kt` | [ ] | split glyphs now in `CustomIcons` |
-| `Views/BlockView.swift` (`BlockView`, `TerminalMenu`) | a block's chrome and menu | `ui/BlockView.kt`, `ui/MenuSheet.kt` | [~] | |
-| `Views/NoteBlockView.swift` | note block | `ui/BlockView.kt` (note) | [ ] | |
-| `Views/SessionView.swift` (`SessionView`, `StatusView`) | terminal session screen | `ui/BlockView.kt`, `ui/Common.kt` (`ExtraKeys`) | [ ] | |
-| `Terminal/TerminalHost.swift`, `Views/TerminalCommandBar.swift` | terminal view, key bar | `term/TerminalController.kt`, `ui/Common.kt` | [ ] | the key bar is Material chips now |
-| `Views/VibeMenuSheet.swift` | the menu sheet | `ui/MenuSheet.kt` | [~] | |
-| `Views/PatientLoadingView.swift` | loaders (`TaoGeometricLoader`, `MinimalConnectionMark`) | `ui/Loading.kt` | [ ] | |
+| `Views/HomeHubView.swift` (`HomeHubView`) | hub: top bar, sessions list and grid, desktop tab, settings tab, dock | `ui/HubScreen.kt`, `ui/HubTabs.kt`, `ui/HubParts.kt`, `ui/HubGroupKit.kt`, `ui/SwipeActionsRow.kt` | [x] from source, no screenshots | top bar (34 buttons, dot priority), floating dock (`T3FloatingTabButtonStyle`: material capsule, gradient border, selected pill, press scale 0.88), session list rows, grid cards, desktop tab states and sign-in gate ported from the SwiftUI numbers. The empty hub cards live in `account/CloudHubCards.kt` (not in this group). `SwipeActionsRow` is the system's `swipeActions` on iOS and only differs by what Compose can draw. |
+| `Views/HomeHubView.swift` (`HostLinkIllustrationView`, `PixelOnboardingStepGlyph`) | connect-computer illustration with the mark badge, two-step glyphs | `ui/HubParts.kt` (`HostLinkIllustration`, `PixelOnboardingStepGlyph`, `OnboardingProgressStrip`); used by the desktop tab gate | [x] from source, no screenshots | `CloudHubCards.kt` (another group) can switch to these |
+| `Views/HomeHubView.swift` (`DirectoryPickerSheet`) | folder picker | `files/DirectoryPicker.kt` | [x] from source, no screenshots | always dark, as on the iPhone; sheet detents are Material's |
+| `Views/WorkspaceView.swift` (`WorkspaceView`, `LayoutPickerSheet`) | canvas, tabs, layouts, windows | `ui/CanvasScreen.kt`, `ui/CanvasLayouts.kt` | [x] from source, no screenshots | top bar (back, 112 wide tabs with the agent icons, 42 add), 32 high status bar (pills, mode switch, border mode, sync, layout, git, files, desktop, progress track), divider pills and the resize label, minimised dock, empty state, add menu, layout picker with the wireframes |
+| `Views/BlockView.swift` (`BlockView`, `TerminalMenu`) | a block's chrome and menu | `ui/BlockView.kt`, `ui/MenuSheet.kt` | [x] from source, no screenshots | card, border, shadow, 32 high title bar, computer pill, mode switch, resize handle, progress track, loading / approval / failed / removed states, menu symbols |
+| `Views/NoteBlockView.swift` | note block | `ui/BlockView.kt` (note) | [x] from source, no screenshots | tight and wide metrics, Done while editing, copy button, footer with the count |
+| `Views/SessionView.swift` (`SessionView`, `StatusView`) | terminal session screen | `ui/BlockView.kt`, `ui/Common.kt` (`ExtraKeys`) | [~] | the whole-canvas `StatusView` has no Android counterpart; the block states (`BlockStateView`) are the same screens at block size |
+| `Terminal/TerminalHost.swift`, `Views/TerminalCommandBar.swift` | terminal view, key bar | `term/TerminalController.kt` (no view code), `ui/BlockView.kt` (`TerminalWithEarlier`), `ui/Common.kt` | [~] | key strip and the Load earlier pill from source; terminal insets 12 / 6 / 4. Not on Android: the command composer, attachments and history above the strip, the Jump to bottom pill, pull-down to load, the keyboard toggle (the terminal library owns scrolling and the IME) |
+| `Views/VibeMenuSheet.swift` | the menu sheet | `ui/MenuSheet.kt` | [x] from source, no screenshots | row, group and header numbers from the SwiftUI; detents estimated from the row count |
+| `Views/PatientLoadingView.swift` | loaders (`TaoGeometricLoader`, `MinimalConnectionMark`) | `ui/Loading.kt` | [x] from source, no screenshots | compact and full `PatientLoading`, the shuttle `CalmProgressTrack` |
 | `Views/HostsView.swift`, `T3SettingsComputersPane` | computers list | `settings/ComputersPane.kt` | [ ] | |
 | `Views/AddHostView.swift` (`AddHostView`) | pairing screen | `ui/PairScreen.kt` | [~] logo | still Material fields and buttons; the iPhone has its own layout |
 | `Views/AddHostView.swift` (`InstallTAOGuideCard`, `OnboardingDotMatrixBackdrop`) | install guide | `account/CloudHubCards.kt` (`InstallGuideCard`) | [~] mark | the dot-matrix backdrop is not ported |
@@ -307,3 +307,19 @@ Status column: `[ ]` not yet checked side by side, `[~]` phase 1 touched it (log
 - **The Dynamic Island, safe areas and the home indicator** have Android counterparts (display cutout, gesture bar) that are not the same shape.
 - **Launch screen.** Android 12 and later always show the system splash screen; its icon is empty and its background is the launch colour, so the two launches look alike, but the system chooses the exit animation.
 - **Apple sign-in** is left out on Android (`android-app.md`, A11).
+
+### 6.1 Hub, canvas, blocks and terminal (the group of `HomeHubView`, `WorkspaceView`, `BlockView`)
+
+- **Symbol weights.** SF Symbols are drawn at semibold and medium; the Material icons stand in at one weight, so a `.semibold` icon is a little thinner than on the iPhone. Symbol effects (bounce, replace transitions) are not drawn.
+- **Dock slide.** The selected pill of the floating dock follows `matchedGeometryEffect` on the iPhone; on Android it moves with the same spring (response 0.34, damping 0.68) but is drawn per tab, not as one shared view. The backdrop blur of the ultra-thin material is a translucent fill (section 2.6).
+- **Pull to refresh** of the sessions list, **context menus** on long press (tab menu with Rename / Switch computer / Remove / Delete, session rows) and the **drag-and-drop reorder** delegates are not ported. Tabs can be reordered with long press and drag; the tab menu is not there.
+- **Sheet detents.** `presentationDetents` (`.fraction(0.64)`, `.large`, a height from the row count) become Material's partially expanded and expanded states, so the middle stop is half the screen; the menu sheet picks a height from the number of rows to come near.
+- **Swipe actions** are the system's on the iPhone; `SwipeActionsRow` only has the same actions and colours.
+- **Whole-canvas status screen** (`SessionView.StatusView`, 58 circle icon): the Android canvas shows the same states inside each block (`BlockStateView`) instead.
+- **Edge swipe back** of the canvas (the accent capsule at the left edge) is the system back gesture on Android.
+- **Terminal.** The iPhone's SwiftTerm container has a command composer with attachments and history, a Jump to bottom pill, a pull-down to load older output and a keyboard toggle; the Android terminal library keeps scrolling and the keyboard inside itself, so only the key strip and the Load earlier pill are drawn from the iPhone. **Show on computer** (the display button of the canvas status bar) has no counterpart yet.
+- **Haptics** and the `UIImpactFeedbackGenerator` taps are not played.
+- **Fonts.** Inter's metrics differ from San Francisco's; text that is 12 to 13 pt on the iPhone can wrap one character earlier or later.
+- **Strings.** The hub, canvas and terminal strings are in `values/strings_hub.xml` and `values-b+zh+Hans/strings_hub.xml` (English and Chinese from the iPhone catalog; the other 22 languages fall back to English). `shared/tools/gen-android-strings.mjs` does not know this file yet.
+- **Not drawn by this group** (other files): `EmptyComputersView` and `SignInRequiredBanner` (`account/CloudHubCards.kt`), `HistoryRow`, `BranchLabel`, `StackedAgentIcons`, `AgentStatusBadge` / `AgentStatusDot`, and the status colours in `HubTheme.kt`.
+- **Verified:** the code compiles and the unit tests pass (see `android-app.md`); every number above is read from the SwiftUI source. **Not verified:** no screenshots were compared side by side, and nothing was run on a device.

@@ -4,24 +4,30 @@ import android.content.ClipboardManager
 import android.content.Context
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
+import cc.ninevibe.android.design.ContinuousShape
 import cc.ninevibe.android.R
 import cc.ninevibe.android.model.ComputerSession
 import cc.ninevibe.android.model.Failure
@@ -33,38 +39,55 @@ import org.connectbot.terminal.VTermKey
 @Composable
 fun displayName(c: Computer): String = c.name.ifEmpty { stringResource(R.string.default_computer_name) }
 
-/** What a phone keyboard lacks. Ctrl applies to the next key, from this row or the keyboard. */
+/**
+ * What a phone keyboard lacks: the key strip of the iPhone's command bar. A surface bar with a hairline on top, 4 between the keys,
+ * each key a 12 medium label on an elevated, 7 rounded tile at least 28 by 30. Ctrl applies to the next key, from this row or the keyboard.
+ * The iPhone's text composer, attachments and history above the strip are not here (the terminal takes the keyboard's own input).
+ */
 @Composable
 fun ExtraKeys(t: TerminalController, onCopied: (String) -> Unit = {}) {
     val context = LocalContext.current
+    val c = Hub.colors
     Row(
-        Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceContainer)
-            .horizontalScroll(rememberScrollState()).padding(horizontal = 6.dp, vertical = 4.dp),
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        Modifier.fillMaxWidth().background(c.surface).drawBehind { drawRect(c.border, Offset.Zero, Size(size.width, 0.5.dp.toPx())) }
+            .horizontalScroll(rememberScrollState()).padding(start = 8.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         KeyButton("Esc") { t.key(VTermKey.ESCAPE) }
-        FilterChip(selected = t.ctrlArmed, onClick = { t.ctrlArmed = !t.ctrlArmed }, label = { Text("Ctrl", fontFamily = FontFamily.Monospace) })
-        KeyButton("Tab") { t.key(VTermKey.TAB) }
-        KeyButton("←") { t.key(VTermKey.LEFT) }
-        KeyButton("↑") { t.key(VTermKey.UP) }
-        KeyButton("↓") { t.key(VTermKey.DOWN) }
-        KeyButton("→") { t.key(VTermKey.RIGHT) }
-        KeyButton(stringResource(R.string.cv_copy)) {
+        SymbolKey("arrow.up", "Up") { t.key(VTermKey.UP) }
+        SymbolKey("arrow.down", "Down") { t.key(VTermKey.DOWN) }
+        SymbolKey("arrow.left", "Left") { t.key(VTermKey.LEFT) }
+        SymbolKey("arrow.right", "Right") { t.key(VTermKey.RIGHT) }
+        KeyButton(stringResource(R.string.cv_copy), minWidth = 34.dp, padH = 8.dp) {
             val text = t.selection?.copySelection()?.takeIf { it.isNotEmpty() } ?: return@KeyButton
             (context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(android.content.ClipData.newPlainText(null, text))
             onCopied(text)
         }
-        KeyButton(stringResource(R.string.paste)) {
+        KeyButton(stringResource(R.string.paste), minWidth = 34.dp, padH = 8.dp) {
             val clip = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
             clip.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(context)?.toString()?.takeIf { it.isNotEmpty() }?.let(t::paste)
         }
+        KeyButton("Ctrl", active = t.ctrlArmed, minWidth = 30.dp) { t.ctrlArmed = !t.ctrlArmed }
+        KeyButton("Tab") { t.key(VTermKey.TAB) }
     }
 }
 
 @Composable
-private fun KeyButton(label: String, onClick: () -> Unit) {
-    TextButton(onClick = onClick, modifier = Modifier.height(40.dp)) { Text(label, fontFamily = FontFamily.Monospace, fontSize = 15.sp) }
+private fun KeyButton(label: String, active: Boolean = false, minWidth: Dp = 28.dp, padH: Dp = 7.dp, onClick: () -> Unit) {
+    val c = Hub.colors
+    Box(
+        Modifier.defaultMinSize(minWidth = minWidth, minHeight = 30.dp).clip(ContinuousShape(7.dp)).background(if (active) c.accent else c.elevated).clickable(onClick = onClick).padding(horizontal = padH),
+        contentAlignment = Alignment.Center,
+    ) { Text(label, style = ts(12f, if (active) Color.White else c.foreground, FontWeight.Medium), maxLines = 1) }
+}
+
+@Composable
+private fun SymbolKey(symbol: String, label: String, onClick: () -> Unit) {
+    val c = Hub.colors
+    Box(Modifier.defaultMinSize(minWidth = 28.dp, minHeight = 30.dp).clip(ContinuousShape(7.dp)).background(c.elevated).clickable(onClick = onClick), contentAlignment = Alignment.Center) {
+        SfIcon(symbol, 12f, c.foreground, description = label)
+    }
 }
 
 @Composable

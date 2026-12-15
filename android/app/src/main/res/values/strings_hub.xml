@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Strings of the hub, canvas and terminal screens (design parity group). Chinese from the iPhone catalog. -->
+<resources>
+    <string name="hubp_gate_title">Remote Desktop</string>
+    <string name="hubp_gate_body">Sign in and connect a computer to view and control its screen.</string>
+    <string name="hubp_gate_signin">Sign In to Continue</string>
+    <string name="hubp_gate_feature">View &amp; control your Mac desktop over an encrypted link</string>
+    <string name="hubp_gate_reason">Sign in first to connect a computer and use Remote Desktop.</string>
+    <string name="hubp_step_signin">Sign in</string>
+    <string name="hubp_step_connect">Connect computer</string>
+    <string name="hubp_not_connected">Not connected</string>
+    <string name="hubp_agent_asleep">Asleep</string>
+    <string name="hubp_agent_active">Active</string>
+    <string name="hubp_connect_to">Connect to %1$s to view its screen.</string>
+    <string name="hubp_host_sync">Host sync</string>
+    <string name="hubp_remove_ws">Remove from workspace</string>
+    <string name="hubp_show_on_computer">Show on computer</string>
+</resources>
