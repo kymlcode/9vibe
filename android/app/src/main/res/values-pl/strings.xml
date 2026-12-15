@@ -4,7 +4,6 @@
     <string name="computers_title">Komputery</string>
     <string name="add_computer">Dodaj komputer</string>
     <string name="no_computers_title">Brak komputerów</string>
-    <string name="pair_code_label">Kod parowania</string>
     <string name="pair_name_label">Nazwa (opcjonalnie)</string>
     <string name="pair_scan">Skanuj kod QR</string>
     <string name="pair_button">Paruj</string>
@@ -100,6 +99,7 @@
     <string name="hub_folder_name">Nazwa folderu</string>
     <string name="hub_grid_view">Widok siatki</string>
     <string name="hub_just_now">Przed chwilą</string>
+    <string name="hub_live">Na żywo</string>
     <string name="hub_list_view">Widok listy</string>
     <string name="hub_new_folder">Nowy folder obszaru roboczego</string>
     <string name="hub_open_canvas">Otwórz kanwę</string>
@@ -527,6 +527,7 @@
     <string name="ac_unlinked_ok">%1$s — odłączono.</string>
     <string name="ac_gate_add_computer">Najpierw się zaloguj, aby sparować i połączyć komputer.</string>
     <string name="ac_gate_connect">Najpierw się zaloguj, aby połączyć się z komputerem.</string>
+    <string name="ac_gate_canvas_dock">Zaloguj się i połącz komputer, aby otworzyć kanwę obszaru roboczego.</string>
     <string name="ac_gate_canvas">Najpierw się zaloguj, aby otworzyć kanwę obszaru roboczego.</string>
     <string name="ac_gate_desktop">Najpierw się zaloguj, aby zobaczyć zdalny pulpit.</string>
     <string name="ac_gate_session">Najpierw się zaloguj, aby otworzyć sesję komputera.</string>
@@ -549,7 +550,6 @@
     <string name="ac_offline">Offline</string>
     <string name="ac_pair_another_qr">Sparuj kolejny komputer kodem QR</string>
     <string name="ac_step_sign_in">Zaloguj się</string>
-    <string name="ac_step_connect">Połącz komputer</string>
     <string name="ac_join_row_title">Dołącz do Cloud Sync</string>
     <string name="ac_sync_row_title">Cloud Sync</string>
     <string name="ac_join_row_sub">Masz TAO na innym iPhonie lub iPadzie?</string>

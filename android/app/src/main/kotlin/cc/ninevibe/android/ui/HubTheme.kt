@@ -4,6 +4,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
+import cc.ninevibe.android.design.VibeSystemColors
 import cc.ninevibe.android.model.ComputerSession
 import cc.ninevibe.android.model.Failure
 import cc.ninevibe.android.model.Phase
@@ -40,7 +41,7 @@ object Hub {
 enum class Tone { Connected, Connecting, Offline, Attention, Idle }
 
 object CalmStatus {
-    /** Connected is green, connecting (also while it retries by itself) the accent, lost or unreachable orange, a refusal red, nothing grey. */
+    /** `CalmStatusColor`: connected is green (0.22, 0.78, 0.45), connecting (also while it retries by itself) the accent, lost or unreachable the system orange at 0.72, a refusal (0.88, 0.40, 0.36), nothing the muted colour at 0.6. */
     fun tone(phase: Phase?, reconnecting: Boolean): Tone = when (phase) {
         null, Phase.Idle -> Tone.Idle
         Phase.Connected -> Tone.Connected
@@ -57,7 +58,7 @@ object CalmStatus {
     fun color(tone: Tone, c: HubColors): Color = when (tone) {
         Tone.Connected -> Color(0.22f, 0.78f, 0.45f)
         Tone.Connecting -> c.accent
-        Tone.Offline -> Color(0xFFFF9500).copy(alpha = 0.72f)
+        Tone.Offline -> VibeSystemColors.orange.of(c.isLight).copy(alpha = 0.72f)
         Tone.Attention -> Color(0.88f, 0.40f, 0.36f)
         Tone.Idle -> c.muted.copy(alpha = 0.6f)
     }

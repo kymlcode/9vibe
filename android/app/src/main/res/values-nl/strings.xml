@@ -4,7 +4,6 @@
     <string name="computers_title">Computers</string>
     <string name="add_computer">Computer toevoegen</string>
     <string name="no_computers_title">Nog geen computers</string>
-    <string name="pair_code_label">Koppelcode</string>
     <string name="pair_name_label">Naam (optioneel)</string>
     <string name="pair_scan">Scan QR-code</string>
     <string name="pair_button">Koppel</string>
@@ -100,6 +99,7 @@
     <string name="hub_folder_name">Mapnaam</string>
     <string name="hub_grid_view">Rasterweergave</string>
     <string name="hub_just_now">Zojuist</string>
+    <string name="hub_live">Live</string>
     <string name="hub_list_view">Lijstweergave</string>
     <string name="hub_new_folder">Nieuwe werkplekmap</string>
     <string name="hub_open_canvas">Open canvas</string>
@@ -527,6 +527,7 @@
     <string name="ac_unlinked_ok">%1$s is ontkoppeld.</string>
     <string name="ac_gate_add_computer">Meld je eerst aan om je computer te koppelen en te verbinden.</string>
     <string name="ac_gate_connect">Meld je eerst aan om verbinding te maken met je computer.</string>
+    <string name="ac_gate_canvas_dock">Meld je aan en verbind een computer om het werkplekcanvas te openen.</string>
     <string name="ac_gate_canvas">Meld je eerst aan om je werkplekcanvas te openen.</string>
     <string name="ac_gate_desktop">Meld je eerst aan om je externe bureaublad te bekijken.</string>
     <string name="ac_gate_session">Meld je eerst aan om je computersessie te openen.</string>
@@ -549,7 +550,6 @@
     <string name="ac_offline">Offline</string>
     <string name="ac_pair_another_qr">Een andere computer koppelen met QR-code</string>
     <string name="ac_step_sign_in">Meld je aan</string>
-    <string name="ac_step_connect">Computer verbinden</string>
     <string name="ac_join_row_title">Doe mee met Cloudsync</string>
     <string name="ac_sync_row_title">Cloudsync</string>
     <string name="ac_join_row_sub">Heb je TAO op een andere iPhone of iPad?</string>

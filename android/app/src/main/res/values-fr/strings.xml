@@ -4,7 +4,6 @@
     <string name="computers_title">Ordinateurs</string>
     <string name="add_computer">Ajouter un ordinateur</string>
     <string name="no_computers_title">Aucun ordinateur pour le moment</string>
-    <string name="pair_code_label">Code d’appairage</string>
     <string name="pair_name_label">Nom (facultatif)</string>
     <string name="pair_scan">Scanner le code QR</string>
     <string name="pair_button">Associer</string>
@@ -100,6 +99,7 @@
     <string name="hub_folder_name">Nom du dossier</string>
     <string name="hub_grid_view">Vue en grille</string>
     <string name="hub_just_now">À l’instant</string>
+    <string name="hub_live">En direct</string>
     <string name="hub_list_view">Vue en liste</string>
     <string name="hub_new_folder">Nouveau dossier d’espace de travail</string>
     <string name="hub_open_canvas">Ouvrir le canevas</string>
@@ -527,6 +527,7 @@
     <string name="ac_unlinked_ok">%1$s dissocié.</string>
     <string name="ac_gate_add_computer">Connectez-vous d’abord pour associer et connecter votre ordinateur.</string>
     <string name="ac_gate_connect">Connectez-vous d’abord pour vous connecter à votre ordinateur.</string>
+    <string name="ac_gate_canvas_dock">Connectez-vous et associez un ordinateur pour ouvrir le canevas de l’espace de travail.</string>
     <string name="ac_gate_canvas">Connectez-vous d’abord pour ouvrir le canevas de votre espace de travail.</string>
     <string name="ac_gate_desktop">Connectez-vous d’abord pour voir votre bureau à distance.</string>
     <string name="ac_gate_session">Connectez-vous d’abord pour ouvrir la session de votre ordinateur.</string>
@@ -549,7 +550,6 @@
     <string name="ac_offline">Hors ligne</string>
     <string name="ac_pair_another_qr">Associer un autre ordinateur par code QR</string>
     <string name="ac_step_sign_in">Se connecter</string>
-    <string name="ac_step_connect">Connecter l’ordinateur</string>
     <string name="ac_join_row_title">Rejoindre Synchronisation cloud</string>
     <string name="ac_sync_row_title">Synchronisation cloud</string>
     <string name="ac_join_row_sub">TAO est installé sur un autre iPhone ou iPad ?</string>

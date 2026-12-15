@@ -4,7 +4,6 @@
     <string name="computers_title">الكمبيوترات</string>
     <string name="add_computer">إضافة كمبيوتر</string>
     <string name="no_computers_title">لا توجد كمبيوترات بعد</string>
-    <string name="pair_code_label">رمز الاقتران</string>
     <string name="pair_name_label">الاسم (اختياري)</string>
     <string name="pair_scan">مسح رمز QR</string>
     <string name="pair_button">اقتران</string>
@@ -100,6 +99,7 @@
     <string name="hub_folder_name">اسم المجلد</string>
     <string name="hub_grid_view">عرض الشبكة</string>
     <string name="hub_just_now">الآن</string>
+    <string name="hub_live">قيد التشغيل</string>
     <string name="hub_list_view">عرض القائمة</string>
     <string name="hub_new_folder">مجلد مساحة عمل جديد</string>
     <string name="hub_open_canvas">فتح اللوحة</string>
@@ -527,6 +527,7 @@
     <string name="ac_unlinked_ok">تم إلغاء ربط %1$s.</string>
     <string name="ac_gate_add_computer">سجّل الدخول أولًا للاقتران بكمبيوترك والاتصال به.</string>
     <string name="ac_gate_connect">سجّل الدخول أولًا للاتصال بكمبيوترك.</string>
+    <string name="ac_gate_canvas_dock">سجّل الدخول وصِل كمبيوترًا لفتح لوحة مساحة العمل.</string>
     <string name="ac_gate_canvas">سجّل الدخول أولًا لفتح لوحة مساحة عملك.</string>
     <string name="ac_gate_desktop">سجّل الدخول أولًا لعرض سطح مكتبك البعيد.</string>
     <string name="ac_gate_session">سجّل الدخول أولًا لفتح جلسة كمبيوترك.</string>
@@ -549,7 +550,6 @@
     <string name="ac_offline">غير متصل</string>
     <string name="ac_pair_another_qr">اقتران كمبيوتر آخر برمز QR</string>
     <string name="ac_step_sign_in">تسجيل الدخول</string>
-    <string name="ac_step_connect">توصيل الكمبيوتر</string>
     <string name="ac_join_row_title">الانضمام إلى المزامنة السحابية</string>
     <string name="ac_sync_row_title">المزامنة السحابية</string>
     <string name="ac_join_row_sub">هل لديك TAO على iPhone أو iPad آخر؟</string>

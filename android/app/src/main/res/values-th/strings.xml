@@ -4,7 +4,6 @@
     <string name="computers_title">คอมพิวเตอร์</string>
     <string name="add_computer">เพิ่มคอมพิวเตอร์</string>
     <string name="no_computers_title">ยังไม่มีคอมพิวเตอร์</string>
-    <string name="pair_code_label">รหัสจับคู่</string>
     <string name="pair_name_label">ชื่อ (ไม่บังคับ)</string>
     <string name="pair_scan">สแกน QR code</string>
     <string name="pair_button">จับคู่</string>
@@ -100,6 +99,7 @@
     <string name="hub_folder_name">ชื่อโฟลเดอร์</string>
     <string name="hub_grid_view">มุมมองตาราง</string>
     <string name="hub_just_now">เมื่อสักครู่</string>
+    <string name="hub_live">สด</string>
     <string name="hub_list_view">มุมมองรายการ</string>
     <string name="hub_new_folder">โฟลเดอร์เวิร์กสเปซใหม่</string>
     <string name="hub_open_canvas">เปิดแคนวาส</string>
@@ -527,6 +527,7 @@
     <string name="ac_unlinked_ok">ยกเลิกการเชื่อมโยง %1$s แล้ว</string>
     <string name="ac_gate_add_computer">ลงชื่อเข้าใช้ก่อนเพื่อจับคู่และเชื่อมต่อคอมพิวเตอร์ของคุณ</string>
     <string name="ac_gate_connect">ลงชื่อเข้าใช้ก่อนเพื่อเชื่อมต่อกับคอมพิวเตอร์ของคุณ</string>
+    <string name="ac_gate_canvas_dock">ลงชื่อเข้าใช้และเชื่อมต่อคอมพิวเตอร์เพื่อเปิดแคนวาสเวิร์กสเปซ</string>
     <string name="ac_gate_canvas">ลงชื่อเข้าใช้ก่อนเพื่อเปิดแคนวาสเวิร์กสเปซของคุณ</string>
     <string name="ac_gate_desktop">ลงชื่อเข้าใช้ก่อนเพื่อดูเดสก์ท็อประยะไกลของคุณ</string>
     <string name="ac_gate_session">ลงชื่อเข้าใช้ก่อนเพื่อเปิดเซสชันคอมพิวเตอร์ของคุณ</string>
@@ -549,7 +550,6 @@
     <string name="ac_offline">ออฟไลน์</string>
     <string name="ac_pair_another_qr">จับคู่คอมพิวเตอร์เครื่องอื่นด้วย QR code</string>
     <string name="ac_step_sign_in">ลงชื่อเข้าใช้</string>
-    <string name="ac_step_connect">เชื่อมต่อคอมพิวเตอร์</string>
     <string name="ac_join_row_title">เข้าร่วมซิงค์ผ่านคลาวด์</string>
     <string name="ac_sync_row_title">ซิงค์ผ่านคลาวด์</string>
     <string name="ac_join_row_sub">มี TAO บน iPhone หรือ iPad เครื่องอื่นอยู่แล้วใช่ไหม</string>

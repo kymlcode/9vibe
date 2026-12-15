@@ -4,7 +4,6 @@
     <string name="computers_title">Máy tính</string>
     <string name="add_computer">Thêm máy tính</string>
     <string name="no_computers_title">Chưa có máy tính</string>
-    <string name="pair_code_label">Mã ghép nối</string>
     <string name="pair_name_label">Tên (tùy chọn)</string>
     <string name="pair_scan">Quét mã QR</string>
     <string name="pair_button">Ghép nối</string>
@@ -100,6 +99,7 @@
     <string name="hub_folder_name">Tên thư mục</string>
     <string name="hub_grid_view">Dạng lưới</string>
     <string name="hub_just_now">Vừa xong</string>
+    <string name="hub_live">Đang chạy</string>
     <string name="hub_list_view">Dạng danh sách</string>
     <string name="hub_new_folder">Thư mục không gian làm việc mới</string>
     <string name="hub_open_canvas">Mở canvas</string>
@@ -527,6 +527,7 @@
     <string name="ac_unlinked_ok">Đã hủy liên kết %1$s.</string>
     <string name="ac_gate_add_computer">Hãy đăng nhập trước để ghép nối và kết nối máy tính của bạn.</string>
     <string name="ac_gate_connect">Hãy đăng nhập trước để kết nối với máy tính của bạn.</string>
+    <string name="ac_gate_canvas_dock">Hãy đăng nhập và kết nối một máy tính để mở canvas không gian làm việc.</string>
     <string name="ac_gate_canvas">Hãy đăng nhập trước để mở canvas không gian làm việc.</string>
     <string name="ac_gate_desktop">Hãy đăng nhập trước để xem màn hình từ xa của bạn.</string>
     <string name="ac_gate_session">Hãy đăng nhập trước để mở phiên trên máy tính của bạn.</string>
@@ -549,7 +550,6 @@
     <string name="ac_offline">Ngoại tuyến</string>
     <string name="ac_pair_another_qr">Ghép nối máy tính khác bằng mã QR</string>
     <string name="ac_step_sign_in">Đăng nhập</string>
-    <string name="ac_step_connect">Kết nối máy tính</string>
     <string name="ac_join_row_title">Tham gia Đồng bộ đám mây</string>
     <string name="ac_sync_row_title">Đồng bộ đám mây</string>
     <string name="ac_join_row_sub">Đã dùng TAO trên iPhone hoặc iPad khác?</string>

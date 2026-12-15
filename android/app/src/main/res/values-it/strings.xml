@@ -4,7 +4,6 @@
     <string name="computers_title">Computer</string>
     <string name="add_computer">Aggiungi computer</string>
     <string name="no_computers_title">Ancora nessun computer</string>
-    <string name="pair_code_label">Codice di abbinamento</string>
     <string name="pair_name_label">Nome (facoltativo)</string>
     <string name="pair_scan">Scansiona codice QR</string>
     <string name="pair_button">Abbina</string>
@@ -100,6 +99,7 @@
     <string name="hub_folder_name">Nome della cartella</string>
     <string name="hub_grid_view">Vista a griglia</string>
     <string name="hub_just_now">Adesso</string>
+    <string name="hub_live">Attivo</string>
     <string name="hub_list_view">Vista a elenco</string>
     <string name="hub_new_folder">Nuova cartella dello spazio di lavoro</string>
     <string name="hub_open_canvas">Apri il canvas</string>
@@ -527,6 +527,7 @@
     <string name="ac_unlinked_ok">%1$s scollegato.</string>
     <string name="ac_gate_add_computer">Accedi prima per abbinare e connettere il computer.</string>
     <string name="ac_gate_connect">Accedi prima per connetterti al computer.</string>
+    <string name="ac_gate_canvas_dock">Accedi e connetti un computer per aprire il canvas dello spazio di lavoro.</string>
     <string name="ac_gate_canvas">Accedi prima per aprire il canvas dello spazio di lavoro.</string>
     <string name="ac_gate_desktop">Accedi prima per vedere il desktop remoto.</string>
     <string name="ac_gate_session">Accedi prima per aprire la sessione del computer.</string>
@@ -549,7 +550,6 @@
     <string name="ac_offline">Offline</string>
     <string name="ac_pair_another_qr">Abbina un altro computer con il codice QR</string>
     <string name="ac_step_sign_in">Accedi</string>
-    <string name="ac_step_connect">Connetti il computer</string>
     <string name="ac_join_row_title">Unisciti alla sincronizzazione cloud</string>
     <string name="ac_sync_row_title">Sincronizzazione cloud</string>
     <string name="ac_join_row_sub">Hai TAO su un altro iPhone o iPad?</string>

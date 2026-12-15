@@ -4,7 +4,6 @@
     <string name="computers_title">Компьютеры</string>
     <string name="add_computer">Добавить компьютер</string>
     <string name="no_computers_title">Компьютеров пока нет</string>
-    <string name="pair_code_label">Код сопряжения</string>
     <string name="pair_name_label">Имя (необязательно)</string>
     <string name="pair_scan">Сканировать QR-код</string>
     <string name="pair_button">Сопрячь</string>
@@ -100,6 +99,7 @@
     <string name="hub_folder_name">Имя папки</string>
     <string name="hub_grid_view">Вид сеткой</string>
     <string name="hub_just_now">Только что</string>
+    <string name="hub_live">Работает</string>
     <string name="hub_list_view">Вид списком</string>
     <string name="hub_new_folder">Новая папка рабочей области</string>
     <string name="hub_open_canvas">Открыть холст</string>
@@ -527,6 +527,7 @@
     <string name="ac_unlinked_ok">%1$s отвязан.</string>
     <string name="ac_gate_add_computer">Сначала войдите, чтобы сопрячь компьютер и подключиться к нему.</string>
     <string name="ac_gate_connect">Сначала войдите, чтобы подключиться к компьютеру.</string>
+    <string name="ac_gate_canvas_dock">Войдите и подключите компьютер, чтобы открыть холст рабочей области.</string>
     <string name="ac_gate_canvas">Сначала войдите, чтобы открыть холст рабочей области.</string>
     <string name="ac_gate_desktop">Сначала войдите, чтобы смотреть удалённый рабочий стол.</string>
     <string name="ac_gate_session">Сначала войдите, чтобы открыть сессию компьютера.</string>
@@ -549,7 +550,6 @@
     <string name="ac_offline">Не в сети</string>
     <string name="ac_pair_another_qr">Сопрячь другой компьютер по QR-коду</string>
     <string name="ac_step_sign_in">Войти</string>
-    <string name="ac_step_connect">Подключить компьютер</string>
     <string name="ac_join_row_title">Присоединиться к облачной синхронизации</string>
     <string name="ac_sync_row_title">Облачная синхронизация</string>
     <string name="ac_join_row_sub">Используете TAO на другом iPhone или iPad?</string>

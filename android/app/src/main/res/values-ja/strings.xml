@@ -4,7 +4,6 @@
     <string name="computers_title">コンピュータ</string>
     <string name="add_computer">コンピュータを追加</string>
     <string name="no_computers_title">コンピュータはまだありません</string>
-    <string name="pair_code_label">ペアリングコード</string>
     <string name="pair_name_label">名前（任意）</string>
     <string name="pair_scan">QR コードをスキャン</string>
     <string name="pair_button">ペアリング</string>
@@ -100,6 +99,7 @@
     <string name="hub_folder_name">フォルダ名</string>
     <string name="hub_grid_view">グリッド表示</string>
     <string name="hub_just_now">たった今</string>
+    <string name="hub_live">実行中</string>
     <string name="hub_list_view">リスト表示</string>
     <string name="hub_new_folder">新規ワークスペースフォルダ</string>
     <string name="hub_open_canvas">キャンバスを開く</string>
@@ -527,6 +527,7 @@
     <string name="ac_unlinked_ok">%1$s の連携を解除しました。</string>
     <string name="ac_gate_add_computer">コンピュータをペアリングして接続するには、先にサインインしてください。</string>
     <string name="ac_gate_connect">コンピュータに接続するには、先にサインインしてください。</string>
+    <string name="ac_gate_canvas_dock">ワークスペースのキャンバスを開くには、サインインしてコンピュータを接続してください。</string>
     <string name="ac_gate_canvas">ワークスペースのキャンバスを開くには、先にサインインしてください。</string>
     <string name="ac_gate_desktop">リモートデスクトップを表示するには、先にサインインしてください。</string>
     <string name="ac_gate_session">コンピュータのセッションを開くには、先にサインインしてください。</string>
@@ -549,7 +550,6 @@
     <string name="ac_offline">オフライン</string>
     <string name="ac_pair_another_qr">QR コードで別のコンピュータをペアリング</string>
     <string name="ac_step_sign_in">サインイン</string>
-    <string name="ac_step_connect">コンピュータを接続</string>
     <string name="ac_join_row_title">クラウド同期に参加</string>
     <string name="ac_sync_row_title">クラウド同期</string>
     <string name="ac_join_row_sub">別の iPhone や iPad で TAO を使っていますか?</string>

@@ -98,7 +98,7 @@ fun AuthProviderGlyph(provider: AuthProviderKind, size: Dp = 17.dp, tint: Color?
     }
 }
 
-/** The person's picture (cached by the model's `AvatarCache`), or their initials on a tinted circle. */
+/** `IOSUserAvatarView`: the person's picture (cached by the model's `AvatarCache`), or their initials on a tinted circle, with the sign-in palette's own border (`T3MobileAuthPalette.border`). */
 @Composable
 fun UserAvatar(user: AuthUser, cache: AvatarCache, size: Dp = 32.dp) {
     val c = Hub.colors
@@ -108,7 +108,7 @@ fun UserAvatar(user: AuthUser, cache: AvatarCache, size: Dp = 32.dp) {
         image = if (url.isNullOrEmpty()) null else cache.data(url)?.let { b -> BitmapFactory.decodeByteArray(b, 0, b.size)?.asImageBitmap() }
     }
     val tint = if (c.isLight) Color(0xFF1B4ED8) else Color(0xFF346BF1)
-    Box(Modifier.size(size).clip(CircleShape).background(tint.copy(alpha = if (c.isLight) 0.12f else 0.22f)).border(0.8.dp, c.border, CircleShape), contentAlignment = Alignment.Center) {
+    Box(Modifier.size(size).clip(CircleShape).background(tint.copy(alpha = if (c.isLight) 0.12f else 0.22f)).border(0.8.dp, if (c.isLight) Color(0xFFE4E4E7) else Color(0xFF1F1F23), CircleShape), contentAlignment = Alignment.Center) {
         val img = image
         if (img != null) Image(img, null, Modifier.size(size), contentScale = ContentScale.Crop)
         else Text(user.initials, style = VibeType.system(maxOf(10f, size.value * 0.38f), FontWeight.SemiBold), color = if (c.isLight) tint else Color(0xFF93C5FD))

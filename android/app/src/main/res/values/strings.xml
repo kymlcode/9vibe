@@ -5,11 +5,8 @@
     <string name="add_computer">Add computer</string>
     <string name="no_computers_title">No computers yet</string>
     <string name="no_computers_body">On your computer, open TAO and show the pairing code. Then add the computer here.</string>
-    <string name="pair_explain">TAO on your computer shows the code. It works once.</string>
-    <string name="pair_code_label">Pairing code</string>
     <string name="pair_name_label">Name (optional)</string>
     <string name="pair_scan">Scan QR code</string>
-    <string name="pair_scan_prompt">Point the camera at the QR code on your computer</string>
     <string name="pair_button">Pair</string>
     <string name="pair_backend_label">Service address (debug build)</string>
     <string name="default_computer_name">My computer</string>
@@ -153,6 +150,7 @@
     <string name="hub_hours_short">%1$dh</string>
     <string name="hub_in_canvas">In canvas</string>
     <string name="hub_just_now">Just now</string>
+    <string name="hub_live">Live</string>
     <string name="hub_list_view">List view</string>
     <string name="hub_minutes_short">%1$dm</string>
     <string name="hub_new_folder">New workspace folder</string>
@@ -607,6 +605,7 @@
     <string name="ac_copy_id">Copy ID</string>
     <string name="ac_gate_add_computer">Sign in first to pair and connect your computer.</string>
     <string name="ac_gate_connect">Sign in first to connect to your computer.</string>
+    <string name="ac_gate_canvas_dock">Sign in and connect a computer to open the workspace canvas.</string>
     <string name="ac_gate_canvas">Sign in first to open your workspace canvas.</string>
     <string name="ac_gate_desktop">Sign in first to view your remote desktop.</string>
     <string name="ac_gate_session">Sign in first to open your computer session.</string>
@@ -630,7 +629,6 @@
     <string name="ac_offline">Offline</string>
     <string name="ac_pair_another_qr">Pair another computer with QR code</string>
     <string name="ac_step_sign_in">Sign in</string>
-    <string name="ac_step_connect">Connect computer</string>
     <string name="ac_join_row_title">Join Cloud Sync</string>
     <string name="ac_sync_row_title">Cloud Sync</string>
     <string name="ac_join_row_sub">Have TAO on another iPhone or iPad?</string>

@@ -4,7 +4,6 @@
     <string name="computers_title">Bilgisayarlar</string>
     <string name="add_computer">Bilgisayar ekle</string>
     <string name="no_computers_title">Henüz bilgisayar yok</string>
-    <string name="pair_code_label">Eşleştirme kodu</string>
     <string name="pair_name_label">Ad (isteğe bağlı)</string>
     <string name="pair_scan">QR kodu tara</string>
     <string name="pair_button">Eşleştir</string>
@@ -100,6 +99,7 @@
     <string name="hub_folder_name">Klasör adı</string>
     <string name="hub_grid_view">Izgara görünümü</string>
     <string name="hub_just_now">Az önce</string>
+    <string name="hub_live">Canlı</string>
     <string name="hub_list_view">Liste görünümü</string>
     <string name="hub_new_folder">Yeni çalışma alanı klasörü</string>
     <string name="hub_open_canvas">Tuvali aç</string>
@@ -527,6 +527,7 @@
     <string name="ac_unlinked_ok">%1$s bağlantısı kaldırıldı.</string>
     <string name="ac_gate_add_computer">Bilgisayarınızı eşleştirip bağlamak için önce oturum açın.</string>
     <string name="ac_gate_connect">Bilgisayarınıza bağlanmak için önce oturum açın.</string>
+    <string name="ac_gate_canvas_dock">Çalışma alanı tuvalini açmak için oturum açın ve bir bilgisayar bağlayın.</string>
     <string name="ac_gate_canvas">Çalışma alanı tuvalinizi açmak için önce oturum açın.</string>
     <string name="ac_gate_desktop">Uzak masaüstünüzü görüntülemek için önce oturum açın.</string>
     <string name="ac_gate_session">Bilgisayar oturumunuzu açmak için önce oturum açın.</string>
@@ -549,7 +550,6 @@
     <string name="ac_offline">Çevrimdışı</string>
     <string name="ac_pair_another_qr">Başka bir bilgisayarı QR koduyla eşleştir</string>
     <string name="ac_step_sign_in">Oturum aç</string>
-    <string name="ac_step_connect">Bilgisayarı bağla</string>
     <string name="ac_join_row_title">Bulut Senkronizasyonu\'na katıl</string>
     <string name="ac_sync_row_title">Bulut Senkronizasyonu</string>
     <string name="ac_join_row_sub">Başka bir iPhone veya iPad\'de TAO var mı?</string>

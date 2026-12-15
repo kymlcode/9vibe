@@ -4,7 +4,6 @@
     <string name="computers_title">מחשבים</string>
     <string name="add_computer">הוסף מחשב</string>
     <string name="no_computers_title">אין עדיין מחשבים</string>
-    <string name="pair_code_label">קוד צימוד</string>
     <string name="pair_name_label">שם (אופציונלי)</string>
     <string name="pair_scan">סרוק קוד QR</string>
     <string name="pair_button">צימוד</string>
@@ -100,6 +99,7 @@
     <string name="hub_folder_name">שם התיקייה</string>
     <string name="hub_grid_view">תצוגת רשת</string>
     <string name="hub_just_now">ממש עכשיו</string>
+    <string name="hub_live">חי</string>
     <string name="hub_list_view">תצוגת רשימה</string>
     <string name="hub_new_folder">תיקיית סביבת עבודה חדשה</string>
     <string name="hub_open_canvas">פתח קנבס</string>
@@ -527,6 +527,7 @@
     <string name="ac_unlinked_ok">החיבור של %1$s בוטל.</string>
     <string name="ac_gate_add_computer">התחבר קודם כדי לצמד ולחבר את המחשב שלך.</string>
     <string name="ac_gate_connect">התחבר קודם כדי להתחבר למחשב שלך.</string>
+    <string name="ac_gate_canvas_dock">התחבר וחבר מחשב כדי לפתוח את קנבס סביבת העבודה.</string>
     <string name="ac_gate_canvas">התחבר קודם כדי לפתוח את קנבס סביבת העבודה שלך.</string>
     <string name="ac_gate_desktop">התחבר קודם כדי לראות את שולחן העבודה המרוחק שלך.</string>
     <string name="ac_gate_session">התחבר קודם כדי לפתוח את הפעלת המחשב שלך.</string>
@@ -549,7 +550,6 @@
     <string name="ac_offline">לא מקוון</string>
     <string name="ac_pair_another_qr">צמד מחשב נוסף עם קוד QR</string>
     <string name="ac_step_sign_in">התחבר לחשבון</string>
-    <string name="ac_step_connect">חבר מחשב</string>
     <string name="ac_join_row_title">הצטרף לסנכרון בענן</string>
     <string name="ac_sync_row_title">סנכרון בענן</string>
     <string name="ac_join_row_sub">משתמש ב-TAO ב-iPhone או ב-iPad אחר?</string>

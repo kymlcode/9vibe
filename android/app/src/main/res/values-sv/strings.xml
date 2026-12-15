@@ -4,7 +4,6 @@
     <string name="computers_title">Datorer</string>
     <string name="add_computer">Lägg till dator</string>
     <string name="no_computers_title">Inga datorer än</string>
-    <string name="pair_code_label">Parkopplingskod</string>
     <string name="pair_name_label">Namn (valfritt)</string>
     <string name="pair_scan">Skanna QR-kod</string>
     <string name="pair_button">Parkoppla</string>
@@ -100,6 +99,7 @@
     <string name="hub_folder_name">Mappnamn</string>
     <string name="hub_grid_view">Rutnätsvy</string>
     <string name="hub_just_now">Nyss</string>
+    <string name="hub_live">Live</string>
     <string name="hub_list_view">Listvy</string>
     <string name="hub_new_folder">Ny arbetsytemapp</string>
     <string name="hub_open_canvas">Öppna canvas</string>
@@ -527,6 +527,7 @@
     <string name="ac_unlinked_ok">Länken till %1$s har tagits bort.</string>
     <string name="ac_gate_add_computer">Logga först in för att parkoppla och ansluta din dator.</string>
     <string name="ac_gate_connect">Logga först in för att ansluta till din dator.</string>
+    <string name="ac_gate_canvas_dock">Logga in och anslut en dator för att öppna arbetsytans canvas.</string>
     <string name="ac_gate_canvas">Logga först in för att öppna din arbetsytas canvas.</string>
     <string name="ac_gate_desktop">Logga först in för att se ditt fjärrskrivbord.</string>
     <string name="ac_gate_session">Logga först in för att öppna din datorsession.</string>
@@ -549,7 +550,6 @@
     <string name="ac_offline">Offline</string>
     <string name="ac_pair_another_qr">Parkoppla en annan dator med QR-kod</string>
     <string name="ac_step_sign_in">Logga in</string>
-    <string name="ac_step_connect">Anslut dator</string>
     <string name="ac_join_row_title">Anslut till Cloud Sync</string>
     <string name="ac_sync_row_title">Cloud Sync</string>
     <string name="ac_join_row_sub">Har du TAO på en annan iPhone eller iPad?</string>

@@ -4,7 +4,6 @@
     <string name="computers_title">Computer</string>
     <string name="add_computer">Computer hinzufügen</string>
     <string name="no_computers_title">Noch keine Computer</string>
-    <string name="pair_code_label">Kopplungscode</string>
     <string name="pair_name_label">Name (optional)</string>
     <string name="pair_scan">QR-Code scannen</string>
     <string name="pair_button">Koppeln</string>
@@ -100,6 +99,7 @@
     <string name="hub_folder_name">Ordnername</string>
     <string name="hub_grid_view">Rasteransicht</string>
     <string name="hub_just_now">Gerade eben</string>
+    <string name="hub_live">Live</string>
     <string name="hub_list_view">Listenansicht</string>
     <string name="hub_new_folder">Neuer Arbeitsbereichsordner</string>
     <string name="hub_open_canvas">Arbeitsfläche öffnen</string>
@@ -527,6 +527,7 @@
     <string name="ac_unlinked_ok">%1$s wurde getrennt.</string>
     <string name="ac_gate_add_computer">Melde dich zuerst an, um deinen Computer zu koppeln und zu verbinden.</string>
     <string name="ac_gate_connect">Melde dich zuerst an, um dich mit deinem Computer zu verbinden.</string>
+    <string name="ac_gate_canvas_dock">Melde dich an und verbinde einen Computer, um die Arbeitsfläche zu öffnen.</string>
     <string name="ac_gate_canvas">Melde dich zuerst an, um deine Arbeitsfläche zu öffnen.</string>
     <string name="ac_gate_desktop">Melde dich zuerst an, um deinen entfernten Desktop zu sehen.</string>
     <string name="ac_gate_session">Melde dich zuerst an, um deine Computersitzung zu öffnen.</string>
@@ -549,7 +550,6 @@
     <string name="ac_offline">Offline</string>
     <string name="ac_pair_another_qr">Weiteren Computer per QR-Code koppeln</string>
     <string name="ac_step_sign_in">Anmelden</string>
-    <string name="ac_step_connect">Computer verbinden</string>
     <string name="ac_join_row_title">Cloud Sync beitreten</string>
     <string name="ac_sync_row_title">Cloud Sync</string>
     <string name="ac_join_row_sub">TAO schon auf einem anderen iPhone oder iPad?</string>

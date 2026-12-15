@@ -367,7 +367,7 @@ private fun BlockContent(model: AppModel, ws: WorkspaceModel, block: Block, sess
             if (shown == TerminalDisplayMode.Gui) {
                 val sid = k.sessionId
                 if (sid == null) Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { PatientLoading(LoadingKind.Computer(session.computer.name.ifEmpty { stringResource(R.string.default_computer_name) }), compact = true, modifier = Modifier.padding(16.dp)) }
-                else key(sid) { ConversationScreen(session, sid, onSwitchToCli = { ws.setDisplayMode(TerminalDisplayMode.Cli, block.id) }) }
+                else key(sid) { ConversationScreen(session, sid, onSwitchToCli = { ws.setDisplayMode(TerminalDisplayMode.Cli, block.id) }, compact = mode != Workspace.Mode.Tabs) }
             } else {
                 val ctrl = k.sessionId?.let { session.controller(it) }
                 if (ctrl == null) {

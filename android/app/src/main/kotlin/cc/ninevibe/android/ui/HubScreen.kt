@@ -237,10 +237,14 @@ private fun HubDock(model: AppModel, vertical: Boolean, onAdd: () -> Unit, modif
     val light = c.isLight
     val shape = CircleShape
     val ready = model.canUseConnectedFeatures && model.computers.isNotEmpty()
+    val gateCanvas = stringResource(R.string.ac_gate_canvas_dock)
     val tabs = listOf(
         DockTab("tab-sessions", "checklist", "checklist", stringResource(R.string.hub_tab_sessions), model.tab == HubTab.Sessions, false) { model.tab = HubTab.Sessions },
         DockTab("tab-canvas", "rectangle.split.2x2", "rectangle.split.2x2", stringResource(R.string.hub_tab_canvas), false, !ready) {
-            ((model.active ?: model.computers.firstOrNull())?.let { model.openCanvas(it) }) ?: onAdd()
+            val target = model.active ?: model.computers.firstOrNull()
+            // `canvasPill`: signed out, the gate says what the canvas needs; with no computer, pairing opens.
+            if (!model.canUseConnectedFeatures) model.requireSignIn(gateCanvas) { if (target != null) model.openCanvas(target) else model.showPairing = true }
+            else if (target != null) model.openCanvas(target) else onAdd()
         },
         DockTab("tab-desktop", "display", "display", stringResource(R.string.hub_tab_desktop), model.tab == HubTab.Desktop, false) {
             val target = model.active ?: model.computers.firstOrNull()
@@ -719,10 +723,10 @@ private fun GroupHistory(model: AppModel, computer: Computer, session: ComputerS
                 modifier = Modifier.clip(CircleShape).background(c.elevated).border(0.6.dp, c.border, CircleShape)
                     .clickable { model.historyShown = model.historyShown - key; model.historyExpanded = model.historyExpanded - key }.padding(horizontal = 7.dp, vertical = 2.5.dp))
         }
-        if (items.isEmpty()) Text(stringResource(R.string.cv_no_recent), style = VibeType.caption2.with(c.muted), modifier = Modifier.padding(start = lead, top = 4.dp, bottom = 8.dp))
+        if (items.isEmpty()) Text(stringResource(R.string.cv_no_recent), style = VibeType.caption2.with(c.muted), modifier = Modifier.padding(start = lead, top = 5.dp, bottom = 8.dp))
         visible.forEach { item ->
             Box(Modifier.padding(start = 12.dp + if (model.gridMode) 12.dp else 40.dp, end = 20.dp, top = 2.dp, bottom = 2.dp)) {
-                cc.ninevibe.android.conversation.HistoryRow(item, enabled = resuming == null && (item.resume != null || item.openSessionId != null)) {
+                HubHistoryRow(item, busy = resuming == item.id, enabled = resuming == null && (item.resume != null || item.openSessionId != null)) {
                     resuming = item.id
                     scope.launch {
                         val id = session.resumeHistoryItem(item, group.workspaceId, group.path)
@@ -732,6 +736,43 @@ private fun GroupHistory(model: AppModel, computer: Computer, session: ComputerS
                 }
             }
         }
+    }
+}
+
+/** `workspaceHistoryRow`: a past or live agent conversation of a folder as a small card with its mark, its title, its tool, its age and Resume (or Attach for tmux). */
+@Composable
+private fun HubHistoryRow(item: TerminalSession.AgentHistoryItem, busy: Boolean, enabled: Boolean, onClick: () -> Unit) {
+    val c = Hub.colors
+    val cyan = VibeSystemColors.cyan.of(c.isLight)
+    val isTmux = item.agent == "tmux"
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    val justNow = stringResource(R.string.hub_just_now)
+    // `relativeTime(from:)`: the time is in seconds or in milliseconds.
+    val age = item.updatedAt?.takeIf { it > 0 }?.let { e ->
+        HubGrouping.relativeTime(if (e > 1e12) e else e * 1000, System.currentTimeMillis(), justNow, { n -> ctx.getString(R.string.hub_minutes_short, n) }, { n -> ctx.getString(R.string.hub_hours_short, n) })
+    }
+    val shape = ContinuousShape(8.dp)
+    Row(
+        Modifier.fillMaxWidth().alpha(if (enabled || busy) 1f else 0.5f).clip(shape).background(c.elevated.copy(alpha = 0.65f)).border(0.7.dp, c.border.copy(alpha = 0.75f), shape)
+            .clickable(enabled = enabled, onClick = onClick).padding(horizontal = 10.dp, vertical = 5.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(9.dp),
+    ) {
+        if (item.isLive) Box(Modifier.size(7.dp).clip(CircleShape).background(cyan))
+        else Box(Modifier.width(7.dp), contentAlignment = Alignment.Center) { SfIcon("clock", 10f, c.muted, Modifier.requiredSize(13.dp)) }
+        cc.ninevibe.android.conversation.AgentIcon(AgentBrand.from(item.agent, item.title), 15.dp)
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+            Text(item.title, style = VibeType.subheadline.with(c.foreground.copy(alpha = 0.92f)), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                Text(if (isTmux) "tmux" else item.agent, style = ts(10f, if (item.isLive) cyan else c.accent, FontWeight.SemiBold, mono = true), maxLines = 1)
+                if (item.isLive) Text(stringResource(R.string.hub_live), style = ts(9.5f, cyan, FontWeight.SemiBold), maxLines = 1,
+                    modifier = Modifier.clip(CircleShape).background(cyan.copy(alpha = 0.14f)).padding(horizontal = 5.dp, vertical = 1.dp))
+                if (age != null) Text("· $age", style = ts(10f, c.muted), maxLines = 1)
+            }
+        }
+        Spacer(Modifier.width(4.dp))
+        if (busy) GeometricLoader(10.dp, c.foreground)
+        else Text(stringResource(if (isTmux) R.string.cv_attach_tmux else R.string.cv_resume), style = VibeType.caption2.with(c.accent, FontWeight.SemiBold), maxLines = 1,
+            modifier = Modifier.clip(CircleShape).background(c.accent.copy(alpha = 0.12f)).padding(horizontal = 8.dp, vertical = 3.dp))
     }
 }
 

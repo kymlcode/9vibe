@@ -55,6 +55,13 @@ import androidx.compose.ui.unit.sp
 import cc.ninevibe.android.R
 import cc.ninevibe.android.model.AppModel
 import cc.ninevibe.android.ui.Hub
+import cc.ninevibe.android.ui.GeometricLoader
+import cc.ninevibe.android.ui.OnboardingProgressStrip
+import cc.ninevibe.android.ui.SfIcon
+import cc.ninevibe.android.ui.with
+import cc.ninevibe.android.design.VibeShadowSpec
+import androidx.compose.foundation.layout.offset
+import androidx.compose.ui.unit.Dp
 import android.content.Intent
 import cc.ninevibe.android.design.VibeAlpha
 import cc.ninevibe.android.design.VibeIcons
@@ -69,19 +76,37 @@ import kotlinx.coroutines.delay
 
 private const val DOWNLOAD_URL = "https://9vibe.cc/download"
 
+// The cards of the empty hub, from `HomeHubView.swift` (`signInRequiredListBanner`, `emptyComputersView`, `cloudAutoConnectingCard`,
+// `cloudPreviouslyPairedWaitingCard`, `cloudConnectableHostsCard`, `onboardingProgressStrip`): a 22 radius elevated card with the
+// 0.6 border at 0.55 / 0.72 and the day-only shadow (12, y 3).
+
+/** The card fill, border and shadow of the hub's status cards (`cardFill`, `borderColor`, `.shadow(radius: 12, y: 3)`). */
+@Composable
+private fun Modifier.hubStatusCard(radius: Dp = 22.dp, shadow: VibeShadowSpec = VibeShadows.cardSoft): Modifier {
+    val c = Hub.colors
+    val shape = ContinuousShape(radius)
+    return this.vibeShadow(shadow, c.isLight, shape).clip(shape).background(c.elevated).border(0.6.dp, c.border.copy(alpha = VibeAlpha.cardBorder(c.isLight)), shape)
+}
+
+/** The black (day) or white (night) button of the cards, and the text on it (`primaryBg`, `primaryFg`). */
+private val primaryBg: Color @Composable get() = if (Hub.colors.isLight) Color(0.08f, 0.08f, 0.09f) else Color.White
+private val primaryFg: Color @Composable get() = if (Hub.colors.isLight) Color.White else Color(0.07f, 0.07f, 0.08f)
+
 /** "Sign in required": what a person who skipped the welcome page sees above computers that cannot be used yet. */
 @Composable
 fun SignInRequiredBanner(model: AppModel, modifier: Modifier = Modifier) {
     val c = Hub.colors
-    Column(modifier.fillMaxWidth().clip(ContinuousShape(22.dp)).background(c.elevated).border(0.6.dp, c.border, ContinuousShape(22.dp)).padding(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+    Column(modifier.fillMaxWidth().hubStatusCard().padding(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-            Icon(Icons.Default.Lock, null, tint = c.accent, modifier = Modifier.size(18.dp))
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(stringResource(R.string.ac_required_title), style = VibeType.system(14f, FontWeight.SemiBold), color = c.foreground)
-                Text(stringResource(R.string.ac_required_body), style = VibeType.system(12f), color = c.muted)
+            SfIcon("lock.shield", 16f, c.accent)
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(stringResource(R.string.ac_required_title), style = VibeType.subheadline.with(c.foreground, FontWeight.SemiBold))
+                Text(stringResource(R.string.ac_required_body), style = VibeType.caption.with(c.muted))
             }
         }
-        CapsuleButton(stringResource(R.string.ac_sign_in_up), Modifier.fillMaxWidth(), height = 44.dp) { model.requireSignIn(null) }
+        Box(Modifier.fillMaxWidth().height(44.dp).clip(CircleShape).background(c.foreground).clickable { model.requireSignIn(null) }, contentAlignment = Alignment.Center) {
+            Text(stringResource(R.string.ac_sign_in_up), style = VibeType.subheadline.with(c.background, FontWeight.SemiBold), maxLines = 1)
+        }
     }
 }
 
@@ -91,127 +116,116 @@ fun EmptyComputersView(model: AppModel) {
     val c = Hub.colors
     val signedIn = model.canUseConnectedFeatures
     val hosts = if (model.isSignedIn) model.cloudConnectableHosts else emptyList()
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 108.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-        when {
-            model.isAutoConnectingCloudHosts -> AutoConnectingCard()
-            hosts.isNotEmpty() -> ConnectableHostsCard(model, hosts)
-            model.isAccountPreviouslyPaired -> PreviouslyPairedCard(model)
-            else -> {
-                Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) { OnboardingSteps(signedIn, model.computers.isNotEmpty()) }
-                InstallGuideCard { model.requestAddComputer() }
+    Box(Modifier.fillMaxSize()) {
+        OnboardingDotMatrixBackdrop(c.isLight, Modifier.fillMaxSize())
+        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 108.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+            when {
+                model.isAutoConnectingCloudHosts -> Box(Modifier.padding(top = 12.dp)) { AutoConnectingCard() }
+                hosts.isNotEmpty() -> Box(Modifier.padding(top = 8.dp)) { ConnectableHostsCard(model, hosts) }
+                model.isAccountPreviouslyPaired -> Box(Modifier.padding(top = 12.dp)) { PreviouslyPairedCard(model) }
+                else -> {
+                    // The two-step strip floats above the install card.
+                    Box(Modifier.fillMaxWidth().padding(top = 4.dp), contentAlignment = Alignment.Center) {
+                        OnboardingProgressStrip(signedIn, model.computers.isNotEmpty(), stringResource(R.string.hubp_step_signin), stringResource(R.string.hubp_step_connect))
+                    }
+                    InstallGuideCard { model.requestAddComputer() }
+                }
             }
-        }
-        Row(
-            Modifier.fillMaxWidth().clip(ContinuousShape(20.dp)).background(c.elevated).border(0.6.dp, c.border, ContinuousShape(20.dp)).clickable { model.openCloudSyncSettings() }.padding(horizontal = 16.dp, vertical = 13.dp),
-            horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Icon(Icons.Default.CloudDownload, null, tint = c.foreground.copy(alpha = 0.76f), modifier = Modifier.size(24.dp))
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(if (model.cloud.isEnabled) stringResource(R.string.ac_sync_row_title) else stringResource(R.string.ac_join_row_title), style = VibeType.system(14f, FontWeight.Medium), color = c.foreground)
-                Text(stringResource(R.string.ac_join_row_sub), style = VibeType.system(12f), color = c.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            // The quiet single row for importing from another device with Cloud Sync.
+            Row(
+                Modifier.fillMaxWidth().hubStatusCard(20.dp, VibeShadowSpec(Color.Black.copy(alpha = 0.03f), Color.Transparent, 10.dp, y = 3.dp)).clickable { model.openCloudSyncSettings() }.padding(horizontal = 16.dp, vertical = 13.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(Modifier.size(24.dp), contentAlignment = Alignment.Center) { SfIcon("icloud.and.arrow.down", 16.5f, c.foreground.copy(alpha = 0.76f)) }
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(if (model.cloud.isEnabled) stringResource(R.string.ac_sync_row_title) else stringResource(R.string.ac_join_row_title), style = VibeType.subheadline.with(c.foreground, FontWeight.Medium))
+                    Text(stringResource(R.string.ac_join_row_sub), style = VibeType.caption.with(c.muted), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                SfIcon("chevron.right", 12f, c.muted.copy(alpha = 0.5f))
             }
-            Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = c.muted.copy(alpha = 0.5f), modifier = Modifier.size(16.dp))
         }
     }
 }
 
 @Composable
-private fun CardBox(content: @Composable () -> Unit) {
-    val c = Hub.colors
-    Column(Modifier.fillMaxWidth().clip(ContinuousShape(22.dp)).background(c.elevated).border(0.6.dp, c.border, ContinuousShape(22.dp)).padding(horizontal = 22.dp, vertical = 24.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(14.dp)) { content() }
-}
-
-@Composable
 private fun AutoConnectingCard() {
     val c = Hub.colors
-    CardBox {
-        CircularProgressIndicator(Modifier.size(28.dp), strokeWidth = 2.5.dp, color = c.foreground)
-        Text(stringResource(R.string.ac_connecting_title), style = VibeType.system(17f, FontWeight.SemiBold), color = c.foreground)
-        Text(stringResource(R.string.ac_connecting_body), style = VibeType.system(13f), color = c.muted, textAlign = TextAlign.Center)
+    Column(Modifier.fillMaxWidth().hubStatusCard().padding(horizontal = 22.dp, vertical = 28.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        GeometricLoader(17.dp, c.foreground)
+        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(5.dp)) {
+            Text(stringResource(R.string.ac_connecting_title), style = VibeType.headline.with(c.foreground, FontWeight.SemiBold), textAlign = TextAlign.Center)
+            Text(stringResource(R.string.ac_connecting_body), style = VibeType.footnote.with(c.muted), textAlign = TextAlign.Center)
+        }
     }
 }
 
 @Composable
 private fun PreviouslyPairedCard(model: AppModel) {
     val c = Hub.colors
-    CardBox {
-        Text(stringResource(R.string.ac_waiting_title), style = VibeType.system(17f, FontWeight.SemiBold), color = c.foreground)
-        Text(stringResource(R.string.ac_waiting_body), style = VibeType.system(13f), color = c.muted, textAlign = TextAlign.Center)
-        CapsuleButton(stringResource(R.string.ac_check_autoconnect), Modifier.fillMaxWidth(), height = 44.dp, icon = Icons.Default.Refresh) { model.discoverAndAutoConnectCloudHosts() }
-        Text(stringResource(R.string.ac_pair_new_qr), style = VibeType.system(13f, FontWeight.Medium), color = c.muted, modifier = Modifier.clickable { model.requestAddComputer() }.padding(4.dp))
+    Column(Modifier.fillMaxWidth().hubStatusCard().padding(horizontal = 22.dp, vertical = 24.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(16.dp)) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text(stringResource(R.string.ac_waiting_title), style = VibeType.headline.with(c.foreground, FontWeight.SemiBold), textAlign = TextAlign.Center)
+            Text(stringResource(R.string.ac_waiting_body), style = VibeType.footnote.with(c.muted), textAlign = TextAlign.Center)
+        }
+        Row(
+            Modifier.fillMaxWidth().height(44.dp).clip(CircleShape).background(primaryBg).clickable { model.discoverAndAutoConnectCloudHosts() },
+            horizontalArrangement = Arrangement.spacedBy(7.dp, Alignment.CenterHorizontally), verticalAlignment = Alignment.CenterVertically,
+        ) {
+            SfIcon("arrow.clockwise", 13f, primaryFg)
+            Text(stringResource(R.string.ac_check_autoconnect), style = VibeType.subheadline.with(primaryFg, FontWeight.SemiBold), maxLines = 1)
+        }
+        Text(stringResource(R.string.ac_pair_new_qr), style = VibeType.footnote.with(c.muted, FontWeight.Medium), modifier = Modifier.clickable { model.requestAddComputer() })
     }
 }
 
 @Composable
 private fun ConnectableHostsCard(model: AppModel, hosts: List<AuthLinkedHost>) {
     val c = Hub.colors
-    Column(Modifier.fillMaxWidth().clip(ContinuousShape(22.dp)).background(c.elevated).border(0.6.dp, c.border, ContinuousShape(22.dp)).padding(18.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+    val border = c.border.copy(alpha = VibeAlpha.cardBorder(c.isLight))
+    val green = VibeSystemColors.green.of(c.isLight)
+    Column(Modifier.fillMaxWidth().hubStatusCard().padding(18.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                Text(stringResource(R.string.ac_linked_computers), style = VibeType.system(17f, FontWeight.SemiBold), color = c.foreground)
-                Text(stringResource(R.string.ac_linked_computers_body), style = VibeType.system(12f), color = c.muted)
+                Text(stringResource(R.string.ac_linked_computers), style = VibeType.headline.with(c.foreground, FontWeight.SemiBold))
+                Text(stringResource(R.string.ac_linked_computers_body), style = VibeType.caption.with(c.muted))
             }
-            Icon(Icons.Default.Refresh, stringResource(R.string.ac_refresh_computers), tint = c.foreground.copy(alpha = 0.75f), modifier = Modifier.size(32.dp).clip(CircleShape).background(c.foreground.copy(alpha = 0.06f)).clickable { model.discoverAndAutoConnectCloudHosts() }.padding(8.dp))
+            Box(Modifier.size(32.dp).clip(CircleShape).background(c.foreground.copy(alpha = 0.06f)).clickable { model.discoverAndAutoConnectCloudHosts() }, contentAlignment = Alignment.Center) {
+                SfIcon("arrow.clockwise", 13.5f, c.foreground.copy(alpha = 0.75f), description = stringResource(R.string.ac_refresh_computers))
+            }
         }
         Column {
             hosts.forEachIndexed { i, host ->
-                if (i > 0) Box(Modifier.padding(start = 42.dp).fillMaxWidth().height(0.5.dp).background(c.border.copy(alpha = 0.65f)))
+                if (i > 0) Box(Modifier.padding(start = 42.dp).fillMaxWidth().height(0.5.dp).background(border.copy(alpha = border.alpha * 0.65f)))
                 val busy = model.connectingCloudHostHead == host.apiKeyHead
                 Row(Modifier.fillMaxWidth().padding(vertical = 11.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Box {
-                        Icon(Icons.Default.DesktopMac, null, tint = c.foreground.copy(alpha = 0.86f), modifier = Modifier.size(30.dp).clip(ContinuousShape(8.dp)).background(c.foreground.copy(alpha = 0.06f)).padding(5.dp))
-                        Box(Modifier.align(Alignment.BottomEnd).size(7.dp).clip(CircleShape).background(if (host.isOnline) Color(0xFF34C759) else c.muted.copy(alpha = 0.5f)))
+                    Box(Modifier.size(30.dp)) {
+                        Box(Modifier.size(30.dp).clip(ContinuousShape(8.dp)).background(c.foreground.copy(alpha = 0.06f)), contentAlignment = Alignment.Center) { SfIcon("desktopcomputer", 16f, c.foreground.copy(alpha = 0.86f)) }
+                        Box(Modifier.align(Alignment.BottomEnd).offset(2.dp, 2.dp).size(7.dp).clip(CircleShape).background(if (host.isOnline) green else c.muted.copy(alpha = 0.5f)))
                     }
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Text(host.label ?: host.apiKeyHead, style = VibeType.system(14f, FontWeight.SemiBold), color = c.foreground, maxLines = 1)
+                        Text(host.label ?: host.apiKeyHead, style = VibeType.subheadline.with(c.foreground, FontWeight.SemiBold), maxLines = 1)
                         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Text(stringResource(if (host.isOnline) R.string.ac_online else R.string.ac_offline), style = VibeType.system(11f, FontWeight.Medium), color = if (host.isOnline) Color(0xFF34C759) else c.muted)
-                            Text("·", style = VibeType.system(11f), color = c.muted.copy(alpha = 0.5f))
-                            Text(host.apiKeyHead, style = VibeType.system(11f, FontWeight.Normal, mono = true), color = c.muted, maxLines = 1)
+                            Text(stringResource(if (host.isOnline) R.string.ac_online else R.string.ac_offline), style = VibeType.caption2.with(if (host.isOnline) green else c.muted, FontWeight.Medium))
+                            Text("·", style = VibeType.caption2.with(c.muted.copy(alpha = 0.5f)))
+                            Text(host.apiKeyHead, style = VibeType.caption2.with(c.muted, mono = true), maxLines = 1)
                         }
                     }
-                    Box(Modifier.height(30.dp).clip(CircleShape).background(c.foreground).clickable(enabled = !busy) { model.connectCloudHost(host) }.padding(horizontal = 14.dp), contentAlignment = Alignment.Center) {
-                        if (busy) CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp, color = c.background)
-                        else Text(stringResource(R.string.ac_connect), style = VibeType.system(12f, FontWeight.SemiBold), color = c.background)
+                    Box(Modifier.height(30.dp).clip(CircleShape).background(primaryBg).clickable(enabled = !busy) { model.connectCloudHost(host) }.padding(horizontal = 14.dp), contentAlignment = Alignment.Center) {
+                        if (busy) GeometricLoader(13.dp, primaryFg)
+                        else Text(stringResource(R.string.ac_connect), style = VibeType.caption.with(primaryFg, FontWeight.SemiBold))
                     }
                 }
             }
         }
-        model.cloudConnectError?.takeIf { it.isNotEmpty() }?.let { Text(it, style = VibeType.system(12f), color = c.muted) }
+        model.cloudConnectError?.takeIf { it.isNotEmpty() }?.let { Text(it, style = VibeType.caption.with(c.muted)) }
+        val qrShape = ContinuousShape(12.dp)
         Row(
-            Modifier.fillMaxWidth().height(38.dp).clip(ContinuousShape(12.dp)).background(c.foreground.copy(alpha = 0.05f)).border(0.6.dp, c.border.copy(alpha = 0.7f), ContinuousShape(12.dp)).clickable { model.requestAddComputer() },
-            horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically,
+            Modifier.fillMaxWidth().height(38.dp).clip(qrShape).background(c.foreground.copy(alpha = 0.05f)).border(0.6.dp, border.copy(alpha = border.alpha * 0.7f), qrShape).clickable { model.requestAddComputer() },
+            horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally), verticalAlignment = Alignment.CenterVertically,
         ) {
-            Icon(Icons.Default.QrCodeScanner, null, tint = c.foreground.copy(alpha = 0.75f), modifier = Modifier.size(15.dp))
-            Spacer(Modifier.width(6.dp))
-            Text(stringResource(R.string.ac_pair_another_qr), style = VibeType.system(13f, FontWeight.Medium), color = c.foreground.copy(alpha = 0.75f))
+            SfIcon("qrcode.viewfinder", 13f, c.foreground.copy(alpha = 0.75f))
+            Text(stringResource(R.string.ac_pair_another_qr), style = VibeType.footnote.with(c.foreground.copy(alpha = 0.75f), FontWeight.Medium))
         }
-    }
-}
-
-/** The two steps of the first run: sign in, then connect a computer. */
-@Composable
-private fun OnboardingSteps(signedIn: Boolean, hasComputers: Boolean) {
-    val c = Hub.colors
-    Row(
-        Modifier.clip(CircleShape).background(c.elevated.copy(alpha = if (c.isLight) 0.9f else 0.78f)).border(0.6.dp, c.border, CircleShape).padding(horizontal = 14.dp, vertical = 7.dp),
-        horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically,
-    ) {
-        StepBadge(1, stringResource(R.string.ac_step_sign_in), completed = signedIn, active = !signedIn)
-        Row(horizontalArrangement = Arrangement.spacedBy(3.dp)) { repeat(3) { Box(Modifier.size(2.dp).background(if (signedIn) c.foreground.copy(alpha = 0.28f) else c.border)) } }
-        StepBadge(2, stringResource(R.string.ac_step_connect), completed = hasComputers, active = signedIn)
-    }
-}
-
-@Composable
-private fun StepBadge(step: Int, title: String, completed: Boolean, active: Boolean) {
-    val c = Hub.colors
-    val violet = if (c.isLight) Color(139, 70, 246) else Color(161, 95, 252)
-    Row(horizontalArrangement = Arrangement.spacedBy(7.dp), verticalAlignment = Alignment.CenterVertically) {
-        Box(Modifier.size(18.dp).clip(ContinuousShape(3.dp)).background(if (completed) violet else Color.Transparent).border(1.dp, if (active || completed) violet else c.border, ContinuousShape(3.dp)), contentAlignment = Alignment.Center) {
-            if (completed) Icon(Icons.Default.Check, null, tint = Color.White, modifier = Modifier.size(12.dp)) else Text("$step", style = VibeType.system(10f, FontWeight.Bold), color = if (active) c.foreground else c.muted)
-        }
-        Text(title, style = VibeType.system(12f), fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium, color = if (active) c.foreground else c.muted, maxLines = 1)
     }
 }
 

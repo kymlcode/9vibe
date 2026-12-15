@@ -5,11 +5,8 @@
     <string name="add_computer">添加电脑</string>
     <string name="no_computers_title">还没有添加电脑</string>
     <string name="no_computers_body">在电脑上打开 TAO，显示配对码，然后在这里添加这台电脑。</string>
-    <string name="pair_explain">配对码由电脑上的 TAO 显示，只能用一次。</string>
-    <string name="pair_code_label">配对码</string>
     <string name="pair_name_label">名称（可选）</string>
     <string name="pair_scan">扫描二维码</string>
-    <string name="pair_scan_prompt">把摄像头对准电脑上的二维码</string>
     <string name="pair_button">配对</string>
     <string name="pair_backend_label">服务地址（调试版）</string>
     <string name="default_computer_name">我的电脑</string>
@@ -152,6 +149,7 @@
     <string name="hub_hours_short">%1$d小时</string>
     <string name="hub_in_canvas">已在画布中</string>
     <string name="hub_just_now">刚刚</string>
+    <string name="hub_live">运行中</string>
     <string name="hub_list_view">列表视图</string>
     <string name="hub_minutes_short">%1$d分钟</string>
     <string name="hub_new_folder">新建工作区文件夹</string>
@@ -604,6 +602,7 @@
     <string name="ac_copy_id">复制 ID</string>
     <string name="ac_gate_add_computer">请先登录账号，再配对并连接电脑主机。</string>
     <string name="ac_gate_connect">请先登录账号，再连接电脑主机。</string>
+    <string name="ac_gate_canvas_dock">请先登录并连接电脑主机，即可打开工作区画布。</string>
     <string name="ac_gate_canvas">请先登录账号，再打开工作区画布。</string>
     <string name="ac_gate_desktop">请先登录账号，再查看远程桌面。</string>
     <string name="ac_gate_session">请先登录账号，再打开电脑会话。</string>
@@ -627,7 +626,6 @@
     <string name="ac_offline">离线</string>
     <string name="ac_pair_another_qr">扫码配对其他电脑</string>
     <string name="ac_step_sign_in">登录账号</string>
-    <string name="ac_step_connect">连接电脑主机</string>
     <string name="ac_join_row_title">加入云同步</string>
     <string name="ac_sync_row_title">云同步</string>
     <string name="ac_join_row_sub">已在另一台 iPhone 或 iPad 上使用 TAO？</string>

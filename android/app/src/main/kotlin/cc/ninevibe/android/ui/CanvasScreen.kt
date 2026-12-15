@@ -63,7 +63,6 @@ import cc.ninevibe.workspace.WorkspaceModel.SyncStatus
 import cc.ninevibe.workspace.activeTiledArrangement
 import cc.ninevibe.workspace.resetTiledSizing
 import cc.ninevibe.workspace.structuredTiledLayout
-import kotlinx.coroutines.launch
 
 private enum class CanvasSheet { Layout }
 
@@ -83,15 +82,14 @@ fun CanvasScreen(model: AppModel, onPairAgain: (Computer) -> Unit) {
     var menu by remember { mutableStateOf<MenuSpec?>(null) }
     var hud by remember { mutableStateOf<ResizeHud?>(null) }
     var gitTarget by remember { mutableStateOf<Pair<ComputerSession, String?>?>(null) }
-    val scope = rememberCoroutineScope()
-    val addMenu = addBlockMenu(model, ws) { scope.launch { it() } }
+    val addMenu = addBlockMenu(model, ws)
 
     Column(Modifier.fillMaxSize().background(c.background).navigationBarsPadding().imePadding()) {
         CanvasTopBar(model, ws, onBack = { model.showCanvas = false }, onAdd = { menu = addMenu })
         CanvasStatusBar(model, ws, showMenu = { menu = it }, showLayout = { sheet = CanvasSheet.Layout }, showGit = { gitTarget = it }, layoutShowing = sheet == CanvasSheet.Layout)
         Box(Modifier.weight(1f).fillMaxWidth()) {
             CanvasBody(model, ws, onPairAgain, showMenu = { menu = it }, onHud = { hud = it })
-            if (ws.workspace.blocks.isEmpty()) EmptyCanvas(model, ws) { scope.launch { it() } }
+            if (ws.workspace.blocks.isEmpty()) EmptyCanvas(model, ws)
             hud?.let { ResizeHudView(it, Modifier.align(Alignment.TopCenter)) }
         }
     }
@@ -117,10 +115,24 @@ private fun ResizeHudView(hud: ResizeHud, modifier: Modifier) {
     }
 }
 
+/**
+ * The iPhone's `presentNewTerminalSheet(on:)`: the New terminal sheet for `computerId` (the active folder is the folder of the computer
+ * the canvas belongs to), and the terminal it makes opens as a block of this canvas.
+ */
+private fun requestNewTerminal(model: AppModel, ws: WorkspaceModel, computerId: String, otherTitle: String) {
+    val session = model.session(computerId) ?: return
+    val primary = computerId == ws.computer
+    model.newTerminalRequest = AppModel.NewTerminalRequest(
+        session.computer, if (primary) ws.activeFolderWorkspaceId else null,
+        if (primary) ws.activeFolderName(otherTitle) else session.computer.name, if (primary) ws.activeFolderPath else null,
+    ) { id -> ws.openTerminal(id, computerId) }
+}
+
 /** `ContentUnavailableView`: a symbol, the title, the sentence and the three ways to start (a prominent Terminal, then Files and Remote desktop). */
 @Composable
-private fun EmptyCanvas(model: AppModel, ws: WorkspaceModel, launch: (suspend () -> Unit) -> Unit) {
+private fun EmptyCanvas(model: AppModel, ws: WorkspaceModel) {
     val c = Hub.colors
+    val otherTitle = stringResource(R.string.hub_other_terminals)
     Column(
         Modifier.fillMaxSize().background(c.background).padding(32.dp), verticalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterVertically),
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -130,7 +142,7 @@ private fun EmptyCanvas(model: AppModel, ws: WorkspaceModel, launch: (suspend ()
         Text(stringResource(R.string.cv_nothing_open_body), style = VibeType.subheadline.with(secondaryLabel(c.isLight)), textAlign = TextAlign.Center)
         Spacer(Modifier.height(8.dp))
         Row(
-            Modifier.clip(CircleShape).background(c.accent).clickable { launch { ws.createTerminalInActiveScope(ws.computer) } }.padding(horizontal = 16.dp, vertical = 9.dp),
+            Modifier.clip(CircleShape).background(c.accent).clickable { requestNewTerminal(model, ws, ws.computer, otherTitle) }.padding(horizontal = 16.dp, vertical = 9.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             SfIcon("terminal", 15f, Color.White)
@@ -339,8 +351,9 @@ private fun CanvasStatusBar(
 // menus
 
 @Composable
-private fun addBlockMenu(model: AppModel, ws: WorkspaceModel, launch: (suspend () -> Unit) -> Unit): MenuSpec {
+private fun addBlockMenu(model: AppModel, ws: WorkspaceModel): MenuSpec {
     val w = ws.workspace
+    val otherTitle = stringResource(R.string.hub_other_terminals)
     val focused = w.focused?.let { w.block(it) } ?: w.activeTabId?.let { w.block(it) }
     val target = focused?.let { ws.effectiveComputerId(it) } ?: ws.computer
     // The computer the focused block belongs to comes first, the others follow with their own names.
@@ -349,7 +362,7 @@ private fun addBlockMenu(model: AppModel, ws: WorkspaceModel, launch: (suspend (
         val stored = ws.storedComputerId(comp.id)
         val items = buildList {
             add(MenuItem("terminal-${comp.id}", stringResource(R.string.tab_terminal), icon = sfv("terminal"), disabled = !w.canAdd(BlockKind.Terminal(null), stored)) {
-                launch { ws.createTerminalInActiveScope(comp.id) }
+                requestNewTerminal(model, ws, comp.id, otherTitle)
             })
             add(MenuItem("files-${comp.id}", stringResource(R.string.hub_files), icon = sfv("folder"), disabled = !w.canAdd(BlockKind.Files(null), stored)) { ws.openFiles(null, comp.id) })
             add(MenuItem("desktop-${comp.id}", stringResource(R.string.hub_remote_desktop), icon = sfv("display"), disabled = !w.canAdd(BlockKind.Desktop, stored)) { ws.add(BlockKind.Desktop, comp.id) })
