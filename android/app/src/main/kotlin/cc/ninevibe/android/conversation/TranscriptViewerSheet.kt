@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -45,6 +46,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalClipboardManager
@@ -54,10 +58,12 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import cc.ninevibe.android.R
+import cc.ninevibe.android.design.VibeType
 import cc.ninevibe.android.model.ComputerSession
 import cc.ninevibe.android.ui.GeometricLoader
 import cc.ninevibe.android.ui.Hub
@@ -109,47 +115,78 @@ fun TranscriptViewerSheet(session: ComputerSession, terminalId: String, title: S
         listOfNotNull(header, item.text.takeIf { it.isNotEmpty() }, item.detail?.takeIf { it.isNotEmpty() }).joinToString("\n")
     }.orEmpty()
 
-    ConvSheet(
-        t?.title?.takeIf { it.isNotEmpty() } ?: title, onDismiss,
-        trailing = {
-            if (exportText.isNotEmpty()) Icon(Icons.Default.Share, stringResource(R.string.cv_share), tint = c.muted, modifier = Modifier.size(32.dp).clip(CircleShape).clickable {
-                ctx.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, exportText).putExtra(Intent.EXTRA_SUBJECT, title), null))
-            }.padding(6.dp))
-            Icon(Icons.Default.Refresh, stringResource(R.string.cv_refresh), tint = c.muted, modifier = Modifier.size(32.dp).clip(CircleShape).clickable(enabled = !loading) { scope.launch { load() } }.padding(6.dp))
-        },
-    ) {
-        if (t != null) Row(Modifier.padding(horizontal = 18.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            t.agent?.takeIf { it.isNotEmpty() }?.let { Text(it.replaceFirstChar { ch -> ch.uppercase() }, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = c.accent) }
-            Text(stringResource(if (t.source == TerminalSession.SessionTranscript.Source.Transcript) R.string.cv_source_transcript else R.string.cv_source_scrollback) + " · ${t.items.size}", fontSize = 11.sp, color = c.muted)
-        }
-        when {
-            loading -> Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) { GeometricLoader(32.dp, c.accent); Text(stringResource(R.string.cv_loading_transcript), fontSize = 13.sp, color = c.muted) }
-            }
-            failed -> Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text(stringResource(R.string.cv_transcript_failed), fontSize = 13.sp, color = c.muted)
-                    cc.ninevibe.android.ui.Pill(stringResource(R.string.cv_retry), active = true, fontSize = 12f) { scope.launch { load() } }
+    LargeSheet(onDismiss) {
+        // header bar: surface, 0.5 rule below
+        Row(
+            Modifier.fillMaxWidth().background(c.surface).drawBehind { drawRect(c.border, topLeft = Offset(0f, size.height - 0.5.dp.toPx()), size = Size(size.width, 0.5.dp.toPx())) }
+                .padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(t?.title?.takeIf { it.isNotEmpty() } ?: title, style = VibeType.headline.copy(fontWeight = FontWeight.SemiBold), color = c.foreground, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    t?.agent?.takeIf { it.isNotEmpty() }?.let {
+                        Text(it.replaceFirstChar { ch -> ch.uppercase() }, style = VibeType.caption2.copy(fontWeight = FontWeight.SemiBold), color = c.accent,
+                            modifier = Modifier.clip(CircleShape).background(c.accent.copy(alpha = 0.14f)).padding(horizontal = 6.dp, vertical = 1.5.dp))
+                    }
+                    if (t != null) {
+                        Text(stringResource(if (t.source == TerminalSession.SessionTranscript.Source.Transcript) R.string.cv_source_transcript else R.string.cv_source_scrollback), style = VibeType.caption2, color = c.muted)
+                        Text("· ${t.items.size}", style = VibeType.caption2.copy(fontFeatureSettings = "tnum"), color = c.muted)
+                    }
                 }
             }
+            if (exportText.isNotEmpty()) HeaderCircle("square.and.arrow.up", 14f, c.foreground, stringResource(R.string.cv_share), true) {
+                ctx.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, exportText).putExtra(Intent.EXTRA_SUBJECT, title), null))
+            }
+            HeaderCircle("arrow.clockwise", 13.5f, c.foreground, stringResource(R.string.cv_refresh), !loading) { scope.launch { load() } }
+            HeaderCircle("xmark", 13.5f, c.muted, stringResource(R.string.close), true, onDismiss)
+        }
+        when {
+            loading -> Column(Modifier.weight(1f).fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterVertically)) {
+                GeometricLoader(24.dp, c.foreground)
+                Text(stringResource(R.string.cv_loading_transcript), style = VibeType.subheadline, color = c.muted)
+            }
+            failed -> Column(Modifier.weight(1f).fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterVertically)) {
+                SfIcon("exclamationmark.triangle", 30f, c.muted)
+                Text(stringResource(R.string.cv_transcript_failed), style = VibeType.subheadline, color = c.muted, textAlign = TextAlign.Center, modifier = Modifier.padding(horizontal = 24.dp))
+                Text(stringResource(R.string.cv_retry), style = VibeType.subheadline.copy(fontWeight = FontWeight.SemiBold), color = Color.White,
+                    modifier = Modifier.clip(CircleShape).background(c.accent).clickable { scope.launch { load() } }.padding(horizontal = 16.dp, vertical = 7.dp))
+            }
             else -> {
-                Column(Modifier.padding(horizontal = 14.dp, vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Box(Modifier.fillMaxWidth().clip(ContinuousShape(10.dp)).background(c.elevated).padding(horizontal = 12.dp, vertical = 9.dp)) {
-                        if (query.isEmpty()) Text(stringResource(R.string.cv_search_transcript), fontSize = 14.sp, color = c.muted.copy(alpha = 0.7f))
-                        BasicTextField(query, { query = it }, singleLine = true, textStyle = TextStyle(color = c.foreground, fontSize = 14.sp), cursorBrush = SolidColor(c.accent), modifier = Modifier.fillMaxWidth())
+                // search and filter bar: background, 0.5 rule below
+                Column(
+                    Modifier.fillMaxWidth().background(c.background).drawBehind { drawRect(c.border, topLeft = Offset(0f, size.height - 0.5.dp.toPx()), size = Size(size.width, 0.5.dp.toPx())) }
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    val field = ContinuousShape(9.dp)
+                    Row(Modifier.fillMaxWidth().height(36.dp).clip(field).background(c.elevated).border(0.9.dp, c.border, field).padding(horizontal = 11.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        SfIcon("magnifyingglass", 15f, c.muted)
+                        Box(Modifier.weight(1f)) {
+                            if (query.isEmpty()) Text(stringResource(R.string.cv_search_transcript), style = VibeType.subheadline, color = if (c.isLight) Color(0x4D3C3C43) else Color(0x4DEBEBF5))
+                            BasicTextField(query, { query = it }, singleLine = true, textStyle = VibeType.subheadline.copy(color = c.foreground), cursorBrush = SolidColor(c.accent), modifier = Modifier.fillMaxWidth())
+                        }
+                        if (query.isNotEmpty()) SfIcon("xmark.circle.fill", 17f, c.muted, Modifier.clickable { query = "" })
                     }
                     if (structured) Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         RoleFilter.values().forEach { f ->
                             val on = filter == f
-                            Text(stringResource(f.label), fontSize = 12.sp, fontWeight = FontWeight.Medium, color = if (on) Color.White else c.foreground,
-                                modifier = Modifier.clip(CircleShape).background(if (on) c.accent else c.elevated).clickable { filter = f }.padding(horizontal = 12.dp, vertical = 6.dp))
+                            Text(stringResource(f.label), style = VibeType.caption.copy(fontWeight = if (on) FontWeight.SemiBold else FontWeight.Medium), color = if (on) Color.White else c.foreground,
+                                modifier = Modifier.clip(CircleShape).background(if (on) c.accent else c.elevated).then(if (on) Modifier else Modifier.border(0.8.dp, c.border, CircleShape))
+                                    .clickable { filter = f }.padding(horizontal = 10.dp, vertical = 5.dp))
                         }
                     }
                 }
-                if (shown.isEmpty()) Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-                    Text(stringResource(if (q.isEmpty()) R.string.cv_no_entries else R.string.cv_no_matching), fontSize = 14.sp, color = c.muted)
+                if (shown.isEmpty()) Column(Modifier.weight(1f).fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterVertically)) {
+                    SfIcon("doc.text.magnifyingglass", 22f, c.muted)
+                    Text(stringResource(if (q.isEmpty()) R.string.cv_no_entries else R.string.cv_no_matching), style = VibeType.subheadline, color = c.muted)
                 } else LazyColumn(Modifier.weight(1f).fillMaxWidth(), contentPadding = androidx.compose.foundation.layout.PaddingValues(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    if (t?.truncated == true) item(key = "truncated") { Text(stringResource(R.string.cv_showing_latest, t.items.size, t.totalCount), fontSize = 11.sp, color = c.muted) }
+                    if (t?.truncated == true) item(key = "truncated") {
+                        Row(Modifier.padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            SfIcon("info.circle", 12f, c.muted)
+                            Text(stringResource(R.string.cv_showing_latest, t.items.size, t.totalCount), style = VibeType.caption, color = c.muted)
+                        }
+                    }
                     items(shown, key = { it.id }) { item ->
                         ItemCard(item, item.id in expanded, copied == item.id,
                             onToggle = { expanded = if (item.id in expanded) expanded - item.id else expanded + item.id },
@@ -164,37 +201,50 @@ fun TranscriptViewerSheet(session: ComputerSession, terminalId: String, title: S
     }
 }
 
+/** A 30 pt circle on the elevated surface with one symbol: the header's share, refresh and close buttons. */
+@Composable
+private fun HeaderCircle(sf: String, size: Float, tint: Color, description: String, enabled: Boolean, onClick: () -> Unit) {
+    Box(Modifier.size(30.dp).clip(CircleShape).background(Hub.colors.elevated).clickable(enabled = enabled, onClick = onClick), contentAlignment = Alignment.Center) {
+        SfIcon(sf, size, tint, description = description)
+    }
+}
+
 @Composable
 private fun ItemCard(item: TranscriptItem, expandedFlag: Boolean, isCopied: Boolean, onToggle: () -> Unit, onCopy: () -> Unit) {
     val c = Hub.colors
     val collapsible = item.role == TranscriptItem.Role.Thinking || (item.role == TranscriptItem.Role.Tool && (!item.detail.isNullOrEmpty() || item.text.length > 220))
     val open = !collapsible || expandedFlag
     val tint = when (item.role) {
-        TranscriptItem.Role.User -> c.accent; TranscriptItem.Role.Assistant -> Color(0xFF34C759); TranscriptItem.Role.Thinking -> Color(0xFFAF52DE)
-        TranscriptItem.Role.Tool -> Color(0xFFFF9500); TranscriptItem.Role.Terminal -> c.muted
+        TranscriptItem.Role.User -> c.accent; TranscriptItem.Role.Assistant -> ConvColors.green; TranscriptItem.Role.Thinking -> ConvColors.purple
+        TranscriptItem.Role.Tool -> ConvColors.orange; TranscriptItem.Role.Terminal -> c.muted
     }
     val icon = when (item.role) {
-        TranscriptItem.Role.User -> Icons.Default.Person; TranscriptItem.Role.Assistant -> Icons.Default.AutoAwesome; TranscriptItem.Role.Thinking -> Icons.Default.Psychology
-        TranscriptItem.Role.Tool -> Icons.Default.Build; TranscriptItem.Role.Terminal -> Icons.Default.Terminal
+        TranscriptItem.Role.User -> "person.fill"; TranscriptItem.Role.Assistant -> "sparkles"; TranscriptItem.Role.Thinking -> "brain"
+        TranscriptItem.Role.Tool -> "wrench.and.screwdriver"; TranscriptItem.Role.Terminal -> "terminal"
     }
     val label = when (item.role) {
         TranscriptItem.Role.User -> R.string.cv_role_user; TranscriptItem.Role.Assistant -> R.string.cv_role_assistant; TranscriptItem.Role.Thinking -> R.string.cv_role_thinking
         TranscriptItem.Role.Tool -> R.string.cv_tool; TranscriptItem.Role.Terminal -> R.string.cv_role_terminal
     }
     val bg = when (item.role) { TranscriptItem.Role.User -> c.accent.copy(alpha = if (c.isLight) 0.08f else 0.14f); TranscriptItem.Role.Assistant, TranscriptItem.Role.Terminal -> c.elevated; else -> c.surface }
-    Column(Modifier.fillMaxWidth().clip(ContinuousShape(11.dp)).background(bg).border(0.9.dp, if (item.role == TranscriptItem.Role.User) c.accent.copy(alpha = 0.35f) else c.border, ContinuousShape(11.dp)).padding(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Icon(icon, null, tint = tint, modifier = Modifier.size(13.dp))
-            Spacer(Modifier.width(6.dp))
-            Text(stringResource(label), fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = tint)
-            item.title?.takeIf { it.isNotEmpty() }?.let { Text(it, Modifier.padding(start = 6.dp), fontSize = 11.sp, fontFamily = FontFamily.Monospace, color = c.muted, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+    val shape = ContinuousShape(11.dp)
+    Column(Modifier.fillMaxWidth().clip(shape).background(bg).border(0.9.dp, if (item.role == TranscriptItem.Role.User) c.accent.copy(alpha = 0.35f) else c.border, shape).padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            SfIcon(icon, 11.5f, tint)
+            Text(stringResource(label), style = VibeType.caption.copy(fontWeight = FontWeight.SemiBold), color = tint)
+            item.title?.takeIf { it.isNotEmpty() }?.let { Text(it, style = VibeType.system(12f, FontWeight.Normal, true), color = c.muted, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false)) }
             Spacer(Modifier.weight(1f))
-            if (collapsible) Icon(if (open) Icons.Default.ExpandLess else Icons.Default.ExpandMore, null, tint = c.muted, modifier = Modifier.size(28.dp).clickable(onClick = onToggle).padding(5.dp))
-            Icon(if (isCopied) Icons.Default.Check else Icons.Default.ContentCopy, stringResource(R.string.cv_copy), tint = if (isCopied) Color(0xFF34C759) else c.muted, modifier = Modifier.size(28.dp).clickable(onClick = onCopy).padding(6.dp))
+            if (collapsible) Box(Modifier.size(24.dp).clickable(onClick = onToggle), contentAlignment = Alignment.Center) { SfIcon(if (open) "chevron.up" else "chevron.down", 11f, c.muted) }
+            Box(Modifier.size(24.dp).clickable(onClick = onCopy), contentAlignment = Alignment.Center) {
+                SfIcon(if (isCopied) "checkmark" else "doc.on.doc", 11.5f, if (isCopied) c.accent else c.muted, description = stringResource(R.string.cv_copy))
+            }
         }
         if (open) {
-            if (item.text.isNotEmpty()) SelectableText(item.text, c.foreground, 14f, Modifier.fillMaxWidth(), monospace = item.role == TranscriptItem.Role.Terminal || item.role == TranscriptItem.Role.Tool)
-            item.detail?.takeIf { it.isNotEmpty() }?.let { SelectableText(it, c.muted, 12f, Modifier.fillMaxWidth(), monospace = true) }
-        } else Text(item.text.ifEmpty { item.detail ?: "" }, fontSize = 13.sp, color = c.muted, maxLines = 3, overflow = TextOverflow.Ellipsis)
+            val mono = item.role == TranscriptItem.Role.Terminal || item.role == TranscriptItem.Role.Tool
+            if (item.text.isNotEmpty()) SelectableText(item.text, if (item.role == TranscriptItem.Role.Thinking) c.muted else c.foreground, if (mono) 13f else 15f, Modifier.fillMaxWidth(), monospace = mono, lineSpacingExtra = 0f)
+            item.detail?.takeIf { it.isNotEmpty() }?.let {
+                Box(Modifier.fillMaxWidth().clip(ContinuousShape(7.dp)).background(c.background).padding(8.dp)) { SelectableText(it, c.muted, 12f, Modifier.fillMaxWidth(), monospace = true, lineSpacingExtra = 0f) }
+            }
+        } else Text(item.text.ifEmpty { item.detail ?: "" }, style = VibeType.caption, color = c.muted, maxLines = 2, overflow = TextOverflow.Ellipsis)
     }
 }

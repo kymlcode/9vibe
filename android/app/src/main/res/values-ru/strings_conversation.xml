@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="cv_scroll_end_label">Прокрутить в конец</string>
+    <string name="cv_working_short">Работает</string>
+    <string name="cv_hide_keyboard">Скрыть клавиатуру</string>
+    <string name="cv_lets_tao">Поехали!</string>
+    <string name="cvp_plain_terminal_hint">Введите команду оболочки ниже или переключитесь на CLI для прямого взаимодействия.</string>
+    <string name="cvp_switch_to_cli">Переключиться на CLI</string>
+    <string name="cvp_search_models">Поиск моделей...</string>
+    <string name="cvp_quick_keys">Быстрые клавиши</string>
+    <string name="cvp_no_effort">Нет уровней усилия</string>
+    <string name="cvp_default">По умолчанию</string>
+    <string name="cvp_no_favorites">Избранных моделей пока нет</string>
+    <string name="cvp_no_match">Подходящих моделей не найдено</string>
+    <string name="cvp_star_hint">Нажмите звёздочку у модели в списке провайдеров слева, чтобы добавить её в избранное</string>
+    <string name="cvp_stop_first">Сейчас генерируется ответ. Остановите его перед сменой провайдера.</string>
+    <string name="cvp_fav">Избранная модель</string>
+    <string name="cvp_unfav">Убрать модель из избранного</string>
+    <string name="cvp_done">Готово</string>
+    <string name="cvp_quoted_text">Цитируемый текст</string>
+    <string name="cvp_annotation">Аннотация</string>
+    <string name="cvp_annotation_hint">Добавьте аннотацию (необязательно)…</string>
+    <string name="cvp_add_citation">Добавить цитату</string>
+    <string name="cvp_edit_annotation">Редактировать аннотацию</string>
+    <string name="cvp_save">Сохранить</string>
+    <string name="cvp_cancel">Отмена</string>
+    <string name="cvp_view_instructions">Показать инструкцию</string>
+    <string name="cvp_no_description">У этого навыка нет описания.</string>
+    <string name="cvp_switch_to">Переключиться на «%s»</string>
+    <string name="cvp_unavailable">%1$s: недоступно. %2$s</string>
+    <string name="cvp_not_authenticated">%s не авторизован.</string>
+    <string name="cvp_provider_unavailable">%s сейчас недоступен.</string>
+</resources>

@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="cv_scroll_end_label">Cuộn đến cuối</string>
+    <string name="cv_working_short">Đang làm việc</string>
+    <string name="cv_hide_keyboard">Ẩn bàn phím</string>
+    <string name="cv_lets_tao">Cùng TAO nào!</string>
+    <string name="cvp_plain_terminal_hint">Nhập lệnh shell bên dưới, hoặc chuyển sang CLI để tương tác trực tiếp.</string>
+    <string name="cvp_switch_to_cli">Chuyển sang CLI</string>
+    <string name="cvp_search_models">Tìm mô hình...</string>
+    <string name="cvp_quick_keys">Phím nhanh</string>
+    <string name="cvp_no_effort">Không có mức nỗ lực</string>
+    <string name="cvp_default">Mặc định</string>
+    <string name="cvp_no_favorites">Chưa có mô hình yêu thích</string>
+    <string name="cvp_no_match">Không tìm thấy mô hình khớp</string>
+    <string name="cvp_star_hint">Gắn sao cho một mô hình trong danh sách nhà cung cấp bên trái để yêu thích</string>
+    <string name="cvp_stop_first">Đang tạo phản hồi. Hãy dừng trước khi đổi nhà cung cấp.</string>
+    <string name="cvp_fav">Mô hình yêu thích</string>
+    <string name="cvp_unfav">Bỏ yêu thích mô hình</string>
+    <string name="cvp_done">Xong</string>
+    <string name="cvp_quoted_text">Nội dung trích dẫn</string>
+    <string name="cvp_annotation">Ghi chú</string>
+    <string name="cvp_annotation_hint">Thêm ghi chú tùy chọn…</string>
+    <string name="cvp_add_citation">Thêm trích dẫn</string>
+    <string name="cvp_edit_annotation">Sửa ghi chú</string>
+    <string name="cvp_save">Lưu</string>
+    <string name="cvp_cancel">Hủy</string>
+    <string name="cvp_view_instructions">Xem hướng dẫn</string>
+    <string name="cvp_no_description">Kỹ năng này chưa có mô tả.</string>
+    <string name="cvp_switch_to">Chuyển sang \"%s\"</string>
+    <string name="cvp_unavailable">%1$s: Không khả dụng. %2$s</string>
+    <string name="cvp_not_authenticated">%s chưa được xác thực.</string>
+    <string name="cvp_provider_unavailable">%s hiện không khả dụng.</string>
+</resources>

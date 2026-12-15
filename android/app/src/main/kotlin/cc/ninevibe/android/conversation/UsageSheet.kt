@@ -1,6 +1,7 @@
 package cc.ninevibe.android.conversation
 
 import cc.ninevibe.android.design.ContinuousShape
+import cc.ninevibe.android.design.VibeType
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -11,6 +12,8 @@ import androidx.compose.foundation.gestures.drag
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -90,7 +93,13 @@ import kotlin.math.sqrt
 private enum class Window(val days: Int) { Day(1), Week(7), Month(30), All(3650) }
 private enum class Breakdown { Model, Time }
 
-private val Tabular = TextStyle(fontFeatureSettings = "tnum")
+/** The iPhone's text styles for one number: caption, caption2 and subheadline from the Dynamic Type table, the rest as `.system(size:)`. */
+private fun us(size: Float, weight: FontWeight = FontWeight.Normal, tab: Boolean = false, mono: Boolean = false): TextStyle {
+    val base = if (mono) VibeType.system(size, weight, true) else when (size) {
+        12f -> VibeType.caption; 11f -> VibeType.caption2; 15f -> VibeType.subheadline; else -> VibeType.system(size)
+    }.copy(fontWeight = weight)
+    return if (tab) base.copy(fontFeatureSettings = "tnum") else base
+}
 
 /**
  * Cost and tokens of the AI agents on a computer (`usage:get`) and the computer's runtime (version, PTY daemon, Artifact MCP
@@ -124,11 +133,16 @@ fun UsageSheet(model: AppModel, computerId: String, onDismiss: () -> Unit) {
     }
     LaunchedEffect(selected, window) { summary = null; load(false) }
 
-    ConvSheet(
-        stringResource(R.string.cv_usage_host), onDismiss,
-        trailing = { Icon(Icons.Default.Refresh, stringResource(R.string.cv_refresh), tint = c.muted, modifier = Modifier.size(32.dp).clip(CircleShape).clickable(enabled = !loading) { scope.launch { load(true) } }.padding(6.dp)) },
+    NavSheet(
+        stringResource(R.string.cv_usage_host), onDismiss, skipPartial = true,
+        leading = {
+            Box(Modifier.size(44.dp).clickable(enabled = !loading) { scope.launch { load(true) } }, contentAlignment = Alignment.Center) {
+                SfIcon("arrow.clockwise", 17f, c.accent.copy(alpha = if (loading) 0.4f else 1f), description = stringResource(R.string.cv_refresh))
+            }
+        },
+        trailing = { ToolbarTextButton(stringResource(R.string.cvp_done), onClick = onDismiss) },
     ) {
-        Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+        Column(Modifier.fillMaxHeight(0.92f).verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
             if (connected.size > 1) Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 connected.forEach { comp ->
                     val on = comp.id == selected
@@ -137,8 +151,8 @@ fun UsageSheet(model: AppModel, computerId: String, onDismiss: () -> Unit) {
                             .clickable { selected = comp.id }.padding(horizontal = 12.dp, vertical = 6.dp),
                         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
-                        Box(Modifier.size(6.dp).clip(CircleShape).background(Color(0xFF34C759)))
-                        Text(comp.name.ifEmpty { stringResource(R.string.default_computer_name) }, fontSize = 12.sp, fontWeight = if (on) FontWeight.SemiBold else FontWeight.Medium, color = if (on) Color.White else c.foreground, maxLines = 1)
+                        Box(Modifier.size(6.dp).clip(CircleShape).background(ConvColors.green))
+                        Text(comp.name.ifEmpty { stringResource(R.string.default_computer_name) }, style = us(12f, if (on) FontWeight.SemiBold else FontWeight.Medium, false, false), color = if (on) Color.White else c.foreground, maxLines = 1)
                     }
                 }
             }
@@ -152,23 +166,25 @@ fun UsageSheet(model: AppModel, computerId: String, onDismiss: () -> Unit) {
             when {
                 error != null && s == null -> Card {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Icon(Icons.Default.Warning, null, tint = Color(0xFFFF9500), modifier = Modifier.size(16.dp))
-                        Text(stringResource(R.string.cv_ud_load_failed), fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFFFF9500))
+                        SfIcon("exclamationmark.triangle", 15f, ConvColors.orange)
+                        Text(stringResource(R.string.cv_ud_load_failed), style = us(15f, FontWeight.SemiBold, false, false), color = ConvColors.orange)
                     }
-                    Text(error!!, fontSize = 12.sp, color = c.muted)
+                    Text(error!!, style = us(12f, FontWeight.Normal, false, false), color = c.muted)
                 }
                 s != null -> {
                     val ranked = s.providers.sortedByDescending { if (tokens) it.totalTokens.toDouble() else it.costUsd }
-                    HeroCard(s, ranked, tokens, loading)
-                    TrendChartCard(s, ranked.map { it.provider }, tokens)
-                    TotalsCard(s)
-                    if (s.totalTokens > 0) ShareBarCard(s, tokens)
-                    BreakdownCard(s, tokens, breakdown) { breakdown = it }
+                    Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                        HeroCard(s, ranked, tokens, loading)
+                        TrendChartCard(s, ranked.map { it.provider }, tokens)
+                        TotalsCard(s)
+                        if (s.totalTokens > 0) ShareBarCard(s, tokens)
+                        BreakdownCard(s, tokens, breakdown) { breakdown = it }
+                    }
                 }
-                else -> Card {
+                else -> Card(inner = 0.dp, pad = 16.dp) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        GeometricLoader(20.dp, c.accent)
-                        Text(stringResource(R.string.cv_ud_scanning, session?.computer?.name.orEmpty().ifEmpty { stringResource(R.string.default_computer_name) }), fontSize = 12.sp, color = c.muted)
+                        GeometricLoader(13.dp, c.foreground)
+                        Text(stringResource(R.string.cv_ud_scanning, session?.computer?.name.orEmpty().ifEmpty { stringResource(R.string.default_computer_name) }), style = us(12f, FontWeight.Normal, false, false), color = c.muted)
                     }
                 }
             }
@@ -209,23 +225,23 @@ private fun <T> Segmented(items: List<T>, current: T, label: @Composable (T) -> 
     Row(Modifier.clip(ContinuousShape(9.dp)).background(c.elevated).border(0.8.dp, c.border, ContinuousShape(9.dp)).padding(2.dp), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
         items.forEach { item ->
             val active = item == current
-            Text(label(item), fontSize = 12.sp, fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal, color = if (active) c.foreground else c.muted,
+            Text(label(item), style = us(12f, if (active) FontWeight.SemiBold else FontWeight.Normal, false, false), color = if (active) c.foreground else c.muted,
                 modifier = Modifier.clip(ContinuousShape(7.dp)).background(if (active) c.foreground.copy(alpha = 0.11f) else Color.Transparent).clickable { onPick(item) }.padding(horizontal = 9.dp, vertical = 5.dp))
         }
     }
 }
 
 @Composable
-private fun Card(modifier: Modifier = Modifier, content: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit) {
+private fun Card(modifier: Modifier = Modifier, inner: Dp = 10.dp, pad: Dp = 14.dp, content: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit) {
     val c = Hub.colors
     Column(
-        modifier.fillMaxWidth().clip(ContinuousShape(14.dp)).background(c.elevated).border(1.dp, c.border, ContinuousShape(14.dp)).padding(14.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp), content = content,
+        modifier.fillMaxWidth().clip(ContinuousShape(14.dp)).background(c.elevated).border(1.dp, c.border, ContinuousShape(14.dp)).padding(pad),
+        verticalArrangement = Arrangement.spacedBy(inner), content = content,
     )
 }
 
 @Composable
-private fun CardTitle(text: String) { Text(text, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = Hub.colors.muted) }
+private fun CardTitle(text: String) { Text(text, style = us(12f, FontWeight.SemiBold, false, false), color = Hub.colors.muted) }
 
 private fun providerColor(provider: String, isLight: Boolean): Color = when (provider.lowercase()) {
     "claude" -> Color(0xFFD97757)
@@ -236,14 +252,14 @@ private fun providerColor(provider: String, isLight: Boolean): Color = when (pro
     "grok" -> (if (isLight) Color.Black else Color.White).copy(alpha = 0.72f)
     "gemini" -> Color(0xFF4285F4)
     "kimi" -> Color(0xFF14B8A6)
-    else -> Color(0xFF8E8E93)
+    else -> Color(0xFF8E8E93) // .secondary
 }
 
 @Composable
 private fun ProviderIcon(provider: String, size: Dp) {
     val brand = AgentBrand.from(provider, null)
     if (brand != AgentBrand.Terminal) AgentIcon(brand, size)
-    else Icon(Icons.Default.AutoAwesome, null, tint = providerColor(provider, Hub.colors.isLight), modifier = Modifier.size(size))
+    else Box(Modifier.size(size), contentAlignment = Alignment.Center) { SfIcon("sparkles", size.value * 0.8f, providerColor(provider, Hub.colors.isLight)) }
 }
 
 private fun periodLabel(ms: Double, hourly: Boolean): String =
@@ -264,15 +280,15 @@ private fun updatedLabel(generatedAtMs: Double): String {
 @Composable
 private fun HeroCard(s: RemoteUsage.Summary, ranked: List<RemoteUsage.ProviderTotals>, tokens: Boolean, loading: Boolean) {
     val c = Hub.colors
-    Card {
+    Card(inner = 14.dp) {
         Row(verticalAlignment = Alignment.Top) {
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                Text(if (tokens) RemoteUsage.formatTokens(s.totalTokens) else RemoteUsage.formatUsd(s.costUsd), fontSize = 30.sp, fontWeight = FontWeight.SemiBold, color = c.foreground, style = Tabular)
-                Text(stringResource(R.string.cv_ud_sessions, s.sessions) + if (tokens) "" else " · " + stringResource(R.string.cv_ud_api_estimate), fontSize = 12.sp, color = c.muted)
+                Text(if (tokens) RemoteUsage.formatTokens(s.totalTokens) else RemoteUsage.formatUsd(s.costUsd), style = us(30f, FontWeight.SemiBold, true, false), color = c.foreground)
+                Text(stringResource(R.string.cv_ud_sessions, s.sessions) + if (tokens) "" else " · " + stringResource(R.string.cv_ud_api_estimate), style = us(12f, FontWeight.Normal, false, false), color = c.muted)
             }
-            if (loading) GeometricLoader(14.dp, c.accent) else Text(updatedLabel(s.generatedAtMs), fontSize = 11.sp, color = c.muted)
+            if (loading) GeometricLoader(10.dp, c.foreground) else Text(updatedLabel(s.generatedAtMs), style = us(11f, FontWeight.Normal, false, false), color = c.muted)
         }
-        if (ranked.isEmpty()) Text(stringResource(R.string.cv_ud_none_recorded), fontSize = 12.sp, color = c.muted)
+        if (ranked.isEmpty()) Text(stringResource(R.string.cv_ud_none_recorded), style = us(12f, FontWeight.Normal, false, false), color = c.muted)
         else Column(verticalArrangement = Arrangement.spacedBy(11.dp)) {
             ranked.forEach { p ->
                 val share = if (tokens) p.tokenShare else p.costShare
@@ -280,15 +296,15 @@ private fun HeroCard(s: RemoteUsage.Summary, ranked: List<RemoteUsage.ProviderTo
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
                         Box(Modifier.size(7.5.dp).clip(CircleShape).background(providerColor(p.provider, c.isLight)))
                         ProviderIcon(p.provider, 15.dp)
-                        Text(p.displayName, fontSize = 14.sp, fontWeight = FontWeight.Medium, color = c.foreground, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
-                        Text(stringResource(R.string.cv_ud_sessions, p.sessions), fontSize = 11.sp, color = c.muted, maxLines = 1, style = Tabular)
+                        Text(p.displayName, style = us(15f, FontWeight.Medium, false, false), color = c.foreground, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+                        Text(stringResource(R.string.cv_ud_sessions, p.sessions), style = us(11f, FontWeight.Normal, true, false), color = c.muted, maxLines = 1)
                         Spacer(Modifier.weight(1f))
-                        Text(if (tokens) RemoteUsage.formatTokens(p.totalTokens) else RemoteUsage.formatUsd(p.costUsd), fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = c.foreground, style = Tabular)
+                        Text(if (tokens) RemoteUsage.formatTokens(p.totalTokens) else RemoteUsage.formatUsd(p.costUsd), style = us(15f, FontWeight.SemiBold, true, false), color = c.foreground)
                     }
                     Text(
                         if (tokens) stringResource(R.string.cv_ud_of_tokens, RemoteUsage.formatPercent(share), RemoteUsage.formatUsd(p.costUsd))
                         else stringResource(R.string.cv_ud_of_cost, RemoteUsage.formatPercent(share), RemoteUsage.formatTokens(p.totalTokens)),
-                        fontSize = 11.sp, color = c.muted, style = Tabular,
+                        style = us(11f, FontWeight.Normal, true, false), color = c.muted,
                     )
                 }
             }
@@ -340,8 +356,8 @@ private fun UsageProviderChart(periods: List<RemoteUsage.PeriodTotals>, provider
         selected?.takeIf { it in periods.indices }?.let { idx ->
             val p = periods[idx]
             Row(Modifier.fillMaxWidth().clip(ContinuousShape(6.dp)).background(c.background).padding(horizontal = 8.dp, vertical = 4.dp)) {
-                Text(periodLabel(p.dateMs, hourly), fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = c.foreground, modifier = Modifier.weight(1f))
-                Text(format(if (tokens) p.totalTokens.toDouble() else p.costUsd), fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = c.foreground, style = Tabular)
+                Text(periodLabel(p.dateMs, hourly), style = us(11f, FontWeight.SemiBold, false, false), color = c.foreground, modifier = Modifier.weight(1f))
+                Text(format(if (tokens) p.totalTokens.toDouble() else p.costUsd), style = us(11f, FontWeight.SemiBold, true, false), color = c.foreground)
             }
         }
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -349,8 +365,8 @@ private fun UsageProviderChart(periods: List<RemoteUsage.PeriodTotals>, provider
                 if (scale.labeled) scale.ticks.forEach { tick ->
                     val ratio = tick / max(scale.max, 1e-9)
                     val y = plotHeight - (plotHeight - plotTop) * ratio.toFloat()
-                    Text(if (tick == 0.0) "0" else format(tick), fontSize = 9.5.sp, color = c.muted, textAlign = TextAlign.End, maxLines = 1, style = Tabular,
-                        modifier = Modifier.width(42.dp).offset(y = y - 7.dp).padding(end = 2.dp))
+                    Text(if (tick == 0.0) "0" else format(tick), style = us(9.5f, FontWeight.Normal, true, false), color = c.muted, textAlign = TextAlign.Center, maxLines = 1,
+                        modifier = Modifier.width(42.dp).offset(y = y - 6.dp))
                 }
             }
             Canvas(
@@ -395,7 +411,7 @@ private fun UsageProviderChart(periods: List<RemoteUsage.PeriodTotals>, provider
             }
         }
         Row(Modifier.fillMaxWidth().padding(start = 48.dp)) {
-            val labelStyle = TextStyle(fontSize = 9.5.sp, color = c.muted)
+            val labelStyle = us(9.5f).copy(color = c.muted)
             Text(periods.firstOrNull()?.let { periodLabel(it.dateMs, hourly).uppercase() }.orEmpty(), style = labelStyle)
             Spacer(Modifier.weight(1f))
             if (periods.size > 2) { Text(periodLabel(periods[periods.size / 2].dateMs, hourly).uppercase(), style = labelStyle); Spacer(Modifier.weight(1f)) }
@@ -434,27 +450,44 @@ private fun monotonePath(points: List<Offset>): Path {
 
 // totals, share bar
 
+/** `LazyVGrid(columns: [GridItem(.adaptive(minimum:))])`: as many equal columns as fit at the minimum width, the cells aligned to the leading edge. */
+@Composable
+private fun AdaptiveGrid(minWidth: Dp, hSpacing: Dp, vSpacing: Dp, cells: List<@Composable () -> Unit>) {
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val columns = max(1, floor((maxWidth + hSpacing) / (minWidth + hSpacing)).toInt())
+        Column(verticalArrangement = Arrangement.spacedBy(vSpacing)) {
+            cells.chunked(columns).forEach { row ->
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(hSpacing)) {
+                    row.forEach { cell -> Box(Modifier.weight(1f)) { cell() } }
+                    repeat(columns - row.size) { Spacer(Modifier.weight(1f)) }
+                }
+            }
+        }
+    }
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun TotalsCard(s: RemoteUsage.Summary) {
     Card {
         CardTitle(stringResource(R.string.cv_ud_totals))
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            MetricCell(stringResource(R.string.cv_ud_processed), RemoteUsage.formatTokens(s.totalTokens))
-            MetricCell(stringResource(R.string.cv_ud_cached_input), RemoteUsage.formatTokens(s.tokens.cachedInputTokens))
-            MetricCell(stringResource(R.string.cv_ud_uncached_input), RemoteUsage.formatTokens(s.tokens.uncachedInputTokens))
-            MetricCell(stringResource(R.string.cv_ud_output), RemoteUsage.formatTokens(s.tokens.outputTokens))
-            MetricCell(stringResource(R.string.cv_ud_cache_savings), RemoteUsage.formatUsd(s.cacheSavingsUsd))
-        }
+        val cells = listOf(
+            stringResource(R.string.cv_ud_processed) to RemoteUsage.formatTokens(s.totalTokens),
+            stringResource(R.string.cv_ud_cached_input) to RemoteUsage.formatTokens(s.tokens.cachedInputTokens),
+            stringResource(R.string.cv_ud_uncached_input) to RemoteUsage.formatTokens(s.tokens.uncachedInputTokens),
+            stringResource(R.string.cv_ud_output) to RemoteUsage.formatTokens(s.tokens.outputTokens),
+            stringResource(R.string.cv_ud_cache_savings) to RemoteUsage.formatUsd(s.cacheSavingsUsd),
+        )
+        AdaptiveGrid(104.dp, 12.dp, 12.dp, cells.map { (label, value) -> { MetricCell(label, value) } })
     }
 }
 
 @Composable
 private fun MetricCell(label: String, value: String) {
     val c = Hub.colors
-    Column(Modifier.widthIn(min = 104.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-        Text(label, fontSize = 11.sp, color = c.muted)
-        Text(value, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = c.foreground, style = Tabular)
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Text(label, style = us(11f, FontWeight.Normal, false, false), color = c.muted)
+        Text(value, style = us(15f, FontWeight.SemiBold, true, false), color = c.foreground)
     }
 }
 
@@ -485,15 +518,15 @@ private fun ShareBarCard(s: RemoteUsage.Summary, tokens: Boolean) {
                 Box(Modifier.weight((seg.value / total).toFloat().coerceAtLeast(0.005f)).fillMaxSize().clip(shape).background(c.foreground.copy(alpha = seg.shade)))
             }
         }
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            visible.forEach { seg ->
-                Row(Modifier.widthIn(min = 120.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        AdaptiveGrid(120.dp, 10.dp, 6.dp, visible.map { seg ->
+            {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     Box(Modifier.size(8.dp).clip(ContinuousShape(2.dp)).background(c.foreground.copy(alpha = seg.shade)))
-                    Text(seg.label, fontSize = 11.sp, color = c.muted)
-                    Text(format(seg.value), fontSize = 11.sp, color = c.foreground, style = Tabular)
+                    Text(seg.label, style = us(11f, FontWeight.Normal, false, false), color = c.muted)
+                    Text(format(seg.value), style = us(11f, FontWeight.Normal, true, false), color = c.foreground)
                 }
             }
-        }
+        })
     }
 }
 
@@ -512,7 +545,7 @@ private fun BreakdownCard(s: RemoteUsage.Summary, tokens: Boolean, tab: Breakdow
             Row(Modifier.clip(ContinuousShape(8.dp)).background(c.background).padding(2.dp), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
                 listOf(Breakdown.Model to stringResource(R.string.cv_ud_model), Breakdown.Time to stringResource(if (s.isHourly) R.string.cv_ud_hour else R.string.cv_ud_day)).forEach { (t, label) ->
                     val active = tab == t
-                    Text(label, fontSize = 11.sp, fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal, color = if (active) c.foreground else c.muted,
+                    Text(label, style = us(11f, if (active) FontWeight.SemiBold else FontWeight.Normal, false, false), color = if (active) c.foreground else c.muted,
                         modifier = Modifier.clip(ContinuousShape(6.dp)).background(if (active) c.foreground.copy(alpha = 0.11f) else Color.Transparent).clickable { onTab(t) }.padding(horizontal = 8.dp, vertical = 4.dp))
                 }
             }
@@ -526,17 +559,17 @@ private fun BreakdownCard(s: RemoteUsage.Summary, tokens: Boolean, tab: Breakdow
                     val share = if (tokens) item.tokenShare else if (item.isCostUnknown) null else item.costShare
                     Column(Modifier.padding(vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-                            Text("${idx + 1}", fontSize = 11.sp, color = c.muted, modifier = Modifier.width(18.dp), style = Tabular)
+                            Text("${idx + 1}", style = us(11f, FontWeight.Normal, true, false), color = c.muted, modifier = Modifier.width(18.dp))
                             ProviderIcon(item.provider, 14.dp)
-                            Text(item.model, fontSize = 12.sp, fontWeight = FontWeight.Medium, color = c.foreground, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-                            Text(if (item.isCostUnknown) stringResource(R.string.cv_ud_unpriced) else RemoteUsage.formatUsd(item.costUsd), fontSize = 12.sp, fontWeight = FontWeight.SemiBold,
-                                color = if (item.isCostUnknown) c.muted else c.foreground, style = Tabular)
+                            Text(item.model, style = us(12f, FontWeight.Medium, false, false), color = c.foreground, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                            Text(if (item.isCostUnknown) stringResource(R.string.cv_ud_unpriced) else RemoteUsage.formatUsd(item.costUsd), style = us(12f, FontWeight.SemiBold, true, false),
+                                color = if (item.isCostUnknown) c.muted else c.foreground)
                         }
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             Box(Modifier.weight(1f).padding(start = 25.dp).height(3.dp)) {
                                 Box(Modifier.fillMaxWidth(max(ratio, 0.02f)).height(3.dp).clip(CircleShape).background(providerColor(item.provider, c.isLight)))
                             }
-                            Text(listOfNotNull(share?.let { RemoteUsage.formatPercent(it) }, RemoteUsage.formatTokens(item.totalTokens)).joinToString(" · "), fontSize = 11.sp, color = c.muted, style = Tabular)
+                            Text(listOfNotNull(share?.let { RemoteUsage.formatPercent(it) }, RemoteUsage.formatTokens(item.totalTokens)).joinToString(" · "), style = us(11f, FontWeight.Normal, true, false), color = c.muted)
                         }
                     }
                 }
@@ -546,9 +579,9 @@ private fun BreakdownCard(s: RemoteUsage.Summary, tokens: Boolean, tab: Breakdow
                 periods.take(30).forEachIndexed { idx, p ->
                     if (idx > 0) Box(Modifier.fillMaxWidth().height(0.5.dp).background(c.border))
                     Row(Modifier.padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text(periodLabel(p.dateMs, s.isHourly), fontSize = 12.sp, fontWeight = FontWeight.Medium, color = c.foreground, modifier = Modifier.weight(1f))
-                        Text(RemoteUsage.formatUsd(p.costUsd), fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = c.foreground, style = Tabular)
-                        Text(RemoteUsage.formatTokens(p.totalTokens), fontSize = 11.sp, color = c.muted, textAlign = TextAlign.End, modifier = Modifier.width(60.dp), style = Tabular)
+                        Text(periodLabel(p.dateMs, s.isHourly), style = us(12f, FontWeight.Medium, false, false), color = c.foreground, modifier = Modifier.weight(1f))
+                        Text(RemoteUsage.formatUsd(p.costUsd), style = us(12f, FontWeight.SemiBold, true, false), color = c.foreground)
+                        Text(RemoteUsage.formatTokens(p.totalTokens), style = us(11f, FontWeight.Normal, true, false), color = c.muted, textAlign = TextAlign.End, modifier = Modifier.width(60.dp))
                     }
                 }
             }
@@ -558,7 +591,7 @@ private fun BreakdownCard(s: RemoteUsage.Summary, tokens: Boolean, tab: Breakdow
 
 @Composable
 private fun EmptyNote() {
-    Text(stringResource(R.string.cv_ud_no_activity), fontSize = 12.sp, color = Hub.colors.muted, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth().padding(vertical = 16.dp))
+    Text(stringResource(R.string.cv_ud_no_activity), style = us(12f, FontWeight.Normal, false, false), color = Hub.colors.muted, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth().padding(vertical = 16.dp))
 }
 
 // host runtime
@@ -581,20 +614,20 @@ private fun HostRuntime(session: cc.ninevibe.android.model.ComputerSession, togg
                 Rule()
                 Row(Modifier.padding(horizontal = 14.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Text(stringResource(R.string.cv_ud_artifact_bridge), fontSize = 14.sp, fontWeight = FontWeight.Medium, color = c.foreground)
-                        Text(stringResource(R.string.cv_ud_artifact_hint), fontSize = 11.sp, color = c.muted)
+                        Text(stringResource(R.string.cv_ud_artifact_bridge), style = us(15f, FontWeight.Medium, false, false), color = c.foreground)
+                        Text(stringResource(R.string.cv_ud_artifact_hint), style = us(11f, FontWeight.Normal, false, false), color = c.muted)
                     }
-                    if (toggling) GeometricLoader(14.dp, c.accent)
+                    if (toggling) GeometricLoader(10.dp, c.foreground)
                     else Switch(info.artifactEnabled, onToggle, colors = SwitchDefaults.colors(checkedTrackColor = c.accent, checkedThumbColor = Color.White))
                 }
             }
             Rule()
             Row(Modifier.fillMaxWidth().clickable(onClick = onRestart).padding(horizontal = 14.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Icon(Icons.Default.Autorenew, null, tint = Color(0xFFFF9500), modifier = Modifier.size(15.dp))
-                Text(stringResource(R.string.cv_ud_restart_agent), fontSize = 14.sp, fontWeight = FontWeight.Medium, color = Color(0xFFFF9500))
+                SfIcon("arrow.triangle.2.circlepath", 13f, ConvColors.orange)
+                Text(stringResource(R.string.cv_ud_restart_agent), style = us(15f, FontWeight.Medium, false, false), color = ConvColors.orange)
             }
         }
-        if (notice != null) Text(notice, fontSize = 12.sp, color = c.accent)
+        if (notice != null) Text(notice, style = us(12f, FontWeight.Normal, false, false), color = c.accent)
     }
 }
 
@@ -605,7 +638,7 @@ private fun Rule() { Box(Modifier.fillMaxWidth().padding(start = 14.dp).height(0
 private fun InfoRow(label: String, value: String) {
     val c = Hub.colors
     Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text(label, fontSize = 14.sp, color = c.foreground, modifier = Modifier.weight(1f))
-        Text(value, fontSize = 14.sp, fontFamily = FontFamily.Monospace, color = c.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(label, style = us(15f, FontWeight.Normal, false, false), color = c.foreground, modifier = Modifier.weight(1f))
+        Text(value, style = us(15f, FontWeight.Normal, false, true), color = c.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }

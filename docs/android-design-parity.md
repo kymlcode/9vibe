@@ -282,12 +282,12 @@ Status column: `[ ]` not yet checked side by side, `[~]` phase 1 touched it (log
 | `Views/T3SettingsViews.swift` (`T3SettingsFontPane`, `T3SettingsLanguagePane`, `T3SettingsAboutPane`) | font, language, about | `settings/SmallPanes.kt` | [x] matched from source | preview card 24 dp with the 3 line spacing, size row with the 26 dp circle buttons, presets 10 dp, language rows 52 dp with a pressed tint, about: 64 dp lock-up, rows with the iPhone's glyphs. Android adds a Licenses row |
 | `Views/ThemeGalleryView.swift` | theme gallery | `settings/AppearancePane.kt`, `settings/PressScale.kt` | [~] matched from source except the orb blur | mode cards, preset cards and orbs with the press-scale spring (0.97 / 0.94), orb scaled 1.12 with the iPhone's gradient radii and shadow, terminal card, slot cards, filter pills, theme cards. The orb's `blur(radius: 2.6)` cannot be drawn (section 6) |
 | `Views/AlertsSettingsPane.swift` | task alerts | `settings/AlertsPane.kt` | [x] matched from source | permission card (44 dp tile, 20 pt glyph), 40 dp action capsules, agent activity rows, recent alerts card |
-| `Views/IOSConversationView.swift` (conversation, timeline entries, bubbles, tool groups, terminal block, model picker, citation sheet, skill preview, lightbox) | conversation | `conversation/ConversationScreen.kt`, `TimelineViews.kt`, `ConversationSheets.kt`, `Markdown.kt` | [~] | |
-| `Views/AgentIconView.swift` | agent icons, status dot and badge | `conversation/AgentIcons.kt`, `AgentIconPaths.kt` | [ ] | |
-| `Views/NewTerminalSheet.swift` | new terminal | `conversation/NewTerminalSheet.kt` | [ ] | |
-| `Views/TranscriptViewerSheet.swift` | transcript | `conversation/TranscriptViewerSheet.kt` | [ ] | |
-| `Views/GlobalSessionSearchSheet.swift` | session search | `conversation/GlobalSessionSearchSheet.kt` | [ ] | |
-| `Views/QuotaDashboardSheet.swift` | Usage and Host | `conversation/UsageSheet.kt` | [ ] | |
+| `Views/IOSConversationView.swift` (conversation, timeline entries, bubbles, tool groups, terminal block, model picker, citation sheet, skill preview, lightbox) | conversation | `conversation/ConversationScreen.kt`, `TimelineViews.kt`, `ConversationSheets.kt`, `Markdown.kt`, `ConversationDesign.kt` | [~] numbers matched from source | bubbles, assistant text, code cards, thinking and tool groups, terminal block, working row, load/empty/failed states, scroll-to-end pill, docked stack, composer, model picker, citation sheet, skill preview, lightbox; `BlockView.kt` (not this group) must pass `compact = true` to `ConversationScreen` for canvas windows; see section 6 for the parts that cannot match |
+| `Views/AgentIconView.swift` | agent icons, status dot and badge | `conversation/AgentIcons.kt`, `AgentIconPaths.kt` | [x] | the badge, stack overlap, pulsing status dot as on the iPhone |
+| `Views/NewTerminalSheet.swift` | new terminal | `conversation/NewTerminalSheet.kt` | [~] matched from source | the sheet is forced dark as on the iPhone; the tab, engine grid, task folder and history bodies follow `NewTerminalSheet.swift` |
+| `Views/TranscriptViewerSheet.swift` | transcript | `conversation/TranscriptViewerSheet.kt` | [x] | custom header, search and filter bar, cards, large sheet (`LargeSheet`) |
+| `Views/GlobalSessionSearchSheet.swift` | session search | `conversation/GlobalSessionSearchSheet.kt` | [~] matched from source | the inset-grouped list is drawn as a 24 pt card per section (the radius iOS uses for inset-grouped lists was not read from source) |
+| `Views/QuotaDashboardSheet.swift` | Usage and Host | `conversation/UsageSheet.kt` | [~] matched from source | the restart confirmation is a Material dialog (the iPhone's is an action sheet); the toggle is Material's `Switch` |
 | `Views/FilesView.swift` | files, viewer | `files/FilesScreen.kt`, `files/FileViewer.kt` | [~] | |
 | `Views/GitView.swift`, `Views/WorkingFoldersSheet.swift` | Git, working folders | `git/GitSheet.kt`, `git/WorkingFolders.kt` | [~] | |
 | `Views/PortPageView.swift` | port page | `browser/PortPage.kt` | [~] | |
@@ -314,4 +314,9 @@ Status column: `[ ]` not yet checked side by side, `[~]` phase 1 touched it (log
   - The avatar's initials use Inter, not SF Rounded; the settings row glyphs are the Material icons of section 4 (their quality column applies).
   - The share button of the install guide opens the Android chooser, not `ShareLink`; a Chinese or other text may break at other places, as with all text.
   - The hero animation (`LoginHero/*`) was not compared with the Swift source again in this pass.
+- **Conversation: the composer's material.** `ultraThinMaterial` has no Compose counterpart, so the composer card is a translucent fill (elevated at 0.86 light and 0.84 dark) over the sharp picture.
+- **Conversation: bold text in selectable text.** The platform text view takes a variable-font weight (600) only from Android 9 (`Typeface.create(base, 600, false)`); older versions draw plain bold.
+- **Conversation: the model picker** is fixed at 0.62 of the screen height; the iPhone's medium and large detents (drag to grow) are not reproduced.
+- **Conversation: text selection** uses the system selection menu with an added "Cite" item, where the iPhone adds `UIMenu` items to `UITextView`; the menu's look is the system's.
+- **Conversation: confirmation dialogs and toggles** (the Usage sheet's restart) are Material's `AlertDialog` and `Switch`, not an action sheet and `UISwitch`.
 - **Apple sign-in** is left out on Android (`android-app.md`, A11).

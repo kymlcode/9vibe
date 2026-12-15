@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="cv_scroll_end_label">Ir al final</string>
+    <string name="cv_working_short">En ejecución</string>
+    <string name="cv_hide_keyboard">Ocultar teclado</string>
+    <string name="cv_lets_tao">¡Vamos con TAO!</string>
+    <string name="cvp_plain_terminal_hint">Escribe un comando de shell abajo, o cambia a CLI para interactuar directamente.</string>
+    <string name="cvp_switch_to_cli">Cambiar a CLI</string>
+    <string name="cvp_search_models">Buscar modelos...</string>
+    <string name="cvp_quick_keys">Teclas rápidas</string>
+    <string name="cvp_no_effort">Sin niveles de esfuerzo</string>
+    <string name="cvp_default">Predeterminado</string>
+    <string name="cvp_no_favorites">Aún no hay modelos favoritos</string>
+    <string name="cvp_no_match">No se encontraron modelos coincidentes</string>
+    <string name="cvp_star_hint">Marca un modelo con la estrella en la lista de proveedores de la izquierda para añadirlo a favoritos</string>
+    <string name="cvp_stop_first">Se está generando una respuesta. Deténla antes de cambiar de proveedor.</string>
+    <string name="cvp_fav">Modelo favorito</string>
+    <string name="cvp_unfav">Quitar de favoritos</string>
+    <string name="cvp_done">Listo</string>
+    <string name="cvp_quoted_text">Texto citado</string>
+    <string name="cvp_annotation">Anotación</string>
+    <string name="cvp_annotation_hint">Añade una anotación opcional…</string>
+    <string name="cvp_add_citation">Añadir cita</string>
+    <string name="cvp_edit_annotation">Editar anotación</string>
+    <string name="cvp_save">Guardar</string>
+    <string name="cvp_cancel">Cancelar</string>
+    <string name="cvp_view_instructions">Ver instrucciones</string>
+    <string name="cvp_no_description">No hay descripción disponible para esta skill.</string>
+    <string name="cvp_switch_to">Cambiar a “%s”</string>
+    <string name="cvp_unavailable">%1$s: no disponible. %2$s</string>
+    <string name="cvp_not_authenticated">%s no está autenticado.</string>
+    <string name="cvp_provider_unavailable">%s no está disponible en este momento.</string>
+</resources>

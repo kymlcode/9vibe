@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="cv_scroll_end_label">最後までスクロール</string>
+    <string name="cv_working_short">作業中</string>
+    <string name="cv_hide_keyboard">キーボードを隠す</string>
+    <string name="cv_lets_tao">TAO を始めよう!</string>
+    <string name="cvp_plain_terminal_hint">下にシェルコマンドを入力するか、CLI に切り替えて直接操作してください。</string>
+    <string name="cvp_switch_to_cli">CLI に切り替え</string>
+    <string name="cvp_search_models">モデルを検索...</string>
+    <string name="cvp_quick_keys">クイックキー</string>
+    <string name="cvp_no_effort">エフォートのレベルなし</string>
+    <string name="cvp_default">デフォルト</string>
+    <string name="cvp_no_favorites">お気に入りのモデルはまだありません</string>
+    <string name="cvp_no_match">一致するモデルが見つかりません</string>
+    <string name="cvp_star_hint">左のプロバイダ一覧でモデルに星を付けると、お気に入りに追加されます</string>
+    <string name="cvp_stop_first">返信を生成中です。プロバイダを切り替える前に停止してください。</string>
+    <string name="cvp_fav">お気に入りのモデル</string>
+    <string name="cvp_unfav">お気に入りから外す</string>
+    <string name="cvp_done">完了</string>
+    <string name="cvp_quoted_text">引用テキスト</string>
+    <string name="cvp_annotation">注釈</string>
+    <string name="cvp_annotation_hint">注釈を追加（任意）…</string>
+    <string name="cvp_add_citation">引用を追加</string>
+    <string name="cvp_edit_annotation">注釈を編集</string>
+    <string name="cvp_save">保存</string>
+    <string name="cvp_cancel">キャンセル</string>
+    <string name="cvp_view_instructions">手順を表示</string>
+    <string name="cvp_no_description">このスキルの説明はありません。</string>
+    <string name="cvp_switch_to">「%s」に切り替え</string>
+    <string name="cvp_unavailable">%1$s: 利用できません。%2$s</string>
+    <string name="cvp_not_authenticated">%s は認証されていません。</string>
+    <string name="cvp_provider_unavailable">%s は現在利用できません。</string>
+</resources>

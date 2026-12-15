@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="cv_scroll_end_label">Sona kaydır</string>
+    <string name="cv_working_short">Çalışıyor</string>
+    <string name="cv_hide_keyboard">Klavyeyi gizle</string>
+    <string name="cv_lets_tao">Hadi TAO!</string>
+    <string name="cvp_plain_terminal_hint">Aşağıya bir kabuk komutu yazın veya doğrudan etkileşim için CLI\'a geçin.</string>
+    <string name="cvp_switch_to_cli">CLI\'a geç</string>
+    <string name="cvp_search_models">Model ara...</string>
+    <string name="cvp_quick_keys">Hızlı tuşlar</string>
+    <string name="cvp_no_effort">Efor düzeyi yok</string>
+    <string name="cvp_default">Varsayılan</string>
+    <string name="cvp_no_favorites">Henüz favori model yok</string>
+    <string name="cvp_no_match">Eşleşen model bulunamadı</string>
+    <string name="cvp_star_hint">Favorilere eklemek için soldaki sağlayıcı listesinde bir modele yıldız verin</string>
+    <string name="cvp_stop_first">Bir yanıt üretiliyor. Sağlayıcıyı değiştirmeden önce durdurun.</string>
+    <string name="cvp_fav">Modeli favorilere ekle</string>
+    <string name="cvp_unfav">Modeli favorilerden çıkar</string>
+    <string name="cvp_done">Bitti</string>
+    <string name="cvp_quoted_text">Alıntılanan metin</string>
+    <string name="cvp_annotation">Not</string>
+    <string name="cvp_annotation_hint">İsteğe bağlı bir not ekleyin…</string>
+    <string name="cvp_add_citation">Alıntı ekle</string>
+    <string name="cvp_edit_annotation">Notu düzenle</string>
+    <string name="cvp_save">Kaydet</string>
+    <string name="cvp_cancel">Vazgeç</string>
+    <string name="cvp_view_instructions">Yönergeleri görüntüle</string>
+    <string name="cvp_no_description">Bu beceri için açıklama yok.</string>
+    <string name="cvp_switch_to">“%s” öğesine geç</string>
+    <string name="cvp_unavailable">%1$@: Kullanılamıyor. %2$@</string>
+    <string name="cvp_not_authenticated">%s için kimlik doğrulaması yapılmadı.</string>
+    <string name="cvp_provider_unavailable">%s şu anda kullanılamıyor.</string>
+</resources>

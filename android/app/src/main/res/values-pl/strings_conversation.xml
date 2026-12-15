@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="cv_scroll_end_label">Przewiń na koniec</string>
+    <string name="cv_working_short">Pracuje</string>
+    <string name="cv_hide_keyboard">Ukryj klawiaturę</string>
+    <string name="cv_lets_tao">Zaczynamy z TAO!</string>
+    <string name="cvp_plain_terminal_hint">Wpisz polecenie powłoki poniżej lub przełącz na CLI, aby korzystać bezpośrednio.</string>
+    <string name="cvp_switch_to_cli">Przełącz na CLI</string>
+    <string name="cvp_search_models">Szukaj modeli...</string>
+    <string name="cvp_quick_keys">Szybkie klawisze</string>
+    <string name="cvp_no_effort">Brak poziomów wysiłku</string>
+    <string name="cvp_default">Domyślny</string>
+    <string name="cvp_no_favorites">Brak ulubionych modeli</string>
+    <string name="cvp_no_match">Nie znaleziono pasujących modeli</string>
+    <string name="cvp_star_hint">Oznacz model gwiazdką na liście dostawców po lewej, aby dodać go do ulubionych</string>
+    <string name="cvp_stop_first">Trwa generowanie odpowiedzi. Zatrzymaj ją przed zmianą dostawcy.</string>
+    <string name="cvp_fav">Ulubiony model</string>
+    <string name="cvp_unfav">Usuń z ulubionych</string>
+    <string name="cvp_done">Gotowe</string>
+    <string name="cvp_quoted_text">Cytowany tekst</string>
+    <string name="cvp_annotation">Adnotacja</string>
+    <string name="cvp_annotation_hint">Dodaj opcjonalną adnotację…</string>
+    <string name="cvp_add_citation">Dodaj cytat</string>
+    <string name="cvp_edit_annotation">Edytuj adnotację</string>
+    <string name="cvp_save">Zapisz</string>
+    <string name="cvp_cancel">Anuluj</string>
+    <string name="cvp_view_instructions">Zobacz instrukcje</string>
+    <string name="cvp_no_description">Brak opisu tej umiejętności.</string>
+    <string name="cvp_switch_to">Przełącz na „%s”</string>
+    <string name="cvp_unavailable">%1$@: niedostępny. %2$@</string>
+    <string name="cvp_not_authenticated">%s nie jest uwierzytelniony.</string>
+    <string name="cvp_provider_unavailable">%s jest obecnie niedostępny.</string>
+</resources>

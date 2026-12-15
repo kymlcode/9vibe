@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="cv_scroll_end_label">پیمایش به انتها</string>
+    <string name="cv_working_short">در حال کار</string>
+    <string name="cv_hide_keyboard">پنهان کردن صفحه‌کلید</string>
+    <string name="cv_lets_tao">شروع کنیم!</string>
+    <string name="cvp_plain_terminal_hint">در پایین یک دستور پوسته تایپ کنید، یا برای تعامل مستقیم به CLI بروید.</string>
+    <string name="cvp_switch_to_cli">تغییر به CLI</string>
+    <string name="cvp_search_models">جستجوی مدل‌ها…</string>
+    <string name="cvp_quick_keys">کلیدهای سریع</string>
+    <string name="cvp_no_effort">سطح تلاشی نیست</string>
+    <string name="cvp_default">پیش‌فرض</string>
+    <string name="cvp_no_favorites">هنوز مدل مورد علاقه‌ای نیست</string>
+    <string name="cvp_no_match">مدل منطبقی یافت نشد</string>
+    <string name="cvp_star_hint">برای افزودن به موارد مورد علاقه، در فهرست ارائه‌دهندگان سمت چپ، مدل را ستاره‌دار کنید</string>
+    <string name="cvp_stop_first">پاسخی در حال تولید است. پیش از تغییر ارائه‌دهنده آن را متوقف کنید.</string>
+    <string name="cvp_fav">مدل مورد علاقه</string>
+    <string name="cvp_unfav">حذف از مدل‌های مورد علاقه</string>
+    <string name="cvp_done">تمام</string>
+    <string name="cvp_quoted_text">متن نقل‌قول‌شده</string>
+    <string name="cvp_annotation">یادداشت</string>
+    <string name="cvp_annotation_hint">افزودن یادداشت اختیاری…</string>
+    <string name="cvp_add_citation">افزودن ارجاع</string>
+    <string name="cvp_edit_annotation">ویرایش یادداشت</string>
+    <string name="cvp_save">ذخیره</string>
+    <string name="cvp_cancel">لغو</string>
+    <string name="cvp_view_instructions">مشاهدهٔ راهنما</string>
+    <string name="cvp_no_description">برای این مهارت توضیحی موجود نیست.</string>
+    <string name="cvp_switch_to">تغییر به «%s»</string>
+    <string name="cvp_unavailable">%1$s: در دسترس نیست. %2$s</string>
+    <string name="cvp_not_authenticated">%s احراز هویت نشده است.</string>
+    <string name="cvp_provider_unavailable">%s اکنون در دسترس نیست.</string>
+</resources>

@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="cv_scroll_end_label">Scroll to end</string>
+    <string name="cv_working_short">Working</string>
+    <string name="cv_hide_keyboard">Hide keyboard</string>
+    <string name="cv_lets_tao">Let\'s TAO!</string>
+    <string name="cvp_plain_terminal_hint">Type a shell command below, or switch to CLI to interact directly.</string>
+    <string name="cvp_switch_to_cli">Switch to CLI</string>
+    <string name="cvp_search_models">Search models...</string>
+    <string name="cvp_quick_keys">Quick Keys</string>
+    <string name="cvp_no_effort">No effort levels</string>
+    <string name="cvp_default">Default</string>
+    <string name="cvp_no_favorites">No favorite models yet</string>
+    <string name="cvp_no_match">No matching models found</string>
+    <string name="cvp_star_hint">Star a model in the provider list on the left to favorite it</string>
+    <string name="cvp_stop_first">A reply is being generated. Stop it before switching provider.</string>
+    <string name="cvp_fav">Favorite model</string>
+    <string name="cvp_unfav">Unfavorite model</string>
+    <string name="cvp_done">Done</string>
+    <string name="cvp_quoted_text">Quoted text</string>
+    <string name="cvp_annotation">Annotation</string>
+    <string name="cvp_annotation_hint">Add an optional annotation…</string>
+    <string name="cvp_add_citation">Add Citation</string>
+    <string name="cvp_edit_annotation">Edit annotation</string>
+    <string name="cvp_save">Save</string>
+    <string name="cvp_cancel">Cancel</string>
+    <string name="cvp_view_instructions">View instructions</string>
+    <string name="cvp_no_description">No description is available for this skill.</string>
+    <string name="cvp_switch_to">Switch to \"%1$s\"</string>
+    <string name="cvp_unavailable">%1$s: Unavailable. %2$s</string>
+    <string name="cvp_not_authenticated">%1$s is not authenticated.</string>
+    <string name="cvp_provider_unavailable">%1$s is currently unavailable.</string>
+</resources>

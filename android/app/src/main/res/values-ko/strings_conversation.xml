@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="cv_scroll_end_label">맨 끝으로 스크롤</string>
+    <string name="cv_working_short">작업 중</string>
+    <string name="cv_hide_keyboard">키보드 숨기기</string>
+    <string name="cv_lets_tao">TAO 시작!</string>
+    <string name="cvp_plain_terminal_hint">아래에 셸 명령어를 입력하거나 CLI로 전환해 직접 상호작용하세요.</string>
+    <string name="cvp_switch_to_cli">CLI로 전환</string>
+    <string name="cvp_search_models">모델 검색...</string>
+    <string name="cvp_quick_keys">빠른 키</string>
+    <string name="cvp_no_effort">강도 단계 없음</string>
+    <string name="cvp_default">기본</string>
+    <string name="cvp_no_favorites">즐겨찾는 모델이 아직 없습니다</string>
+    <string name="cvp_no_match">일치하는 모델이 없습니다</string>
+    <string name="cvp_star_hint">왼쪽 제공자 목록에서 모델에 별표를 표시하면 즐겨찾기에 추가됩니다</string>
+    <string name="cvp_stop_first">답변을 생성하는 중입니다. 제공자를 바꾸기 전에 중지하세요.</string>
+    <string name="cvp_fav">즐겨찾는 모델</string>
+    <string name="cvp_unfav">모델 즐겨찾기 해제</string>
+    <string name="cvp_done">완료</string>
+    <string name="cvp_quoted_text">인용한 텍스트</string>
+    <string name="cvp_annotation">주석</string>
+    <string name="cvp_annotation_hint">주석 추가(선택 사항)…</string>
+    <string name="cvp_add_citation">인용 추가</string>
+    <string name="cvp_edit_annotation">주석 편집</string>
+    <string name="cvp_save">저장</string>
+    <string name="cvp_cancel">취소</string>
+    <string name="cvp_view_instructions">안내 보기</string>
+    <string name="cvp_no_description">이 스킬에 대한 설명이 없습니다.</string>
+    <string name="cvp_switch_to">“%s”(으)로 전환</string>
+    <string name="cvp_unavailable">%1$s: 사용할 수 없음. %2$s</string>
+    <string name="cvp_not_authenticated">%s에 인증되지 않았습니다.</string>
+    <string name="cvp_provider_unavailable">%s은(는) 현재 사용할 수 없습니다.</string>
+</resources>
