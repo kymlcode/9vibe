@@ -777,6 +777,8 @@ class ComputerSession(
 
     val files = RemoteFiles { liveConnection }
     val git = RemoteGit { liveConnection }
+    /** Loopback port forwarding for the port pages (A10). */
+    val ports = cc.ninevibe.transport.RemotePort { liveConnection }
     val quota = cc.ninevibe.transport.RemoteQuota { liveConnection }
     val usage = cc.ninevibe.transport.RemoteUsage { liveConnection }
 

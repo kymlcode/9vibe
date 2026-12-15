@@ -14,6 +14,7 @@ import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Assume.assumeTrue
@@ -396,6 +397,101 @@ class LiveHostTest {
             assertTrue(gitClient.worktrees(root).none { it.path == made.path })
         } finally {
             runCatching { files.deleteItem(root) }
+            conn.close()
+        }
+    }
+
+    /** The port page of stage A10 against the real host: allow-list, forwarded requests, redirect rules, and the proxy on top. */
+    @Test fun portForwardingAgainstTheRealHost() = runBlocking {
+        val h = host(); val id = newDevice()
+        val conn = connection(h, id, creds(h))
+        val approver = async(Dispatchers.IO) { approve(id.deviceId, h) }
+        conn.open(30_000)
+        assertTrue(approver.await())
+        val server = com.sun.net.httpserver.HttpServer.create(java.net.InetSocketAddress(java.net.InetAddress.getByName("127.0.0.1"), 0), 0)
+        fun reply(ex: com.sun.net.httpserver.HttpExchange, status: Int, type: String, body: String, location: String? = null) {
+            ex.responseHeaders.add("Content-Type", type); location?.let { ex.responseHeaders.add("Location", it) }
+            val bytes = body.toByteArray(); ex.sendResponseHeaders(status, if (ex.requestMethod == "HEAD") -1 else bytes.size.toLong())
+            if (ex.requestMethod != "HEAD") ex.responseBody.use { it.write(bytes) } else ex.close()
+        }
+        server.createContext("/") { ex ->
+            when (ex.requestURI.path) {
+                "/" -> reply(ex, 200, "text/html; charset=utf-8", "<h1>live a10</h1>")
+                "/redir" -> reply(ex, 302, "text/plain", "", "/target?x=1")
+                "/target" -> reply(ex, 200, "text/plain", "target ${ex.requestURI.query}")
+                "/out" -> reply(ex, 302, "text/plain", "", "http://example.com/")
+                "/echo" -> reply(ex, 200, "text/plain", "${ex.requestMethod} ${ex.requestHeaders.getFirst("X-Test")}")
+                "/body" -> {
+                    val sent = ex.requestBody.readBytes()
+                    reply(ex, 200, "text/plain", "${ex.requestMethod} ${ex.requestURI.rawQuery} [${ex.requestHeaders.getFirst("Content-Type")}] ${String(sent)} id=${ex.requestHeaders.getFirst("X-9vibe-Body")}")
+                }
+                else -> reply(ex, 404, "text/plain", "no")
+            }
+        }
+        server.start()
+        val port = server.address.port
+        val ports = RemotePort { conn }
+        val blocked = mutableListOf<String>()
+        try {
+            assumeTrue("the test server needs an unprivileged port", RemotePort.isValidPort(port))
+            // Before it is allowed the computer refuses to forward anything.
+            try { ports.fetch(port, "/"); fail() } catch (e: RemotePort.PortError.HostRefused) { assertEquals("Port is not in the allow-list", e.message) }
+            // Its own control port is never forwarded.
+            val own = h.url.port
+            if (RemotePort.isValidPort(own)) try { ports.allow(own); fail() } catch (e: RemotePort.PortError.HostRefused) { assertEquals("Host control port cannot be forwarded", e.message) }
+
+            assertTrue(port in ports.allow(port))
+            val list = ports.list()
+            assertTrue(port in list.allowed); assertTrue(list.statuses.first { it.port == port }.listening)
+            assertEquals(own.takeIf { it > 0 }, list.hostPort)
+
+            val page = ports.fetch(port, "/")
+            assertEquals(200, page.status); assertEquals("<h1>live a10</h1>", String(page.body)); assertEquals("text/html; charset=utf-8", page.contentType)
+            assertEquals("GET x1", String(ports.fetch(port, "/echo", "GET", mapOf("X-Test" to "x1")).body))
+            assertEquals(404, ports.fetch(port, "/nothing").status)
+            val redirect = ports.fetch(port, "/redir")
+            assertEquals(302, redirect.status); assertEquals("/target?x=1", redirect.redirectPath)
+            try { ports.fetch(port, "/out"); fail() } catch (e: RemotePort.PortError.BlockedRedirect) { assertEquals("Off-machine redirect blocked", e.message) }
+            assertEquals("a path that starts with // is made a plain path, never a host", 404, ports.fetch(port, "//evil.com/x").status)
+
+            // The proxy on top: a page navigation that is redirected moves on, a subresource is followed, an off-machine redirect is a card.
+            val bodies = BodyStore()
+            val proxy = PortProxy(ports, { TEST_SCOPE }, { port }, { blocked += it }, bodies)
+            val url = { path: String -> "https://port-$port.testscope1.9vibe.invalid$path" }
+            val moved = proxy.handle(PortRequest(url("/redir"), "GET", emptyMap(), true))
+            assertTrue(String(moved.body).contains(url("/target?x=1")))
+            assertEquals("target x=1", String(proxy.handle(PortRequest(url("/redir"), "GET", emptyMap(), false)).body))
+            val out = proxy.handle(PortRequest(url("/out"), "GET", emptyMap(), true))
+            assertEquals(502, out.status); assertEquals(listOf("Off-machine redirect blocked"), blocked)
+            assertEquals(403, proxy.handle(PortRequest("https://example.com/", "GET", emptyMap(), false)).status)
+
+            // A body the page's script recorded reaches the server, without the id and with the recorded type (a fetch, then a form).
+            val bid = "0123456789abcdef0123"
+            bodies.put(bid, "application/json", java.util.Base64.getEncoder().encodeToString("{\"k\":\"v\"}".toByteArray()))
+            val posted = proxy.handle(PortRequest(url("/body?q=1"), "POST", mapOf("x-9vibe-body" to bid, "Content-Type" to "text/plain"), false))
+            assertEquals("POST q=1 [application/json] {\"k\":\"v\"} id=null", String(posted.body))
+            val fid = "fedcba9876543210fedc"
+            bodies.put(fid, "application/x-www-form-urlencoded", java.util.Base64.getEncoder().encodeToString("a=1&b=%C3%A9".toByteArray()))
+            val form = proxy.handle(PortRequest(url("/body?q=2&__9vibe_body=$fid"), "POST", emptyMap(), true))
+            assertEquals("POST q=2 [application/x-www-form-urlencoded] a=1&b=%C3%A9 id=null", String(form.body))
+            // Without a recorded body the request is refused, not sent empty.
+            assertEquals(501, proxy.handle(PortRequest(url("/body"), "POST", emptyMap(), false)).status)
+
+            // The page model on top of it.
+            val picks = mutableListOf<Pair<Int?, String?>>()
+            val model = PortPageModel(ports, null, null) { p, q -> picks += p to q }
+            model.refreshPorts()
+            assertTrue(model.allowedStatuses.any { it.port == port }); assertNull(model.errorMessage)
+            model.selectPort(port)
+            assertTrue(model.showsPage); assertEquals(listOf<Pair<Int?, String?>>(port to "/"), picks)
+            ports.discoverLocalSites()      // the scanner answers (its list may be empty: it looks at well-known ports)
+
+            // Taking it off the list closes the door again.
+            assertTrue(port !in ports.disallow(port))
+            try { ports.fetch(port, "/"); fail() } catch (e: RemotePort.PortError.HostRefused) { assertEquals("Port is not in the allow-list", e.message) }
+        } finally {
+            try { ports.disallow(port) } catch (_: Exception) {}
+            server.stop(0)
             conn.close()
         }
     }

@@ -50,6 +50,16 @@ object AppTextBinding {
         "Commits that are on no branch: %s. They are kept on a new branch." to "不属于任何分支的提交：%s 个。它们会保留在一个新分支上。",
         "These sessions also run in the folder and end: %s" to "以下会话也在该文件夹中运行，会一并结束：%s",
         "Enter a commit message." to "请输入提交说明。",
+        // Port page (A10): the first two and the timeout are the iPhone's own Chinese; the rest has no iPhone counterpart (hand-written).
+        "Blocked request outside allowed port" to "已拦截允许端口之外的请求",
+        "External navigation blocked: %s" to "已阻止外部跳转：%s",
+        "The computer did not answer in time." to "电脑没有及时响应。",
+        "Port must be between 1024 and 65535." to "端口号必须在 1024 到 65535 之间。",
+        "The body of this %s request could not be captured, so it was not sent." to "无法获取此 %s 请求的内容，因此未发送。",
+        "This page was the answer to a form. It cannot be sent again from here: go back to the form and submit it once more." to "此页面是表单提交后的结果，无法从这里再次发送：请回到表单重新提交。",
+        "Unexpected response (%s)" to "意外的响应（%s）",
+        "Too many redirects" to "重定向次数过多",
+        "Request failed" to "请求失败",
     )
 
     fun install(context: Context) {

@@ -60,10 +60,10 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import cc.ninevibe.android.browser.PortPage
 import cc.ninevibe.android.files.FilesBrowser
 import cc.ninevibe.android.R
 import cc.ninevibe.android.conversation.ConversationScreen
@@ -312,7 +312,7 @@ private fun BlockContent(model: AppModel, ws: WorkspaceModel, block: Block, sess
             }
         }
         is BlockKind.Files -> key(block.id, session) { FilesBrowser(session, k.path) { path -> ws.update { it.setFilesPath(block.id, path) } } }
-        is BlockKind.Port -> Placeholder(Icons.Default.Language, stringResource(R.string.cv_port_page), stringResource(R.string.cv_later_stage, "A10"))
+        is BlockKind.Port -> key(block.id, session) { PortPage(session, k.number, k.path) { number, path -> ws.update { it.setPort(block.id, number, path) } } }
         is BlockKind.Note -> NoteBlock(model, ws, block, k, session.computer.name.ifEmpty { stringResource(R.string.default_computer_name) })
     }
 }
@@ -338,18 +338,6 @@ private fun ModeSwitchEffect(session: ComputerSession, sessionId: String?, mode:
         } else if (before == TerminalDisplayMode.Cli) {
             session.conversation(sid).model.syncOnReturnFromTerminal()
         }
-    }
-}
-
-@Composable
-private fun Placeholder(icon: ImageVector, title: String, body: String) {
-    val c = Hub.colors
-    Column(Modifier.fillMaxSize().padding(24.dp), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
-        Icon(icon, null, tint = c.muted, modifier = Modifier.size(28.dp))
-        Spacer(Modifier.height(10.dp))
-        Text(title, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = c.foreground, textAlign = TextAlign.Center)
-        Spacer(Modifier.height(4.dp))
-        Text(body, fontSize = 12.sp, color = c.muted, textAlign = TextAlign.Center)
     }
 }
 

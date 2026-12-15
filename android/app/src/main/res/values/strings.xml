@@ -181,7 +181,6 @@
     <string name="cv_borders_sync">Sync</string>
     <string name="cv_computer_removed">Computer removed</string>
     <string name="cv_copy_note">Copy note</string>
-    <string name="cv_later_stage">Arrives in stage %1$s of the Android app.</string>
     <string name="cv_layout_grid">Grid</string>
     <string name="cv_layout_grid_sub">2 columns, max 4 rows</string>
     <string name="cv_layout_main">Main &amp; Stack</string>
@@ -508,4 +507,24 @@
     <string name="gt_unstage">Unstage</string>
     <string name="gt_working_folders">Working folders</string>
     <string name="fl_lossy">Some bytes in this file are not valid text and are shown as �. It is read-only, so that saving cannot damage it.</string>
+    <string name="br_select_port">Select port</string>
+    <string name="br_port">Port</string>
+    <string name="br_allowed_ports">Allowed ports</string>
+    <string name="br_detected_servers">Detected dev servers</string>
+    <string name="br_remove_port">Remove :%1$d from allow-list</string>
+    <string name="br_manage_ports">Manage ports…</string>
+    <string name="br_refresh_ports">Refresh ports</string>
+    <string name="br_reload">Reload</string>
+    <string name="br_back">Back</string>
+    <string name="br_forward">Forward</string>
+    <string name="br_port_preview">Port preview</string>
+    <string name="br_port_intro">Forward an HTTP port running on %1$s (loopback 127.0.0.1 only; off-machine redirects are blocked).</string>
+    <string name="br_port_hint">Port (e.g. 3000)</string>
+    <string name="br_open">Open</string>
+    <string name="br_detected_on">Detected on %1$s</string>
+    <string name="br_scanning">Scanning local dev servers…</string>
+    <string name="br_common_ports">Common dev ports</string>
+    <string name="br_listening">Listening</string>
+    <string name="br_not_listening">Not listening</string>
+    <string name="br_path_bar">Path</string>
 </resources>

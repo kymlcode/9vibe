@@ -180,7 +180,6 @@
     <string name="cv_borders_sync">同步</string>
     <string name="cv_computer_removed">该电脑已移除</string>
     <string name="cv_copy_note">复制便签</string>
-    <string name="cv_later_stage">将在 Android 版的 %1$s 阶段提供。</string>
     <string name="cv_layout_grid">网格</string>
     <string name="cv_layout_grid_sub">双列排布，单屏 4 行</string>
     <string name="cv_layout_main">主副分屏</string>
@@ -507,4 +506,24 @@
     <string name="gt_unstage">取消暂存</string>
     <string name="gt_working_folders">工作文件夹</string>
     <string name="fl_lossy">此文件中有些字节不是有效文本，已显示为 �。为避免保存时损坏文件，它是只读的。</string>
+    <string name="br_select_port">选择端口</string>
+    <string name="br_port">端口</string>
+    <string name="br_allowed_ports">已允许的端口</string>
+    <string name="br_detected_servers">检测到的开发服务器</string>
+    <string name="br_remove_port">从允许列表中移除 :%1$d</string>
+    <string name="br_manage_ports">管理端口白名单…</string>
+    <string name="br_refresh_ports">刷新端口状态</string>
+    <string name="br_reload">刷新</string>
+    <string name="br_back">返回</string>
+    <string name="br_forward">前进</string>
+    <string name="br_port_preview">端口转发预览</string>
+    <string name="br_port_intro">转发 %1$s 上运行的 HTTP 端口（仅限回环地址 127.0.0.1，禁止跳转到其他机器）。</string>
+    <string name="br_port_hint">端口号（如 3000）</string>
+    <string name="br_open">打开</string>
+    <string name="br_detected_on">在 %1$s 上检测到</string>
+    <string name="br_scanning">正在扫描本地开发服务器…</string>
+    <string name="br_common_ports">常用开发端口</string>
+    <string name="br_listening">运行中</string>
+    <string name="br_not_listening">未监听</string>
+    <string name="br_path_bar">路径</string>
 </resources>
