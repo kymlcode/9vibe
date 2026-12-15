@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="cv_scroll_end_label">अंत तक स्क्रॉल करें</string>
+    <string name="cv_working_short">काम जारी है</string>
+    <string name="cv_hide_keyboard">कीबोर्ड छिपाएँ</string>
+    <string name="cv_lets_tao">चलिए, TAO शुरू करें!</string>
+    <string name="cvp_plain_terminal_hint">नीचे शेल कमांड टाइप करें, या सीधे इंटरैक्ट करने के लिए CLI पर स्विच करें।</string>
+    <string name="cvp_switch_to_cli">CLI पर स्विच करें</string>
+    <string name="cvp_search_models">मॉडल खोजें...</string>
+    <string name="cvp_quick_keys">क्विक कीज़</string>
+    <string name="cvp_no_effort">कोई एफ़र्ट स्तर नहीं</string>
+    <string name="cvp_default">डिफ़ॉल्ट</string>
+    <string name="cvp_no_favorites">अभी कोई पसंदीदा मॉडल नहीं</string>
+    <string name="cvp_no_match">कोई मेल खाता मॉडल नहीं मिला</string>
+    <string name="cvp_star_hint">किसी मॉडल को पसंदीदा बनाने के लिए बाईं ओर की प्रदाता सूची में उस पर स्टार लगाएँ</string>
+    <string name="cvp_stop_first">जवाब तैयार हो रहा है। प्रदाता बदलने से पहले उसे रोकें।</string>
+    <string name="cvp_fav">पसंदीदा मॉडल</string>
+    <string name="cvp_unfav">पसंदीदा से हटाएँ</string>
+    <string name="cvp_done">हो गया</string>
+    <string name="cvp_quoted_text">उद्धृत टेक्स्ट</string>
+    <string name="cvp_annotation">टिप्पणी</string>
+    <string name="cvp_annotation_hint">वैकल्पिक टिप्पणी जोड़ें…</string>
+    <string name="cvp_add_citation">उद्धरण जोड़ें</string>
+    <string name="cvp_edit_annotation">टिप्पणी संपादित करें</string>
+    <string name="cvp_save">सेव करें</string>
+    <string name="cvp_cancel">रद्द करें</string>
+    <string name="cvp_view_instructions">निर्देश देखें</string>
+    <string name="cvp_no_description">इस स्किल का कोई विवरण उपलब्ध नहीं है।</string>
+    <string name="cvp_switch_to">“%s” पर स्विच करें</string>
+    <string name="cvp_unavailable">%1$@: उपलब्ध नहीं। %2$@</string>
+    <string name="cvp_not_authenticated">%s प्रमाणित नहीं है।</string>
+    <string name="cvp_provider_unavailable">%s अभी उपलब्ध नहीं है।</string>
+</resources>

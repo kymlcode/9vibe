@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="cv_scroll_end_label">Прокрутити до кінця</string>
+    <string name="cv_working_short">Працює</string>
+    <string name="cv_hide_keyboard">Сховати клавіатуру</string>
+    <string name="cv_lets_tao">TAO, вперед!</string>
+    <string name="cvp_plain_terminal_hint">Введіть команду оболонки нижче або перейдіть на CLI для прямої взаємодії.</string>
+    <string name="cvp_switch_to_cli">Перейти на CLI</string>
+    <string name="cvp_search_models">Шукати моделі...</string>
+    <string name="cvp_quick_keys">Швидкі клавіші</string>
+    <string name="cvp_no_effort">Немає рівнів зусиль</string>
+    <string name="cvp_default">Типово</string>
+    <string name="cvp_no_favorites">Улюблених моделей ще немає</string>
+    <string name="cvp_no_match">Відповідних моделей не знайдено</string>
+    <string name="cvp_star_hint">Позначте модель зірочкою в списку провайдерів ліворуч, щоб додати її до улюблених</string>
+    <string name="cvp_stop_first">Відповідь генерується. Зупиніть її, перш ніж змінювати провайдера.</string>
+    <string name="cvp_fav">Додати модель до улюблених</string>
+    <string name="cvp_unfav">Вилучити з улюблених</string>
+    <string name="cvp_done">Готово</string>
+    <string name="cvp_quoted_text">Цитований текст</string>
+    <string name="cvp_annotation">Примітка</string>
+    <string name="cvp_annotation_hint">Додайте примітку (необов’язково)…</string>
+    <string name="cvp_add_citation">Додати цитату</string>
+    <string name="cvp_edit_annotation">Редагувати примітку</string>
+    <string name="cvp_save">Зберегти</string>
+    <string name="cvp_cancel">Скасувати</string>
+    <string name="cvp_view_instructions">Переглянути інструкції</string>
+    <string name="cvp_no_description">Для цієї навички немає опису.</string>
+    <string name="cvp_switch_to">Перейти на «%s»</string>
+    <string name="cvp_unavailable">%1$s: недоступно. %2$s</string>
+    <string name="cvp_not_authenticated">%s не автентифіковано.</string>
+    <string name="cvp_provider_unavailable">%s зараз недоступний.</string>
+</resources>

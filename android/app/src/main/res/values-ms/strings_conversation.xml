@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="cv_scroll_end_label">Tatal ke penghujung</string>
+    <string name="cv_working_short">Sedang berjalan</string>
+    <string name="cv_hide_keyboard">Sembunyikan papan kekunci</string>
+    <string name="cv_lets_tao">Jom TAO!</string>
+    <string name="cvp_plain_terminal_hint">Taip arahan shell di bawah, atau tukar ke CLI untuk berinteraksi secara terus.</string>
+    <string name="cvp_switch_to_cli">Tukar ke CLI</string>
+    <string name="cvp_search_models">Cari model...</string>
+    <string name="cvp_quick_keys">Kekunci Pantas</string>
+    <string name="cvp_no_effort">Tiada tahap usaha</string>
+    <string name="cvp_default">Lalai</string>
+    <string name="cvp_no_favorites">Belum ada model kegemaran</string>
+    <string name="cvp_no_match">Tiada model sepadan ditemui</string>
+    <string name="cvp_star_hint">Bintangkan model dalam senarai penyedia di sebelah kiri untuk menjadikannya kegemaran</string>
+    <string name="cvp_stop_first">Balasan sedang dijana. Hentikannya sebelum menukar penyedia.</string>
+    <string name="cvp_fav">Model kegemaran</string>
+    <string name="cvp_unfav">Nyahkegemaran model</string>
+    <string name="cvp_done">Selesai</string>
+    <string name="cvp_quoted_text">Teks yang dipetik</string>
+    <string name="cvp_annotation">Anotasi</string>
+    <string name="cvp_annotation_hint">Tambah anotasi pilihan…</string>
+    <string name="cvp_add_citation">Tambah Petikan</string>
+    <string name="cvp_edit_annotation">Edit anotasi</string>
+    <string name="cvp_save">Simpan</string>
+    <string name="cvp_cancel">Batal</string>
+    <string name="cvp_view_instructions">Lihat arahan</string>
+    <string name="cvp_no_description">Tiada penerangan tersedia untuk kemahiran ini.</string>
+    <string name="cvp_switch_to">Tukar ke \"%s\"</string>
+    <string name="cvp_unavailable">%1$s: Tidak tersedia. %2$s</string>
+    <string name="cvp_not_authenticated">%s belum disahkan.</string>
+    <string name="cvp_provider_unavailable">%s tidak tersedia buat masa ini.</string>
+</resources>

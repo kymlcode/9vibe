@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="cv_scroll_end_label">גלול לסוף</string>
+    <string name="cv_working_short">פועל</string>
+    <string name="cv_hide_keyboard">הסתר מקלדת</string>
+    <string name="cv_lets_tao">יאללה, TAO!</string>
+    <string name="cvp_plain_terminal_hint">הקלד פקודת מעטפת למטה, או עבור ל-CLI כדי לעבוד ישירות.</string>
+    <string name="cvp_switch_to_cli">עבור ל-CLI</string>
+    <string name="cvp_search_models">חפש מודלים...</string>
+    <string name="cvp_quick_keys">מקשים מהירים</string>
+    <string name="cvp_no_effort">אין רמות מאמץ</string>
+    <string name="cvp_default">ברירת מחדל</string>
+    <string name="cvp_no_favorites">עדיין אין מודלים מועדפים</string>
+    <string name="cvp_no_match">לא נמצאו מודלים תואמים</string>
+    <string name="cvp_star_hint">סמן מודל בכוכב ברשימת הספקים משמאל כדי להוסיף אותו למועדפים</string>
+    <string name="cvp_stop_first">תשובה נוצרת כעת. עצור אותה לפני החלפת ספק.</string>
+    <string name="cvp_fav">מודל מועדף</string>
+    <string name="cvp_unfav">הסר מהמועדפים</string>
+    <string name="cvp_done">סיום</string>
+    <string name="cvp_quoted_text">טקסט מצוטט</string>
+    <string name="cvp_annotation">הערה</string>
+    <string name="cvp_annotation_hint">הוסף הערה (אופציונלי)…</string>
+    <string name="cvp_add_citation">הוסף ציטוט</string>
+    <string name="cvp_edit_annotation">ערוך הערה</string>
+    <string name="cvp_save">שמור</string>
+    <string name="cvp_cancel">ביטול</string>
+    <string name="cvp_view_instructions">הצג הוראות</string>
+    <string name="cvp_no_description">אין תיאור זמין לכישור הזה.</string>
+    <string name="cvp_switch_to">עבור אל “%s”</string>
+    <string name="cvp_unavailable">%1$s: לא זמין. %2$s</string>
+    <string name="cvp_not_authenticated">%s לא מאומת.</string>
+    <string name="cvp_provider_unavailable">%s אינו זמין כרגע.</string>
+</resources>

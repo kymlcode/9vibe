@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="cv_scroll_end_label">เลื่อนไปที่ท้ายสุด</string>
+    <string name="cv_working_short">กำลังทำงาน</string>
+    <string name="cv_hide_keyboard">ซ่อนแป้นพิมพ์</string>
+    <string name="cv_lets_tao">ไปกันเลย TAO!</string>
+    <string name="cvp_plain_terminal_hint">พิมพ์คำสั่งเชลล์ด้านล่าง หรือสลับไปที่ CLI เพื่อโต้ตอบโดยตรง</string>
+    <string name="cvp_switch_to_cli">สลับไปที่ CLI</string>
+    <string name="cvp_search_models">ค้นหาโมเดล...</string>
+    <string name="cvp_quick_keys">แป้นลัด</string>
+    <string name="cvp_no_effort">ไม่มีระดับความพยายาม</string>
+    <string name="cvp_default">ค่าเริ่มต้น</string>
+    <string name="cvp_no_favorites">ยังไม่มีโมเดลโปรด</string>
+    <string name="cvp_no_match">ไม่พบโมเดลที่ตรงกัน</string>
+    <string name="cvp_star_hint">ติดดาวโมเดลในรายการผู้ให้บริการทางซ้ายเพื่อตั้งเป็นโมเดลโปรด</string>
+    <string name="cvp_stop_first">กำลังสร้างคำตอบอยู่ หยุดก่อนจึงจะสลับผู้ให้บริการได้</string>
+    <string name="cvp_fav">โมเดลโปรด</string>
+    <string name="cvp_unfav">เลิกเป็นโมเดลโปรด</string>
+    <string name="cvp_done">เสร็จสิ้น</string>
+    <string name="cvp_quoted_text">ข้อความที่อ้างอิง</string>
+    <string name="cvp_annotation">หมายเหตุ</string>
+    <string name="cvp_annotation_hint">เพิ่มหมายเหตุ (ไม่บังคับ)…</string>
+    <string name="cvp_add_citation">เพิ่มการอ้างอิง</string>
+    <string name="cvp_edit_annotation">แก้ไขหมายเหตุ</string>
+    <string name="cvp_save">บันทึก</string>
+    <string name="cvp_cancel">ยกเลิก</string>
+    <string name="cvp_view_instructions">ดูคำแนะนำ</string>
+    <string name="cvp_no_description">ไม่มีคำอธิบายสำหรับสกิลนี้</string>
+    <string name="cvp_switch_to">สลับไปที่ “%s”</string>
+    <string name="cvp_unavailable">%1$@: ใช้งานไม่ได้ %2$@</string>
+    <string name="cvp_not_authenticated">%s ยังไม่ได้ยืนยันตัวตน</string>
+    <string name="cvp_provider_unavailable">%s ไม่พร้อมใช้งานในขณะนี้</string>
+</resources>

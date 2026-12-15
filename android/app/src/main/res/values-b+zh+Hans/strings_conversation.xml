@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="cv_scroll_end_label">滚动到底部</string>
+    <string name="cv_working_short">运行中</string>
+    <string name="cv_hide_keyboard">隐藏键盘</string>
+    <string name="cv_lets_tao">开掏！</string>
+    <string name="cvp_plain_terminal_hint">在下方输入命令，或切换到 CLI 直接交互。</string>
+    <string name="cvp_switch_to_cli">切换到 CLI</string>
+    <string name="cvp_search_models">搜索模型...</string>
+    <string name="cvp_quick_keys">快捷键栏</string>
+    <string name="cvp_no_effort">无强度档位</string>
+    <string name="cvp_default">默认</string>
+    <string name="cvp_no_favorites">暂无收藏模型</string>
+    <string name="cvp_no_match">未找到匹配的模型</string>
+    <string name="cvp_star_hint">在左侧厂商列表中点亮星标即可收藏</string>
+    <string name="cvp_stop_first">当前有回复正在生成，停止后再切换其他厂商</string>
+    <string name="cvp_fav">收藏模型</string>
+    <string name="cvp_unfav">取消收藏</string>
+    <string name="cvp_done">完成</string>
+    <string name="cvp_quoted_text">引用内容</string>
+    <string name="cvp_annotation">批注</string>
+    <string name="cvp_annotation_hint">添加可选批注…</string>
+    <string name="cvp_add_citation">添加引用</string>
+    <string name="cvp_edit_annotation">编辑批注</string>
+    <string name="cvp_save">保存</string>
+    <string name="cvp_cancel">取消</string>
+    <string name="cvp_view_instructions">查看说明</string>
+    <string name="cvp_no_description">该技能暂无简介。</string>
+    <string name="cvp_switch_to">切换到“%s”</string>
+    <string name="cvp_unavailable">%1$s：不可用。%2$s</string>
+    <string name="cvp_not_authenticated">%s 尚未认证。</string>
+    <string name="cvp_provider_unavailable">%s 当前不可用。</string>
+</resources>

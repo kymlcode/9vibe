@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="cv_scroll_end_label">Gulir ke akhir</string>
+    <string name="cv_working_short">Bekerja</string>
+    <string name="cv_hide_keyboard">Sembunyikan keyboard</string>
+    <string name="cv_lets_tao">Ayo TAO!</string>
+    <string name="cvp_plain_terminal_hint">Ketik perintah shell di bawah, atau beralih ke CLI untuk berinteraksi langsung.</string>
+    <string name="cvp_switch_to_cli">Beralih ke CLI</string>
+    <string name="cvp_search_models">Cari model...</string>
+    <string name="cvp_quick_keys">Tombol Cepat</string>
+    <string name="cvp_no_effort">Tanpa tingkat usaha</string>
+    <string name="cvp_default">Default</string>
+    <string name="cvp_no_favorites">Belum ada model favorit</string>
+    <string name="cvp_no_match">Tidak ada model yang cocok</string>
+    <string name="cvp_star_hint">Beri bintang pada model di daftar penyedia di kiri untuk menjadikannya favorit</string>
+    <string name="cvp_stop_first">Balasan sedang dibuat. Hentikan sebelum berganti penyedia.</string>
+    <string name="cvp_fav">Model favorit</string>
+    <string name="cvp_unfav">Hapus dari favorit</string>
+    <string name="cvp_done">Selesai</string>
+    <string name="cvp_quoted_text">Teks kutipan</string>
+    <string name="cvp_annotation">Anotasi</string>
+    <string name="cvp_annotation_hint">Tambahkan anotasi opsional…</string>
+    <string name="cvp_add_citation">Tambah Kutipan</string>
+    <string name="cvp_edit_annotation">Edit anotasi</string>
+    <string name="cvp_save">Simpan</string>
+    <string name="cvp_cancel">Batalkan</string>
+    <string name="cvp_view_instructions">Lihat petunjuk</string>
+    <string name="cvp_no_description">Tidak ada deskripsi untuk skill ini.</string>
+    <string name="cvp_switch_to">Beralih ke \"%s\"</string>
+    <string name="cvp_unavailable">%1$@: Tidak tersedia. %2$@</string>
+    <string name="cvp_not_authenticated">%s belum terautentikasi.</string>
+    <string name="cvp_provider_unavailable">%s saat ini tidak tersedia.</string>
+</resources>

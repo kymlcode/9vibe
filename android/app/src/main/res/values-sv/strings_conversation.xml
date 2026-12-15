@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="cv_scroll_end_label">Rulla till slutet</string>
+    <string name="cv_working_short">Arbetar</string>
+    <string name="cv_hide_keyboard">Dölj tangentbordet</string>
+    <string name="cv_lets_tao">Kör TAO!</string>
+    <string name="cvp_plain_terminal_hint">Skriv ett skalkommando nedan, eller byt till CLI för att interagera direkt.</string>
+    <string name="cvp_switch_to_cli">Byt till CLI</string>
+    <string name="cvp_search_models">Sök modeller...</string>
+    <string name="cvp_quick_keys">Snabbtangenter</string>
+    <string name="cvp_no_effort">Inga ansträngningsnivåer</string>
+    <string name="cvp_default">Standard</string>
+    <string name="cvp_no_favorites">Inga favoritmodeller än</string>
+    <string name="cvp_no_match">Inga matchande modeller hittades</string>
+    <string name="cvp_star_hint">Stjärnmarkera en modell i leverantörslistan till vänster för att göra den till favorit</string>
+    <string name="cvp_stop_first">Ett svar genereras. Stoppa det innan du byter leverantör.</string>
+    <string name="cvp_fav">Favoritmarkera modell</string>
+    <string name="cvp_unfav">Ta bort favoritmarkering</string>
+    <string name="cvp_done">Klar</string>
+    <string name="cvp_quoted_text">Citerad text</string>
+    <string name="cvp_annotation">Anteckning</string>
+    <string name="cvp_annotation_hint">Lägg till en valfri anteckning…</string>
+    <string name="cvp_add_citation">Lägg till citat</string>
+    <string name="cvp_edit_annotation">Redigera anteckning</string>
+    <string name="cvp_save">Spara</string>
+    <string name="cvp_cancel">Avbryt</string>
+    <string name="cvp_view_instructions">Visa instruktioner</string>
+    <string name="cvp_no_description">Ingen beskrivning finns för den här färdigheten.</string>
+    <string name="cvp_switch_to">Byt till ”%s”</string>
+    <string name="cvp_unavailable">%1$s: Inte tillgänglig. %2$s</string>
+    <string name="cvp_not_authenticated">%s är inte autentiserad.</string>
+    <string name="cvp_provider_unavailable">%s är inte tillgänglig just nu.</string>
+</resources>

@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="cv_scroll_end_label">Scroll naar het einde</string>
+    <string name="cv_working_short">Bezig</string>
+    <string name="cv_hide_keyboard">Verberg toetsenbord</string>
+    <string name="cv_lets_tao">Aan de slag met TAO!</string>
+    <string name="cvp_plain_terminal_hint">Typ hieronder een shell-opdracht, of schakel over naar CLI om rechtstreeks te werken.</string>
+    <string name="cvp_switch_to_cli">Overschakelen naar CLI</string>
+    <string name="cvp_search_models">Zoek modellen...</string>
+    <string name="cvp_quick_keys">Snelle toetsen</string>
+    <string name="cvp_no_effort">Geen inspanningsniveaus</string>
+    <string name="cvp_default">Standaard</string>
+    <string name="cvp_no_favorites">Nog geen favoriete modellen</string>
+    <string name="cvp_no_match">Geen overeenkomende modellen gevonden</string>
+    <string name="cvp_star_hint">Geef een model een ster in de providerlijst links om het als favoriet te markeren</string>
+    <string name="cvp_stop_first">Er wordt een antwoord gegenereerd. Stop dat voordat je van provider wisselt.</string>
+    <string name="cvp_fav">Favoriet model</string>
+    <string name="cvp_unfav">Model uit favorieten halen</string>
+    <string name="cvp_done">Gereed</string>
+    <string name="cvp_quoted_text">Geciteerde tekst</string>
+    <string name="cvp_annotation">Aantekening</string>
+    <string name="cvp_annotation_hint">Voeg een optionele aantekening toe…</string>
+    <string name="cvp_add_citation">Citaat toevoegen</string>
+    <string name="cvp_edit_annotation">Aantekening wijzigen</string>
+    <string name="cvp_save">Bewaar</string>
+    <string name="cvp_cancel">Annuleer</string>
+    <string name="cvp_view_instructions">Bekijk instructies</string>
+    <string name="cvp_no_description">Voor deze skill is geen beschrijving beschikbaar.</string>
+    <string name="cvp_switch_to">Overschakelen naar “%s”</string>
+    <string name="cvp_unavailable">%1$s: niet beschikbaar. %2$s</string>
+    <string name="cvp_not_authenticated">%s is niet geverifieerd.</string>
+    <string name="cvp_provider_unavailable">%s is momenteel niet beschikbaar.</string>
+</resources>

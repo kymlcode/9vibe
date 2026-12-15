@@ -8,6 +8,7 @@ import android.text.method.LinkMovementMethod
 import android.text.style.BackgroundColorSpan
 import android.text.style.ForegroundColorSpan
 import android.text.style.RelativeSizeSpan
+import android.text.style.StrikethroughSpan
 import android.text.style.StyleSpan
 import android.text.style.TypefaceSpan
 import android.text.style.URLSpan
@@ -61,71 +62,47 @@ object Markdown {
         return out
     }
 
-    private val inline = Regex("`([^`\n]+)`|\\*\\*([^*\n]+)\\*\\*|__([^_\n]+)__|\\[([^\\]\n]+)\\]\\((https?://[^)\\s]+)\\)|(?<![\\w*])\\*([^*\n]+)\\*(?![\\w*])|(?<![\\w_])_([^_\n]+)_(?![\\w_])|(https?://[^\\s)<>]+)")
+    // The iPhone parses with `.inlineOnlyPreservingWhitespace`: code, bold, italic, bold italic, strikethrough and [links](url) only. Headings, lists and
+    // quotes stay as typed, and a bare address is not made a link (`dataDetectorTypes = []`).
+    private val inline = Regex("`([^`\n]+)`|\\*\\*\\*([^*\n]+)\\*\\*\\*|\\*\\*([^*\n]+)\\*\\*|__([^_\n]+)__|~~([^~\n]+)~~|\\[([^\\]\n]+)\\]\\(((?:https?|mailto):[^)\\s]+)\\)|(?<![\\w*])\\*([^*\n]+)\\*(?![\\w*])|(?<![\\w_])_([^_\n]+)_(?![\\w_])")
 
-    /** Markdown as a styled string (headings, lists, quotes, bold, italic, code, links) for the selectable text view. */
-    fun spannable(source: String, codeBackground: Int, linkColor: Int, mutedColor: Int): CharSequence {
+    /**
+     * Markdown as a styled string for the selectable text view (the iPhone's `buildMarkdownAttributedString`): inline code is monospaced at
+     * `max(10, size - 1)` on the code background, bold is semibold (600), italic is italic, a link is the accent colour.
+     */
+    fun spannable(ctx: android.content.Context, source: String, fontSize: Float, codeBackground: Int, linkColor: Int): CharSequence {
         val out = SpannableStringBuilder()
-        val lines = source.split("\n")
-        for ((i, raw) in lines.withIndex()) {
-            var line = raw
-            var headingLevel = 0
-            var quote = false
-            val h = Regex("^(#{1,6})\\s+(.*)$").find(line)
-            if (h != null) { headingLevel = h.groupValues[1].length; line = h.groupValues[2] }
-            else if (Regex("^\\s*([-*+])\\s+").containsMatchIn(line)) line = line.replace(Regex("^(\\s*)[-*+]\\s+"), "$1•  ")
-            else if (line.startsWith(">")) { quote = true; line = "▎ " + line.removePrefix(">").trimStart() }
-            else if (Regex("^\\s*([-*_])(\\s*\\1){2,}\\s*$").matches(line)) line = "────────"
-            val start = out.length
-            appendInline(out, line, codeBackground, linkColor)
-            if (headingLevel > 0) {
-                out.setSpan(StyleSpan(Typeface.BOLD), start, out.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-                val size = when (headingLevel) { 1 -> 1.3f; 2 -> 1.18f; 3 -> 1.08f; else -> 1.0f }
-                out.setSpan(RelativeSizeSpan(size), start, out.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-            }
-            if (quote) {
-                out.setSpan(StyleSpan(Typeface.ITALIC), start, out.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-                out.setSpan(ForegroundColorSpan(mutedColor), start, out.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-            }
-            if (i < lines.lastIndex) out.append('\n')
-        }
-        return out
-    }
-
-    private fun appendInline(out: SpannableStringBuilder, text: String, codeBackground: Int, linkColor: Int) {
         var pos = 0
-        for (m in inline.findAll(text)) {
-            if (m.range.first > pos) out.append(text, pos, m.range.first)
+        for (m in inline.findAll(source)) {
+            if (m.range.first > pos) out.append(source, pos, m.range.first)
             val start = out.length
             val g = m.groupValues
             when {
                 g[1].isNotEmpty() -> {
                     out.append(g[1])
                     out.setSpan(TypefaceSpan("monospace"), start, out.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                    out.setSpan(RelativeSizeSpan(maxOf(10f, fontSize - 1f) / fontSize), start, out.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
                     out.setSpan(BackgroundColorSpan(codeBackground), start, out.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
                 }
-                g[2].isNotEmpty() || g[3].isNotEmpty() -> {
-                    out.append(g[2].ifEmpty { g[3] })
-                    out.setSpan(StyleSpan(Typeface.BOLD), start, out.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-                }
-                g[4].isNotEmpty() -> {
-                    out.append(g[4])
-                    out.setSpan(URLSpan(g[5]), start, out.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                g[2].isNotEmpty() -> { out.append(g[2]); weight(out, ctx, start, 600, true) }
+                g[3].isNotEmpty() || g[4].isNotEmpty() -> { out.append(g[3].ifEmpty { g[4] }); weight(out, ctx, start, 600, false) }
+                g[5].isNotEmpty() -> { out.append(g[5]); out.setSpan(StrikethroughSpan(), start, out.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE) }
+                g[6].isNotEmpty() -> {
+                    out.append(g[6])
+                    out.setSpan(URLSpan(g[7]), start, out.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
                     out.setSpan(ForegroundColorSpan(linkColor), start, out.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
                 }
-                g[6].isNotEmpty() || g[7].isNotEmpty() -> {
-                    out.append(g[6].ifEmpty { g[7] })
-                    out.setSpan(StyleSpan(Typeface.ITALIC), start, out.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-                }
-                else -> {
-                    out.append(g[8])
-                    out.setSpan(URLSpan(g[8]), start, out.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-                    out.setSpan(ForegroundColorSpan(linkColor), start, out.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-                }
+                else -> { out.append(g[8].ifEmpty { g[9] }); out.setSpan(StyleSpan(Typeface.ITALIC), start, out.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE) }
             }
             pos = m.range.last + 1
         }
-        if (pos < text.length) out.append(text, pos, text.length)
+        if (pos < source.length) out.append(source, pos, source.length)
+        return out
+    }
+
+    private fun weight(out: SpannableStringBuilder, ctx: android.content.Context, start: Int, weight: Int, italic: Boolean) {
+        if (android.os.Build.VERSION.SDK_INT >= 28) out.setSpan(TypefaceSpan(ConversationTypeface.weight(ctx, weight, italic)), start, out.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        else out.setSpan(StyleSpan(if (italic) Typeface.BOLD_ITALIC else Typeface.BOLD), start, out.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
     }
 }
 
@@ -147,6 +124,8 @@ fun SelectableText(
     citeLabel: String? = null,
     onCite: ((Selection) -> Unit)? = null,
     highlight: Boolean = false,
+    wrap: Boolean = true,
+    linkColor: Color = color,
 ) {
     val cite by androidx.compose.runtime.rememberUpdatedState(onCite)
     AndroidView(
@@ -177,8 +156,9 @@ fun SelectableText(
             if (tv.tag !== text) { tv.text = text; tv.tag = text }
             tv.setTextColor(color.toArgb())
             tv.textSize = sizeSp
-            tv.typeface = if (monospace) Typeface.MONOSPACE else Typeface.DEFAULT
-            tv.setLinkTextColor(color.toArgb())
+            tv.typeface = if (monospace) Typeface.MONOSPACE else ConversationTypeface.regular(tv.context)
+            tv.setHorizontallyScrolling(!wrap)
+            tv.setLinkTextColor(linkColor.toArgb())
             tv.setBackgroundColor(if (highlight) AColor.argb(60, 255, 214, 10) else AColor.TRANSPARENT)
             tv.visibility = View.VISIBLE
         },

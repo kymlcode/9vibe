@@ -282,12 +282,12 @@ Status column: `[ ]` not yet checked side by side, `[~]` phase 1 touched it (log
 | `Views/T3SettingsViews.swift` (`T3SettingsFontPane`, `T3SettingsLanguagePane`, `T3SettingsAboutPane`) | font, language, about | `settings/SmallPanes.kt` | [~] about logo | |
 | `Views/ThemeGalleryView.swift` | theme gallery | `settings/AppearancePane.kt` | [ ] | |
 | `Views/AlertsSettingsPane.swift` | task alerts | `settings/AlertsPane.kt` | [ ] | |
-| `Views/IOSConversationView.swift` (conversation, timeline entries, bubbles, tool groups, terminal block, model picker, citation sheet, skill preview, lightbox) | conversation | `conversation/ConversationScreen.kt`, `TimelineViews.kt`, `ConversationSheets.kt`, `Markdown.kt` | [~] | |
-| `Views/AgentIconView.swift` | agent icons, status dot and badge | `conversation/AgentIcons.kt`, `AgentIconPaths.kt` | [ ] | |
-| `Views/NewTerminalSheet.swift` | new terminal | `conversation/NewTerminalSheet.kt` | [ ] | |
-| `Views/TranscriptViewerSheet.swift` | transcript | `conversation/TranscriptViewerSheet.kt` | [ ] | |
-| `Views/GlobalSessionSearchSheet.swift` | session search | `conversation/GlobalSessionSearchSheet.kt` | [ ] | |
-| `Views/QuotaDashboardSheet.swift` | Usage and Host | `conversation/UsageSheet.kt` | [ ] | |
+| `Views/IOSConversationView.swift` (conversation, timeline entries, bubbles, tool groups, terminal block, model picker, citation sheet, skill preview, lightbox) | conversation | `conversation/ConversationScreen.kt`, `TimelineViews.kt`, `ConversationSheets.kt`, `Markdown.kt`, `ConversationDesign.kt` | [~] numbers matched from source | bubbles, assistant text, code cards, thinking and tool groups, terminal block, working row, load/empty/failed states, scroll-to-end pill, docked stack, composer, model picker, citation sheet, skill preview, lightbox; `BlockView.kt` (not this group) must pass `compact = true` to `ConversationScreen` for canvas windows; see section 6 for the parts that cannot match |
+| `Views/AgentIconView.swift` | agent icons, status dot and badge | `conversation/AgentIcons.kt`, `AgentIconPaths.kt` | [x] | the badge, stack overlap, pulsing status dot as on the iPhone |
+| `Views/NewTerminalSheet.swift` | new terminal | `conversation/NewTerminalSheet.kt` | [~] matched from source | the sheet is forced dark as on the iPhone; the tab, engine grid, task folder and history bodies follow `NewTerminalSheet.swift` |
+| `Views/TranscriptViewerSheet.swift` | transcript | `conversation/TranscriptViewerSheet.kt` | [x] | custom header, search and filter bar, cards, large sheet (`LargeSheet`) |
+| `Views/GlobalSessionSearchSheet.swift` | session search | `conversation/GlobalSessionSearchSheet.kt` | [~] matched from source | the inset-grouped list is drawn as a 24 pt card per section (the radius iOS uses for inset-grouped lists was not read from source) |
+| `Views/QuotaDashboardSheet.swift` | Usage and Host | `conversation/UsageSheet.kt` | [~] matched from source | the restart confirmation is a Material dialog (the iPhone's is an action sheet); the toggle is Material's `Switch` |
 | `Views/FilesView.swift` | files, viewer | `files/FilesScreen.kt`, `files/FileViewer.kt` | [~] | |
 | `Views/GitView.swift`, `Views/WorkingFoldersSheet.swift` | Git, working folders | `git/GitSheet.kt`, `git/WorkingFolders.kt` | [~] | |
 | `Views/PortPageView.swift` | port page | `browser/PortPage.kt` | [~] | |
@@ -306,4 +306,9 @@ Status column: `[ ]` not yet checked side by side, `[~]` phase 1 touched it (log
 - **Haptics, sheets' spring detents, keyboard and permission prompts, notification look, the share sheet** are the system's on each platform.
 - **The Dynamic Island, safe areas and the home indicator** have Android counterparts (display cutout, gesture bar) that are not the same shape.
 - **Launch screen.** Android 12 and later always show the system splash screen; its icon is empty and its background is the launch colour, so the two launches look alike, but the system chooses the exit animation.
+- **Conversation: the composer's material.** `ultraThinMaterial` has no Compose counterpart, so the composer card is a translucent fill (elevated at 0.86 light and 0.84 dark) over the sharp picture.
+- **Conversation: bold text in selectable text.** The platform text view takes a variable-font weight (600) only from Android 9 (`Typeface.create(base, 600, false)`); older versions draw plain bold.
+- **Conversation: the model picker** is fixed at 0.62 of the screen height; the iPhone's medium and large detents (drag to grow) are not reproduced.
+- **Conversation: text selection** uses the system selection menu with an added "Cite" item, where the iPhone adds `UIMenu` items to `UITextView`; the menu's look is the system's.
+- **Conversation: confirmation dialogs and toggles** (the Usage sheet's restart) are Material's `AlertDialog` and `Switch`, not an action sheet and `UISwitch`.
 - **Apple sign-in** is left out on Android (`android-app.md`, A11).

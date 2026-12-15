@@ -10,7 +10,12 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.requiredSize
+import androidx.compose.animation.core.EaseInOut
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.zIndex
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.offset
@@ -105,19 +110,21 @@ fun AgentIcon(brand: AgentBrand, size: Dp = 16.dp, modifier: Modifier = Modifier
             AgentBrand.Gemini -> Canvas(Modifier.size(size)) {
                 fitPath(GeminiPath, 0f, 0f, 24f, 24f, brush = Brush.linearGradient(listOf(Color(0xFF4285F4), Color(0xFF9B72CB), Color(0xFFD96570)), Offset.Zero, Offset(this.size.width, this.size.height)))
             }
+            // KimiLogoView: a 4 pt rounded square, a "K" at a fixed 11 pt, black weight, rounded design
             AgentBrand.Kimi -> Box(Modifier.size(size).clip(ContinuousShape(4.dp)).background((if (dark) Color.White else Color.Black).copy(alpha = if (dark) 0.14f else 0.08f)), contentAlignment = Alignment.Center) {
-                Text("K", fontSize = (size.value * 0.62f).sp, fontWeight = FontWeight.Black, color = if (dark) Color.White else Color.Black)
+                Text("K", style = sysFont(11f, FontWeight.Black), color = if (dark) Color.White else Color.Black, maxLines = 1, softWrap = false)
             }
             AgentBrand.Omp, AgentBrand.Pi, AgentBrand.Devin, AgentBrand.Hermes ->
                 Icon(Icons.Default.AutoAwesome, null, tint = if (dark) Color.White.copy(alpha = 0.88f) else Color.Black.copy(alpha = 0.82f), modifier = Modifier.size(size * 0.76f))
+            // TerminalBadge: a 4 pt rounded square at 0.14 with the terminal symbol at 9 pt bold
             AgentBrand.Terminal -> Box(Modifier.size(size).clip(ContinuousShape(4.dp)).background((if (dark) Color.White else Color.Black).copy(alpha = 0.14f)), contentAlignment = Alignment.Center) {
-                Text(">_", fontSize = (size.value * 0.5f).sp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace, color = (if (dark) Color.White else Color.Black).copy(alpha = 0.9f))
+                SfIcon("apple.terminal", 9f, (if (dark) Color.White else Color.Black).copy(alpha = 0.9f))
             }
         }
     } }
 }
 
-/** Overlapping marks of the agents a terminal used (the first three that are not a shell). */
+/** Overlapping marks of the agents a terminal used (the first three that are not a shell): the first one is on top. */
 @Composable
 fun StackedAgentIcons(brands: List<AgentBrand>, size: Dp = 16.dp, maxVisible: Int = 3) {
     val agents = brands.filter { it != AgentBrand.Terminal }
@@ -126,35 +133,33 @@ fun StackedAgentIcons(brands: List<AgentBrand>, size: Dp = 16.dp, maxVisible: In
     val badge = maxOf(14f, size.value + 3f).dp
     val icon = maxOf(9f, size.value * 0.76f).dp
     val dark = !Hub.colors.isLight
-    Row {
+    // HStack(spacing: -badge * 0.34); the circle, the mark, then the ring over them
+    Row(horizontalArrangement = Arrangement.spacedBy(-(badge * 0.34f))) {
         visible.forEachIndexed { i, b ->
             Box(
-                Modifier.offset(x = (-badge.value * 0.34f * i).dp).size(badge).clip(CircleShape).background(if (dark) Color(0xFF1C1C1E) else Color.White)
-                    .border(1.1.dp, if (dark) Color.White.copy(alpha = 0.2f) else Color.Black.copy(alpha = 0.12f), CircleShape),
+                Modifier.zIndex((visible.size - i).toFloat()).size(badge).clip(CircleShape).background(if (dark) Color(0xFF1C1C1E) else Color.White)
+                    .drawWithContent { drawContent(); drawCircle(if (dark) Color.White.copy(alpha = 0.2f) else Color.Black.copy(alpha = 0.12f), radius = this.size.minDimension / 2f - 0.55.dp.toPx(), style = androidx.compose.ui.graphics.drawscope.Stroke(1.1.dp.toPx())) },
                 contentAlignment = Alignment.Center,
             ) { AgentIcon(b, icon) }
         }
     }
 }
 
-private val Orange = Color(0xFFFF9500)
-private val Green = Color(0xFF34C759)
-
-/** The live dot of a terminal; working pulses. */
+/** The live dot of a terminal; working pulses (the ring goes from 0.45 to 0.15 and from 0.85 to 1.2 times its size, 0.9 s, back and forth). */
 @Composable
 fun AgentStatusDot(state: AgentStatus.State?, size: Dp = 7.dp, hideWhenIdle: Boolean = false) {
     val s = state ?: AgentStatus.State.Idle
     if (hideWhenIdle && (s == AgentStatus.State.Idle || s == AgentStatus.State.Sleep)) return
     val c = Hub.colors
     val color = when (s) {
-        AgentStatus.State.Working -> c.accent; AgentStatus.State.Blocked -> Orange; AgentStatus.State.Done -> Green
-        AgentStatus.State.Sleep -> c.muted.copy(alpha = 0.6f); AgentStatus.State.Idle -> Green
+        AgentStatus.State.Working -> c.accent; AgentStatus.State.Blocked -> ConvColors.orange; AgentStatus.State.Done -> ConvColors.green
+        AgentStatus.State.Sleep -> c.muted.copy(alpha = 0.6f); AgentStatus.State.Idle -> ConvColors.green
     }
     Box(Modifier.size(size), contentAlignment = Alignment.Center) {
         if (s == AgentStatus.State.Working) {
             val t = rememberInfiniteTransition(label = "pulse")
-            val pulse by t.animateFloat(0.85f, 1.2f, infiniteRepeatable(tween(900), RepeatMode.Reverse), label = "p")
-            Box(Modifier.size(size * 1.9f).scale(pulse).clip(CircleShape).background(c.accent.copy(alpha = 0.3f)))
+            val pulse by t.animateFloat(0f, 1f, infiniteRepeatable(tween(900, easing = EaseInOut), RepeatMode.Reverse), label = "p")
+            Box(Modifier.requiredSize(size * 1.9f).scale(0.85f + 0.35f * pulse).clip(CircleShape).background(c.accent.copy(alpha = 0.45f - 0.30f * pulse)))
         }
         Box(Modifier.size(size).clip(CircleShape).background(color))
     }
@@ -166,20 +171,19 @@ fun AgentStatusBadge(state: AgentStatus.State?, compact: Boolean = true) {
     val st = state ?: return
     if (st != AgentStatus.State.Working && st != AgentStatus.State.Blocked && st != AgentStatus.State.Done) return
     val c = Hub.colors
-    val tint = when (st) { AgentStatus.State.Working -> c.accent; AgentStatus.State.Blocked -> Orange; else -> Green }
+    val tint = when (st) { AgentStatus.State.Working -> c.accent; AgentStatus.State.Blocked -> ConvColors.orange; else -> ConvColors.green }
     val label = when (st) {
         AgentStatus.State.Working -> androidx.compose.ui.res.stringResource(R.string.cv_agent_working)
         AgentStatus.State.Blocked -> androidx.compose.ui.res.stringResource(R.string.cv_agent_needs_input)
         else -> androidx.compose.ui.res.stringResource(R.string.cv_agent_done)
     }
-    val icon = when (st) { AgentStatus.State.Working -> Icons.Default.AutoAwesome; AgentStatus.State.Blocked -> Icons.Default.ChatBubble; else -> Icons.Default.CheckCircle }
+    val icon = when (st) { AgentStatus.State.Working -> "sparkles"; AgentStatus.State.Blocked -> "exclamationmark.bubble.fill"; else -> "checkmark.circle.fill" }
     Row(
         Modifier.clip(CircleShape).background(tint.copy(alpha = 0.14f)).border(0.6.dp, tint.copy(alpha = 0.35f), CircleShape)
             .padding(horizontal = if (compact) 6.dp else 7.5.dp, vertical = if (compact) 2.dp else 3.dp),
-        verticalAlignment = Alignment.CenterVertically,
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.5.dp),
     ) {
-        Icon(icon, null, tint = tint, modifier = Modifier.size(if (compact) 9.dp else 10.dp))
-        Spacer(Modifier.width(3.5.dp))
-        Text(label, fontSize = if (compact) 9.5.sp else 10.5.sp, fontWeight = FontWeight.SemiBold, color = tint, maxLines = 1)
+        SfIcon(icon, if (compact) 8.5f else 9.5f, tint)
+        Text(label, style = sysFont(if (compact) 9.5f else 10.5f, FontWeight.SemiBold), color = tint, maxLines = 1, softWrap = false)
     }
 }

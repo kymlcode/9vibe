@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="cv_scroll_end_label">التمرير إلى النهاية</string>
+    <string name="cv_working_short">قيد العمل</string>
+    <string name="cv_hide_keyboard">إخفاء لوحة المفاتيح</string>
+    <string name="cv_lets_tao">هيا بنا مع TAO!</string>
+    <string name="cvp_plain_terminal_hint">اكتب أمر shell أدناه، أو بدّل إلى CLI للتفاعل مباشرة.</string>
+    <string name="cvp_switch_to_cli">التبديل إلى CLI</string>
+    <string name="cvp_search_models">ابحث عن نماذج...</string>
+    <string name="cvp_quick_keys">مفاتيح سريعة</string>
+    <string name="cvp_no_effort">لا توجد مستويات جهد</string>
+    <string name="cvp_default">افتراضي</string>
+    <string name="cvp_no_favorites">لا توجد نماذج مفضلة بعد</string>
+    <string name="cvp_no_match">لم يتم العثور على نماذج مطابقة</string>
+    <string name="cvp_star_hint">ضع نجمة على نموذج في قائمة المزوّدين على اليسار لإضافته إلى المفضلة</string>
+    <string name="cvp_stop_first">يجري توليد رد. أوقفه قبل تبديل المزوّد.</string>
+    <string name="cvp_fav">إضافة النموذج إلى المفضلة</string>
+    <string name="cvp_unfav">إزالة النموذج من المفضلة</string>
+    <string name="cvp_done">تم</string>
+    <string name="cvp_quoted_text">النص المقتبس</string>
+    <string name="cvp_annotation">تعليق</string>
+    <string name="cvp_annotation_hint">أضف تعليقًا اختياريًا…</string>
+    <string name="cvp_add_citation">إضافة اقتباس</string>
+    <string name="cvp_edit_annotation">تعديل التعليق</string>
+    <string name="cvp_save">حفظ</string>
+    <string name="cvp_cancel">إلغاء</string>
+    <string name="cvp_view_instructions">عرض التعليمات</string>
+    <string name="cvp_no_description">لا يتوفر وصف لهذه المهارة.</string>
+    <string name="cvp_switch_to">التبديل إلى “%s”</string>
+    <string name="cvp_unavailable">%1$s: غير متاح. %2$s</string>
+    <string name="cvp_not_authenticated">%s غير مُصادَق عليه.</string>
+    <string name="cvp_provider_unavailable">%s غير متاح حاليًا.</string>
+</resources>
