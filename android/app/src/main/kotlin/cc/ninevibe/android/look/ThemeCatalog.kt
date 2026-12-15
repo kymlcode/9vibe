@@ -1,0 +1,165 @@
+package cc.ninevibe.android.look
+
+// Generated from ios/App/Sources/Model/TerminalSettings.swift (the iPhone's palettes). `ThemeCatalogParityTest` reads that file and
+// fails when a value here differs, so a change on the iPhone has to be carried over.
+
+/** A terminal colour scheme, which also styles the terminal blocks. Colours are 0xRRGGBB. */
+class TerminalTheme(
+    val id: String, val name: String, val family: String, val isLight: Boolean,
+    val background: Int, val surface: Int, val surfaceElevated: Int, val border: Int,
+    val foreground: Int, val muted: Int, val accent: Int, val selection: Int,
+    /** Sixteen colours: 0 to 7 normal, 8 to 15 bright. */
+    val ansi: List<Int>,
+) {
+    fun effectiveForeground(preserveNativeCli: Boolean): Int =
+        if (!preserveNativeCli) foreground else if (isLight) NATIVE_LIGHT_FOREGROUND else NATIVE_DARK_FOREGROUND
+
+    fun effectiveAnsi(preserveNativeCli: Boolean): List<Int> =
+        if (!preserveNativeCli) ansi else if (isLight) NATIVE_LIGHT_ANSI else NATIVE_DARK_ANSI
+
+    /** One colour of the preview, from the effective palette; the accent when the palette has no such index. */
+    fun previewColor(ansiIndex: Int, preserveNativeCli: Boolean): Int = effectiveAnsi(preserveNativeCli).getOrNull(ansiIndex) ?: accent
+
+    companion object {
+        const val DEFAULT_NIGHT_ID = "catppuccin-mocha"
+        const val DEFAULT_DAY_ID = "catppuccin-latte"
+        const val NATIVE_DARK_FOREGROUND = 0xF2F2F7
+        const val NATIVE_LIGHT_FOREGROUND = 0x1C1C1E
+        /** The macOS and xterm style palette that keeps the agents' own colours readable on a dark terminal. */
+        val NATIVE_DARK_ANSI = listOf(
+            0x1C1C1E, 0xE5534B, 0x3FB950, 0xE3B341, 0x539BF5, 0xD2A8FF, 0x56D4DD, 0xE6EDF3,
+            0x8B949E, 0xFF7B72, 0x56D364, 0xF2CC60, 0x79C0FF, 0xE2C5FF, 0x76E3EA, 0xFFFFFF,
+        )
+        val NATIVE_LIGHT_ANSI = listOf(
+            0x1C1C1E, 0xC41A16, 0x007A33, 0x9A6700, 0x0969DA, 0x8250DF, 0x05768C, 0x3A3A3C,
+            0x6E6E73, 0xDF3026, 0x1A8F44, 0xB37400, 0x1F6FEB, 0x9A5BFF, 0x0A8BA3, 0x1C1C1E,
+        )
+
+        val catalog: List<TerminalTheme> = listOf(
+            TerminalTheme(
+                "catppuccin-mocha", "Catppuccin Mocha", "Catppuccin", false,
+                0x1E1E2E, 0x181825, 0x313244, 0x45475A, 0xE6ECFF, 0x9399B2, 0x89B4FA, 0x585B70,
+                listOf(0x45475A, 0xF38BA8, 0xA6E3A1, 0xF9E2AF, 0x89B4FA, 0xF5C2E7, 0x94E2D5, 0xD4DCF8, 0x6C7086, 0xF38BA8, 0xA6E3A1, 0xF9E2AF, 0x89B4FA, 0xF5C2E7, 0x94E2D5, 0xFFFFFF),
+            ),
+            TerminalTheme(
+                "catppuccin-macchiato", "Catppuccin Macchiato", "Catppuccin", false,
+                0x24273A, 0x1E2030, 0x363A4F, 0x494D64, 0xE4EAFF, 0x939AB7, 0xC6A0F6, 0x5B6078,
+                listOf(0x494D64, 0xED8796, 0xA6DA95, 0xEED49F, 0x8AADF4, 0xF5BDE6, 0x8BD5CA, 0xD2DAF6, 0x6E738D, 0xED8796, 0xA6DA95, 0xEED49F, 0x8AADF4, 0xF5BDE6, 0x8BD5CA, 0xFFFFFF),
+            ),
+            TerminalTheme(
+                "ayu-mirage", "Ayu Mirage", "Ayu", false,
+                0x1F2430, 0x171B24, 0x293040, 0x3A4254, 0xEBE8DF, 0x707A8C, 0xFFCC66, 0x33415E,
+                listOf(0x191E2A, 0xED8274, 0xA6CC70, 0xFAD07B, 0x6DCBFA, 0xCFB8FA, 0x90E1C6, 0xDCDAD2, 0x707A8C, 0xF28779, 0xBAE67E, 0xFFD580, 0x73D0FF, 0xD4BFFF, 0x95E6CB, 0xFFFFFF),
+            ),
+            TerminalTheme(
+                "ayu-dark", "Ayu Dark", "Ayu", false,
+                0x0B0E14, 0x07090D, 0x151A24, 0x252D3D, 0xE6E4DC, 0x636A72, 0xE6B450, 0x273747,
+                listOf(0x11151C, 0xEA6C73, 0x7FD962, 0xF9AF4F, 0x53BDFA, 0xC792EA, 0x90E1C6, 0xD8D6CE, 0x6C7682, 0xF07178, 0xAAD94C, 0xFFB454, 0x59C2FF, 0xD2A6FF, 0x95E6CB, 0xFFFFFF),
+            ),
+            TerminalTheme(
+                "dracula", "Dracula", "Dracula", false,
+                0x282A36, 0x21222C, 0x343746, 0x44475A, 0xF8F8F2, 0x9BA4C4, 0xBD93F9, 0x44475A,
+                listOf(0x21222C, 0xFF5555, 0x50FA7B, 0xF1FA8C, 0xBD93F9, 0xFF79C6, 0x8BE9FD, 0xF8F8F2, 0x6272A4, 0xFF6E6E, 0x69FF94, 0xFFFFA5, 0xD6ACFF, 0xFF92DF, 0xA4FFFF, 0xFFFFFF),
+            ),
+            TerminalTheme(
+                "everforest-dark", "Everforest Dark", "Everforest", false,
+                0x2D353B, 0x232A2E, 0x374148, 0x475258, 0xEAE0C8, 0x859289, 0xA7C080, 0x543A48,
+                listOf(0x475258, 0xE67E80, 0xA7C080, 0xDBBC7F, 0x7FBBB3, 0xD699B6, 0x83C092, 0xDFD4BA, 0x7A8478, 0xEE8A8C, 0xB5CF8E, 0xE6C88C, 0x8EC9C1, 0xE2A6C3, 0x92CFA0, 0xF7F0DE),
+            ),
+            TerminalTheme(
+                "cobalt2", "Cobalt2", "Cobalt2", false,
+                0x193549, 0x122738, 0x21445E, 0x2E5878, 0xFFFFFF, 0x88B0CC, 0xFFC600, 0x0050A4,
+                listOf(0x000000, 0xFF3333, 0x38DE21, 0xFFE50A, 0x3A86FF, 0xFF3B8D, 0x00D4D4, 0xE6EEF5, 0x6F8FA6, 0xFF5959, 0x52F23A, 0xFFF04D, 0x66A3FF, 0xFF66AA, 0x6AE3FA, 0xFFFFFF),
+            ),
+            TerminalTheme(
+                "seoul256-dark", "Seoul256 Dark", "Seoul256", false,
+                0x3A3A3A, 0x303030, 0x484848, 0x585858, 0xEFEFEF, 0x9E9E9E, 0xD7AF87, 0x5F5F5F,
+                listOf(0x4E4E4E, 0xE08A8A, 0x78B078, 0xE2B86B, 0x8BB8E8, 0xE0AEE0, 0x8BC2C0, 0xE0E0E0, 0x8A8A8A, 0xF0789C, 0x96CC96, 0xFFD787, 0xADD4FB, 0xFFAFD7, 0x87D7D7, 0xFFFFFF),
+            ),
+            TerminalTheme(
+                "apprentice", "Apprentice", "Apprentice", false,
+                0x262626, 0x1C1C1C, 0x333333, 0x444444, 0xEAEAEA, 0x8C8C8C, 0x87AFD7, 0x444444,
+                listOf(0x1C1C1C, 0xD76B6B, 0x78B078, 0xD7B56D, 0x78A8D8, 0xA88AD8, 0x6FB8B8, 0xD6D6D6, 0x767676, 0xFF8733, 0x95CC95, 0xFFFFAF, 0x99C2EB, 0xBBA0E8, 0x7CD0D0, 0xFFFFFF),
+            ),
+            TerminalTheme(
+                "tokyo-night", "Tokyo Night", "Tokyo Night", false,
+                0x1A1B26, 0x16161E, 0x24283B, 0x3B4261, 0xDCE4FF, 0x7982A9, 0x7AA2F7, 0x33467C,
+                listOf(0x15161E, 0xF7768E, 0x9ECE6A, 0xE0AF68, 0x7AA2F7, 0xBB9AF7, 0x7DCFFF, 0xC8D3F5, 0x565F89, 0xFF8AA0, 0xB0DE7E, 0xF0C078, 0x8FB4FF, 0xCCAFFF, 0x96DBFF, 0xFFFFFF),
+            ),
+            TerminalTheme(
+                "gruvbox-dark", "Gruvbox Dark", "Gruvbox", false,
+                0x282828, 0x1D2021, 0x3C3836, 0x504945, 0xFBF1C7, 0xA89984, 0xFE8019, 0x504945,
+                listOf(0x282828, 0xEB4838, 0xA8B820, 0xE8AA28, 0x689D9A, 0xD37CA2, 0x7EB878, 0xEBDBB2, 0x928374, 0xFB4934, 0xB8BB26, 0xFABD2F, 0x83A598, 0xD3869B, 0x8EC07C, 0xFBF1C7),
+            ),
+            TerminalTheme(
+                "nord", "Nord", "Nord", false,
+                0x2E3440, 0x242933, 0x3B4252, 0x4C566A, 0xECEFF4, 0x8F9BB3, 0x88C0D0, 0x434C5E,
+                listOf(0x3B4252, 0xD06A74, 0xA3BE8C, 0xEBCB8B, 0x81A1C1, 0xC096B8, 0x88C0D0, 0xE5E9F0, 0x67748C, 0xDF7A84, 0xB4D09E, 0xF5D89B, 0x93B5D6, 0xD0A8C8, 0x96D1E0, 0xFFFFFF),
+            ),
+            TerminalTheme(
+                "monokai-pro", "Monokai Pro", "Monokai", false,
+                0x2D2A2E, 0x221F22, 0x3B373C, 0x4D484F, 0xFCFCFA, 0x939293, 0xFFD866, 0x5B595C,
+                listOf(0x403E41, 0xFF6188, 0xA9DC76, 0xFFD866, 0xFC9867, 0xAB9DF2, 0x78DCE8, 0xFCFCFA, 0x7E7C7E, 0xFF7396, 0xB8E68A, 0xFFE280, 0xFFA87D, 0xBDB0FF, 0x8EE6F2, 0xFFFFFF),
+            ),
+            TerminalTheme(
+                "catppuccin-latte", "Catppuccin Latte", "Catppuccin", true,
+                0xEFF1F5, 0xE6E9EF, 0xFFFFFF, 0xCCD0DA, 0x24273A, 0x6C6F85, 0x1E66F5, 0xACB0BE,
+                listOf(0x24273A, 0xD20F39, 0x2D8A22, 0xC67308, 0x1E66F5, 0xC23EB0, 0x0E7C84, 0x4C4F69, 0x6C6F85, 0xE0244D, 0x389E2A, 0xDF8E1D, 0x2B72FF, 0xD652C2, 0x179299, 0x1E2030),
+            ),
+            TerminalTheme(
+                "ayu-light", "Ayu Light", "Ayu", true,
+                0xFAFAFA, 0xF0F1F3, 0xFFFFFF, 0xDCDFE4, 0x22262A, 0x767D86, 0xE67E22, 0xD1E4F4,
+                listOf(0x1C2024, 0xD93838, 0x5E8C00, 0xC47600, 0x1979C2, 0x824EC2, 0x1E8A68, 0x4A5056, 0x68707A, 0xEE4242, 0x6F9E00, 0xDB8800, 0x268CE0, 0x9461D6, 0x289E78, 0x1C2024),
+            ),
+            TerminalTheme(
+                "everforest-light", "Everforest Light", "Everforest", true,
+                0xFDF6E3, 0xF4F0D9, 0xFFFBEF, 0xDFDAC4, 0x2B3339, 0x75827A, 0x6E8700, 0xEAE4CA,
+                listOf(0x2B3339, 0xD9413E, 0x6B8200, 0xB87E00, 0x2679A8, 0xBA4896, 0x228A62, 0x4B565C, 0x708089, 0xF0524F, 0x7D9600, 0xCF9100, 0x338DBF, 0xD15CA8, 0x2FA174, 0x1E2428),
+            ),
+            TerminalTheme(
+                "seoul256-light", "Seoul256 Light", "Seoul256", true,
+                0xEFEFEF, 0xE2E2E2, 0xF8F8F8, 0xCCCCCC, 0x262626, 0x6E6E6E, 0xAF4A4A, 0xC8D4E0,
+                listOf(0x262626, 0xB83B3B, 0x3C7A3C, 0xA86E2A, 0x2B6AA8, 0x874587, 0x2A7A7A, 0x4A4A4A, 0x6E6E6E, 0xD44848, 0x4A944A, 0xC28234, 0x3880C4, 0xA354A3, 0x359494, 0x1C1C1C),
+            ),
+            TerminalTheme(
+                "solarized-light", "Solarized Light", "Solarized", true,
+                0xFDF6E3, 0xEEE8D5, 0xFFFDF5, 0xDDD6C1, 0x073642, 0x657B83, 0x268BD2, 0xE5DEC9,
+                listOf(0x073642, 0xDC322F, 0x6C8000, 0xA67C00, 0x1E7EC4, 0xC82C78, 0x1C8F87, 0x4A6068, 0x657B83, 0xCB4B16, 0x2AA198, 0xB58900, 0x268BD2, 0x6C71C4, 0x00879B, 0x002B36),
+            ),
+        )
+
+        fun byId(id: String?): TerminalTheme? = catalog.firstOrNull { it.id == id }
+    }
+}
+
+/** The colours of the app's own surfaces in one of its day and night looks. Colours are 0xRRGGBB. */
+data class AppTheme(
+    val isLight: Boolean, val background: Int, val surface: Int, val surfaceElevated: Int, val border: Int,
+    val foreground: Int, val muted: Int, val accent: Int,
+) {
+    companion object {
+        val Night = AppTheme(false, 0x0A0A0D, 0x111116, 0x1A1A22, 0x2C2C36, 0xF2F2F7, 0x8E8E98, 0x3B82F6)
+        val Day = AppTheme(true, 0xF4F4F7, 0xEAEAEF, 0xFFFFFF, 0xD5D5DC, 0x1C1C1E, 0x6E6E73, 0x007AFF)
+    }
+}
+
+/** The colours the theme gallery's mini phones and orbs are drawn with. */
+data class PreviewSpec(val canvas: Int, val card: Int, val accent: Int, val messageAction: Int, val userBubble: Int, val subtleStrong: Int, val primaryDot: Int)
+
+/** One of the six app themes of the gallery, with its light and its dark look. */
+class AppThemePreset(val id: String, val name: String, val light: AppTheme, val dark: AppTheme, val lightPreview: PreviewSpec, val darkPreview: PreviewSpec) {
+    companion object {
+        const val DEFAULT_ID = "t3-code"
+
+        val catalog: List<AppThemePreset> = listOf(
+            AppThemePreset("t3-code", "T3 Code", AppTheme.Day, AppTheme.Night, PreviewSpec(0xFCFCFC, 0xFFFFFF, 0xF4F4F5, 0x4F46E5, 0xE4E4E7, 0xD4D4D8, 0x007AFF), PreviewSpec(0x0A0A0A, 0x141418, 0x1C1C1F, 0x8B9CFF, 0x27272A, 0x3F3F46, 0x3B82F6)),
+            AppThemePreset("t3-chat", "T3 Chat", AppTheme(true, 0xFCF5FA, 0xF4EAF1, 0xFFFFFF, 0xE9D7E4, 0x451B42, 0x8C3D6E, 0xD92672), AppTheme(false, 0x1E1823, 0x261F2D, 0x31283A, 0x41354D, 0xFAF6FC, 0xBEA9C2, 0xD9487E), PreviewSpec(0xFCF5FA, 0xFFFFFF, 0xD92672, 0xD92672, 0xF0D8EA, 0xE5C5DD, 0xD92672), PreviewSpec(0x1E1823, 0x2A2131, 0xA82455, 0xD9487E, 0x3D2E48, 0x523F61, 0xD9487E)),
+            AppThemePreset("grove", "Grove", AppTheme(true, 0xF4F8F5, 0xE8F0EB, 0xFFFFFF, 0xD1DFD7, 0x1E2420, 0x627067, 0x1E7D55), AppTheme(false, 0x192520, 0x21312A, 0x2B3F36, 0x3B564A, 0xF6FAF7, 0x94A69D, 0x55CE93), PreviewSpec(0xF4F8F5, 0xFFFFFF, 0x1E7D55, 0x856A1E, 0xD7E8DF, 0xC2D9CD, 0x1E7D55), PreviewSpec(0x192520, 0x23342D, 0x55CE93, 0xDFB956, 0x355447, 0x476B5C, 0x55CE93)),
+            AppThemePreset("ocean", "Ocean", AppTheme(true, 0xF5F7FA, 0xE9EEF4, 0xFFFFFF, 0xD2DCE7, 0x1B222B, 0x636E7B, 0x2072B8), AppTheme(false, 0x16202B, 0x1E2B3A, 0x27384B, 0x374E66, 0xF6F9FC, 0x909FB0, 0x63B3ED), PreviewSpec(0xF5F7FA, 0xFFFFFF, 0x2072B8, 0x1C6E7D, 0xD8E6F3, 0xC3D6E8, 0x2072B8), PreviewSpec(0x16202B, 0x202E3E, 0x63B3ED, 0x5AC8D8, 0x2E465F, 0x405E7D, 0x63B3ED)),
+            AppThemePreset("ember", "Ember", AppTheme(true, 0xFAF7F5, 0xF2ECE7, 0xFFFFFF, 0xE2D7CE, 0x241C19, 0x736660, 0xB85627), AppTheme(false, 0x241B17, 0x30241F, 0x3E2F29, 0x564138, 0xFCF8F6, 0xA8968E, 0xED9B59), PreviewSpec(0xFAF7F5, 0xFFFFFF, 0xB85627, 0xBA3B2E, 0xEFE0D6, 0xE0CBBF, 0xB85627), PreviewSpec(0x241B17, 0x332621, 0xED9B59, 0xEB826A, 0x523B31, 0x6B4E41, 0xED9B59)),
+            AppThemePreset("iris", "Iris", AppTheme(true, 0xF8F6FB, 0xEFEBF6, 0xFFFFFF, 0xDCD5EA, 0x201B29, 0x6D657A, 0x6F46C9), AppTheme(false, 0x1C1628, 0x251E35, 0x312846, 0x453862, 0xFAF8FC, 0x9B92AD, 0x9E7BFF), PreviewSpec(0xF8F6FB, 0xFFFFFF, 0x6F46C9, 0xB82E7B, 0xE5DCF3, 0xD2C4E8, 0x6F46C9), PreviewSpec(0x1C1628, 0x271F38, 0x9E7BFF, 0xEE84B8, 0x40315C, 0x56437A, 0x9E7BFF)),
+        )
+
+        fun byId(id: String?): AppThemePreset? = catalog.firstOrNull { it.id == id }
+    }
+}

@@ -1,6 +1,5 @@
 package cc.ninevibe.android.ui
 
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.runtime.staticCompositionLocalOf
@@ -21,6 +20,10 @@ data class HubColors(
     val isLight: Boolean,
 ) {
     companion object {
+        /** The colours of one of the app's looks (the iPhone's `AppTheme`). */
+        fun of(t: cc.ninevibe.android.look.AppTheme) = HubColors(Color(t.background or 0xFF000000.toInt()), Color(t.surface or 0xFF000000.toInt()), Color(t.surfaceElevated or 0xFF000000.toInt()),
+            Color(t.border or 0xFF000000.toInt()), Color(t.foreground or 0xFF000000.toInt()), Color(t.muted or 0xFF000000.toInt()), Color(t.accent or 0xFF000000.toInt()), t.isLight)
+
         val Night = HubColors(Color(0xFF0A0A0D), Color(0xFF111116), Color(0xFF1A1A22), Color(0xFF2C2C36), Color(0xFFF2F2F7), Color(0xFF8E8E98), Color(0xFF3B82F6), false)
         val Day = HubColors(Color(0xFFF4F4F7), Color(0xFFEAEAEF), Color(0xFFFFFFFF), Color(0xFFD5D5DC), Color(0xFF1C1C1E), Color(0xFF6E6E73), Color(0xFF007AFF), true)
     }
@@ -32,10 +35,6 @@ val LocalHubColors = staticCompositionLocalOf { HubColors.Night }
 object Hub {
     val colors: HubColors @Composable @ReadOnlyComposable get() = LocalHubColors.current
 }
-
-@Composable
-@ReadOnlyComposable
-fun hubColorsForSystem(): HubColors = if (isSystemInDarkTheme()) HubColors.Night else HubColors.Day
 
 /** How a computer's link looks in one colour (the iPhone's `CalmStatusTone`). */
 enum class Tone { Connected, Connecting, Offline, Attention, Idle }

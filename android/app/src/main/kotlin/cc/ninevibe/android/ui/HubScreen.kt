@@ -19,7 +19,9 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -88,6 +90,10 @@ import cc.ninevibe.android.model.ComputerSession
 import cc.ninevibe.android.model.HubGrouping
 import cc.ninevibe.android.model.HubTab
 import cc.ninevibe.android.model.Phase
+import cc.ninevibe.android.look.FoldLayoutPolicy
+import cc.ninevibe.android.look.LocalFoldState
+import cc.ninevibe.android.settings.SettingsTab
+import cc.ninevibe.android.settings.SETTINGS_TWO_PANE_WIDTH
 import cc.ninevibe.android.store.Computer
 import cc.ninevibe.android.files.DirectoryPickerSheet
 import cc.ninevibe.android.git.BranchLabel
@@ -129,19 +135,29 @@ fun HubScreen(model: AppModel, onAdd: () -> Unit, onPairAgain: (Computer) -> Uni
     }
 
     androidx.activity.compose.BackHandler(enabled = model.tab != HubTab.Sessions) { model.tab = HubTab.Sessions }
-    Box(Modifier.fillMaxSize().background(c.background)) {
-        Column(Modifier.fillMaxSize().statusBarsPadding()) {
-            when (model.tab) {
-                HubTab.Sessions -> {
-                    HubTopBar(model, onAdd)
-                    SessionsTab(model, onAdd, onPairAgain, { menu = it }, { dialog = it })
+    BoxWithConstraints(Modifier.fillMaxSize().background(c.background)) {
+        val fold = LocalFoldState.current
+        val layout = FoldLayoutPolicy.resolve(fold.isFoldHardware, fold.status, maxWidth.value, maxHeight.value, model.tab == HubTab.Desktop)
+        // A settings page opened on a narrow window is a screen of its own, as on the iPhone: the dock steps aside.
+        val dockHidden = model.tab == HubTab.Settings && model.settingsPane != null && maxWidth < SETTINGS_TWO_PANE_WIDTH
+        Row(Modifier.fillMaxSize()) {
+            if (layout.isNavLeading && !dockHidden) HubDock(model, vertical = true, Modifier.align(Alignment.CenterVertically))
+            Box(Modifier.weight(1f).fillMaxHeight()) {
+                Column(Modifier.fillMaxSize().statusBarsPadding()) {
+                    when (model.tab) {
+                        HubTab.Sessions -> {
+                            HubTopBar(model, onAdd)
+                            SessionsTab(model, onAdd, onPairAgain, { menu = it }, { dialog = it })
+                        }
+                        HubTab.Desktop -> DesktopTab(model, onAdd, onPairAgain)
+                        HubTab.Settings -> SettingsTab(model, onAdd, { dialog = HubDialog.RenameComputer(it) }, { dialog = HubDialog.DeleteComputer(it) })
+                    }
                 }
-                HubTab.Desktop -> DesktopTab(model, onAdd, onPairAgain)
-                HubTab.Settings -> SettingsTab(model, onAdd, { dialog = HubDialog.RenameComputer(it) }, { dialog = HubDialog.DeleteComputer(it) })
+                if (layout.isNavBottom && !dockHidden) HubDock(model, vertical = false, Modifier.align(Alignment.BottomCenter))
+                SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).padding(bottom = 80.dp))
             }
+            if (layout.isNavTrailing && !dockHidden) HubDock(model, vertical = true, Modifier.align(Alignment.CenterVertically))
         }
-        HubDock(model, Modifier.align(Alignment.BottomCenter))
-        SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).padding(bottom = 80.dp))
     }
     menu?.let { VibeMenuSheet(it, onDismiss = { menu = null }) }
     if (model.showGlobalSearch) cc.ninevibe.android.conversation.GlobalSessionSearchSheet(model) { model.showGlobalSearch = false }
@@ -178,15 +194,12 @@ internal fun BarButton(icon: ImageVector, label: String, onClick: () -> Unit) {
     }
 }
 
-/** The floating capsule: Sessions, Canvas, Desktop, Settings. */
+/** The floating capsule: Sessions, Canvas, Desktop, Settings. On a rail (a folded phone, a wide desktop page) it stands on its side. */
 @Composable
-private fun HubDock(model: AppModel, modifier: Modifier) {
+private fun HubDock(model: AppModel, vertical: Boolean, modifier: Modifier) {
     val c = Hub.colors
-    Row(
-        modifier.navigationBarsPadding().padding(bottom = 10.dp).clip(CircleShape).background(c.elevated)
-            .border(0.7.dp, c.border, CircleShape).padding(horizontal = 6.dp, vertical = 5.dp),
-        horizontalArrangement = Arrangement.spacedBy(2.dp),
-    ) {
+    val shape = if (vertical) RoundedCornerShape(28.dp) else CircleShape
+    val items: @Composable () -> Unit = {
         DockItem(Icons.Default.Terminal, stringResource(R.string.hub_tab_sessions), model.tab == HubTab.Sessions) { model.tab = HubTab.Sessions }
         DockItem(Icons.Default.ViewQuilt, stringResource(R.string.hub_tab_canvas), false) {
             (model.active ?: model.computers.firstOrNull())?.let { model.openCanvas(it) }
@@ -197,6 +210,15 @@ private fun HubDock(model: AppModel, modifier: Modifier) {
         }
         DockItem(Icons.Default.Settings, stringResource(R.string.hub_tab_settings), model.tab == HubTab.Settings) { model.tab = HubTab.Settings }
     }
+    if (vertical) Column(
+        modifier.statusBarsPadding().navigationBarsPadding().padding(horizontal = 8.dp).clip(shape).background(c.elevated)
+            .border(0.7.dp, c.border, shape).padding(horizontal = 5.dp, vertical = 6.dp),
+        verticalArrangement = Arrangement.spacedBy(2.dp), horizontalAlignment = Alignment.CenterHorizontally,
+    ) { items() } else Row(
+        modifier.navigationBarsPadding().padding(bottom = 10.dp).clip(shape).background(c.elevated)
+            .border(0.7.dp, c.border, shape).padding(horizontal = 6.dp, vertical = 5.dp),
+        horizontalArrangement = Arrangement.spacedBy(2.dp),
+    ) { items() }
 }
 
 @Composable
@@ -606,7 +628,10 @@ private fun SessionCard(
         }
         Column(Modifier.fillMaxWidth().height(116.dp).padding(10.dp), verticalArrangement = Arrangement.SpaceBetween) {
             Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                Text(t.cwd ?: "~", fontSize = 10.sp, fontFamily = FontFamily.Monospace, color = c.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                // The last lines the terminal printed, for a terminal opened on this phone; the folder otherwise (the iPhone's card).
+                val preview = session.openedController(t.id)?.previewLines.orEmpty()
+                if (preview.isNotEmpty()) preview.forEach { Text(it, fontSize = 10.5.sp, fontFamily = FontFamily.Monospace, color = c.foreground.copy(alpha = 0.82f), maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                else Text(t.cwd ?: "~", fontSize = 10.sp, fontFamily = FontFamily.Monospace, color = c.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 val kinds = AgentBrand.resolveAll(t.agentsUsed, t.agent ?: cardStatus?.tool, t.name).ifEmpty { listOf(AgentBrand.from(t.agent ?: cardStatus?.tool, t.name)) }
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     StackedAgentIcons(kinds, 12.dp)

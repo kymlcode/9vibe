@@ -29,6 +29,12 @@ class TerminalController(val terminalId: String, name: String) {
     /** The view's text selection, once it exists; what the Copy key copies. Main thread. */
     var selection: org.connectbot.terminal.SelectionController? = null
 
+    /** The last readable lines of output, for the cards of the hub's grid. */
+    var previewLines by mutableStateOf<List<String>>(emptyList())
+        private set
+    private val previewStream = PreviewLines.Stream()
+    private val previewPending = java.util.concurrent.atomic.AtomicReference<List<String>?>(null)
+
     /** True while the host still holds scrollback older than the screen shows (the "Load earlier output" button). */
     var hasMoreHistory by mutableStateOf(false)
         private set
@@ -61,6 +67,12 @@ class TerminalController(val terminalId: String, name: String) {
         onKeyboardInput = ::keyboardInput,
         onResize = ::resized,
     )
+
+    /** Paints the terminal in a colour scheme (the sixteen colours and the default text and background, 0xRRGGBB). Main thread. */
+    fun applyColors(ansi: List<Int>, foreground: Int, background: Int) {
+        val opaque = 0xFF000000.toInt()
+        emulator.applyColorScheme(IntArray(16) { ansi[it] or opaque }, foreground or opaque, background or opaque)
+    }
 
     /**
      * Uses `session` (of a connection that was just admitted) from now on and joins it once the view has its size, so
@@ -144,6 +156,7 @@ class TerminalController(val terminalId: String, name: String) {
 
     private fun write(bytes: ByteArray) {
         if (closed) return
+        recordPreview(bytes)
         try { emulator.writeInput(bytes) } catch (_: IllegalStateException) {}     // closed while the wire thread wrote
     }
 
@@ -157,6 +170,14 @@ class TerminalController(val terminalId: String, name: String) {
         main.post { answeringReplay = true }
         write(bytes)
         main.post { answeringReplay = false }
+    }
+
+    /** Wire thread: the lines are worked out here, shown on the main thread (one post at a time). */
+    private fun recordPreview(bytes: ByteArray) {
+        val base = previewPending.get() ?: previewLines
+        val next = previewStream.feed(bytes)          // keeps what a chunk cut in two leaves open
+        if (next == base) return
+        if (previewPending.getAndSet(next) == null) main.post { previewPending.getAndSet(null)?.let { previewLines = it } }
     }
 
     private fun keyboardInput(bytes: ByteArray) {

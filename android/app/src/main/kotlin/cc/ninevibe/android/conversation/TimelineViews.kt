@@ -178,7 +178,7 @@ fun CodeCard(language: String, code: String, onCite: (Selection) -> Unit) {
     var copied by remember { mutableStateOf(false) }
     val clipboard = LocalClipboardManager.current
     LaunchedEffect(copied) { if (copied) { delay(1200); copied = false } }
-    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(9.dp)).background(c.surface).border(0.7.dp, c.border, RoundedCornerShape(9.dp))) {
+    cc.ninevibe.android.look.KeepsLeftToRight { Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(9.dp)).background(c.surface).border(0.7.dp, c.border, RoundedCornerShape(9.dp))) {
         Row(Modifier.fillMaxWidth().background(c.elevated.copy(alpha = 0.6f)).padding(horizontal = 10.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(language.ifEmpty { "code" }, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = c.muted, modifier = Modifier.weight(1f))
             SmallAction(Icons.Default.FormatQuote, stringResource(R.string.cv_cite), c.muted) { onCite(Selection(code, 0, code.length, "", "")) }
@@ -190,7 +190,7 @@ fun CodeCard(language: String, code: String, onCite: (Selection) -> Unit) {
         Box(Modifier.horizontalScroll(rememberScrollState()).padding(10.dp)) {
             Text(code, fontFamily = FontFamily.Monospace, fontSize = (GuiFontSize - 2.5f).sp, color = c.foreground, softWrap = false)
         }
-    }
+    } }
 }
 
 @Composable

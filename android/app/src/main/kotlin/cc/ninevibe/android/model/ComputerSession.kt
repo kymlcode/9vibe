@@ -506,6 +506,9 @@ class ComputerSession(
     private class Bound(val session: TerminalSession, val conn: HostConnection)
     private val bound = mutableMapOf<String, Bound>()
 
+    /** The emulator of a terminal that was opened on this phone, without making one; null when none was. */
+    fun openedController(id: String): TerminalController? = controllers[id]
+
     /** The emulator of a terminal the host lists, made on first ask; null for an id the host does not know. */
     fun controller(id: String): TerminalController? {
         controllers[id]?.let { return it }
@@ -686,11 +689,21 @@ class ComputerSession(
 
     // agents: live status, conversations, history
 
+    /** An agent of a terminal moved to a new state (not the first full list after connecting): what the task alerts listen to. */
+    var onAgentTransition: ((terminalId: String, previous: TerminalSession.AgentStatus.State?, next: TerminalSession.AgentStatus) -> Unit)? = null
+
     private fun applyStatusState(parsed: Map<String, TerminalSession.AgentStatus>) {
+        val previous = agentStatuses.toMap()
+        val shouldNotify = hasHydratedStatus
         hasHydratedStatus = true
-        if (agentStatuses.toMap() == parsed) return
-        agentStatuses.clear()
-        agentStatuses.putAll(parsed)
+        if (previous != parsed) {
+            agentStatuses.clear()
+            agentStatuses.putAll(parsed)
+        }
+        if (shouldNotify) for ((sid, next) in parsed) {
+            val before = previous[sid]?.state
+            if (before != next.state) onAgentTransition?.invoke(sid, before, next)
+        }
     }
 
     private fun applyStatusChange(sessionId: String, status: TerminalSession.AgentStatus) {
@@ -706,6 +719,7 @@ class ComputerSession(
             agentStatuses[sessionId] = next
         }
         hasHydratedStatus = true
+        if (prev?.state != next.state) onAgentTransition?.invoke(sessionId, prev?.state, next)
     }
 
     private fun applyStatusCleared(sessionId: String) {

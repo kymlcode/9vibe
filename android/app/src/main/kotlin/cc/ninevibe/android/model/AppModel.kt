@@ -39,6 +39,10 @@ import kotlinx.coroutines.withContext
 import java.io.File
 import java.net.URI
 import java.util.UUID
+import cc.ninevibe.android.look.AgentNotifier
+import cc.ninevibe.android.look.AppLanguage
+import cc.ninevibe.android.look.LookSettings
+import cc.ninevibe.android.look.PrefsSettingsStore
 
 /** Thrown by [AppModel.pair] when the key could not be stored: nothing was added. */
 /** The tabs of the hub: sessions, the remote desktop, settings (the canvas is a screen over them). */
@@ -51,6 +55,19 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     private val secrets: Secrets = KeystoreSecrets(app)
     private val deviceId: String = DeviceId.get(app)
     private val prefs = app.getSharedPreferences("settings", 0)
+    private val settingsStore = PrefsSettingsStore(prefs)
+
+    /** The look of the app (day or night, themes, terminal font) and the switches of the task alerts: the iPhone's `TerminalSettings`. */
+    val look = LookSettings(settingsStore)
+    /** The language the app is shown in. */
+    val language = AppLanguage(
+        settingsStore,
+        readApplied = { androidx.appcompat.app.AppCompatDelegate.getApplicationLocales().let { l -> (0 until l.size()).mapNotNull { l.get(it)?.toLanguageTag() } } },
+        apply = { id -> androidx.appcompat.app.AppCompatDelegate.setApplicationLocales(if (id == null) androidx.core.os.LocaleListCompat.getEmptyLocaleList() else androidx.core.os.LocaleListCompat.forLanguageTags(id)) },
+        systemLanguages = { androidx.core.os.ConfigurationCompat.getLocales(android.content.res.Resources.getSystem().configuration).let { l -> (0 until l.size()).mapNotNull { l.get(it)?.toLanguageTag() } } },
+    )
+    /** Task alerts: a notification when an agent finishes or needs the person. */
+    val alerts = AgentNotifier(app, look, settingsStore)
     private val direct: DirectSupport = AndroidDirectSupport(app)
     private val authStorage = SecretsAuthStorage(secrets)
     private val deviceLabel: String = run {
@@ -254,6 +271,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
             cloudRestore.join()
             if (auth !== manager) return@launch
             authRestored = true
+            pendingAlertOpen?.let { (c, t) -> pendingAlertOpen = null; openFromAlert(c, t) }
             beginInitialCloudDiscoveryIfNeeded()
             manager.bootstrap()
             if (auth !== manager) return@launch
@@ -338,6 +356,14 @@ class AppModel(app: Application) : AndroidViewModel(app) {
             AccountRules.cloudGrant(computers.firstOrNull { it.id == c.id } ?: c, mint, bootstrap)
         }
         session.onTerminalsChanged = { terminalsChanged(c.id) }
+        session.onAgentTransition = { terminalId, previous, next ->
+            val name = session.summary(terminalId)?.name
+            alerts.handleTransition(
+                computerId = c.id, computerName = session.computer.name.ifEmpty { text(R.string.default_computer_name) }, terminalId = terminalId,
+                terminalTitle = HubGrouping.displayTitle(name, text(R.string.tab_terminal)), agent = session.summary(terminalId)?.agent ?: next.tool,
+                previous = previous, next = next, isViewingSameTerminal = isActivelyViewingTerminal(c.id, terminalId),
+            )
+        }
         session.onConnected = { connected(c.id) }
         session.onWorkspaceUpdate = { update -> workspaceModels[c.id]?.applyRemoteUpdate(update.revision, update.originDeviceId, update.doc) }
     }
@@ -371,11 +397,22 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         return model
     }
 
-    /** At start: reconnects the computer that was open last (or the only one), as the iPhone does for its pinned ones. */
+    /** A computer paired on this phone: its keys are pinned (the iPhone's `isPinned`). */
+    private fun isPinned(c: Computer) = c.hostX25519.isNotEmpty()
+
+    /**
+     * At start, as the iPhone's `preconnectPinnedProfiles`: with no computer open yet the first pinned one (the one worked on last if it is pinned) is opened,
+     * and every pinned computer that is not connected (no session yet, or one that is idle or failed) connects, so switching to it is instant.
+     */
     fun restoreActive() {
-        if (!canUseConnectedFeatures || activeSession != null) return
-        val c = active ?: computers.singleOrNull() ?: return
-        activate(c)
+        if (!canUseConnectedFeatures) return
+        val pinned = computers.filter(::isPinned)
+        val first = pinned.firstOrNull { it.id == activeId } ?: pinned.firstOrNull() ?: return
+        if (activeSession == null) activate(first)
+        pinned.forEach { c ->
+            val session = ensureSession(c)
+            if (session.phase is Phase.Idle || session.phase is Phase.Failed) session.connect()
+        }
     }
 
     private fun connected(id: String) {
@@ -406,6 +443,32 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         sessions[c.id]?.clearDoneStatus(terminalId)
         activate(c).openTerminal(terminalId)
         showCanvas = true
+    }
+
+    /** True when the app is in the front, the canvas is up and its focused block is this very terminal. */
+    fun isActivelyViewingTerminal(computerId: String, terminalId: String): Boolean {
+        if (!alerts.isAppActive || !showCanvas) return false
+        val ws = workspace ?: return false
+        val w = ws.workspace
+        val block = (w.activeTabId ?: w.blocks.firstOrNull()?.id)?.let { w.block(it) } ?: return false
+        if (block.kind.terminalSessionId == null) return false
+        return ws.effectiveComputerId(block) == computerId && block.kind.terminalSessionId == terminalId
+    }
+
+    private var pendingAlertOpen: Pair<String, String>? = null
+
+    /** A tap on a notification of the system: waits for the saved account to be read first (a cold start). */
+    fun openFromNotification(computerId: String, terminalId: String) {
+        if (authRestored) openFromAlert(computerId, terminalId) else pendingAlertOpen = computerId to terminalId
+    }
+
+    /** A tap on a task alert (or on its line in Settings): the terminal opens in the canvas and its notification goes. */
+    fun openFromAlert(computerId: String, terminalId: String) {
+        val c = computers.firstOrNull { it.id == computerId } ?: return
+        requireSignIn(text(R.string.al_sign_in_open)) {
+            openTerminal(c, terminalId)
+            alerts.clearDelivered(computerId, terminalId)
+        }
     }
 
     /** A new-terminal sheet the screen shows: which computer, which folder, and what to do with the terminal made. */
@@ -488,6 +551,8 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     /** Back in the front: a browser sign-in that finished meanwhile is picked up, every link is probed, and the vault is looked at. */
     fun resumed() {
         appActive = true
+        alerts.isAppActive = true
+        alerts.refreshAuthorization()
         if (!canUseConnectedFeatures) {
             checkPendingOAuthOnForeground()
             return
@@ -497,7 +562,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         if (cloud.isEnabled) viewModelScope.launch { cloud.syncNow(silent = true) }
     }
 
-    fun backgrounded() { appActive = false }
+    fun backgrounded() { appActive = false; alerts.isAppActive = false }
 
     private fun replace(c: Computer, push: Boolean = true) {
         computers = if (computers.any { it.id == c.id }) computers.map { if (it.id == c.id) c else it } else computers + c
@@ -515,7 +580,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     private fun text(id: Int): String = getApplication<Application>().getString(id)
 
     /** The pane of Settings that is open (null: the list). */
-    enum class SettingsPane { Account, CloudSync }
+    enum class SettingsPane { Account, Computers, Alerts, Themes, Language, Font, CloudSync, About }
     var settingsPane by mutableStateOf<SettingsPane?>(null)
 
     /** Opens Settings at [pane] from anywhere (the account button, the empty hub's "Join Cloud Sync" row). */

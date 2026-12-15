@@ -1,6 +1,7 @@
 package cc.ninevibe.android.ui
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
@@ -20,6 +21,9 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
@@ -36,6 +40,7 @@ import cc.ninevibe.android.model.AppModel
 import cc.ninevibe.android.store.Computer
 import cc.ninevibe.workspace.Axis
 import cc.ninevibe.workspace.Block
+import cc.ninevibe.workspace.DockEdge
 import cc.ninevibe.workspace.Point
 import cc.ninevibe.workspace.Rect
 import cc.ninevibe.workspace.Size
@@ -88,7 +93,7 @@ internal fun CanvasBody(model: AppModel, ws: WorkspaceModel, onPairAgain: (Compu
             Workspace.Mode.Tiled -> {
                 val structured = w.structuredTiledLayout(rect)
                 if (structured != null) StructuredCanvas(model, ws, structured, rect, onHud) { id, frame -> view(id, frame) }
-                else ClassicTiled(ws, rect, onHud) { id, frame -> view(id, frame) }
+                else ClassicTiled(ws, rect, onHud) { id, frame, chrome -> view(id, frame, chrome = chrome) }
             }
             Workspace.Mode.Windows -> WindowsCanvas(model, ws, rect) { id, frame, chrome -> view(id, frame, chrome = chrome) }
         }
@@ -158,10 +163,44 @@ private fun StructuredDividerHandle(model: AppModel, ws: WorkspaceModel, divider
 // the classic split tree (a layout made before, or by docking)
 
 @Composable
-private fun ClassicTiled(ws: WorkspaceModel, rect: Rect, onHud: (String?) -> Unit, block: @Composable (UUID, Rect) -> Unit) {
+private fun ClassicTiled(ws: WorkspaceModel, rect: Rect, onHud: (String?) -> Unit, block: @Composable (UUID, Rect, WindowChrome) -> Unit) {
     val c = Hub.colors
     val layout = ws.workspace.tiledLayout(rect.insetBy(4.0, 4.0))
-    layout.frames.forEach { block(it.id, it.frame) }
+    val layoutNow by rememberUpdatedState(layout)
+    // A block's title dragged onto another docks it to the nearest edge of that one; the half it would take is shaded meanwhile.
+    var docking by remember { mutableStateOf<Pair<UUID, Pair<UUID, DockEdge>?>?>(null) }
+    val density = LocalDensity.current
+    layout.frames.forEach { placement ->
+        val id = placement.id
+        val origin by rememberUpdatedState(placement.frame)
+        val header = Modifier.pointerInput(id) {
+            if (ws.workspace.maximised == null) detectDragGestures(
+                onDragStart = { docking = id to null },
+                onDragEnd = {
+                    val target = docking?.second
+                    docking = null
+                    if (target != null && target.first != id) ws.update { it.dock(id, target.first, target.second) }
+                },
+                onDragCancel = { docking = null },
+            ) { change, _ ->
+                change.consume()
+                val at = Point(origin.x + change.position.x / density.density, origin.y + change.position.y / density.density)
+                docking = id to layoutNow.dropTarget(at)
+            }
+        }
+        block(id, placement.frame, WindowChrome(header, Modifier) {})
+    }
+    docking?.second?.takeIf { it.first != docking?.first }?.let { (targetId, edge) ->
+        layout.frameOf(targetId)?.let { f ->
+            val half = when (edge) {
+                DockEdge.Leading -> Rect(f.x, f.y, f.width / 2, f.height)
+                DockEdge.Trailing -> Rect(f.x + f.width / 2, f.y, f.width / 2, f.height)
+                DockEdge.Top -> Rect(f.x, f.y, f.width, f.height / 2)
+                DockEdge.Bottom -> Rect(f.x, f.y + f.height / 2, f.width, f.height / 2)
+            }
+            Box(Modifier.place(half).clip(RoundedCornerShape(8.dp)).background(c.accent.copy(alpha = 0.3f)).border(2.dp, c.accent, RoundedCornerShape(8.dp)))
+        }
+    }
     layout.dividers.forEach { div ->
         key(div.path) {
             val current by rememberUpdatedState(div)

@@ -175,7 +175,7 @@ fun GitSheet(session: ComputerSession, initialPath: String?, onDismiss: () -> Un
 
     menu?.let { VibeMenuSheet(it, onDismiss = { menu = null }) }
     viewingDiff?.let { file ->
-        DiffSheet(file, model, onStage = { scope.launch { model.stage(file) } }, onDiscard = { viewingDiff = null; discarding = file }, onDismiss = { viewingDiff = null })
+        cc.ninevibe.android.look.KeepsLeftToRight { DiffSheet(file, model, onStage = { scope.launch { model.stage(file) } }, onDiscard = { viewingDiff = null; discarding = file }, onDismiss = { viewingDiff = null }) }
     }
     if (showingBranches) BranchesSheet(model) { showingBranches = false }
     discarding?.let { file ->

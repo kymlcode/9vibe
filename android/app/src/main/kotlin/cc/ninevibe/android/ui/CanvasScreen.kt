@@ -49,6 +49,12 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -147,10 +153,34 @@ private fun CanvasTopBar(model: AppModel, ws: WorkspaceModel, onBack: () -> Unit
     val selected = w.activeTabId ?: w.focused
     Row(Modifier.fillMaxWidth().height(44.dp).background(c.background), verticalAlignment = Alignment.CenterVertically) {
         BarButton(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.back), onBack)
+        // A tab held and dragged moves along the strip and takes its place among the others (the new order goes to the computer too).
+        var dragging by remember { mutableStateOf<java.util.UUID?>(null) }
+        var dragDx by remember { mutableFloatStateOf(0f) }
+        val tabPx = with(LocalDensity.current) { 112.dp.toPx() }
         Row(Modifier.weight(1f).horizontalScroll(rememberScrollState())) {
             w.blocks.forEach { b ->
+              key(b.id) {
                 val active = b.id == selected
-                Box(Modifier.width(112.dp).height(40.dp)) {
+                Box(Modifier.width(112.dp).height(40.dp)
+                    .graphicsLayer { if (dragging == b.id) { translationX = dragDx; alpha = 0.45f } }
+                    .pointerInput(b.id) {
+                        detectDragGesturesAfterLongPress(
+                            onDragStart = { dragging = b.id; dragDx = 0f },
+                            onDragEnd = { dragging = null; dragDx = 0f },
+                            onDragCancel = { dragging = null; dragDx = 0f },
+                        ) { change, amount ->
+                            change.consume()
+                            dragDx += amount.x
+                            val blocks = ws.workspace.blocks
+                            val at = blocks.indexOfFirst { it.id == b.id }
+                            if (at < 0) return@detectDragGesturesAfterLongPress
+                            val over = Math.floor(((at * tabPx + tabPx / 2 + dragDx) / tabPx).toDouble()).toInt().coerceIn(0, blocks.size - 1)
+                            if (over != at) {
+                                ws.reorderBlock(b.id, blocks[over].id)
+                                dragDx -= (over - at) * tabPx
+                            }
+                        }
+                    }) {
                     Row(
                         Modifier.fillMaxSize().clickable {
                             ws.update { if (it.window(b.id)?.minimised == true) it.restore(b.id) else it.focus(b.id); it.maximised?.let { m -> if (m != b.id) it.toggleMaximised(b.id) } }
@@ -165,6 +195,7 @@ private fun CanvasTopBar(model: AppModel, ws: WorkspaceModel, onBack: () -> Unit
                     }
                     if (active) Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(2.dp).background(c.accent))
                 }
+              }
             }
         }
         BarButton(Icons.Default.Add, stringResource(R.string.cv_add_block), onAdd)

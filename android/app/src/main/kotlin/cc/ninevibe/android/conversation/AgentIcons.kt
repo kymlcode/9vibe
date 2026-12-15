@@ -81,7 +81,8 @@ private fun DrawScope.fitPath(path: Path, x: Float, y: Float, w: Float, h: Float
 @Composable
 fun AgentIcon(brand: AgentBrand, size: Dp = 16.dp, modifier: Modifier = Modifier) {
     val dark = !Hub.colors.isLight
-    Box(modifier.size(size), contentAlignment = Alignment.Center) {
+    // A logo is never mirrored in a right-to-left language.
+    cc.ninevibe.android.look.KeepsLeftToRight { Box(modifier.size(size), contentAlignment = Alignment.Center) {
         when (brand) {
             AgentBrand.Claude -> Canvas(Modifier.size(size)) {
                 val cell = minOf(this.size.width / 16f, this.size.height / 10f)
@@ -113,7 +114,7 @@ fun AgentIcon(brand: AgentBrand, size: Dp = 16.dp, modifier: Modifier = Modifier
                 Text(">_", fontSize = (size.value * 0.5f).sp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace, color = (if (dark) Color.White else Color.Black).copy(alpha = 0.9f))
             }
         }
-    }
+    } }
 }
 
 /** Overlapping marks of the agents a terminal used (the first three that are not a shell). */

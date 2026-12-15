@@ -16,7 +16,7 @@ class BrowserStringsTest {
     private fun formats(s: String) = Regex("%\\d\\$[sd]").findAll(s).map { it.value }.toList()
 
     @Test fun everyEnglishTextHasAChineseOneWithTheSameValues() {
-        val en = strings("values"); val zh = strings("values-zh-rCN")
+        val en = strings("values"); val zh = strings("values-b+zh+Hans")
         assertTrue("the port page has its strings", en.size >= 20)
         assertEquals(en.keys, zh.keys)
         en.forEach { (k, v) ->
@@ -26,7 +26,7 @@ class BrowserStringsTest {
     }
 
     @Test fun theIphonesWordsAreTheOnesUsed() {
-        val zh = strings("values-zh-rCN")
+        val zh = strings("values-b+zh+Hans")
         // Taken from the iPhone's Localizable.xcstrings (zh-Hans).
         assertEquals("选择端口", zh["br_select_port"]); assertEquals("已允许的端口", zh["br_allowed_ports"])
         assertEquals("检测到的开发服务器", zh["br_detected_servers"]); assertEquals("常用开发端口", zh["br_common_ports"])

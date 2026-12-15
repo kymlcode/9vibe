@@ -1,5 +1,6 @@
 package cc.ninevibe.android.desktop
 
+import android.graphics.Bitmap
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
@@ -10,6 +11,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import cc.ninevibe.transport.DesktopControls
 import cc.ninevibe.transport.DesktopScheduler
+import cc.ninevibe.transport.DesktopVideoPacket
 import cc.ninevibe.transport.DirectPath
 import cc.ninevibe.transport.HostConnection
 import cc.ninevibe.transport.HostError
@@ -77,6 +79,25 @@ class RemoteDesktopModel(
     var cursor by mutableStateOf(50.0 to 50.0)
     /** The computer refused a click on a target too small: the screen zooms to it. */
     var withheld by mutableStateOf<RemoteDesktopSession.WithheldClick?>(null)
+    /** Where the last click went (percent of the screen), for a computer that does not say where somebody types; null after a monitor change. */
+    var lastClick: Pair<Double, Double>? = null
+
+    // The part of the display the video picture shows (roadmap 1.7).
+    private val regions = VideoRegionPlan()
+    /** Where the video picture goes on the screen: the part of the display the shown picture is of, null for all of it. */
+    var videoRegion by mutableStateOf<DesktopVideoPacket.Region?>(null)
+        private set
+    /** A picture of another part is on its way: the video waits for it and the backdrop shows meanwhile. */
+    var videoAwaitsRegion by mutableStateOf(false)
+        private set
+    /** The whole screen as it was before a part of it was enlarged, under that part. */
+    var videoBackdrop by mutableStateOf<Bitmap?>(null)
+        private set
+    /** The view's way to take a picture of the video it shows now (main thread); set by the video view. */
+    var stillSource: (() -> Bitmap?)? = null
+    /** What this model's own view says shows, kept also while another screen owns the session. */
+    private var viewRegion: DesktopVideoPacket.Region? = null
+
     /** Where somebody types on the computer, while the keyboard is up and auto zoom is on. */
     var typingPlace by mutableStateOf<RemoteDesktopSession.TypingPlace?>(null)
         private set
@@ -128,27 +149,88 @@ class RemoteDesktopModel(
             if (now - lastResync >= 2) { lastResync = now; input { requestFullFrame() } }
         }
         session.videoCodecs = DesktopVideoPlayer.codecs
-        player.onShown = { s -> MainScheduler.post { session.videoShown(s.sequence, s.decodeMs) } }
+        player.onShown = { s -> MainScheduler.post { session.videoShown(s.sequence, s.decodeMs); videoShown(s.region) } }
         player.onFailed = { seq -> MainScheduler.post { session.videoFailed(seq) } }
     }
 
     private fun bindCallbacks() {
         session.begin(owner)
+        session.videoRegion = if (session.videoCodecs.isEmpty()) null else viewRegion
         session.onStateChange = { s -> state = s; controls.streamingChanged(s) }
         session.onScreen = { info -> screen = info; canvas.resize(info.width, info.height) }
-        session.onReset = { canvas.reset(); player.reset() }
+        session.onReset = { canvas.reset(); player.reset(); forgetRegionPicture() }
         session.onMonitors = { monitors = session.monitors; activeMonitor = session.activeMonitorIndex }
-        session.onBatch = { batch -> video = false; canvas.apply(batch) { session.acknowledge(batch.timestamp) } }
-        session.onVideo = { packet -> video = true; player.play(packet) }
-        session.onVideoStopped = { video = false; player.reset(silent = true); videoPause = session.videoPause }
+        session.onBatch = { batch -> video = false; forgetRegionPicture(); canvas.apply(batch) { session.acknowledge(batch.timestamp) } }
+        session.onVideo = { packet -> video = true; playVideo(packet) }
+        session.onVideoStopped = { video = false; forgetRegionPicture(); player.reset(silent = true); videoPause = session.videoPause }
         session.onInputRejected = { inputRejected = true }
         session.onQualityChange = { q -> activeTier = q.tier; videoPause = session.videoPause }
         session.onClickWithheld = { w -> if (autoZoom) withheld = w }
         session.onTypingPlace = { place -> typingPlace = place }
     }
 
+    /** A picture of another part waits until it is decoded; the whole screen before it goes underneath. */
+    private fun playVideo(packet: DesktopVideoPacket) {
+        when (regions.packet(packet.region)) {
+            VideoRegionPlan.Backdrop.TakeStill -> videoBackdrop = stillSource?.invoke()
+            VideoRegionPlan.Backdrop.Clear -> videoBackdrop = null
+            VideoRegionPlan.Backdrop.Keep -> {}
+        }
+        videoAwaitsRegion = regions.awaits
+        player.play(packet)
+    }
+
+    private fun videoShown(region: DesktopVideoPacket.Region?) {
+        if (regions.shown(region)) videoBackdrop = null
+        videoRegion = regions.shownRegion
+        videoAwaitsRegion = regions.awaits
+    }
+
+    private fun forgetRegionPicture() {
+        regions.forget()
+        videoRegion = null; videoAwaitsRegion = false; videoBackdrop = null
+    }
+
+    /**
+     * The part of the display in view settled after a move (null: about all of it). The computer then sends only that part, sharper;
+     * only for a phone that decodes video, since only video is drawn by part.
+     */
+    fun shownRegionChanged(region: DesktopVideoPacket.Region?) {
+        viewRegion = region
+        if (!session.isOwner(owner)) return
+        session.videoRegion = if (session.videoCodecs.isEmpty()) null else region
+    }
+
+    /** The line to zoom to where the last click went (the computer does not say where somebody types); null before any click. */
+    fun lastClickLine(): cc.ninevibe.transport.DesktopRect? {
+        val at = lastClick ?: return null
+        val info = screen ?: return null
+        val height = info.assist?.height ?: info.originalHeight.toDouble()
+        if (height <= 0) return null
+        val line = 18 / height * 100
+        return cc.ninevibe.transport.DesktopRect(at.first, at.second - line / 2, 0.0, line)
+    }
+
+    private var graceCancel: (() -> Unit)? = null
+
+    /** The screen is out of sight and only warm: a change of connection waits for it to come back ([start]) instead of restarting a stream nobody sees. */
+    private var concealed = false
+
+    /**
+     * The screen went behind another tab, the canvas or a maximised block: the stream stays warm for [HIDDEN_GRACE_SECONDS] so that
+     * coming back is instant, then it stops (the last picture stays cached).
+     */
+    fun hidden() {
+        controls.handle(DesktopControls.Event.ScreenClosed)
+        concealed = true
+        graceCancel?.invoke()
+        graceCancel = MainScheduler.postDelayed(HIDDEN_GRACE_SECONDS) { graceCancel = null; pause() }
+    }
+
     /** The screen is visible and the connection admitted: stream (again). Safe to call repeatedly. */
     fun start(viewerWidthDp: Double, density: Double) {
+        graceCancel?.invoke(); graceCancel = null
+        concealed = false
         showing = true
         wantDirect(true, owner)
         val tookOwnership = !session.isOwner(owner)
@@ -174,17 +256,19 @@ class RemoteDesktopModel(
     /** The way to the computer changed (the direct connection came or went): the screen moves to the connection that is there now. */
     fun connectionChanged() {
         controls.handle(DesktopControls.Event.ConnectionChanged)
-        if (!showing) return
+        if (!showing || concealed) return
         val (width, density) = lastViewport ?: return
         start(width, density)
     }
 
     /** The screen went away (or the app to the background). */
     fun pause() {
+        graceCancel?.invoke(); graceCancel = null
         session.stop()
         controls.handle(DesktopControls.Event.ScreenClosed)
         video = false
         showing = false
+        concealed = false
         wantDirect(false, owner)                     // after the goodbye that went over it
     }
 
@@ -199,7 +283,7 @@ class RemoteDesktopModel(
     fun selectMonitor(index: Int) {
         controls.handle(DesktopControls.Event.MonitorPicked)
         settings?.monitor = index
-        cursor = 50.0 to 50.0; typingPlace = null
+        cursor = 50.0 to 50.0; typingPlace = null; lastClick = null
         try { session.selectMonitor(index) } catch (_: HostError) {}
     }
 
@@ -243,10 +327,17 @@ class RemoteDesktopModel(
     }
 
     fun release() {
+        graceCancel?.invoke(); graceCancel = null
+        concealed = false
         wantDirect(false, owner)
         session.end(owner)
         player.release()
         canvas.release()
+    }
+
+    companion object {
+        /** How long a screen that went out of sight keeps streaming, so that coming back is instant. */
+        const val HIDDEN_GRACE_SECONDS = 20.0
     }
 }
 

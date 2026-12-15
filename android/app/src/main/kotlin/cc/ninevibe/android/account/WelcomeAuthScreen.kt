@@ -73,7 +73,7 @@ import cc.ninevibe.android.model.AppModel
 import cc.ninevibe.android.ui.Hub
 import cc.ninevibe.transport.auth.AuthProviderKind
 
-private enum class LegalDocument { Terms, Privacy }
+internal enum class LegalDocument { Terms, Privacy }
 
 /**
  * The welcome page: the first screen of a person who is not signed in (with "Skip"), and the sign-in gate that opens over the app when
@@ -243,7 +243,7 @@ private fun TermsFooter(palette: WelcomePalette, open: (LegalDocument) -> Unit) 
 }
 
 @Composable
-private fun LegalSheet(doc: LegalDocument, c: cc.ninevibe.android.ui.HubColors, close: () -> Unit) {
+internal fun LegalSheet(doc: LegalDocument, c: cc.ninevibe.android.ui.HubColors, close: () -> Unit) {
     val sections = if (doc == LegalDocument.Terms) listOf(
         R.string.ac_legal_service_h to R.string.ac_legal_service_b, R.string.ac_legal_acct_h to R.string.ac_legal_acct_b, R.string.ac_legal_use_h to R.string.ac_legal_use_b,
     ) else listOf(

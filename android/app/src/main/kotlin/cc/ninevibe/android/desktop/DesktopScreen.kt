@@ -61,6 +61,11 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.foundation.Image
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.unit.Constraints
+import kotlin.math.roundToInt
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.CornerRadius
@@ -108,6 +113,11 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import cc.ninevibe.android.R
+import cc.ninevibe.android.ui.Hub
+import cc.ninevibe.android.look.FoldLayoutPolicy
+import cc.ninevibe.android.look.LocalFoldState
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.ReadOnlyComposable
 import cc.ninevibe.transport.DesktopControls
 import cc.ninevibe.transport.DirectPath
 import cc.ninevibe.transport.DesktopRect
@@ -134,15 +144,15 @@ import kotlin.math.hypot
 
 private fun nowSeconds() = android.os.SystemClock.uptimeMillis() / 1000.0
 
-/** The surface colours of the screen (dark, like the iPhone app's default theme). */
-private object Tone {
-    val background = Color(0xFF0E0F12)
-    val surface = Color(0xFF17191E)
-    val elevated = Color(0xFF23262D)
-    val border = Color(0xFF33363E)
-    val foreground = Color(0xFFE8EAEE)
-    val muted = Color(0xFF8A8F99)
-    val accent = Color(0xFF4C8DFF)
+/** The chrome of the remote desktop follows the app's look, as on the iPhone. */
+internal object Tone {
+    val background: Color @Composable @ReadOnlyComposable get() = Hub.colors.background
+    val surface: Color @Composable @ReadOnlyComposable get() = Hub.colors.surface
+    val elevated: Color @Composable @ReadOnlyComposable get() = Hub.colors.elevated
+    val border: Color @Composable @ReadOnlyComposable get() = Hub.colors.border
+    val foreground: Color @Composable @ReadOnlyComposable get() = Hub.colors.foreground
+    val muted: Color @Composable @ReadOnlyComposable get() = Hub.colors.muted
+    val accent: Color @Composable @ReadOnlyComposable get() = Hub.colors.accent
 }
 
 /** One request to move the picture: to a part of the computer's screen (percent), or back to the whole screen. */
@@ -158,6 +168,8 @@ private sealed class Reveal {
 private class DesktopUi {
     var keyboard by mutableStateOf(false)
     var landscape by mutableStateOf(false)
+    /** True while the page is split across the hinge of a half-open folding phone (laptop posture). */
+    var flex by mutableStateOf(false)
     var immersive by mutableStateOf(false)
     var reveal by mutableStateOf<Reveal?>(null)
     var revealSerial by mutableIntStateOf(0)
@@ -176,7 +188,7 @@ private class DesktopUi {
  * connection is admitted; the stream follows it.
  */
 @Composable
-fun DesktopScreen(model: RemoteDesktopModel, connected: Boolean, computerKey: String) {
+fun DesktopScreen(model: RemoteDesktopModel, connected: Boolean, computerKey: String, flexAllowed: Boolean = true) {
     val context = LocalContext.current
     val density = LocalDensity.current
     val lifecycle = LocalLifecycleOwner.current.lifecycle
@@ -195,7 +207,7 @@ fun DesktopScreen(model: RemoteDesktopModel, connected: Boolean, computerKey: St
             }
         }
         lifecycle.addObserver(observer)
-        onDispose { lifecycle.removeObserver(observer); model.pause(); view.keepScreenOn = false }
+        onDispose { lifecycle.removeObserver(observer); model.hidden(); view.keepScreenOn = false }
     }
     LaunchedEffect(connected, visible, viewWidthDp) {
         when {
@@ -221,9 +233,20 @@ fun DesktopScreen(model: RemoteDesktopModel, connected: Boolean, computerKey: St
     }
     // Typing follow: the computer says where somebody types while the keyboard is up and auto zoom is on.
     LaunchedEffect(ui.keyboard, model.autoZoom) { model.watchTyping(ui.keyboard && model.autoZoom) }
+    // Many apps do not say where one types. It is where the last click went, if there was one: after 0.6 s without an answer, and when
+    // the computer stops giving a place it did give.
+    LaunchedEffect(ui.keyboard, model.autoZoom) {
+        if (!(ui.keyboard && model.autoZoom)) return@LaunchedEffect
+        delay(600)
+        if (model.typingPlace == null) model.lastClickLine()?.let { ui.request(Reveal.Typing(it)) }
+    }
+    var hadPlace by remember { mutableStateOf(false) }
     LaunchedEffect(model.typingPlace) {
         val place = model.typingPlace
+        val before = hadPlace
+        hadPlace = place != null
         if (place != null) ui.request(Reveal.Typing(place.rect))
+        else if (before && ui.keyboard && model.autoZoom) model.lastClickLine()?.let { ui.request(Reveal.Typing(it)) }
         else if (ui.typingZoomed) { ui.typingZoomed = false; ui.request(Reveal.Fit) }
     }
     LaunchedEffect(model.withheld) {
@@ -254,26 +277,54 @@ fun DesktopScreen(model: RemoteDesktopModel, connected: Boolean, computerKey: St
                 }
                 onDispose {}
             }
-            DesktopBody(model, ui, connected, onWidth = { viewWidthDp = it }, retry = retry)
+            DesktopBody(model, ui, connected, flexAllowed, onWidth = { viewWidthDp = it }, retry = retry)
         }
     } else {
-        DesktopBody(model, ui, connected, onWidth = { viewWidthDp = it }, retry = retry)
+        DesktopBody(model, ui, connected, flexAllowed, onWidth = { viewWidthDp = it }, retry = retry)
     }
-    if (ui.keyboard && !ui.immersive && !ui.landscape) HiddenKeyboard(model, ui)
+    if (ui.keyboard && !ui.immersive && !ui.landscape && !ui.flex) HiddenKeyboard(model, ui)
     Sheets(model, ui)
 }
 
 @Composable
-private fun DesktopBody(model: RemoteDesktopModel, ui: DesktopUi, connected: Boolean, onWidth: (Float) -> Unit, retry: () -> Unit) {
+private fun DesktopBody(model: RemoteDesktopModel, ui: DesktopUi, connected: Boolean, flexAllowed: Boolean, onWidth: (Float) -> Unit, retry: () -> Unit) {
     val density = LocalDensity.current
+    val fold = LocalFoldState.current
     BoxWithConstraints(Modifier.fillMaxSize().background(Tone.background)) {
         val landscape = maxWidth > maxHeight && maxWidth >= 520.dp
+        val flex = flexAllowed && !ui.immersive && !landscape &&
+            FoldLayoutPolicy.resolve(fold.isFoldHardware, fold.status, maxWidth.value, maxHeight.value, true).isFlexLaptopMode
+        SideEffect { ui.flex = flex }
         val sideWidth = (maxWidth * 0.47f).coerceIn(352.dp, 396.dp)
-        LaunchedEffect(landscape) { ui.landscape = landscape; delay(240); ui.request(if (ui.immersive) Reveal.Fill else Reveal.Fit) }
+        LaunchedEffect(landscape, flex) { ui.landscape = landscape; delay(240); ui.request(if (ui.immersive) Reveal.Fill else Reveal.Fit) }
         // The side keyboard opening or closing changes the picture's room: fit again.
         LaunchedEffect(ui.keyboard && landscape) { delay(220); if (!ui.typingZoomed) ui.request(if (ui.immersive) Reveal.Fill else Reveal.Fit) }
         val topBar = !landscape && !ui.immersive
         val keyRow = ui.keyboard && !ui.immersive && !landscape
+        if (flex) {
+            // Laptop posture: the computer's screen above the crease; the bar, the trackpad (or the keyboard) below it.
+            val streaming = model.state == RemoteDesktopSession.State.Streaming
+            val tier = model.activeTier ?: model.quality.fixedTier
+            FlexSplitContainer(
+                title = stringResource(R.string.hub_tab_desktop), subtitle = tierBadge(tier),
+                upper = {
+                    BoxWithConstraints(Modifier.fillMaxSize()) {
+                        val wPx = constraints.maxWidth.toFloat()
+                        val hPx = constraints.maxHeight.toFloat()
+                        LaunchedEffect(wPx) { onWidth(wPx / density.density) }
+                        ScreenLayer(model, ui, connected, wPx, hPx, retry)
+                    }
+                },
+                lower = {
+                    Column(Modifier.fillMaxSize().background(Tone.background)) {
+                        TopBar(model, ui)
+                        if (ui.keyboard) LandscapeKeyboard(model, Modifier.fillMaxWidth().weight(1f)) { ui.keyboard = false }
+                        else Box(Modifier.weight(1f)) { FlexTrackpadDeck(model, streaming, ui.keyboard) { ui.keyboard = !ui.keyboard } }
+                    }
+                },
+            )
+            return@BoxWithConstraints
+        }
         Column(Modifier.fillMaxSize()) {
             if (topBar) TopBar(model, ui)
             Row(Modifier.weight(1f).fillMaxWidth()) {
@@ -661,6 +712,9 @@ private fun Picture(model: RemoteDesktopModel, ui: DesktopUi, capW: Float, capH:
             }
         }
     }
+    // The part in view goes to the computer once the picture has stood still a moment, so that it sends only that part, sharper.
+    val inView = VideoRegionPlan.visibleRegion(zoom, baseX + pan.x, baseY + pan.y, baseW * zoom, baseH * zoom, viewW, viewH)
+    LaunchedEffect(inView) { delay((VideoRegionPlan.SETTLE_SECONDS * 1000).toLong()); model.shownRegionChanged(inView) }
     // The zoom goes to the computer so that it can send a sharper picture when zoomed in.
     LaunchedEffect(zoom) { delay(150); model.zoomChanged(zoom.toDouble()) }
 
@@ -675,6 +729,7 @@ private fun Picture(model: RemoteDesktopModel, ui: DesktopUi, capW: Float, capH:
     }
     fun click(at: Pair<Double, Double>, double: Boolean = false, button: RemoteDesktopSession.Button = RemoteDesktopSession.Button.Left) {
         model.cursor = at
+        model.lastClick = at
         val target = if (button == RemoteDesktopSession.Button.Left) smallest() else null
         model.input { boostStream(); click(at.first, at.second, button, double, target) }
         firePulse(pointOf(at.first, at.second))
@@ -856,8 +911,19 @@ private fun Picture(model: RemoteDesktopModel, ui: DesktopUi, capW: Float, capH:
                 translationX = pan.x; translationY = pan.y
             }
         Box(layer.testTag("desktop-surface")) {
-            VideoSurface(model, Modifier.fillMaxSize())
-            if (!model.video) {
+            val region = model.videoRegion
+            val showsBackdrop = model.video && model.videoBackdrop != null && (region != null || model.videoAwaitsRegion)
+            if (showsBackdrop) model.videoBackdrop?.let { Image(it.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.FillBounds) }
+            // A picture of a part sits where that part is; while the picture of another one is on its way it is hidden.
+            Box(Modifier.fillMaxSize().layout { measurable, constraints ->
+                val w = constraints.maxWidth; val h = constraints.maxHeight
+                val r = region
+                val pw = if (r == null) w else (w * r.w).roundToInt().coerceAtLeast(1)
+                val ph = if (r == null) h else (h * r.h).roundToInt().coerceAtLeast(1)
+                val placeable = measurable.measure(Constraints.fixed(pw, ph))
+                layout(w, h) { placeable.place(if (r == null) 0 else (w * r.x).roundToInt(), if (r == null) 0 else (h * r.y).roundToInt()) }
+            }.alpha(if (model.videoAwaitsRegion && showsBackdrop) 0f else 1f)) { VideoSurface(model, Modifier.fillMaxSize()) }
+            if (!model.video || model.videoRegion != null || model.videoAwaitsRegion) {
                 @Suppress("UNUSED_EXPRESSION") model.canvasVersion
                 Canvas(Modifier.fillMaxSize()) {
                     @Suppress("UNUSED_EXPRESSION") model.canvasVersion
@@ -908,11 +974,21 @@ private fun DrawScope.drawPointer(density: Float) {
     drawPath(path, Color.Black)
 }
 
+private const val STILL_LONG_SIDE = 1280
+
 @Composable
 private fun VideoSurface(model: RemoteDesktopModel, modifier: Modifier) {
     AndroidView(modifier = modifier, factory = { context ->
         TextureView(context).apply {
             isOpaque = false
+            // The last whole picture, taken before a picture of a part replaces it (it goes underneath that part).
+            // It only waits underneath until the sharper part is decoded, so it is taken at most STILL_LONG_SIDE px on its long side: a 4K screen costs a sixteenth.
+            model.stillSource = {
+                val long = maxOf(width, height)
+                if (!isAvailable || long <= 0) null
+                else if (long <= STILL_LONG_SIDE) getBitmap()
+                else getBitmap(width * STILL_LONG_SIDE / long, height * STILL_LONG_SIDE / long)
+            }
             surfaceTextureListener = object : TextureView.SurfaceTextureListener {
                 var surface: Surface? = null
                 override fun onSurfaceTextureAvailable(st: SurfaceTexture, w: Int, h: Int) {
@@ -926,7 +1002,7 @@ private fun VideoSurface(model: RemoteDesktopModel, modifier: Modifier) {
                 override fun onSurfaceTextureUpdated(st: SurfaceTexture) {}
             }
         }
-    })
+    }, onRelease = { model.stillSource = null })
 }
 
 // MARK: - Keys

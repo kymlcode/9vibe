@@ -75,6 +75,9 @@ import cc.ninevibe.android.model.HubGrouping
 import cc.ninevibe.android.model.Phase
 import cc.ninevibe.android.store.Computer
 import cc.ninevibe.android.term.TerminalController
+import cc.ninevibe.android.look.LocalLook
+import cc.ninevibe.android.look.LookSettings
+import cc.ninevibe.android.settings.argb
 import cc.ninevibe.workspace.Block
 import cc.ninevibe.workspace.BlockKind
 import cc.ninevibe.workspace.Workspace
@@ -137,7 +140,7 @@ fun BlockView(
     val isCli = block.kind is BlockKind.Terminal && ws.displayMode(block.id) == TerminalDisplayMode.Cli
     Column(
         modifier.then(if (edgeToEdge) Modifier else Modifier.shadow(3.dp, shape)).clip(shape)
-            .background(if (isCli) TerminalController.BACKGROUND else c.background)
+            .background(if (isCli) argb(LocalLook.current.activeTheme.background) else c.background)
             .then(if (edgeToEdge) Modifier else Modifier.border(1.dp, if (focused) c.foreground.copy(alpha = 0.38f) else c.border, shape))
             .pointerInput(block.id) {
                 // A touch anywhere in the block focuses it, without taking the touch from what is inside.
@@ -235,16 +238,25 @@ private fun HeaderButton(icon: ImageVector, label: String, onClick: () -> Unit) 
 private fun TerminalWithEarlier(ctrl: TerminalController, focused: Boolean, modifier: Modifier) {
     val c = Hub.colors
     val scope = rememberCoroutineScope()
-    Box(modifier) {
-        Terminal(
+    val look = LocalLook.current
+    val theme = look.activeTheme
+    val keep = look.preserveNativeCliColors
+    val foreground = theme.effectiveForeground(keep)
+    LaunchedEffect(ctrl, theme.id, keep) { ctrl.applyColors(theme.effectiveAnsi(keep), foreground, theme.background) }
+    cc.ninevibe.android.look.KeepsLeftToRight { Box(modifier) {
+        // A new size starts the view again (its emulator and scrollback are the controller's, so nothing is lost).
+        androidx.compose.runtime.key(look.fontSize) { Terminal(
             terminalEmulator = ctrl.emulator,
             modifier = Modifier.fillMaxSize(),
-            backgroundColor = TerminalController.BACKGROUND,
-            foregroundColor = TerminalController.FOREGROUND,
+            initialFontSize = look.fontSize.sp,
+            minFontSize = LookSettings.MIN_FONT_SIZE.sp,
+            maxFontSize = LookSettings.MAX_FONT_SIZE.sp,
+            backgroundColor = argb(theme.background),
+            foregroundColor = argb(foreground),
             keyboardEnabled = focused,
             modifierManager = ctrl.modifiers,
             onSelectionControllerAvailable = { ctrl.selection = it },
-        )
+        ) }
         if (ctrl.hasMoreHistory || ctrl.loadingEarlier) Row(
             Modifier.align(Alignment.TopCenter).padding(top = 8.dp).clip(CircleShape).background(c.elevated.copy(alpha = 0.92f))
                 .border(0.8.dp, c.border.copy(alpha = 0.75f), CircleShape)
@@ -256,7 +268,7 @@ private fun TerminalWithEarlier(ctrl: TerminalController, focused: Boolean, modi
             else Icon(Icons.Default.History, null, tint = c.accent, modifier = Modifier.size(12.dp))
             Text(stringResource(if (ctrl.loadingEarlier) R.string.cv_loading_earlier else R.string.cv_load_earlier), fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = c.accent)
         }
-    }
+    } }
 }
 
 /** The Chat | Terminal switch of a terminal block. */
@@ -305,7 +317,7 @@ private fun BlockContent(model: AppModel, ws: WorkspaceModel, block: Block, sess
             }
         }
         is BlockKind.Desktop -> Box(Modifier.fillMaxSize()) {
-            DesktopScreen(session.desktop, connected = session.hasDesktopConnection, computerKey = session.computer.id)
+            cc.ninevibe.android.look.KeepsLeftToRight { DesktopScreen(session.desktop, connected = session.hasDesktopConnection, computerKey = session.computer.id, flexAllowed = mode == Workspace.Mode.Tabs) }
             if (!focused) Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.28f)).clickable { ws.update { it.focus(block.id) } }, contentAlignment = Alignment.Center) {
                 Text(stringResource(R.string.dk_tap_to_control), color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold,
                     modifier = Modifier.clip(CircleShape).background(Color.Black.copy(alpha = 0.55f)).padding(horizontal = 14.dp, vertical = 8.dp))
