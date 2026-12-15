@@ -10,7 +10,6 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectDragGestures
@@ -31,7 +30,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -39,25 +37,17 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Button
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.LinearProgressIndicator
-import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.SegmentedButton
-import androidx.compose.material3.SegmentedButtonDefaults
-import androidx.compose.material3.SingleChoiceSegmentedButtonRow
-import androidx.compose.material3.Surface as M3Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -74,6 +64,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.asImageBitmap
@@ -115,6 +106,25 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import cc.ninevibe.android.R
 import cc.ninevibe.android.ui.Hub
+import cc.ninevibe.android.ui.CalmProgressTrack
+import cc.ninevibe.android.ui.MenuItem
+import cc.ninevibe.android.ui.MenuSection
+import cc.ninevibe.android.ui.MenuSpec
+import cc.ninevibe.android.ui.VibeMenuSheet
+import cc.ninevibe.android.design.SfIcon
+import cc.ninevibe.android.design.ToolsIcons
+import cc.ninevibe.android.design.ToolsProminentButton
+import cc.ninevibe.android.design.ToolsSegmented
+import cc.ninevibe.android.design.ToolsSystem
+import cc.ninevibe.android.design.VibeMaterial
+import cc.ninevibe.android.design.VibeShadowSpec
+import cc.ninevibe.android.design.VibeShadows
+import cc.ninevibe.android.design.VibeSystemColors
+import cc.ninevibe.android.design.VibeType
+import cc.ninevibe.android.design.VibeType.monospaced
+import cc.ninevibe.android.design.plainClick
+import cc.ninevibe.android.design.vibeShadow
+import androidx.compose.ui.unit.Dp
 import cc.ninevibe.android.look.FoldLayoutPolicy
 import cc.ninevibe.android.look.LocalFoldState
 import androidx.compose.runtime.SideEffect
@@ -337,7 +347,7 @@ private fun DesktopBody(model: RemoteDesktopModel, ui: DesktopUi, connected: Boo
                 }
                 if (landscape && !ui.immersive) {
                     if (ui.keyboard) LandscapeKeyboard(model, Modifier.width(sideWidth)) { ui.keyboard = false }
-                    else LandscapeRail(model, ui)
+                    else Box(Modifier.fillMaxHeight(), contentAlignment = Alignment.Center) { LandscapeRail(model, ui) }
                 }
             }
             if (keyRow) KeyRow(model)
@@ -351,23 +361,23 @@ private fun DesktopBody(model: RemoteDesktopModel, ui: DesktopUi, connected: Boo
 @Composable
 private fun TopBar(model: RemoteDesktopModel, ui: DesktopUi) {
     Column(Modifier.fillMaxWidth().background(Tone.surface)) {
-        Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(5.dp),
-            verticalAlignment = Alignment.CenterVertically) {
-            SingleChoiceSegmentedButtonRow(Modifier.widthIn(max = 170.dp).height(32.dp).testTag("desktop-mode")
-                .semantics { contentDescription = "Pointer mode" }) {
-                SegmentedButton(selected = model.touchpad, onClick = { model.chooseTouchpad(true) },
-                    shape = SegmentedButtonDefaults.itemShape(0, 2), icon = {}) { Text(stringResource(R.string.dk_touchpad), fontSize = 12.sp, maxLines = 1) }
-                SegmentedButton(selected = !model.touchpad, onClick = { model.chooseTouchpad(false) },
-                    shape = SegmentedButtonDefaults.itemShape(1, 2), icon = {}) { Text(stringResource(R.string.dk_direct), fontSize = 12.sp, maxLines = 1) }
+        BoxWithConstraints(Modifier.fillMaxWidth()) {
+            // The segmented picker takes up to 170 and gives way to the other items on a narrow phone, as it does on the iPhone.
+            val pickerMax = minOf(170.dp, maxWidth - 218.dp).coerceAtLeast(100.dp)
+            Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(5.dp),
+                verticalAlignment = Alignment.CenterVertically) {
+                val pointerMode = stringResource(R.string.dk_pointer_mode)
+                ToolsSegmented(listOf(stringResource(R.string.dk_touchpad), stringResource(R.string.dk_direct)), if (model.touchpad) 0 else 1,
+                    { model.chooseTouchpad(it == 0) }, Modifier.widthIn(max = pickerMax).semantics { contentDescription = pointerMode }.testTag("desktop-mode"))
+                ArmedBadge(model, compact = false)
+                Spacer(Modifier.weight(1f))
+                QualityButton(model, compact = false) { ui.sheet = DesktopUi.Sheet.Quality }
+                MoreButton(model, 30.dp) { ui.sheet = DesktopUi.Sheet.More }
+                BarButton("arrow.up.left.and.arrow.down.right", stringResource(R.string.dk_maximise), "desktop-fit") { enterImmersive(model, ui) }
+                BarButton(if (ui.keyboard) "keyboard.chevron.compact.down" else "keyboard", stringResource(R.string.dk_keyboard), "desktop-keyboard", active = ui.keyboard) { ui.keyboard = !ui.keyboard }
             }
-            ArmedBadge(model, compact = false)
-            Spacer(Modifier.weight(1f))
-            QualityButton(model, compact = false) { ui.sheet = DesktopUi.Sheet.Quality }
-            BarButton(if (model.monitors.size > 1) "⧉" else "⋯", stringResource(R.string.dk_more), "desktop-more") { ui.sheet = DesktopUi.Sheet.More }
-            BarButton("⤢", stringResource(R.string.dk_maximise), "desktop-fit") { enterImmersive(model, ui) }
-            BarButton("⌨", stringResource(R.string.dk_keyboard), "desktop-keyboard", active = ui.keyboard) { ui.keyboard = !ui.keyboard }
         }
-        HorizontalDivider(thickness = 0.5.dp, color = Tone.border)
+        Box(Modifier.fillMaxWidth().height(0.5.dp).background(Tone.border))
     }
 }
 
@@ -378,35 +388,54 @@ private fun enterImmersive(model: RemoteDesktopModel, ui: DesktopUi) {
     model.controls.handle(DesktopControls.Event.KeyboardHidden)
 }
 
+/** The right-hand control rail of the landscape layout: a capsule of 36-point buttons, vertically centred (`landscapeRightControlRail`). */
 @Composable
 private fun LandscapeRail(model: RemoteDesktopModel, ui: DesktopUi) {
-    Column(Modifier.padding(end = 6.dp, top = 6.dp, bottom = 6.dp).width(48.dp).fillMaxHeight()
-        .background(Tone.elevated.copy(alpha = 0.95f), ContinuousShape(24.dp))
-        .border(1.dp, Tone.border, ContinuousShape(24.dp))
+    val light = Hub.colors.isLight
+    Column(Modifier.padding(end = 6.dp).width(48.dp)
+        .vibeShadow(VibeShadows.popover, light, CircleShape)
+        .background(Tone.elevated.copy(alpha = 0.95f), CircleShape)
+        .border(1.dp, Tone.border, CircleShape)
         .padding(vertical = 9.dp).testTag("desktop-landscape-right-rail"),
         horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Box(Modifier.size(36.dp).background(Tone.surface, CircleShape).border(0.8.dp, Tone.border, CircleShape)
-            .clickable { model.chooseTouchpad(!model.touchpad) }.testTag("desktop-mode"), contentAlignment = Alignment.Center) {
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                Text(if (model.touchpad) "⌖" else "☝", color = Tone.foreground, fontSize = 13.sp)
-                Text(stringResource(if (model.touchpad) R.string.dk_pad else R.string.dk_direct), color = Tone.foreground,
-                    fontSize = 8.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
-            }
+        val modeLabel = stringResource(R.string.dk_pointer_mode)
+        Column(Modifier.size(36.dp).background(Tone.surface, CircleShape).border(0.8.dp, Tone.border, CircleShape)
+            .plainClick(label = modeLabel) { model.chooseTouchpad(!model.touchpad) }.testTag("desktop-mode"),
+            horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(1.dp, Alignment.CenterVertically)) {
+            SfIcon(if (model.touchpad) "cursorarrow.motionlines" else "hand.tap", 14f, Tone.foreground)
+            Text(stringResource(if (model.touchpad) R.string.dk_pad else R.string.dk_direct), color = Tone.foreground,
+                style = VibeType.system(8.5f, FontWeight.SemiBold), maxLines = 1)
         }
         ArmedBadge(model, compact = true)
         QualityButton(model, compact = true) { ui.sheet = DesktopUi.Sheet.Quality }
-        BarButton(if (model.monitors.size > 1) "⧉" else "⋯", stringResource(R.string.dk_more), "desktop-more") { ui.sheet = DesktopUi.Sheet.More }
-        BarButton("⤢", stringResource(R.string.dk_maximise), "desktop-fit") { enterImmersive(model, ui) }
-        BarButton("⌨", stringResource(R.string.dk_keyboard), "desktop-keyboard", active = ui.keyboard) { ui.keyboard = !ui.keyboard }
+        MoreButton(model, 36.dp) { ui.sheet = DesktopUi.Sheet.More }
+        RailButton("arrow.up.left.and.arrow.down.right", stringResource(R.string.dk_maximise), "desktop-fit") { enterImmersive(model, ui) }
+        RailButton(if (ui.keyboard) "keyboard.chevron.compact.down" else "keyboard", stringResource(R.string.dk_keyboard), "desktop-keyboard", active = ui.keyboard) { ui.keyboard = !ui.keyboard }
     }
 }
 
+/** `railButton`: a 36-point circle; the active one is filled with the accent and white. */
 @Composable
-private fun BarButton(glyph: String, label: String, tag: String, active: Boolean = false, onClick: () -> Unit) {
-    Box(Modifier.size(34.dp)
-        .then(if (active) Modifier.background(Tone.accent.copy(alpha = 0.18f), CircleShape) else Modifier)
-        .clickable(onClick = onClick).testTag(tag).semantics { contentDescription = label }, contentAlignment = Alignment.Center) {
-        Text(glyph, color = if (active) Tone.accent else Tone.foreground.copy(alpha = 0.9f), fontSize = 17.sp)
+private fun RailButton(symbol: String, label: String, tag: String, active: Boolean = false, onClick: () -> Unit) {
+    Box(Modifier.size(36.dp).background(if (active) Tone.accent else Color.Transparent, CircleShape).plainClick(label = label, onClick = onClick).testTag(tag),
+        contentAlignment = Alignment.Center) {
+        SfIcon(symbol, 15.5f, if (active) Color.White else Tone.foreground.copy(alpha = 0.9f))
+    }
+}
+
+/** `barButton`: a 30 by 34 hit area, the symbol in the accent while active. */
+@Composable
+private fun BarButton(symbol: String, label: String, tag: String, active: Boolean = false, onClick: () -> Unit) {
+    Box(Modifier.size(width = 30.dp, height = 34.dp).plainClick(label = label, onClick = onClick).testTag(tag), contentAlignment = Alignment.Center) {
+        SfIcon(symbol, 15.5f, if (active) Tone.accent else Tone.foreground.copy(alpha = 0.9f))
+    }
+}
+
+/** `moreMenu`: `display.2` with several monitors, else `ellipsis.circle`, 16 medium in a [width] by 34 box. */
+@Composable
+private fun MoreButton(model: RemoteDesktopModel, width: Dp, onClick: () -> Unit) {
+    Box(Modifier.size(width = width, height = 34.dp).plainClick(label = stringResource(R.string.dk_more), onClick = onClick).testTag("desktop-more"), contentAlignment = Alignment.Center) {
+        SfIcon(if (model.monitors.size > 1) "display.2" else "ellipsis.circle", 16f, Tone.foreground.copy(alpha = 0.9f))
     }
 }
 
@@ -416,10 +445,17 @@ private fun ArmedBadge(model: RemoteDesktopModel, compact: Boolean) {
     LaunchedEffect(Unit) { while (true) { armed = model.controls.armed(nowSeconds()); delay(200) } }
     if (armed.isEmpty()) return
     val symbols = armed.joinToString("") { symbol(it) }
-    Box(Modifier.background(Tone.accent, RoundedCornerShape(50)).testTag("desktop-armed")
-        .semantics { contentDescription = "Modifier armed" }
-        .padding(horizontal = if (compact) 4.dp else 9.dp, vertical = 4.dp)) {
-        Text(if (compact) symbols else "$symbols…", color = Color.White, fontSize = if (compact) 11.sp else 15.sp, fontWeight = FontWeight.SemiBold)
+    val label = stringResource(R.string.dk_modifier_armed)
+    if (compact) {
+        Box(Modifier.size(width = 34.dp, height = 22.dp).background(Tone.accent, CircleShape).testTag("desktop-armed").semantics { contentDescription = label },
+            contentAlignment = Alignment.Center) {
+            Text(symbols, color = Color.White, style = VibeType.system(11f, FontWeight.Bold), maxLines = 1)
+        }
+        return
+    }
+    Box(Modifier.background(Tone.accent, CircleShape).testTag("desktop-armed").semantics { contentDescription = label }
+        .padding(horizontal = 9.dp, vertical = 4.dp)) {
+        Text("$symbols…", color = Color.White, style = VibeType.system(15f, FontWeight.SemiBold))
     }
 }
 
@@ -444,27 +480,29 @@ private fun tierBadge(tier: RemoteDesktopSession.QualityTier?) = when (tier) {
 private fun QualityButton(model: RemoteDesktopModel, compact: Boolean, onClick: () -> Unit) {
     val auto = model.quality == RemoteDesktopSession.QualityMode.Auto
     val tier = model.activeTier ?: model.quality.fixedTier
+    val label = stringResource(R.string.dk_clarity)
     if (compact) {
-        Box(Modifier.size(36.dp).border(0.8.dp, Tone.border, CircleShape).clickable(onClick = onClick).testTag("desktop-quality"),
-            contentAlignment = Alignment.Center) {
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                Text(tierBadge(tier), color = Tone.foreground, fontSize = 10.sp, fontWeight = FontWeight.Bold)
-                if (auto) Text(stringResource(R.string.quality_auto), color = Tone.accent, fontSize = 7.sp, fontWeight = FontWeight.SemiBold)
-            }
+        Column(Modifier.size(36.dp).background(Tone.surface, CircleShape).border(0.8.dp, Tone.border, CircleShape)
+            .plainClick(label = label, onClick = onClick).padding(horizontal = 2.dp).testTag("desktop-quality"),
+            horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(1.dp, Alignment.CenterVertically)) {
+            Text(tierBadge(tier), color = Tone.foreground, style = VibeType.system(10f, FontWeight.Bold), maxLines = 1)
+            if (auto) Text(stringResource(R.string.quality_auto), color = Tone.accent, style = VibeType.system(7.5f, FontWeight.SemiBold), maxLines = 1)
         }
         return
     }
-    val label = if (auto) stringResource(R.string.dk_auto_short, tierShort(tier)) else tierShort(tier)
-    Row(Modifier.background(Tone.elevated, RoundedCornerShape(50)).clickable(onClick = onClick)
-        .padding(horizontal = 8.dp, vertical = 5.dp).testTag("desktop-quality").semantics { contentDescription = "Clarity" },
-        verticalAlignment = Alignment.CenterVertically) {
-        Text(label, color = Tone.foreground, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
-        Text(" ▾", color = Tone.muted, fontSize = 8.sp)
+    val text = if (auto) stringResource(R.string.dk_auto_short, tierShort(tier)) else tierShort(tier)
+    Row(Modifier.background(Tone.elevated, CircleShape).border(0.8.dp, Tone.border, CircleShape).plainClick(label = label, onClick = onClick)
+        .padding(horizontal = 8.dp, vertical = 5.dp).testTag("desktop-quality"),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+        Text(text, color = Tone.foreground, style = VibeType.system(11f, FontWeight.SemiBold), maxLines = 1)
+        SfIcon("chevron.down", 8f, Tone.muted)
     }
 }
 
+/** The way back from the maximised view: a 38-point circle at the top right that dims after a while and can be dragged. */
 @Composable
 private fun RestoreButton(ui: DesktopUi) {
+    val light = Hub.colors.isLight
     var dimmed by remember { mutableStateOf(false) }
     var offset by remember { mutableStateOf(Offset.Zero) }
     LaunchedEffect(dimmed, offset) { if (!dimmed) { delay(2200); dimmed = true } }
@@ -474,19 +512,21 @@ private fun RestoreButton(ui: DesktopUi) {
         val maxX = constraints.maxWidth.toFloat()
         val maxY = constraints.maxHeight.toFloat()
         val d = LocalDensity.current.density
-        Box(Modifier.align(Alignment.TopEnd).padding(top = 6.dp, end = 12.dp)
+        Box(Modifier.align(Alignment.TopEnd).padding(top = if (ui.landscape) 10.dp else 6.dp, end = 12.dp)
             .offset { IntOffset(offset.x.toInt(), offset.y.toInt()) }
             .alpha(alpha.value)
-            .size(38.dp).background(Tone.elevated.copy(alpha = 0.72f), CircleShape).border(1.dp, Tone.border, CircleShape)
+            .size(38.dp)
+            .vibeShadow(VibeShadowSpec(Color.Black.copy(alpha = 0.16f), Color.Black.copy(alpha = 0.45f), 8.dp, y = 2.dp), light, CircleShape)
+            .background(Tone.elevated.copy(alpha = if (light) 0.88f else 0.72f), CircleShape).border(1.dp, Tone.border, CircleShape)
             .pointerInput(Unit) {
                 detectDragGestures(onDragStart = { dimmed = false }) { change, drag ->
                     change.consume()
                     offset = Offset((offset.x + drag.x).coerceIn(-(maxX - 68 * d), 0f), (offset.y + drag.y).coerceIn(0f, maxY - 68 * d))
                 }
             }
-            .clickable { ui.immersive = false; ui.request(Reveal.Fit) }
-            .testTag("desktop-restore").semantics { contentDescription = "Restore" }, contentAlignment = Alignment.Center) {
-            Text("⤡", color = Tone.foreground, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+            .plainClick(label = stringResource(R.string.dk_restore)) { ui.immersive = false; ui.request(Reveal.Fit) }
+            .testTag("desktop-restore"), contentAlignment = Alignment.Center) {
+            SfIcon("arrow.down.right.and.arrow.up.left", 15f, Tone.foreground)
         }
     }
 }
@@ -506,26 +546,33 @@ private fun ScreenLayer(model: RemoteDesktopModel, ui: DesktopUi, connected: Boo
         model.toast?.let { Pill(it, Modifier.align(Alignment.BottomCenter).padding(bottom = 70.dp).testTag("desktop-refused")) }
         val pause = model.videoPause
         if (pause != null && pause.reason != "user-stopped" && notice == null && streaming)
-            Pill("▣ " + stringResource(if (pause.retryIn == null) R.string.dk_image_mode else R.string.dk_image_mode_back),
-                Modifier.align(Alignment.BottomStart).padding(12.dp).testTag("desktop-image-mode"), small = true)
+            Pill(stringResource(if (pause.retryIn == null) R.string.dk_image_mode else R.string.dk_image_mode_back),
+                Modifier.align(Alignment.BottomStart).padding(12.dp).testTag("desktop-image-mode"), small = true, icon = "photo")
         if (ui.composing.isNotEmpty()) Pill(ui.composing, Modifier.align(Alignment.BottomCenter).padding(bottom = 64.dp).testTag("desktop-composing"), mono = true)
         if (ui.zoomedIn && notice == null && streaming) {
             Box(Modifier.align(Alignment.BottomEnd).padding(12.dp).size(38.dp)
-                .background(Tone.elevated.copy(alpha = 0.72f), CircleShape).border(0.8.dp, Tone.border, CircleShape)
-                .clickable { ui.request(if (ui.immersive) Reveal.Fill else Reveal.Fit) }
-                .testTag("desktop-whole-screen").semantics { contentDescription = "Whole screen" }, contentAlignment = Alignment.Center) {
-                Text("⤡", color = Tone.foreground, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                .background(Tone.elevated.copy(alpha = if (Hub.colors.isLight) 0.88f else 0.72f), CircleShape).border(0.8.dp, Tone.border, CircleShape)
+                .plainClick(label = stringResource(R.string.dk_whole_screen)) { ui.request(if (ui.immersive) Reveal.Fill else Reveal.Fit) }
+                .testTag("desktop-whole-screen"), contentAlignment = Alignment.Center) {
+                SfIcon("arrow.down.right.and.arrow.up.left.rectangle", 15f, Tone.foreground)
             }
         }
     }
 }
-
+/** The capsules over the picture (`.background(.thinMaterial, in: Capsule())`): a refusal toast, the image mode hint, the composing preview. */
 @Composable
-private fun Pill(text: String, modifier: Modifier, small: Boolean = false, mono: Boolean = false) {
-    Box(modifier.background(Color(0xCC2A2D33), RoundedCornerShape(50))
-        .padding(horizontal = if (small) 10.dp else 12.dp, vertical = if (small) 5.dp else 7.dp)) {
-        Text(text, color = Tone.foreground, fontSize = if (mono) 20.sp else if (small) 12.sp else 13.sp,
-            fontWeight = FontWeight.Medium, fontFamily = if (mono) FontFamily.Monospace else null)
+private fun Pill(text: String, modifier: Modifier, small: Boolean = false, mono: Boolean = false, icon: String? = null) {
+    val light = Hub.colors.isLight
+    Row(modifier.background(VibeMaterial.color(VibeMaterial.Thickness.Thin, light), CircleShape)
+        .padding(horizontal = if (mono) 14.dp else if (small) 10.dp else 12.dp, vertical = if (mono) 8.dp else if (small) 5.dp else 7.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+        val style = when {
+            mono -> VibeType.title3.monospaced()
+            small -> VibeType.caption.copy(fontWeight = FontWeight.Medium)
+            else -> VibeType.footnote.copy(fontWeight = FontWeight.Medium)
+        }
+        if (icon != null) SfIcon(icon, if (small) 12f else 13f, Tone.foreground)
+        Text(text, color = Tone.foreground, style = style)
     }
 }
 
@@ -563,8 +610,8 @@ private fun NoticeOverlay(notice: Notice, retry: () -> Unit) {
         contentAlignment = Alignment.Center) {
         when (notice) {
             Notice.Connecting, Notice.StillWaiting, Notice.Reconnecting -> Loader(notice)
-            Notice.NothingArrived -> Card("🖵", stringResource(R.string.dk_nothing_title), stringResource(R.string.dk_nothing_detail), null, retry)
-            is Notice.Refused -> Card("⚠", stringResource(R.string.dk_refused_title), stringResource(R.string.dk_refused_detail), notice.text, retry)
+            Notice.NothingArrived -> Card("lock.display", stringResource(R.string.dk_nothing_title), stringResource(R.string.dk_nothing_detail), null, retry)
+            is Notice.Refused -> Card("exclamationmark.triangle", stringResource(R.string.dk_refused_title), stringResource(R.string.dk_refused_detail), notice.text, retry)
         }
     }
 }
@@ -580,42 +627,49 @@ private fun Loader(notice: Notice) {
     }
     Column(Modifier.padding(horizontal = 24.dp).testTag("desktop-status"), horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Text(text, color = Tone.foreground.copy(alpha = 0.86f), fontSize = 14.sp, fontWeight = FontWeight.Medium, maxLines = 1)
+        Text(text, color = Tone.foreground.copy(alpha = 0.86f), style = VibeType.system(14f, FontWeight.Medium), maxLines = 1)
         val fraction = minOf(0.88f, 0.16f + 0.72f * (1 - exp(-elapsed / 4.0f)))
-        LinearProgressIndicator(progress = { fraction }, modifier = Modifier.width(156.dp).height(2.5.dp), color = Tone.accent, trackColor = Tone.border)
+        CalmProgressTrack(Modifier.width(156.dp), 2.5.dp, fraction)
     }
 }
 
 @Composable
-private fun Card(glyph: String, title: String, detail: String, extra: String?, retry: () -> Unit) {
-    M3Surface(Modifier.widthIn(max = 380.dp).padding(24.dp), shape = ContinuousShape(16.dp), color = Tone.elevated.copy(alpha = 0.96f)) {
-        Column(Modifier.padding(22.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Column(Modifier.testTag("desktop-status"), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text(glyph, color = Tone.muted, fontSize = 34.sp)
-                Text(title, color = Tone.foreground, fontWeight = FontWeight.SemiBold, fontSize = 17.sp, textAlign = TextAlign.Center)
-                Text(detail, color = Tone.muted, fontSize = 15.sp, textAlign = TextAlign.Center)
-                if (!extra.isNullOrEmpty()) Text(extra, color = Tone.muted, fontSize = 13.sp, textAlign = TextAlign.Center)
-            }
-            Button(onClick = retry, modifier = Modifier.testTag("desktop-retry")) { Text(stringResource(R.string.dk_try_again)) }
+private fun Card(symbol: String, title: String, detail: String, extra: String?, retry: () -> Unit) {
+    val light = Hub.colors.isLight
+    val secondary = ToolsSystem.secondaryLabel(light)
+    // `.padding(22).frame(maxWidth: 380).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16)).padding(24)`
+    Column(Modifier.padding(24.dp).widthIn(max = 380.dp).background(VibeMaterial.color(VibeMaterial.Thickness.Regular, light), RoundedCornerShape(16.dp)).padding(22.dp),
+        horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Column(Modifier.testTag("desktop-status"), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            SfIcon(symbol, 38f, secondary)
+            Text(title, color = Tone.foreground, style = VibeType.headline, textAlign = TextAlign.Center)
+            Text(detail, color = secondary, style = VibeType.subheadline, textAlign = TextAlign.Center)
+            if (!extra.isNullOrEmpty()) Text(extra, color = secondary, style = VibeType.footnote, textAlign = TextAlign.Center)
         }
+        ToolsProminentButton(stringResource(R.string.dk_try_again), retry, Modifier.testTag("desktop-retry"))
     }
 }
 
 @Composable
 private fun AccessibilityBanner(model: RemoteDesktopModel, modifier: Modifier) {
     val view = LocalView.current
+    val light = Hub.colors.isLight
+    val orange = VibeSystemColors.orange.of(light)
+    val shape = ContinuousShape(14.dp)
     Row(modifier.padding(horizontal = 12.dp).padding(top = 8.dp)
-        .background(Tone.elevated.copy(alpha = 0.96f), ContinuousShape(14.dp))
-        .border(0.9.dp, Color(0xFFFF9500).copy(alpha = 0.45f), ContinuousShape(14.dp))
+        .vibeShadow(VibeShadowSpec(Color.Black.copy(alpha = 0.22f), Color.Black.copy(alpha = 0.22f), 10.dp, y = 4.dp), light, shape)
+        .background(VibeMaterial.color(VibeMaterial.Thickness.Regular, light), shape)
+        .border(0.9.dp, orange.copy(alpha = 0.45f), shape)
         .padding(horizontal = 12.dp, vertical = 8.dp).testTag("desktop-accessibility-banner"),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text("🛡", color = Color(0xFFFF9500), fontSize = 13.sp)
-        Text(stringResource(R.string.dk_ax_banner), color = Tone.foreground, fontSize = 12.sp, fontWeight = FontWeight.Medium,
-            maxLines = 2, modifier = Modifier.weight(1f, fill = false))
-        Box(Modifier.background(Tone.accent, RoundedCornerShape(50)).clickable {
+        SfIcon("lock.shield.fill", 13f, orange)
+        Text(stringResource(R.string.dk_ax_banner), color = Tone.foreground, style = VibeType.system(12f, FontWeight.Medium),
+            maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+        Spacer(Modifier.width(4.dp))
+        Box(Modifier.background(Tone.accent, CircleShape).plainClick {
             view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP); model.requestMacAccessibility()
         }.padding(horizontal = 10.dp, vertical = 5.dp).testTag("desktop-open-mac-accessibility")) {
-            Text(stringResource(R.string.dk_open_mac_settings), color = Color.White, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
+            Text(stringResource(R.string.dk_open_mac_settings), color = Color.White, style = VibeType.system(11.5f, FontWeight.SemiBold), maxLines = 1)
         }
     }
 }
@@ -655,6 +709,8 @@ private fun Picture(model: RemoteDesktopModel, ui: DesktopUi, capW: Float, capH:
     var outline by remember { mutableStateOf<DesktopRect?>(null) }
     var pulse by remember { mutableStateOf<Offset?>(null) }
     val pulseAnim = remember { Animatable(0f) }
+    val outlineFade = remember { Animatable(1f) }
+    val blue = VibeSystemColors.blue.of(Hub.colors.isLight)
     val scope = rememberCoroutineScope()
 
     fun clampPan(p: Offset, z: Float): Offset {
@@ -698,8 +754,11 @@ private fun Picture(model: RemoteDesktopModel, ui: DesktopUi, capW: Float, capH:
                 val scale = geometry.scaleForTarget(r.rect, absolute(zoom))
                 val anchor = DesktopZoom.Point(viewW / d / 2.0, viewH / d / 2.0)
                 moveTo(scale, geometry.offset(DesktopZoom.Point(r.x, r.y), anchor, scale))
+                outlineFade.snapTo(1f)
                 outline = r.rect ?: DesktopRect(r.x - 1, r.y - 1, 2.0, 2.0)
-                delay(1350)
+                // The frame stays 0.9 s, then fades over 0.4 s (`showTarget`).
+                delay(900)
+                outlineFade.animateTo(0f, tween(400))
                 outline = null
             }
             is Reveal.Typing -> {
@@ -938,8 +997,9 @@ private fun Picture(model: RemoteDesktopModel, ui: DesktopUi, capW: Float, capH:
                 val tl = pointOf(r.x, r.y)
                 val br = pointOf(r.x + r.width, r.y + r.height)
                 val out = 3.dp.toPx()
-                drawRoundRect(Color(0xFF0A84FF), Offset(tl.x - out, tl.y - out), Size(br.x - tl.x + 2 * out, br.y - tl.y + 2 * out),
-                    CornerRadius(6.dp.toPx()), style = Stroke(2.dp.toPx()))
+                val boxH = br.y - tl.y + 2 * out
+                drawRoundRect(blue.copy(alpha = outlineFade.value), Offset(tl.x - out, tl.y - out), Size(br.x - tl.x + 2 * out, boxH),
+                    CornerRadius(minOf(6.dp.toPx(), boxH / 2)), style = Stroke(2.dp.toPx()))
             }
             pulse?.let { p ->
                 val s = 0.45f + 0.9f * pulseAnim.value
@@ -963,15 +1023,19 @@ private fun relative(from: Pair<Double, Double>, delta: Offset, dt: Double, show
     return x to y
 }
 
-/** A Mac-style arrow: black with a white outline, tip at the origin. */
+/** The iPhone's pointer: black with a white outline and a soft shadow, tip at the origin; its path is in points (dp). */
 private fun DrawScope.drawPointer(density: Float) {
-    val u = density * 0.85f
+    val u = density
     val path = Path().apply {
-        moveTo(0f, 0f); lineTo(0f, 21 * u); lineTo(5 * u, 16.5f * u); lineTo(8.5f * u, 24 * u); lineTo(11.5f * u, 22.5f * u)
-        lineTo(8 * u, 15.5f * u); lineTo(14.5f * u, 15.5f * u); close()
+        moveTo(0f, 0f); lineTo(0f, 17.5f * u); lineTo(4.3f * u, 13.4f * u); lineTo(7.4f * u, 20.6f * u); lineTo(10.2f * u, 19.3f * u)
+        lineTo(7.1f * u, 12.2f * u); lineTo(12.6f * u, 12.2f * u); close()
     }
-    translate(0.5f * density, 1.5f * density) { drawPath(path, Color.Black.copy(alpha = 0.45f), style = Stroke(2.6f * density, join = StrokeJoin.Round)) }
-    drawPath(path, Color.White, style = Stroke(2.6f * density, join = StrokeJoin.Round))
+    translate(0.5f * density, 1.5f * density) {
+        drawPath(path, Color.Black.copy(alpha = 0.45f), style = Stroke(2.6f * density, cap = StrokeCap.Round, join = StrokeJoin.Round))
+        drawPath(path, Color.Black.copy(alpha = 0.45f))
+    }
+    drawPath(path, Color.White, style = Stroke(2.6f * density, cap = StrokeCap.Round, join = StrokeJoin.Round))
+    drawPath(path, Color.White)
     drawPath(path, Color.Black)
 }
 
@@ -1026,7 +1090,7 @@ private fun KeyRow(model: RemoteDesktopModel) {
     val shortcut = if (model.controlShortcuts) Key.Control else Key.Command
     val mark = if (model.controlShortcuts) "⌃" else "⌘"
     Column(Modifier.fillMaxWidth().background(Tone.surface)) {
-        HorizontalDivider(thickness = 0.5.dp, color = Tone.border)
+        Box(Modifier.fillMaxWidth().height(0.5.dp).background(Tone.border))
         Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 10.dp, vertical = 6.dp)
             .testTag("desktop-keys"), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             KeyCap("Esc", "key-escape") { key("escape") }
@@ -1035,10 +1099,10 @@ private fun KeyRow(model: RemoteDesktopModel) {
             KeyCap("Cmd", "key-command", Key.Command in armed) { toggle(Key.Command) }
             KeyCap("Opt", "key-alt", Key.Alt in armed) { toggle(Key.Alt) }
             KeyCap("Shift", "key-shift", Key.Shift in armed) { toggle(Key.Shift) }
-            KeyCap("←", "key-left") { key("left") }
-            KeyCap("↑", "key-up") { key("up") }
-            KeyCap("↓", "key-down") { key("down") }
-            KeyCap("→", "key-right") { key("right") }
+            KeyCap("arrow.left", "key-left", symbol = true) { key("left") }
+            KeyCap("arrow.up", "key-up", symbol = true) { key("up") }
+            KeyCap("arrow.down", "key-down", symbol = true) { key("down") }
+            KeyCap("arrow.right", "key-right", symbol = true) { key("right") }
             KeyCap("Enter", "key-enter") { key("enter") }
             KeyCap(stringResource(R.string.dk_copy) + " ${mark}C", "key-copy-c") { key("c", listOf(shortcut)) }
             KeyCap(stringResource(R.string.dk_paste) + " ${mark}V", "key-copy-v") { key("v", listOf(shortcut)) }
@@ -1051,14 +1115,16 @@ private fun KeyRow(model: RemoteDesktopModel) {
     }
 }
 
+/** `keyCap`: 14 medium, at least 40 by 34, radius 7 (a plain rounded rectangle), the accent while armed. */
 @Composable
-private fun KeyCap(label: String, tag: String, active: Boolean = false, onClick: () -> Unit) {
-    val shape = ContinuousShape(7.dp)
+private fun KeyCap(label: String, tag: String, active: Boolean = false, symbol: Boolean = false, onClick: () -> Unit) {
+    val shape = RoundedCornerShape(7.dp)
+    val color = if (active) Color.White else Tone.foreground
     Box(Modifier.heightIn(min = 34.dp).widthIn(min = 40.dp)
         .background(if (active) Tone.accent else Tone.elevated, shape)
         .then(if (active) Modifier else Modifier.border(0.8.dp, Tone.border, shape))
-        .clickable(onClick = onClick).padding(horizontal = 11.dp).testTag(tag), contentAlignment = Alignment.Center) {
-        Text(label, color = if (active) Color.White else Tone.foreground, fontSize = 14.sp, fontWeight = FontWeight.Medium, maxLines = 1)
+        .plainClick(onClick = onClick).padding(horizontal = 11.dp).testTag(tag), contentAlignment = Alignment.Center) {
+        if (symbol) SfIcon(label, 14f, color) else Text(label, color = color, style = VibeType.system(14f, FontWeight.Medium), maxLines = 1)
     }
 }
 
@@ -1100,93 +1166,77 @@ private fun HiddenKeyboard(model: RemoteDesktopModel, ui: DesktopUi) {
 
 // MARK: - Sheets
 
-@OptIn(ExperimentalMaterial3Api::class)
+/** The three menus of the screen are `VibeMenuSheet`s, as on the iPhone: Clarity, More actions and Windows. */
 @Composable
 private fun Sheets(model: RemoteDesktopModel, ui: DesktopUi) {
-    val sheet = ui.sheet ?: return
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
-    var windows by remember { mutableStateOf<List<DesktopWindow>?>(null) }
-    ModalBottomSheet(onDismissRequest = { ui.sheet = null }, containerColor = Tone.surface) {
-        Column(Modifier.fillMaxWidth().padding(bottom = 24.dp)) {
-            when (sheet) {
-                DesktopUi.Sheet.Quality -> {
-                    SheetTitle(stringResource(R.string.dk_clarity))
-                    for (mode in RemoteDesktopSession.QualityMode.entries) {
-                        val title = if (mode == RemoteDesktopSession.QualityMode.Auto) stringResource(R.string.quality_auto) + " (" + tierShort(model.activeTier) + ")"
-                        else stringResource(qualityLabel(mode))
-                        SheetItem(title, selected = mode == model.quality, tag = "desktop-quality-${mode.wire}") { model.chooseQuality(mode); ui.sheet = null }
-                    }
-                    HorizontalDivider(color = Tone.border)
-                    SheetItem(stringResource(R.string.dk_show_stats), selected = model.showsStats, tag = "desktop-stats") { model.chooseStats(!model.showsStats) }
+    var windows by remember { mutableStateOf<List<DesktopWindow>>(emptyList()) }
+    val sheet = ui.sheet ?: return
+    fun icon(name: String) = ToolsIcons.sf(name)
+    val spec = when (sheet) {
+        DesktopUi.Sheet.Quality -> {
+            fun item(mode: RemoteDesktopSession.QualityMode, title: String, symbol: String) =
+                MenuItem(id = "desktop-quality-${mode.wire}", title = title, icon = icon(symbol), selected = mode == model.quality) { model.chooseQuality(mode) }
+            MenuSpec(
+                title = stringResource(R.string.dk_clarity), icon = icon("sparkles.tv"),
+                sections = listOf(
+                    MenuSection("quality", listOf(
+                        item(RemoteDesktopSession.QualityMode.Auto, stringResource(R.string.quality_auto) + " (" + tierShort(model.activeTier) + ")", "wand.and.stars"),
+                        item(RemoteDesktopSession.QualityMode.Ultra, stringResource(R.string.quality_ultra), "4k.tv"),
+                        item(RemoteDesktopSession.QualityMode.High, stringResource(R.string.quality_high), "tv"),
+                        item(RemoteDesktopSession.QualityMode.Standard, stringResource(R.string.quality_standard), "rectangle.on.rectangle"),
+                        item(RemoteDesktopSession.QualityMode.Smooth, stringResource(R.string.quality_smooth), "bolt"),
+                    )),
+                    MenuSection("stats", listOf(
+                        MenuItem("desktop-stats", stringResource(R.string.dk_show_stats), icon = icon("gauge.with.dots.needle.67percent"), selected = model.showsStats) { model.chooseStats(!model.showsStats) },
+                    )),
+                ),
+            )
+        }
+        DesktopUi.Sheet.More -> {
+            val sections = mutableListOf<MenuSection>()
+            if (model.monitors.size > 1) sections += MenuSection("monitors", title = stringResource(R.string.dk_monitors), items = model.monitors.map { m ->
+                MenuItem("desktop-monitor-${m.index}", m.name.ifEmpty { "#${m.index + 1}" }, subtitle = if (m.width > 0 && m.height > 0) "${m.width}×${m.height}" else null,
+                    icon = icon("display"), selected = m.index == model.activeMonitor) { model.selectMonitor(m.index) }
+            })
+            sections += MenuSection("fit", listOf(MenuItem("desktop-fit-window", stringResource(R.string.dk_fit), icon = icon("viewfinder")) { ui.request(Reveal.Fit) }))
+            val view = mutableListOf<MenuItem>()
+            if (model.screen?.assist != null) view += MenuItem("desktop-windows", stringResource(R.string.dk_windows_item), icon = icon("macwindow.on.rectangle")) {
+                scope.launch {
+                    val list = model.windows()
+                    if (list == null) model.showToast(context.getString(R.string.dk_no_windows)) else { windows = list; ui.sheet = DesktopUi.Sheet.Windows }
                 }
-                DesktopUi.Sheet.More -> {
-                    SheetTitle(stringResource(R.string.dk_more_actions))
-                    if (model.monitors.size > 1) {
-                        Text(stringResource(R.string.dk_monitors), color = Tone.muted, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 20.dp, vertical = 6.dp))
-                        for (m in model.monitors) SheetItem(m.name.ifEmpty { "#${m.index + 1}" },
-                            subtitle = if (m.width > 0 && m.height > 0) "${m.width}×${m.height}" else null,
-                            selected = m.index == model.activeMonitor, tag = "desktop-monitor-${m.index}") { model.selectMonitor(m.index); ui.sheet = null }
-                        HorizontalDivider(color = Tone.border)
-                    }
-                    SheetItem(stringResource(R.string.dk_fit), tag = "desktop-fit-window") { ui.request(Reveal.Fit); ui.sheet = null }
-                    if (model.screen?.assist != null) SheetItem(stringResource(R.string.dk_windows_item), tag = "desktop-windows") {
-                        windows = null
-                        ui.sheet = DesktopUi.Sheet.Windows
-                        scope.launch {
-                            val list = model.windows()
-                            if (list == null) { ui.sheet = null; model.showToast(context.getString(R.string.dk_no_windows)) } else windows = list
-                        }
-                    }
-                    SheetItem(stringResource(R.string.dk_auto_zoom), selected = model.autoZoom, tag = "desktop-auto-zoom") { model.chooseAutoZoom(!model.autoZoom) }
-                    SheetItem(stringResource(R.string.dk_select_all_copy), tag = "desktop-select-all-copy") { model.selectAllAndCopy(); ui.sheet = null }
+            }
+            view += MenuItem("desktop-auto-zoom", stringResource(R.string.dk_auto_zoom), icon = icon("plus.magnifyingglass"), selected = model.autoZoom) { model.chooseAutoZoom(!model.autoZoom) }
+            sections += MenuSection("view", view)
+            sections += MenuSection("copy", listOf(MenuItem("desktop-select-all-copy", stringResource(R.string.dk_select_all_copy), icon = icon("doc.on.doc")) { model.selectAllAndCopy() }))
+            MenuSpec(title = stringResource(R.string.dk_more_actions), icon = icon(if (model.monitors.size > 1) "display.2" else "ellipsis.circle"), sections = sections)
+        }
+        DesktopUi.Sheet.Windows -> {
+            val items = windows.map { w ->
+                val untitled = w.title.isEmpty()
+                val subtitle = when {
+                    !untitled -> if (w.isMinimized) stringResource(R.string.dk_app_minimised, w.app) else w.app
+                    w.isMinimized -> stringResource(R.string.dk_minimised)
+                    else -> null
                 }
-                DesktopUi.Sheet.Windows -> {
-                    SheetTitle(stringResource(R.string.dk_windows))
-                    val list = windows
-                    if (list == null) LinearProgressIndicator(Modifier.fillMaxWidth().padding(20.dp), color = Tone.accent)
-                    else LazyColumn(Modifier.heightIn(max = 480.dp)) {
-                        items(list, key = { it.id }) { w ->
-                            val untitled = w.title.isEmpty()
-                            val subtitle = when {
-                                !untitled -> if (w.isMinimized) stringResource(R.string.dk_app_minimised, w.app) else w.app
-                                w.isMinimized -> stringResource(R.string.dk_minimised)
-                                else -> null
-                            }
-                            SheetItem(if (untitled) w.app else w.title, subtitle = subtitle, tag = "desktop-window-${w.id}") {
-                                ui.sheet = null
-                                scope.launch {
-                                    val shown = model.show(w)
-                                    if (shown == null) model.showToast(context.getString(R.string.dk_window_not_front))
-                                    else {
-                                        if (shown.first != model.activeMonitor) model.selectMonitor(shown.first)
-                                        ui.request(Reveal.Window(shown.second))
-                                    }
-                                }
-                            }
+                MenuItem("desktop-window-${w.id}", if (untitled) w.app else w.title, subtitle = subtitle,
+                    icon = icon(if (w.isMinimized) "menubar.dock.rectangle" else "macwindow")) {
+                    scope.launch {
+                        val shown = model.show(w)
+                        if (shown == null) model.showToast(context.getString(R.string.dk_window_not_front))
+                        else {
+                            if (shown.first != model.activeMonitor) model.selectMonitor(shown.first)
+                            ui.request(Reveal.Window(shown.second))
                         }
                     }
                 }
             }
+            MenuSpec(title = stringResource(R.string.dk_windows), icon = icon("macwindow.on.rectangle"), sections = listOf(MenuSection("windows", items)))
         }
     }
-}
-
-@Composable
-private fun SheetTitle(text: String) {
-    Text(text, color = Tone.foreground, fontSize = 17.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp))
-}
-
-@Composable
-private fun SheetItem(title: String, subtitle: String? = null, selected: Boolean = false, tag: String, onClick: () -> Unit) {
-    Row(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 20.dp, vertical = 12.dp).testTag(tag),
-        verticalAlignment = Alignment.CenterVertically) {
-        Column(Modifier.weight(1f)) {
-            Text(title, color = Tone.foreground, fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            subtitle?.let { Text(it, color = Tone.muted, fontSize = 13.sp, maxLines = 1) }
-        }
-        if (selected) Text("✓", color = Tone.accent, fontSize = 16.sp, fontWeight = FontWeight.Bold)
-    }
+    VibeMenuSheet(spec, onDismiss = { ui.sheet = null })
 }
 
 private fun qualityLabel(mode: RemoteDesktopSession.QualityMode) = when (mode) {

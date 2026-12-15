@@ -255,7 +255,7 @@ The agent icons (Claude, Codex, Gemini, Kimi and the others) are the iPhone's ow
 
 ## 5. Screens: iPhone file to Android file
 
-Status column: `[ ]` not yet checked side by side, `[~]` phase 1 touched it (logo, font, corners, name), `[x]` matches the iPhone (set in phase 2 with screenshots of both). Phase 1 moved the whole app onto the shared layer (font, corner shape, name, logos), so every row has the same base; what is left per screen is layout, sizes, icons and wording against the iPhone source.
+Status column: `[ ]` not yet checked side by side, `[~]` phase 1 touched it (logo, font, corners, name), `[x]` matches the iPhone (set in phase 2 with screenshots of both; `[x] from source` means the numbers were taken from the SwiftUI file line by line and no screenshot of both has been compared yet). Phase 1 moved the whole app onto the shared layer (font, corner shape, name, logos), so every row has the same base; what is left per screen is layout, sizes, icons and wording against the iPhone source.
 
 | iPhone (`ios/App/Sources/...`) | What | Android (`android/app/src/main/kotlin/cc/ninevibe/android/...`) | Status | Phase 2 notes |
 |---|---|---|---|---|
@@ -288,12 +288,12 @@ Status column: `[ ]` not yet checked side by side, `[~]` phase 1 touched it (log
 | `Views/TranscriptViewerSheet.swift` | transcript | `conversation/TranscriptViewerSheet.kt` | [ ] | |
 | `Views/GlobalSessionSearchSheet.swift` | session search | `conversation/GlobalSessionSearchSheet.kt` | [ ] | |
 | `Views/QuotaDashboardSheet.swift` | Usage and Host | `conversation/UsageSheet.kt` | [ ] | |
-| `Views/FilesView.swift` | files, viewer | `files/FilesScreen.kt`, `files/FileViewer.kt` | [~] | |
-| `Views/GitView.swift`, `Views/WorkingFoldersSheet.swift` | Git, working folders | `git/GitSheet.kt`, `git/WorkingFolders.kt` | [~] | |
-| `Views/PortPageView.swift` | port page | `browser/PortPage.kt` | [~] | |
-| `Views/RemoteDesktopView.swift`, `DesktopSurface.swift`, `DesktopScrollView.swift`, `DesktopKeyInputView.swift` | remote desktop | `desktop/DesktopScreen.kt`, `TileCanvas.kt`, `DesktopVideoPlayer.kt` | [~] | the thin and regular material pills |
-| `Views/LandscapeDesktopKeyboardView.swift` | landscape keyboard | `desktop/LandscapeKeyboard.kt` | [ ] | |
-| `Views/DuoFlexComponents.swift`, `Model/DuoPostureManager.swift` | foldable layouts | `desktop/FlexLaptop.kt`, `look/FoldPolicy.kt`, `look/FoldTracker.kt` | [ ] | |
+| `Views/FilesView.swift` | files, viewer | `files/FilesScreen.kt`, `files/FileViewer.kt` | [x] from source | breadcrumb, search, recent folders, rows, loading and failure states, the viewer sheet (7). The rename/new-folder/delete dialogs are the system's (6) |
+| `Views/GitView.swift`, `Views/WorkingFoldersSheet.swift` | Git, working folders | `git/GitSheet.kt`, `git/WorkingFolders.kt` | [x] from source | sheet, header, banner, branch toolbar, changes, history, diff, branches; working folders as an inset grouped list. The folder `Menu` is a `DropdownMenu` and the delete confirmation an `AlertDialog` (6) |
+| `Views/PortPageView.swift` | port page | `browser/PortPage.kt` | [x] from source | top bar, banner, setup page. The web view itself is the system's |
+| `Views/RemoteDesktopView.swift`, `DesktopSurface.swift`, `DesktopScrollView.swift`, `DesktopKeyInputView.swift` | remote desktop | `desktop/DesktopScreen.kt`, `TileCanvas.kt`, `DesktopVideoPlayer.kt` | [x] from source | top bar, rail, restore and whole-screen buttons, key row, pills, banner, notice card, loader, the three `VibeMenuSheet`s, the pointer and the target frame. The thin and regular material pills are translucent fills (6). `TileCanvas` and `DesktopVideoPlayer` draw no chrome and are unchanged |
+| `Views/LandscapeDesktopKeyboardView.swift` | landscape keyboard | `desktop/LandscapeKeyboard.kt` | [x] from source | follows the app's look (it was a fixed dark palette); layout, key sizes (35 high), fills and shadows as in the source. The draft box is drawn text with a caret glyph, not a `UITextView` (6) |
+| `Views/DuoFlexComponents.swift`, `Model/DuoPostureManager.swift` | foldable layouts | `desktop/FlexLaptop.kt`, `look/FoldPolicy.kt`, `look/FoldTracker.kt` | [x] from source | hinge divider, shortcut row (arrow symbols), trackpad pad, button row with symbols. `FoldPolicy` constants checked against `DuoLayoutPolicy` (inner short side 560, hinge gutter 18, upper split 0.5): equal, no change. `FoldTracker` is not a view |
 
 ## 6. What cannot match the iPhone, and why
 
@@ -307,3 +307,25 @@ Status column: `[ ]` not yet checked side by side, `[~]` phase 1 touched it (log
 - **The Dynamic Island, safe areas and the home indicator** have Android counterparts (display cutout, gesture bar) that are not the same shape.
 - **Launch screen.** Android 12 and later always show the system splash screen; its icon is empty and its background is the launch colour, so the two launches look alike, but the system chooses the exit animation.
 - **Apple sign-in** is left out on Android (`android-app.md`, A11).
+
+## 7. The tools screens: remote desktop, files, Git, port page
+
+`design/ToolsParts.kt` holds what these screens draw and the shared layer does not have yet (the shared files were not touched):
+
+- `ToolsSystem`: the platform's semantic colours the screens use (`secondaryLabel`, `tertiaryLabel`, `separator`, `tertiarySystemFill`, the grouped list and sheet backgrounds). The tools screens open as sheets, and a sheet is the "elevated" level: at night `systemBackground` is `#1C1C1E` and the grouped cell `#2C2C2E`.
+- `SfIcon(name, size, tint)`: an SF Symbol drawn at SwiftUI font size N as its Material icon. A Material glyph fills 20 of its 24 box and an SF Symbol about 0.95 of its font size, so the icon box is N x 1.15 dp (`ToolsIcons.box`). Weights (`.semibold`, `.medium`) have no effect: Material icons have one weight. `4k.tv` maps to `HighQuality` (the Material set has no 4K glyph).
+- `plainClick`: `.buttonStyle(.plain)`: a hit area with no ripple and no highlight, as on the iPhone (the iPhone dims a pressed plain button only through its label).
+- `ToolsNavSheet`: a sheet with a `NavigationStack` inside (grabber 36 by 5, a 44 high bar with a 17 semibold centred title, leading and trailing items), `ToolsBarText`, `ToolsBarIcon` (44 hit area), `ToolsProminentButton` (`.borderedProminent`: capsule, 34 high, small 28), `ToolsBorderedButton`, `ToolsUnavailable` (`ContentUnavailableView`), `ToolsSegmented` (the segmented picker), `ToolsInsetGroup` and `ToolsCellDivider` (an inset grouped list), `ToolsLoader` (`TaoGeometricLoader` at mini 10, small 13, regular 17, large 24), `Modifier.toolsBox` (fill and `strokeBorder`).
+- Text uses `VibeType` (the iPhone's text styles and `VibeType.system(size, weight)` for the explicit sizes); the remote desktop's waiting bar is `CalmProgressTrack`, as on the iPhone.
+- The remote desktop's three menus (Clarity, More actions, Windows) are `VibeMenuSheet`s, as on the iPhone; they close after a choice, also for the two toggles (frame rate and delay, enlarge small targets). The test tags of the sheet rows (`desktop-quality-*`, `desktop-stats`, ...) are the ids of the menu items now.
+
+What does not match, in addition to section 6:
+
+- **System alerts, confirmation dialogs and action sheets** (delete a file, discard changes, rename, new folder, delete a working folder): `AlertDialog`; the iPhone's are UIKit controls with their own look.
+- **`Menu`** (the working folder's ellipsis menu, the files screen's menu): a `DropdownMenu` stands in for the system pop-up.
+- **List corners** of the inset grouped lists: the iOS 26 radius is not published; `VibeRadius.group` (24) is the nearest.
+- **Bordered and prominent buttons, the segmented control**: drawn by hand to the system's sizes (34 and 28 high, 32 high); the platform's own metrics move a little with Dynamic Type and the OS version.
+- **The landscape keyboard's draft box** is a `UITextView` on the iPhone (caret, selection handles, the edit menu, scrolling): here it is drawn text with a caret glyph; paste and clear work, selection does not.
+- **Press feedback**: the iPhone has none on plain buttons; Android shows none either (no ripple), but its sheets and dialogs keep the system's.
+- **Pointer shadow** is a second, offset, translucent copy of the pointer without the iPhone's 2 point blur.
+- `shared/tools/gen-android-strings.mjs` does not know `values/strings_tools.xml` (and the Chinese file): it regenerates `strings.xml` only and leaves them alone. They hold one string (`fl_case_sensitive`, the accessibility label of the "Aa" toggle); the 22 other languages fall back to English for it.
