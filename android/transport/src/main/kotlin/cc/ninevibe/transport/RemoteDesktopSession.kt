@@ -38,14 +38,13 @@ class RemoteDesktopSession(
     private val timing: Timing = Timing(),
 ) {
     sealed class State {
-        object Idle : State()
+        object Idle : State() { override fun toString() = "Idle" }
         /** Asked to stream; nothing has been drawn yet. */
-        object WaitingForHost : State()
+        object WaitingForHost : State() { override fun toString() = "WaitingForHost" }
         /** Still nothing after [Timing.slowHint]. NOT a failure. */
-        object StillWaiting : State()
-        object Streaming : State()
+        object StillWaiting : State() { override fun toString() = "StillWaiting" }
+        object Streaming : State() { override fun toString() = "Streaming" }
         data class Unavailable(val reason: Reason) : State()
-        override fun toString(): String = javaClass.simpleName
     }
 
     sealed class Reason {

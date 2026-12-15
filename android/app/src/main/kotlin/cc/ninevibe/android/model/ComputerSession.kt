@@ -8,6 +8,7 @@ import cc.ninevibe.android.store.Computer
 import cc.ninevibe.android.store.Secrets
 import cc.ninevibe.android.term.TerminalController
 import cc.ninevibe.transport.BackendClient
+import cc.ninevibe.transport.ErrorText
 import cc.ninevibe.transport.BackendError
 import cc.ninevibe.transport.Credentials
 import cc.ninevibe.transport.DeviceIdentity
@@ -239,7 +240,7 @@ class ComputerSession(
         val mine = ++attempt
         val c = computer
         val stored = try { withContext(Dispatchers.IO) { secrets.get(c.secretAccount) } } catch (e: Exception) {
-            if (mine == attempt) fail(Failure.Other(e.javaClass.simpleName))
+            if (mine == attempt) fail(Failure.Other(ErrorText.UNEXPECTED))
             return
         }
         if (mine != attempt) return
@@ -271,7 +272,7 @@ class ComputerSession(
                     if (mine == attempt) fail(Failure.HostKeyChanged)
                     return
                 } catch (e: Exception) {
-                    if (mine == attempt) fail(if (e is AuthError.Network) Failure.Unreachable else Failure.Other((e as? AuthError)?.text ?: e.javaClass.simpleName))
+                    if (mine == attempt) fail(if (e is AuthError.Network) Failure.Unreachable else Failure.Other((e as? AuthError)?.text ?: ErrorText.UNEXPECTED))
                     return
                 }
             } else { fail(Failure.NoKey); return }
@@ -997,7 +998,7 @@ class ComputerSession(
         }
 
         fun failureFor(error: Throwable, wasWaitingForPerson: Boolean, pendingCode: Boolean): Failure {
-            val host = error as? HostError ?: return Failure.Other(error.javaClass.simpleName)
+            val host = error as? HostError ?: return Failure.Other(ErrorText.UNEXPECTED)
             return when (host) {
                 is HostError.Rejected ->
                     if (host.reason == RejectReason.Mismatch && pendingCode) Failure.CodeRefused else Failure.Rejected(host.reason)

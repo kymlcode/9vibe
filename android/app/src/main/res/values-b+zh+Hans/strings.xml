@@ -799,6 +799,7 @@
     <string name="ab_version">版本</string>
     <string name="ab_terminal_themes">终端主题</string>
     <string name="ab_legal">法律与隐私</string>
+    <string name="ab_licenses">开源许可</string>
     <string name="fx_trackpad_hint">触控板 · 单指移动/点按 · 双指滚动/右键</string>
     <string name="fx_left_click">左键点击</string>
     <string name="fx_right_click">右键点击</string>

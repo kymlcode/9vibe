@@ -11,7 +11,10 @@ import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -20,6 +23,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Brush
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Code
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Lock
@@ -32,6 +36,7 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -41,6 +46,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.AnnotatedString
@@ -160,6 +166,7 @@ internal fun FontPane(look: LookSettings) {
 internal fun AboutPane(look: LookSettings) {
     val c = Hub.colors
     var legal by remember { mutableStateOf<LegalDocument?>(null) }
+    var licences by remember { mutableStateOf(false) }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(start = 20.dp, end = 20.dp, top = 16.dp, bottom = 44.dp), verticalArrangement = Arrangement.spacedBy(20.dp)) {
         Column(Modifier.fillMaxWidth().padding(vertical = 8.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(stringResource(R.string.app_name), fontSize = 30.sp, fontWeight = FontWeight.Bold, color = c.foreground)
@@ -176,7 +183,32 @@ internal fun AboutPane(look: LookSettings) {
             SettingsRow(Icons.Default.Description, stringResource(R.string.ac_terms), onClick = { legal = LegalDocument.Terms })
             SettingsDivider()
             SettingsRow(Icons.Default.Lock, stringResource(R.string.ac_privacy), onClick = { legal = LegalDocument.Privacy })
+            SettingsDivider()
+            SettingsRow(Icons.Default.Code, stringResource(R.string.ab_licenses), onClick = { licences = true })
         }
     }
     legal?.let { doc -> ModalBottomSheet(onDismissRequest = { legal = null }, containerColor = c.background) { LegalSheet(doc, c) { legal = null } } }
+    if (licences) ModalBottomSheet(onDismissRequest = { licences = false }, containerColor = c.background) { LicensesSheet { licences = false } }
+}
+
+/** The text of every bundled library's licence (`assets/licenses/NOTICE.txt`, from docs/legal.md section 4), in blocks so a long text scrolls without laying it all out at once. */
+@Composable
+private fun LicensesSheet(close: () -> Unit) {
+    val c = Hub.colors
+    val context = LocalContext.current
+    var blocks by remember { mutableStateOf<List<String>>(emptyList()) }
+    LaunchedEffect(Unit) {
+        blocks = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            context.assets.open("licenses/NOTICE.txt").bufferedReader().use { it.readText() }.split("\n\n").filter { it.isNotBlank() }
+        }
+    }
+    Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp).navigationBarsPadding()) {
+        Row(Modifier.fillMaxWidth().padding(bottom = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(stringResource(R.string.ab_licenses), Modifier.weight(1f), fontSize = 20.sp, fontWeight = FontWeight.SemiBold, color = c.foreground)
+            Text(stringResource(R.string.ac_done), fontSize = 15.sp, fontWeight = FontWeight.Medium, color = c.accent, modifier = Modifier.clickable(onClick = close).padding(8.dp))
+        }
+        LazyColumn(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            items(blocks) { Text(it, fontSize = 10.sp, lineHeight = 14.sp, fontFamily = FontFamily.Monospace, color = c.muted) }
+        }
+    }
 }

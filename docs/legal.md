@@ -61,7 +61,7 @@ What the APK bundles (`./gradlew :app:dependencies --configuration releaseRuntim
 
 Rejected: the Termux terminal libraries (`terminal-emulator`, `terminal-view`). The Termux app is GPLv3 and the libraries carry no licence file of their own (its LICENSE.md only says parts come from Apache-2.0 code by jackpal), which is too unclear for a closed-source app.
 
-Obligations: Apache-2.0 and MIT require the licence texts (and any NOTICE files) to go with the binary. None of these libraries ships its licence as a Java resource, so the APK holds none today. [ ] An in-app "Open-source licences" screen (or bundled text) before the APK is given to anyone but the owner.
+Obligations: Apache-2.0 and MIT require the licence texts (and any NOTICE files) to go with the binary. None of these libraries ships its licence as a Java resource, so the app carries them itself: `android/app/src/main/assets/licenses/NOTICE.txt` (library list, then the Apache-2.0, MIT, Bouncy Castle and BSD-3-Clause texts including the WebRTC patent grant), shown in the app under Settings, About, Legal, "Open-source licenses" (A13). The iPhone app has no such screen (the iOS apps are a separate question, below). The NOTICE asset also holds the one NOTICE file the libraries ship (OkHttp's, for the Public Suffix List) and slf4j's licence with its copyright line; the other artifacts were searched and ship none (`android-app.md`, A13). Update the NOTICE asset together with this table whenever a library is added or changes licence. The generic MIT text in it names "the authors of each library" because the copyright lines were not read from every artifact; have counsel confirm that is enough, or fill them in.
 
 ## 5. Open items
 - [ ] Trademark search and App Store name check.
@@ -73,4 +73,4 @@ Obligations: Apache-2.0 and MIT require the licence texts (and any NOTICE files)
 - [ ] Privacy policy and data map (what the relay sees: key HEAD, session rows, signaling metadata; never the TAIL or terminal data).
 - [ ] Mainland China: ICP filing requirement before a China-storefront launch; review data and encryption rules with counsel.
 - [ ] App Store review notes for remote-control and terminal apps.
-- [ ] Android: licence notices in the app (section 4) before any distribution beyond the owner's phone.
+- [x] Android: licence notices in the app (section 4), done in A13. [ ] iPhone app: no open-source notices screen exists (it bundles SwiftTerm, WebRTC, socket.io-client-swift, ...); needed before the App Store release too.

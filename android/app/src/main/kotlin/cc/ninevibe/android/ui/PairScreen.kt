@@ -202,5 +202,5 @@ fun pairingErrorText(e: Throwable): Pair<Int, Array<Any>> = when (e) {
         is BackendError.Unreachable -> R.string.err_unreachable to emptyArray()
         is BackendError.BadReply -> R.string.err_other to arrayOf(e.error.message ?: "")
     }
-    else -> R.string.err_other to arrayOf(e.javaClass.simpleName)
+    else -> R.string.err_other to arrayOf(cc.ninevibe.transport.ErrorText.UNEXPECTED)
 }

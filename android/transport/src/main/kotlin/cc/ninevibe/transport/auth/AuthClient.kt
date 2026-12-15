@@ -143,7 +143,7 @@ class AuthClient(val baseUrl: URI, private val http: OkHttpClient = fastHttp) {
             try {
                 http.newCall(builder.build()).execute().use { Triple(it.code, it.header("Retry-After"), it.body?.string() ?: "") }
             } catch (e: IOException) {
-                throw AuthError.Network(e.message ?: e.javaClass.simpleName)
+                throw AuthError.Network(e.message ?: cc.ninevibe.transport.ErrorText.NETWORK)
             }
         }
         val json = try { JSONObject(text) } catch (_: Exception) { null }

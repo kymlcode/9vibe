@@ -20,14 +20,13 @@ class HostConnection(
     private val wire: WireSocket = SocketIoWire(endpoint),
 ) {
     sealed class State {
-        object Idle : State()
-        object Connecting : State()
+        object Idle : State() { override fun toString() = "Idle" }
+        object Connecting : State() { override fun toString() = "Connecting" }
         /** Key proven; the host's user has not allowed this device yet. */
-        object AwaitingHostApproval : State()
-        object Admitted : State()
+        object AwaitingHostApproval : State() { override fun toString() = "AwaitingHostApproval" }
+        object Admitted : State() { override fun toString() = "Admitted" }
         data class Rejected(val reason: RejectReason) : State()
         data class Closed(val reason: String) : State()
-        override fun toString(): String = javaClass.simpleName
     }
 
     @Volatile var state: State = State.Idle

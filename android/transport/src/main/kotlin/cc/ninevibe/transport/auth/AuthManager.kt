@@ -231,10 +231,12 @@ class AuthManager(
     /** A `ninevibe://auth/callback?...` link the system delivered. True when it was ours and finished (or had finished) the pending sign-in. */
     suspend fun handleIncomingOAuthCallbackUrl(url: String): Boolean {
         val cb = OAuthCallback.parse(url) ?: return false
+        // A link without a state cannot be ours (any app on the phone can send this scheme): refused, not even looked at.
+        val state = cb.state?.takeIf { it.isNotEmpty() } ?: return false
         awaitRestored()
-        if (cb.state != null && synchronized(lock) { cb.state in completedStates }) return true
+        if (synchronized(lock) { state in completedStates }) return true
         val pending = livePending() ?: return false
-        if (cb.state != null && cb.state != pending.pkce.state) return false
+        if (state != pending.pkce.state) return false
         completeOAuthCallback(cb, pending.pkce, pending.linkToCurrentAccount)
         return true
     }

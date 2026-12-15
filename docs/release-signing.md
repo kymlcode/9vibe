@@ -1,4 +1,4 @@
-# Release signing (desktop updater)
+# Release signing (desktop updater, Apple, Android)
 
 ## The updater key pair (created 2026-11-13)
 - Algorithm: minisign via `tauri signer generate`, Tauri CLI 2.12.4.
@@ -39,6 +39,55 @@ The bundle identifiers were decided on 2026-11-13: iOS `cc.9vibe.ios`, Tauri des
 - Name was saved as `9vibe` (lowercase); intended display is `9Vibe`. Fix it in App Store Connect under App Information before the first submission.
 - Subtitle (max 30 chars) is still empty; optional, set it with the first version's metadata.
 - Not done yet: privacy policy URL, age rating, App Privacy answers, export-compliance answers (the app uses X25519/AES-GCM end-to-end encryption, so expect the encryption questions), screenshots, build upload.
+
+## Android (upload key, stage A13)
+
+The Android release build is signed with an **upload key** that the owner creates once. The repo holds no key and no password: `android/app/build.gradle.kts` reads four settings, from the environment or from `~/.gradle/gradle.properties` (the user-level Gradle file, outside every repo), and builds the release **unsigned** (with a message at the start of the build) when they are absent. Nothing else is read: `-P` options and `android/gradle.properties` (a file in the repo) are ignored for signing, and the build stops with an error if a `VIBE_ANDROID_*` signing entry is found in that repo file.
+
+| Setting | Meaning |
+|---|---|
+| `VIBE_ANDROID_KEYSTORE` | absolute path of the keystore file |
+| `VIBE_ANDROID_KEYSTORE_PASSWORD` | the keystore password |
+| `VIBE_ANDROID_KEY_ALIAS` | the key alias inside it (`9vibe-upload` below) |
+| `VIBE_ANDROID_KEY_PASSWORD` | the key password; optional, the keystore password is used when it is missing |
+
+### Create the upload keystore (owner, once)
+```sh
+mkdir -p ~/.9vibe-secrets && chmod 700 ~/.9vibe-secrets
+keytool -genkeypair -v -keystore ~/.9vibe-secrets/android-upload.jks -alias 9vibe-upload \
+  -keyalg RSA -keysize 4096 -validity 9125 -storetype PKCS12
+# asks for a password (use a long one), then name and organisation (any honest values; they are shown in the certificate)
+chmod 600 ~/.9vibe-secrets/android-upload.jks
+keytool -list -v -keystore ~/.9vibe-secrets/android-upload.jks -alias 9vibe-upload   # note the SHA-256 fingerprint
+```
+`-validity 9125` is 25 years; Play requires the certificate to be valid past 2033. Then add to `~/.gradle/gradle.properties`:
+```properties
+VIBE_ANDROID_KEYSTORE=/Users/<you>/.9vibe-secrets/android-upload.jks
+VIBE_ANDROID_KEYSTORE_PASSWORD=<the password>
+VIBE_ANDROID_KEY_ALIAS=9vibe-upload
+```
+(or `export` the same names in the shell that runs Gradle; macOS Keychain also works: `export VIBE_ANDROID_KEYSTORE_PASSWORD="$(security find-generic-password -a "$USER" -s 9vibe-android-upload-password -w)"`). Keep the password in the macOS Keychain or a password manager too.
+
+### Where to keep it, and what losing it means
+- The keystore sits in `~/.9vibe-secrets/` next to the Tauri updater key: outside every repo, mode 600, never committed (`android/.gitignore` also ignores `*.jks`, `*.keystore`), never pasted into chat or CI logs.
+- Back it up in two places, with its password (same advice as the updater key above).
+- With **Play App Signing** (recommended; enrol on the first upload), Google holds the key that signs what users install and the keystore above is only the *upload* key: if it is lost, Play support can reset it. Without Play App Signing (APK handed out directly), this key IS the app's identity: if it is lost, no installed copy can ever be updated, people must uninstall and reinstall.
+- An APK signed with this key cannot be installed over a debug build (different signature): uninstall the debug app first (its paired computers are on that install only).
+
+### Build
+```sh
+cd android
+./gradlew :app:assembleRelease    # app/build/outputs/apk/release/app-release.apk (signed) or app-release-unsigned.apk (no key)
+./gradlew :app:bundleRelease      # app/build/outputs/bundle/release/app-release.aab  (what Play takes)
+```
+Keep `app/build/outputs/mapping/release/mapping.txt` of every build you upload (Play Console: upload it with the bundle for readable crash traces).
+
+### Testing a release build before the keystore exists
+`VIBE_ANDROID_SIGN_WITH_DEBUG_KEY=1 ./gradlew :app:assembleRelease` signs the release APK with the machine's `~/.android/debug.keystore`. The result is `app-release-debugsigned.apk` with version name `0.1.59-debugsigned` (shown in About). It installs over a debug build (same key), runs the shrunk code, and is **only** for the owner's own phone or an emulator: Play rejects it, and it must never be given to anyone else. `bundleRelease` (the AAB) refuses to run in this mode. Set it in the environment or the user file; the upload key wins if both exist.
+
+### Not done yet (Android)
+- No Play Console developer account or app record has been made by us (the owner's decision: Play, direct APK, or both). Application id `cc.ninevibe.android` cannot change after the first upload.
+- Play needs a privacy policy URL, the Data safety form, content rating and screenshots, like the App Store.
 
 ## CI
 When CI exists: store the key as an encrypted secret (`TAURI_SIGNING_PRIVATE_KEY`, `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`), never in the repo, and restrict who can trigger release workflows.

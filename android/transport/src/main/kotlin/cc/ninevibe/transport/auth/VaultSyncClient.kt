@@ -90,7 +90,7 @@ class VaultSyncClient(
             try {
                 http.newCall(builder.build()).execute().use { it.code to (it.body?.string() ?: "") }
             } catch (e: IOException) {
-                throw VaultError.Unreachable(e.message ?: e.javaClass.simpleName)
+                throw VaultError.Unreachable(e.message ?: cc.ninevibe.transport.ErrorText.NETWORK)
             }
         }
     }

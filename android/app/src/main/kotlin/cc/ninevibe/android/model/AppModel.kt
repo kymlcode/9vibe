@@ -94,7 +94,10 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     // account: sign-in state, the gate in front of everything that connects, and Cloud Connect
 
     /** Debug builds only: the welcome screen and the sign-in gate are skipped (automated runs; the iPhone's `DevLaunch` does the same). */
-    var devBypassAuth by mutableStateOf(false)
+    private var devBypassState by mutableStateOf(false)
+    var devBypassAuth: Boolean
+        get() = BuildConfig.DEBUG && devBypassState
+        set(value) { devBypassState = value && BuildConfig.DEBUG }
     /** True after "Skip" on the first welcome page: the app can be looked at, but nothing connects until sign-in. */
     var hasSkippedAuthOnboarding by mutableStateOf(false)
         private set

@@ -68,7 +68,7 @@ class BackendClient(
             try {
                 http.newCall(builder.build()).execute().use { it.code to (it.body?.string() ?: "") }
             } catch (e: IOException) {
-                throw BackendError.Unreachable(e.message ?: e.javaClass.simpleName)
+                throw BackendError.Unreachable(e.message ?: ErrorText.NETWORK)
             }
         }
         val json = try { JSONObject(text) } catch (_: Exception) { null }

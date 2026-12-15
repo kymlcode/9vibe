@@ -662,7 +662,7 @@ class WorkspaceModel(
 
     private fun saveWorkspaceFile() {
         val st = store ?: return
-        try { st.save(workspace, computer) } catch (e: Exception) { storageProblem = e.javaClass.simpleName }
+        try { st.save(workspace, computer) } catch (e: Exception) { storageProblem = "could not save the workspace" }
     }
 
     private fun saveSyncStateQuietly() {

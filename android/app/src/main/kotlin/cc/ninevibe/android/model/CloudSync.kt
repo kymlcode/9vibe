@@ -8,6 +8,7 @@ import cc.ninevibe.android.store.Computer
 import cc.ninevibe.android.store.Secrets
 import cc.ninevibe.protocol.SyncVaultKey
 import cc.ninevibe.transport.BackendClient
+import cc.ninevibe.transport.ErrorText
 import cc.ninevibe.transport.auth.VaultSyncClient
 import cc.ninevibe.workspace.CloudComputerRecord
 import cc.ninevibe.workspace.CloudWorkspaceBundle
@@ -322,7 +323,7 @@ class CloudSyncEngine(
         } catch (e: VaultSyncClient.VaultError) {
             if (!silent || status == CloudSyncStatus.Idle) status = CloudSyncStatus.Error(errorKind(e), (e as? VaultSyncClient.VaultError.BadReply)?.message)
         } catch (e: Exception) {
-            if (!silent || status == CloudSyncStatus.Idle) status = CloudSyncStatus.Error(CloudError.Other, e.javaClass.simpleName)
+            if (!silent || status == CloudSyncStatus.Idle) status = CloudSyncStatus.Error(CloudError.Other, ErrorText.UNEXPECTED)
         }
     }
 

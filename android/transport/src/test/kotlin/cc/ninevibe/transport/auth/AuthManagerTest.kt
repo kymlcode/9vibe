@@ -131,6 +131,11 @@ class AuthManagerTest {
         assertFalse(m.handleIncomingOAuthCallbackUrl("https://evil.example/auth/callback?code=x&state=${pkce.state}"))
         assertFalse(m.handleIncomingOAuthCallbackUrl("ninevibe://other/callback?code=x"))
         assertFalse(m.handleIncomingOAuthCallbackUrl("ninevibe://auth/callback?code=x&state=someone-elses"))
+        // No state at all, or an empty one, is refused even while a sign-in is waiting.
+        assertFalse(m.handleIncomingOAuthCallbackUrl("ninevibe://auth/callback?code=x"))
+        assertFalse(m.handleIncomingOAuthCallbackUrl("ninevibe://auth/callback?code=x&state="))
+        assertFalse(m.handleIncomingOAuthCallbackUrl("ninevibe://auth/callback"))
+        assertNotNull(m.state.value.pendingOAuth)
         assertEquals(0, backend.count("POST /api/auth/oauth/exchange"))
         try { m.completeOAuthCallback(OAuthCallback.synthetic("x", "wrong", null, null), pkce); fail() } catch (e: AuthError.Unauthorized) { assertEquals("OAuth state mismatch", e.text) }
         assertFalse(m.isSignedIn)

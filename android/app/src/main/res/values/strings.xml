@@ -814,6 +814,7 @@
     <string name="ab_version">Version</string>
     <string name="ab_terminal_themes">Terminal themes</string>
     <string name="ab_legal">Legal</string>
+    <string name="ab_licenses">Open-source licenses</string>
     <string name="fx_trackpad_hint">Trackpad · 1-finger move/click · 2-finger scroll/right-click</string>
     <string name="fx_left_click">Left Click</string>
     <string name="fx_right_click">Right Click</string>
