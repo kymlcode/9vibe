@@ -14,6 +14,7 @@ lifecycle = "2.11.1"
 coreKtx = "1.19.1"
 termlib = "0.3.15"
 zxingEmbedded = "4.3.0"
+browser = "1.9.0"
 # Apache-2.0 wrapper of Google's libwebrtc (BSD-3-Clause); docs/legal.md
 streamWebrtc = "1.3.10"
 
@@ -39,6 +40,7 @@ lifecycle-runtime-compose = { group = "androidx.lifecycle", name = "lifecycle-ru
 core-ktx = { group = "androidx.core", name = "core-ktx", version.ref = "coreKtx" }
 termlib = { group = "org.connectbot", name = "termlib", version.ref = "termlib" }
 stream-webrtc = { group = "io.getstream", name = "stream-webrtc-android", version.ref = "streamWebrtc" }
+androidx-browser = { group = "androidx.browser", name = "browser", version.ref = "browser" }
 zxing-embedded = { group = "com.journeyapps", name = "zxing-android-embedded", version.ref = "zxingEmbedded" }
 
 [plugins]

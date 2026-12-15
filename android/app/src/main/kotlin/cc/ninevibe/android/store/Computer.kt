@@ -17,7 +17,12 @@ data class Computer(
     /** The one-time code's 6-character part, until the computer hands over the long-term key. */
     val pendingTempKey: String?,
     val addedAt: Long,
+    /** When the name was last changed, in milliseconds rounded down to a second (0 = never: [addedAt] counts). Cloud sync keeps the newer name. */
+    val nameUpdatedAt: Long = 0,
 ) {
+    /** The last time the person touched this entry on this phone (its name, else when it was added). */
+    val touchedAt: Long get() = if (nameUpdatedAt > 0) nameUpdatedAt else addedAt
+
     /** Where the TAIL of this computer's key is kept. */
     val secretAccount: String get() = "tail.${id.lowercase()}"
 
@@ -25,7 +30,7 @@ data class Computer(
         .put("id", id).put("name", name).put("serverUrl", serverUrl).put("apiKeyHead", apiKeyHead)
         .put("hostX25519", hostX25519).put("hostEd25519", hostEd25519)
         .put("backendUrl", backendUrl ?: JSONObject.NULL).put("pendingTempKey", pendingTempKey ?: JSONObject.NULL)
-        .put("addedAt", addedAt)
+        .put("addedAt", addedAt).also { if (nameUpdatedAt > 0) it.put("nameUpdatedAt", nameUpdatedAt) }
 
     companion object {
         fun fromJson(o: JSONObject): Computer? {
@@ -40,6 +45,7 @@ data class Computer(
                 backendUrl = str("backendUrl"),
                 pendingTempKey = str("pendingTempKey"),
                 addedAt = (o.opt("addedAt") as? Number)?.toLong() ?: 0L,
+                nameUpdatedAt = (o.opt("nameUpdatedAt") as? Number)?.toLong() ?: 0L,
             )
         }
 

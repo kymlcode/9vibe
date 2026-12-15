@@ -334,6 +334,26 @@ class WorkspaceModel(
         applyRemoteDocument(remote, allowPushBack = true)
     }
 
+    /**
+     * A workspace the cloud vault brought (already projected onto this phone's computer ids): taken as it is, after the
+     * live terminals of the active scope are reconciled, and sent on to the computer when it is connected. The revision
+     * of the computer's own document stays as it was: the vault has no say in it.
+     */
+    fun applyCloudWorkspace(next: Workspace, state: WorkspaceSyncState) {
+        val sanitized = sanitizePrimaryTerminalsForLiveState(next)
+        syncState = stampPresentBlocks(sanitized, state.copy(revision = syncState.revision), nowMs())
+        saveSyncStateQuietly()
+        if (sanitized == workspace) { touch(); return }
+        applyingRemote = true
+        try {
+            workspace = sanitized
+            lastRecorded = sanitized.copy()
+            saveWorkspaceFile()
+        } finally { applyingRemote = false }
+        touch()
+        if (folderScope == FolderScope.All) schedulePush()
+    }
+
     private fun applyRemoteDocument(remote: WorkspaceSyncDocument, allowPushBack: Boolean) {
         val old = workspace.copy()
         val now = nowMs()

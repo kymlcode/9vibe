@@ -31,6 +31,7 @@ import cc.ninevibe.conversation.ConversationStyle
 import cc.ninevibe.conversation.RemoteSkill
 import cc.ninevibe.transport.RemoteWorkspaceSync
 import cc.ninevibe.transport.TerminalSession
+import cc.ninevibe.transport.auth.AuthError
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -143,6 +144,18 @@ class ComputerSession(
     private var reconnectLoop = 0
     private var refreshJob: Job? = null
 
+    /**
+     * Cloud Connect: the single-use proof the account minted for the first dial, before this computer has a stored key. Used
+     * once; the computer answers with the real key (`device:keyIssued`), which is stored, and the proof is gone.
+     */
+    var pendingCloudBootstrap: Credentials.CloudBootstrap? = null
+    /** Mints a fresh proof (and where the computer is now) when a dial without a stored key has to be tried again. */
+    var requestCloudBootstrap: (suspend () -> CloudGrant)? = null
+    /** A computer paired by a one-time code handed over its key: the account may now record that the first phone pairing is done. */
+    var onPairingCompleted: ((Computer) -> Unit)? = null
+
+    class CloudGrant(val tunnelUrl: String?, val bootstrap: Credentials.CloudBootstrap)
+
     /** The admitted connection, null while there is none (the remote desktop asks for it on every start). */
     val liveConnection: HostConnection? get() = connection?.takeIf { phase == Phase.Connected }
 
@@ -207,7 +220,7 @@ class ComputerSession(
     /** A rename (or any change made outside) of the stored entry; the keys and the code state stay the session's own. */
     fun updateComputer(changed: Computer) {
         if (changed.id != computer.id) return
-        computer = computer.copy(name = changed.name)
+        computer = computer.copy(name = changed.name, nameUpdatedAt = changed.nameUpdatedAt, serverUrl = changed.serverUrl)
     }
 
     // connecting
@@ -225,16 +238,49 @@ class ComputerSession(
         if (!(keepFailure && phase is Phase.Failed)) phase = Phase.Connecting
         val mine = ++attempt
         val c = computer
-        val tail = try { withContext(Dispatchers.IO) { secrets.get(c.secretAccount) } } catch (e: Exception) {
+        val stored = try { withContext(Dispatchers.IO) { secrets.get(c.secretAccount) } } catch (e: Exception) {
             if (mine == attempt) fail(Failure.Other(e.javaClass.simpleName))
             return
         }
         if (mine != attempt) return
-        if (tail.isNullOrEmpty()) { fail(Failure.NoKey); return }
+        val tail = stored?.takeIf { it.isNotEmpty() }
+        var cloud: Credentials.CloudBootstrap? = null
+        var cloudAddress: URI? = null
+        if (tail == null) {
+            val pre = pendingCloudBootstrap
+            val minter = requestCloudBootstrap
+            if (pre != null) {
+                pendingCloudBootstrap = null
+                cloud = pre
+                cloudAddress = runCatchingUri(c.serverUrl)
+            } else if (minter != null) {
+                try {
+                    val grant = minter()
+                    if (mine != attempt) return
+                    cloud = grant.bootstrap
+                    cloudAddress = grant.tunnelUrl?.let { BackendClient.acceptableAddress(it) }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: AuthError.ServiceUnavailable) {
+                    if (mine == attempt) fail(Failure.HostOffline)
+                    return
+                } catch (e: AuthError.Forbidden) {
+                    if (mine == attempt) fail(Failure.Other(e.text))
+                    return
+                } catch (e: CloudKeysChangedException) {
+                    if (mine == attempt) fail(Failure.HostKeyChanged)
+                    return
+                } catch (e: Exception) {
+                    if (mine == attempt) fail(if (e is AuthError.Network) Failure.Unreachable else Failure.Other((e as? AuthError)?.text ?: e.javaClass.simpleName))
+                    return
+                }
+            } else { fail(Failure.NoKey); return }
+        }
 
         val backend = c.backendUrl?.let { runCatchingUri(it) }
-        var address = runCatchingUri(c.serverUrl) ?: run { fail(Failure.Other("bad address")); return }
-        if (backend != null) {
+        var address = cloudAddress ?: runCatchingUri(c.serverUrl) ?: run { fail(Failure.Other("bad address")); return }
+        // The mint already named where the computer is, so there is nothing to resolve.
+        if (backend != null && cloudAddress == null) {
             when (val r = resolve(backend, c)) {
                 is Resolved.At -> address = r.address
                 is Resolved.Failed -> { if (mine == attempt) fail(r.failure); return }
@@ -242,7 +288,7 @@ class ComputerSession(
             if (mine != attempt) return          // the person left while the backend answered
         }
         try {
-            val conn = dial(address, backend, c, tail)
+            val conn = dial(address, backend, c, tail, cloud)
             if (connection !== conn) return
             finishConnected(conn)
         } catch (e: CancellationException) {
@@ -269,9 +315,9 @@ class ComputerSession(
         Resolved.Failed(Failure.HostKeyChanged)
     }
 
-    private suspend fun dial(address: URI, backend: URI?, c: Computer, tail: String): HostConnection {
+    private suspend fun dial(address: URI, backend: URI?, c: Computer, tail: String?, cloud: Credentials.CloudBootstrap?): HostConnection {
         val endpoint = HostEndpoint.resolved(address, backend, c.apiKeyHead)
-        val credentials = Credentials(c.apiKeyHead, tail, c.hostX25519, tempKey = c.pendingTempKey)
+        val credentials = Credentials(c.apiKeyHead, tail, c.hostX25519, tempKey = c.pendingTempKey, cloudBootstrap = cloud)
         val conn = HostConnection(endpoint, DeviceIdentity.fresh(deviceId), credentials)
         conn.onStateChange = { s -> scope.launch { stateChanged(s, conn) } }
         val account = c.secretAccount
@@ -390,10 +436,12 @@ class ComputerSession(
 
     /** The computer handed over the real key (already stored): a reconnect must not send the code again. */
     private fun pairingCompleted() {
+        pendingCloudBootstrap = null
         if (computer.pendingTempKey == null) return
         computer = computer.copy(pendingTempKey = null)
         onComputerChanged(computer)
         updateDirect()
+        onPairingCompleted?.invoke(computer)
     }
 
     /**

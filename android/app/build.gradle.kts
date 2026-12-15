@@ -51,6 +51,8 @@ dependencies {
     implementation(libs.core.ktx)
     implementation(libs.termlib)
     implementation(libs.zxing.embedded)
+    implementation(libs.androidx.browser)   // Custom Tabs: the Google/GitHub sign-in page opens inside the app
     testImplementation(libs.junit)
+    testImplementation(libs.coroutines.core)
     testImplementation(libs.json)
 }

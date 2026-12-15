@@ -39,6 +39,31 @@ class WorkspaceStore(val directory: File, private val nowSeconds: () -> Long = {
 
     fun saveSyncState(state: WorkspaceSyncState, computer: String) = write(syncFile(computer), state.toJson().toString())
 
+    /** What the phone remembers of its cloud vault: the revision it last saw and the bundle it last merged (no tails). */
+    data class CloudVaultMetadata(val revision: Int = 0, val lastSyncedAt: Long? = null, val bundle: CloudWorkspaceBundle = CloudWorkspaceBundle())
+
+    val cloudVaultFile get() = File(directory, "cloud-vault.json")
+
+    /** Empty when absent or damaged: the next sync fetches the vault again. */
+    fun loadCloudMetadata(): CloudVaultMetadata {
+        val f = cloudVaultFile
+        if (!f.exists()) return CloudVaultMetadata()
+        return try {
+            val o = JSONObject(f.readText())
+            CloudVaultMetadata(o.optInt("revision", 0), if (o.has("lastSyncedAt") && !o.isNull("lastSyncedAt")) o.getLong("lastSyncedAt") else null,
+                CloudWorkspaceBundle.fromJson(o.getJSONObject("bundle")))
+        } catch (_: Exception) { CloudVaultMetadata() }
+    }
+
+    /** The computers' tails never reach the file: they are removed here, whatever the caller passes. */
+    fun saveCloudMetadata(meta: CloudVaultMetadata) {
+        val o = JSONObject().put("revision", meta.revision).put("bundle", meta.bundle.redactingSecrets().toJson())
+        meta.lastSyncedAt?.let { o.put("lastSyncedAt", it) }
+        write(cloudVaultFile, o.toString())
+    }
+
+    fun removeCloudMetadata() { cloudVaultFile.delete() }
+
     /** The computer was removed from this phone. */
     fun remove(computer: String) {
         file(computer).delete()

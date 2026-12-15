@@ -1,5 +1,6 @@
 package cc.ninevibe.android.ui
 
+import androidx.compose.material.icons.filled.AccountCircle
 import androidx.compose.material.icons.filled.AccountTree
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Search
@@ -161,6 +162,12 @@ private fun HubTopBar(model: AppModel, onAdd: () -> Unit) {
         BarButton(Icons.Default.Search, stringResource(R.string.cv_search_sessions)) { model.showGlobalSearch = true }
         BarButton(if (model.gridMode) Icons.Default.ViewList else Icons.Default.GridView, stringResource(if (model.gridMode) R.string.hub_list_view else R.string.hub_grid_view)) { model.chooseGridMode(!model.gridMode) }
         BarButton(Icons.Default.Add, stringResource(R.string.add_computer), onAdd)
+        val user = model.authState.user
+        if (model.isSignedIn && user != null) {
+            Box(Modifier.size(40.dp).clip(CircleShape).clickable { model.openSettings(AppModel.SettingsPane.Account) }, contentAlignment = Alignment.Center) {
+                cc.ninevibe.android.account.UserAvatar(user, model.avatars, 28.dp)
+            }
+        } else BarButton(Icons.Default.AccountCircle, stringResource(R.string.ac_sign_in_up)) { model.requireSignIn(null) }
     }
 }
 
@@ -213,16 +220,11 @@ private fun SessionsTab(model: AppModel, onAdd: () -> Unit, onPairAgain: (Comput
     var collapsedComputers by remember { mutableStateOf(setOf<String>()) }
     var collapsedGroups by remember { mutableStateOf(setOf<String>()) }
     if (model.computers.isEmpty()) {
-        Column(Modifier.fillMaxSize().padding(32.dp), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
-            Text(stringResource(R.string.no_computers_title), fontSize = 20.sp, fontWeight = FontWeight.SemiBold, color = c.foreground)
-            Spacer(Modifier.height(12.dp))
-            Text(stringResource(R.string.no_computers_body), textAlign = TextAlign.Center, color = c.muted)
-            Spacer(Modifier.height(20.dp))
-            Pill(stringResource(R.string.add_computer), icon = Icons.Default.Add, active = true, fontSize = 14f, onClick = onAdd)
-        }
+        cc.ninevibe.android.account.EmptyComputersView(model)
         return
     }
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 4.dp, bottom = 96.dp)) {
+        if (!model.canUseConnectedFeatures) item(key = "sign-in-required") { cc.ninevibe.android.account.SignInRequiredBanner(model, Modifier.padding(vertical = 6.dp)) }
         model.computers.forEach { computer ->
             computerSection(model, computer, collapsedComputers, { id -> collapsedComputers = collapsedComputers.toggle(id) }, collapsedGroups,
                 { key -> collapsedGroups = collapsedGroups.toggle(key) }, onPairAgain, showMenu, ask)
@@ -631,7 +633,17 @@ private fun HubDialogs(model: AppModel, dialog: HubDialog?, scope: kotlinx.corou
     when (dialog) {
         null -> {}
         is HubDialog.RenameComputer -> NameDialog(stringResource(R.string.hub_rename_computer), stringResource(R.string.hub_computer_name), dialog.c.name, dismiss) { model.rename(dialog.c, it) }
-        is HubDialog.DeleteComputer -> ConfirmDialog(stringResource(R.string.delete_confirm, displayName(dialog.c)), stringResource(R.string.hub_delete), dismiss) { model.delete(dialog.c) }
+        is HubDialog.DeleteComputer -> if (model.cloud.isEnabled) androidx.compose.material3.AlertDialog(
+            onDismissRequest = dismiss,
+            title = { Text(stringResource(R.string.ac_remove_q)) }, text = { Text(stringResource(R.string.ac_remove_msg)) },
+            confirmButton = {
+                Column(horizontalAlignment = Alignment.End) {
+                    androidx.compose.material3.TextButton(onClick = { dismiss(); model.delete(dialog.c) }) { Text(stringResource(R.string.ac_remove_all), color = cc.ninevibe.android.account.dangerColor(Hub.colors.isLight)) }
+                    androidx.compose.material3.TextButton(onClick = { dismiss(); scope.launch { model.deleteLocallyAndDisconnectCloudSync(dialog.c) } }) { Text(stringResource(R.string.ac_remove_here)) }
+                    androidx.compose.material3.TextButton(onClick = dismiss) { Text(stringResource(R.string.ac_cancel)) }
+                }
+            },
+        ) else ConfirmDialog(stringResource(R.string.delete_confirm, displayName(dialog.c)), stringResource(R.string.hub_delete), dismiss) { model.delete(dialog.c) }
         is HubDialog.NewFolder -> model.session(dialog.c.id)?.let { s -> DirectoryPickerSheet(s, dismiss) { name, path -> s.createFolderChecked(name, path) } }
         is HubDialog.WorkingFolders -> model.session(dialog.c.id)?.let { s ->
             WorkingFoldersSheet(s, dialog.project, onNewAgent = { path ->

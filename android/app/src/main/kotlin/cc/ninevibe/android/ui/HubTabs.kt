@@ -19,7 +19,11 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.AccountCircle
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.ChevronRight
+import androidx.compose.material.icons.filled.Cloud
 import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
@@ -139,9 +143,29 @@ private fun ComputerSwitchStrip(model: AppModel) {
 @Composable
 internal fun SettingsTab(model: AppModel, onAdd: () -> Unit, rename: (Computer) -> Unit, delete: (Computer) -> Unit) {
     val c = Hub.colors
+    val pane = model.settingsPane
+    if (pane != null) {
+        androidx.activity.compose.BackHandler { model.settingsPane = null }
+        Column(Modifier.fillMaxSize()) {
+            Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                BarButton(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.ac_back)) { model.settingsPane = null }
+                Text(stringResource(if (pane == AppModel.SettingsPane.Account) R.string.ac_account else R.string.ac_sync_title), fontSize = 20.sp, fontWeight = FontWeight.Bold, color = c.foreground)
+            }
+            Box(Modifier.weight(1f)) {
+                if (pane == AppModel.SettingsPane.Account) cc.ninevibe.android.account.AccountSettingsPane(model) else cc.ninevibe.android.account.CloudSyncSettingsPane(model)
+            }
+        }
+        return
+    }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 96.dp)) {
         Text(stringResource(R.string.hub_tab_settings), fontSize = 28.sp, fontWeight = FontWeight.Bold, color = c.foreground)
         Spacer(Modifier.height(16.dp))
+        Column(Modifier.fillMaxWidth().hubCard(c, 12.dp)) {
+            SettingsRow(Icons.Default.AccountCircle, stringResource(R.string.ac_account), model.authState.user?.let { it.email ?: it.primaryLabel } ?: stringResource(R.string.ac_step_sign_in)) { model.settingsPane = AppModel.SettingsPane.Account }
+            HorizontalDivider(color = c.border, thickness = 0.5.dp)
+            SettingsRow(Icons.Default.Cloud, stringResource(R.string.ac_sync_title), stringResource(if (model.cloud.isEnabled) R.string.ac_sync_on else R.string.ac_sync_off)) { model.settingsPane = AppModel.SettingsPane.CloudSync }
+        }
+        Spacer(Modifier.height(20.dp))
         Text(stringResource(R.string.computers_title).uppercase(), fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = c.muted, modifier = Modifier.padding(start = 4.dp, bottom = 6.dp))
         Column(Modifier.fillMaxWidth().hubCard(c, 12.dp)) {
             model.computers.forEach { comp ->
@@ -177,5 +201,17 @@ internal fun SettingsTab(model: AppModel, onAdd: () -> Unit, rename: (Computer) 
             Text("${stringResource(R.string.app_name)} ${BuildConfig.VERSION_NAME}", fontSize = 15.sp, color = c.foreground)
             Text(stringResource(R.string.hub_settings_more), fontSize = 12.sp, color = c.muted)
         }
+    }
+}
+
+@Composable
+private fun SettingsRow(icon: androidx.compose.ui.graphics.vector.ImageVector, title: String, detail: String, onClick: () -> Unit) {
+    val c = Hub.colors
+    Row(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 14.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+        Icon(icon, null, tint = c.accent, modifier = Modifier.size(18.dp))
+        Spacer(Modifier.width(10.dp))
+        Text(title, Modifier.weight(1f), fontSize = 15.sp, color = c.foreground)
+        Text(detail, fontSize = 13.sp, color = c.muted, maxLines = 1, modifier = Modifier.padding(start = 8.dp))
+        Icon(Icons.Default.ChevronRight, null, tint = c.muted.copy(alpha = 0.5f), modifier = Modifier.size(18.dp))
     }
 }

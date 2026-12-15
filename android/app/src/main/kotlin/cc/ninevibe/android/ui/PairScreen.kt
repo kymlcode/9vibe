@@ -68,8 +68,26 @@ fun PairScreen(model: AppModel, onDone: (Computer) -> Unit, onBack: () -> Unit) 
 
     fun submit(text: String) {
         if (busy || text.isBlank()) return
-        busy = true
         error = null
+        // A Cloud Sync key (pasted or scanned from another phone) joins the vault instead of pairing.
+        if (cc.ninevibe.protocol.SyncVaultKey.parse(text) != null) {
+            busy = true
+            scope.launch {
+                try {
+                    model.cloud.join(text)
+                    code = ""
+                    val hadNone = model.computers.isEmpty()
+                    model.showPairing = false
+                    if (hadNone) model.tab = cc.ninevibe.android.model.HubTab.Sessions else model.openCloudSyncSettings()
+                } catch (e: cc.ninevibe.android.model.CloudSyncKeyException) {
+                    error = context.getString(R.string.ac_sync_save_fail)
+                } finally { busy = false }
+            }
+            return
+        }
+        val upper = text.trim().uppercase()
+        if (upper.startsWith("9VSYNC") || upper.contains("VIBE9://SYNC") || upper.contains("/SYNC#")) { error = context.getString(R.string.ac_sync_bad_key); return }
+        busy = true
         if (BuildConfig.DEBUG) model.setBackend(backend)
         scope.launch {
             try {

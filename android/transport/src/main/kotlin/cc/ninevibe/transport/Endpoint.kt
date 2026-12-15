@@ -54,14 +54,23 @@ data class Credentials(
     val tempKey: String? = null,
     /** Only tests change it (to prove a wrong value is refused). */
     val sealInfo: String = TailSeal.DEFAULT_INFO,
+    /** Cloud Connect: the single-use proof that stands in for a tail until the computer hands over the real one (`device:keyIssued`). */
+    val cloudBootstrap: CloudBootstrap? = null,
 ) {
+    /** A signed, single-use Cloud Connect bootstrap (`auth.cloudBootstrap`); see `CloudProofIdentity.makeRedeemBootstrap`. */
+    data class CloudBootstrap(val token: String, val clientPublicKey: String, val ts: Long, val sig: String) {
+        /** Never the token or the signature. */
+        override fun toString() = "CloudBootstrap(ts=$ts)"
+    }
+
     /** Never the tail: this may end up in a log. */
-    override fun toString() = "Credentials(apiKeyHead=$apiKeyHead, tail=${if (tail == null) "none" else "•••"}, pinned=${pinnedHostX25519 != null}, pairing=${tempKey != null})"
+    override fun toString() = "Credentials(apiKeyHead=$apiKeyHead, tail=${if (tail == null) "none" else "•••"}, pinned=${pinnedHostX25519 != null}, pairing=${tempKey != null}, cloud=${cloudBootstrap != null})"
 
     /** The Socket.IO `auth` object (shared/protocol.md section 6a). Built for every attempt: each seal is fresh. */
     fun handshakeAuth(identity: DeviceIdentity): Map<String, Any> {
         val auth = linkedMapOf<String, Any>("deviceId" to identity.deviceId, "peerId" to identity.peerId, "apiKey" to apiKeyHead)
         tempKey?.let { auth["tempKey"] = it }
+        cloudBootstrap?.let { auth["cloudBootstrap"] = mapOf("token" to it.token, "clientPublicKey" to it.clientPublicKey, "ts" to it.ts, "sig" to it.sig) }
         val tail = tail?.takeIf { it.isNotEmpty() } ?: return auth
         val sealed = pinnedHostX25519?.let { TailSeal.seal(tail, it, sealInfo) }
         if (sealed != null) auth["keyTailSealed"] = mapOf("epk" to sealed.epk, "iv" to sealed.iv, "ct" to sealed.ct)

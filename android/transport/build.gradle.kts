@@ -16,6 +16,7 @@ dependencies {
     // On Android org.json is part of the platform; the copy socket.io-client pulls in would only be dead weight in the app.
     implementation(libs.socketio) { exclude(group = "org.json", module = "json") }
     api(libs.okhttp)          // BackendClient takes an OkHttpClient
+    implementation(libs.bouncycastle)   // the cloud proof signature and the entitlement check (Ed25519)
     // On Android org.json is part of the platform; the JVM build and its tests need the artifact.
     compileOnly(libs.json)
     testImplementation(libs.json)
