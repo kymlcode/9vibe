@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Strings added by the iPhone design parity pass of the tools screens (remote desktop, files, git, port page); Chinese from the iPhone catalog. -->
+<resources>
+    <string name="fl_case_sensitive">Case sensitive</string>
+</resources>

@@ -67,6 +67,24 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import cc.ninevibe.android.R
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.testTag
+import cc.ninevibe.android.design.ToolsBarIcon
+import cc.ninevibe.android.design.ToolsBarText
+import cc.ninevibe.android.design.ToolsBorderedButton
+import cc.ninevibe.android.design.ToolsLoader
+import cc.ninevibe.android.design.ToolsLoaderSize
+import cc.ninevibe.android.design.ToolsNavSheet
+import cc.ninevibe.android.design.ToolsProminentButton
+import cc.ninevibe.android.design.ToolsSystem
+import cc.ninevibe.android.design.VibeMaterial
+import cc.ninevibe.android.design.VibeRadius
+import cc.ninevibe.android.design.VibeType
+import cc.ninevibe.android.design.VibeType.monospaced
+import cc.ninevibe.android.design.VibeType.tabular
 import cc.ninevibe.android.conversation.ConvSheet
 import cc.ninevibe.android.ui.GeometricLoader
 import cc.ninevibe.android.ui.Hub
@@ -142,25 +160,28 @@ fun FileViewerSheet(entry: RemoteFiles.Entry, model: FilesModel, onDismiss: () -
     }
 
     val loaded = (state as? FilesModel.ViewState.Loaded)?.content
-    ConvSheet(entry.name, onDismiss, trailing = {
-        if (isEditing) {
-            TextButton(onClick = { isEditing = false }, enabled = !saving) { Text(stringResource(R.string.cancel)) }
-            TextButton(onClick = ::saveEdits, enabled = !saving) {
-                if (saving) GeometricLoader(16.dp, c.accent) else Text(stringResource(R.string.save), fontWeight = FontWeight.SemiBold)
+    ToolsNavSheet(
+        entry.name, onDismiss, container = ToolsSystem.sheetBackground(c.isLight),
+        leading = { ToolsBarText(stringResource(R.string.ac_done), onDismiss) },
+        trailing = {
+            if (isEditing) {
+                ToolsBarText(stringResource(R.string.cancel), { isEditing = false }, enabled = !saving)
+                if (saving) Box(Modifier.heightIn(min = 44.dp).padding(horizontal = 8.dp), contentAlignment = Alignment.Center) { ToolsLoader(ToolsLoaderSize.small) }
+                else ToolsBarText(stringResource(R.string.save), ::saveEdits, bold = true)
+            } else when (loaded) {
+                is FilesModel.Content.Text -> {
+                    ToolsBarIcon("square.and.arrow.up", stringResource(R.string.fl_share), { scope.launch { Sharing.shareText(context, entry.name, loaded.preview.text) } })
+                    // A text with replacement characters was decoded lossily: saving it would write the damage back, so it is read-only.
+                    if (!loaded.preview.isTruncated && !loaded.preview.isLossy) ToolsBarText(stringResource(R.string.fl_edit), { draft = loaded.preview.text; isEditing = true })
+                }
+                is FilesModel.Content.Image -> {
+                    val image = loaded.image as DecodedImage
+                    ToolsBarIcon("square.and.arrow.up", stringResource(R.string.fl_share), { scope.launch { Sharing.shareImage(context, entry.name, image.bitmap) } })
+                }
+                null -> {}
             }
-        } else when (loaded) {
-            is FilesModel.Content.Text -> {
-                Icon(Icons.Default.Share, stringResource(R.string.fl_share), tint = c.muted, modifier = Modifier.size(34.dp).clip(CircleShape).clickable { scope.launch { Sharing.shareText(context, entry.name, loaded.preview.text) } }.padding(8.dp))
-                // A text with replacement characters was decoded lossily: saving it would write the damage back, so it is read-only.
-                if (!loaded.preview.isTruncated && !loaded.preview.isLossy) TextButton(onClick = { draft = loaded.preview.text; isEditing = true }) { Text(stringResource(R.string.fl_edit)) }
-            }
-            is FilesModel.Content.Image -> {
-                val image = loaded.image as DecodedImage
-                Icon(Icons.Default.Share, stringResource(R.string.fl_share), tint = c.muted, modifier = Modifier.size(34.dp).clip(CircleShape).clickable { scope.launch { Sharing.shareImage(context, entry.name, image.bitmap) } }.padding(8.dp))
-            }
-            null -> {}
-        }
-    }) {
+        },
+    ) {
         Box(Modifier.weight(1f).fillMaxWidth()) {
             ViewerBody(state, isEditing, draft, { draft = it }, entry, onCancel = { run.control.cancel(); run.job?.cancel() }, onRetry = ::start)
         }
@@ -182,29 +203,32 @@ private fun ViewerBody(
 ) {
     val c = Hub.colors
     val context = LocalContext.current
+    val secondary = ToolsSystem.secondaryLabel(c.isLight)
+    // The labels of the sheet are the system's primary and secondary colours: black or white, not the theme's foreground.
+    val primary = if (c.isLight) Color.Black else Color.White
     when (state) {
-        FilesModel.ViewState.Loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { GeometricLoader(44.dp, c.accent) }
-        is FilesModel.ViewState.Downloading -> Column(Modifier.fillMaxSize().padding(28.dp), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
-            LinearProgressIndicator(progress = { (state.received.toFloat() / maxOf(state.total, 1L)).coerceIn(0f, 1f) }, modifier = Modifier.fillMaxWidth(), color = c.accent)
-            Spacer(Modifier.height(16.dp))
-            Text(stringResource(R.string.fl_of, bytesText(context, state.received), bytesText(context, state.total)), fontSize = 13.sp, color = c.muted)
-            Spacer(Modifier.height(16.dp))
-            OutlinedButton(onClick = onCancel) { Text(stringResource(R.string.cancel)) }
+        FilesModel.ViewState.Loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { ToolsLoader(ToolsLoaderSize.large, primary) }
+        is FilesModel.ViewState.Downloading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            Column(Modifier.widthIn(max = 420.dp).fillMaxWidth().padding(28.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                LinearProgressIndicator(progress = { (state.received.toFloat() / maxOf(state.total, 1L)).coerceIn(0f, 1f) }, modifier = Modifier.fillMaxWidth().height(4.dp), color = c.accent, trackColor = ToolsSystem.tertiaryFill(c.isLight))
+                Text(stringResource(R.string.fl_of, bytesText(context, state.received), bytesText(context, state.total)), style = VibeType.footnote.tabular(), color = secondary)
+                ToolsBorderedButton(stringResource(R.string.cancel), onCancel)
+            }
         }
         is FilesModel.ViewState.Loaded -> when (val content = state.content) {
             is FilesModel.Content.Text ->
-                if (isEditing) Box(Modifier.fillMaxSize().padding(10.dp)) {
+                if (isEditing) Box(Modifier.fillMaxSize().background(c.background).padding(10.dp)) {
                     BasicTextField(
-                        draft, onDraft, textStyle = TextStyle(color = c.foreground, fontSize = 13.sp, fontFamily = FontFamily.Monospace),
-                        cursorBrush = SolidColor(c.accent), modifier = Modifier.fillMaxSize(),
+                        draft, onDraft, textStyle = VibeType.footnote.monospaced().copy(color = c.foreground),
+                        cursorBrush = SolidColor(c.accent), modifier = Modifier.fillMaxSize().testTag("file-editor"),
                     )
                 } else TextBody(content.preview)
             is FilesModel.Content.Image -> ImageBody(content.image as DecodedImage, entry.name)
         }
         FilesModel.ViewState.Cancelled -> Column(Modifier.fillMaxSize().padding(28.dp), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
-            Text(stringResource(R.string.fl_cancelled), color = c.muted)
+            Text(stringResource(R.string.fl_cancelled), style = VibeType.body, color = secondary)
             Spacer(Modifier.height(14.dp))
-            Button(onClick = onRetry) { Text(stringResource(R.string.fl_retry)) }
+            ToolsProminentButton(stringResource(R.string.fl_retry), onRetry)
         }
         is FilesModel.ViewState.Unavail -> Note(
             when (val why = state.why) {
@@ -217,16 +241,16 @@ private fun ViewerBody(
             },
         )
         is FilesModel.ViewState.Failed -> Column(Modifier.fillMaxSize().padding(28.dp), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
-            Text(failureText(state.failure), color = c.foreground, textAlign = TextAlign.Center)
+            Text(failureText(state.failure), style = VibeType.body, color = primary, textAlign = TextAlign.Center)
             Spacer(Modifier.height(14.dp))
-            Button(onClick = onRetry) { Text(stringResource(R.string.fl_retry)) }
+            ToolsProminentButton(stringResource(R.string.fl_retry), onRetry)
         }
     }
 }
 
 @Composable
 private fun Note(text: String) {
-    Box(Modifier.fillMaxSize().padding(28.dp), contentAlignment = Alignment.Center) { Text(text, color = Hub.colors.muted, textAlign = TextAlign.Center) }
+    Box(Modifier.fillMaxSize().padding(28.dp), contentAlignment = Alignment.Center) { Text(text, style = VibeType.body, color = ToolsSystem.secondaryLabel(Hub.colors.isLight), textAlign = TextAlign.Center) }
 }
 
 /** Plain text in pieces: the pieces are laid out lazily, so half a megabyte does not stall the screen. No markup, no links. */
@@ -234,24 +258,26 @@ private fun Note(text: String) {
 private fun TextBody(preview: TextPreview) {
     val c = Hub.colors
     val context = LocalContext.current
+    val secondary = ToolsSystem.secondaryLabel(c.isLight)
+    val primary = if (c.isLight) Color.Black else Color.White
     val pieces = remember(preview.text) { RemoteText.textPieces(preview.text) }
     if (preview.text.isEmpty()) {
-        Text(stringResource(R.string.fl_empty), color = c.muted, modifier = Modifier.padding(16.dp))
+        Text(stringResource(R.string.fl_empty), style = VibeType.body, color = secondary, modifier = Modifier.padding(16.dp))
         return
     }
     LazyColumn(Modifier.fillMaxSize(), contentPadding = androidx.compose.foundation.layout.PaddingValues(16.dp)) {
         if (preview.isLossy) item(key = "lossy") {
-            Text(stringResource(R.string.fl_lossy), fontSize = 13.sp, color = c.muted, modifier = Modifier.padding(bottom = 10.dp))
+            Text(stringResource(R.string.fl_lossy), style = VibeType.footnote, color = secondary, modifier = Modifier.padding(bottom = 10.dp))
         }
         if (preview.isTruncated) item(key = "truncated") {
             Text(
                 stringResource(R.string.fl_first_of, bytesText(context, preview.shownBytes.toLong()), bytesText(context, preview.totalBytes.toLong())),
-                fontSize = 13.sp, color = c.muted, modifier = Modifier.padding(bottom = 10.dp),
+                style = VibeType.footnote, color = secondary, modifier = Modifier.padding(bottom = 10.dp),
             )
         }
         itemsIndexed(pieces, key = { index, _ -> index }) { _, piece ->
             SelectionContainer {
-                Text(piece.text, fontFamily = FontFamily.Monospace, fontSize = 13.sp, color = c.foreground, modifier = Modifier.fillMaxWidth())
+                Text(piece.text, style = VibeType.footnote.monospaced(), color = primary, modifier = Modifier.fillMaxWidth())
             }
         }
     }
@@ -263,10 +289,11 @@ private fun ImageBody(image: DecodedImage, name: String) {
     val c = Hub.colors
     Box(Modifier.fillMaxSize()) {
         ZoomableImage(image, name)
+        // `.ultraThinMaterial` in a rounded rectangle of radius 8, 8 inside, 16 from the edges: a translucent fill (no blur on Android).
         if (image.wasShrunk) Text(
             stringResource(R.string.fl_reduced, image.originalWidth, image.originalHeight),
-            fontSize = 12.sp, color = c.foreground, textAlign = TextAlign.Center,
-            modifier = Modifier.align(Alignment.BottomCenter).padding(16.dp).clip(ContinuousShape(8.dp)).background(c.surface.copy(alpha = 0.92f)).padding(8.dp),
+            style = VibeType.caption, color = if (c.isLight) Color.Black else Color.White, textAlign = TextAlign.Center,
+            modifier = Modifier.align(Alignment.BottomCenter).padding(16.dp).clip(RoundedCornerShape(VibeRadius.r8)).background(VibeMaterial.color(VibeMaterial.Thickness.UltraThin, c.isLight)).padding(8.dp),
         )
     }
 }

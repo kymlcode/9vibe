@@ -6,7 +6,6 @@ import android.content.Context
 import android.view.HapticFeedbackConstants
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -24,17 +23,15 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -42,28 +39,26 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import cc.ninevibe.android.R
+import cc.ninevibe.android.design.SfIcon
+import cc.ninevibe.android.design.ToolsSystem
+import cc.ninevibe.android.design.VibeShadowSpec
+import cc.ninevibe.android.design.VibeSystemColors
+import cc.ninevibe.android.design.VibeType
+import cc.ninevibe.android.design.plainClick
+import cc.ninevibe.android.design.vibeShadow
+import cc.ninevibe.android.ui.Hub
+import cc.ninevibe.android.ui.HubColors
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.unit.Dp
 import cc.ninevibe.transport.DesktopControls
 import cc.ninevibe.transport.Modifier as Key
 import kotlinx.coroutines.delay
-
-private val KSurface = Color(0xFF17191E)
-private val KElevated = Color(0xFF23262D)
-private val KBorder = Color(0xFF33363E)
-private val KForeground = Color(0xFFE8EAEE)
-private val KMuted = Color(0xFF8A8F99)
-private val KAccent = Color(0xFF4C8DFF)
-private val KSpecial = Color.White.copy(alpha = 0.18f)
-private val KLetter = Color.White.copy(alpha = 0.14f)
-private val KGreen = Color(0.14f, 0.64f, 0.42f)
-private val KGrey = Color.White.copy(alpha = 0.28f)
-private val KPurple = Color(0xFFAF52DE)
 
 private enum class Page { Letters, Numbers, Symbols }
 private enum class ShiftState { Off, Once, Caps }
@@ -78,11 +73,13 @@ private val symbolRows = listOf(
     listOf("_", "\\", "|", "~", "<", ">", "`", "·", "/", ":"),
     listOf(".", ",", "?", "!", "'", "-", ";"))
 
-private fun modeColor(mode: LandscapeInputMode) = when (mode) {
-    LandscapeInputMode.Pinyin -> KAccent
-    LandscapeInputMode.English -> KGrey
-    LandscapeInputMode.Japanese -> KPurple
-    LandscapeInputMode.HostIme -> KGreen
+/** The colour of an input mode (`activeModeColor`): the accent for pinyin, a gray for English, purple for kana, green for the computer's own method. */
+@Composable
+private fun modeColor(mode: LandscapeInputMode, c: HubColors) = when (mode) {
+    LandscapeInputMode.Pinyin -> c.accent
+    LandscapeInputMode.English -> if (c.isLight) Color(0.42f, 0.46f, 0.54f) else Color.White.copy(alpha = 0.28f)
+    LandscapeInputMode.Japanese -> VibeSystemColors.purple.of(c.isLight)
+    LandscapeInputMode.HostIme -> HostGreen
 }
 
 /** Typing through the session's key rules: armed modifiers turn the first character into a shortcut. */
@@ -113,6 +110,11 @@ private fun RemoteDesktopModel.pressThrough(name: String, extra: List<Key> = emp
 fun LandscapeKeyboard(model: RemoteDesktopModel, modifier: Modifier, onClose: () -> Unit) {
     val context = LocalContext.current
     val view = LocalView.current
+    val c = Hub.colors
+    val light = c.isLight
+    // `specialKeyBackground` and `letterKeyBackground` of the day and night looks.
+    val special = if (light) Color(0.82f, 0.84f, 0.88f) else Color.White.copy(alpha = 0.18f)
+    val letter = if (light) c.elevated else Color.White.copy(alpha = 0.14f)
     val prefs = remember { context.getSharedPreferences("settings", 0) }
     var mode by remember {
         mutableStateOf(LandscapeInputMode.entries.firstOrNull { it.wire == prefs.getString("landscapeKeyboardInputMode", null) } ?: LandscapeInputMode.Pinyin)
@@ -205,200 +207,259 @@ fun LandscapeKeyboard(model: RemoteDesktopModel, modifier: Modifier, onClose: ()
         }
     }
     fun toggle(m: Key) { haptic(); model.controls.toggle(m, android.os.SystemClock.uptimeMillis() / 1000.0); armed = model.controls.armed(android.os.SystemClock.uptimeMillis() / 1000.0) }
-    val accent = modeColor(mode)
+    val accent = modeColor(mode, c)
+    val keys = KeyColors(special = special, letter = letter, light = light)
 
-    Column(modifier.fillMaxHeight().background(KSurface).border(0.8.dp, KBorder).testTag("desktop-landscape-keyboard")) {
+    Column(modifier.fillMaxHeight().background(c.surface)
+        .drawBehind { drawRect(c.border, Offset.Zero, Size(0.8.dp.toPx(), size.height)) }.testTag("desktop-landscape-keyboard")) {
         // (a) header
         Row(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalAlignment = Alignment.CenterVertically) {
             val pinyin = mode == LandscapeInputMode.Pinyin
-            Row(Modifier.background(if (pinyin) KAccent else KSpecial, RoundedCornerShape(50))
-                .clickable { haptic(); flushComposing(); setMode(if (pinyin) LandscapeInputMode.English else LandscapeInputMode.Pinyin) }
-                .padding(horizontal = 9.dp, vertical = 4.dp).testTag("landscape-kb-mac-ime").semantics { contentDescription = "Chinese or English" },
-                verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.size(6.dp).background(if (pinyin) Color.White else KMuted, CircleShape))
-                Text(if (pinyin) " 中文" else " EN", color = if (pinyin) Color.White else KForeground, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+            Row(Modifier.background(if (pinyin) c.accent else special, CircleShape)
+                .plainClick(label = "Chinese or English") { haptic(); picker = false; flushComposing(); setMode(if (pinyin) LandscapeInputMode.English else LandscapeInputMode.Pinyin) }
+                .padding(horizontal = 9.dp, vertical = 4.dp).testTag("landscape-kb-mac-ime"),
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                Box(Modifier.size(6.dp).background(if (pinyin) Color.White else c.muted, CircleShape))
+                Text(if (pinyin) "中文" else "EN", color = if (pinyin) Color.White else c.foreground, style = VibeType.system(11f, FontWeight.Bold))
             }
-            Row(Modifier.background(if (picker || mode != LandscapeInputMode.English) accent else KSpecial, RoundedCornerShape(50))
-                .clickable { haptic(); picker = !picker }.padding(horizontal = 8.dp, vertical = 4.dp)
-                .testTag("landscape-kb-system-ime").semantics { contentDescription = "Switch input method" }) {
-                Text("🌐 ${mode.shortBadge} ${if (picker) "▴" else "▾"}", color = Color.White, fontSize = 10.5.sp, fontWeight = FontWeight.Bold)
+            val lit = picker || mode != LandscapeInputMode.English
+            Row(Modifier.background(if (lit) accent else special, CircleShape)
+                .plainClick(label = "Switch input method") { haptic(); picker = !picker }.padding(horizontal = 8.dp, vertical = 4.dp)
+                .testTag("landscape-kb-system-ime"), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                val ink = if (lit) Color.White else c.foreground
+                SfIcon("globe", 11f, ink)
+                Text(mode.shortBadge, color = ink, style = VibeType.system(10.5f, FontWeight.Bold))
+                SfIcon(if (picker) "chevron.up" else "chevron.down", 8.5f, ink)
             }
             Spacer(Modifier.weight(1f))
-            Box(Modifier.size(24.dp).background(KSpecial, CircleShape).clickable { composing = ""; onClose() }
-                .testTag("landscape-kb-close").semantics { contentDescription = "Hide keyboard" }, contentAlignment = Alignment.Center) {
-                Text("✕", color = KForeground, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+            Box(Modifier.size(24.dp).background(special, CircleShape).plainClick(label = "Hide keyboard") { haptic(); composing = ""; onClose() }
+                .testTag("landscape-kb-close"), contentAlignment = Alignment.Center) {
+                SfIcon("xmark", 11.5f, c.foreground.copy(alpha = 0.85f))
             }
         }
         // (b) inline mode picker
-        if (picker) Row(Modifier.fillMaxWidth().background(KElevated.copy(alpha = 0.7f)).padding(horizontal = 8.dp, vertical = 6.dp)
-            .testTag("landscape-kb-mode-picker"), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            for ((m, label) in listOf(LandscapeInputMode.Pinyin to "中·拼音", LandscapeInputMode.English to "English",
-                LandscapeInputMode.Japanese to "日·かな", LandscapeInputMode.HostIme to (if (zh) "电脑输入法" else "Computer's input method"))) {
-                val sel = m == mode
-                Box(Modifier.weight(1f).background(if (sel) modeColor(m) else KSpecial, ContinuousShape(6.dp))
-                    .clickable { haptic(); flushComposing(); setMode(m); picker = false }.padding(vertical = 5.dp).testTag("landscape-kb-mode-${m.wire}"),
-                    contentAlignment = Alignment.Center) {
-                    Text(label, color = if (sel) Color.White else KForeground, fontSize = 10.5.sp,
-                        fontWeight = if (sel) FontWeight.Bold else FontWeight.Medium, maxLines = 1)
-                }
-            }
-        }
-        HorizontalDivider(thickness = 0.5.dp, color = KBorder)
-        // (c) draft card
-        Column(Modifier.fillMaxWidth().padding(8.dp).background(KElevated, ContinuousShape(10.dp))
-            .border(if (editing) 1.4.dp else 0.9.dp, if (editing) accent.copy(alpha = 0.92f) else KBorder, ContinuousShape(10.dp))) {
-            Box(Modifier.fillMaxWidth().heightIn(min = 44.dp, max = 72.dp).clickable { editing = true }
-                .verticalScroll(rememberScrollState()).padding(horizontal = 11.dp, vertical = 8.dp).testTag("landscape-kb-input")) {
-                if (draft.isEmpty()) Text(if (zh) mode.placeholderZh else mode.placeholderEn, color = KMuted.copy(alpha = 0.78f), fontSize = 12.sp)
-                else Text(draft + if (editing) "▏" else "", color = KForeground, fontSize = 13.5.sp, fontFamily = FontFamily.Monospace)
-            }
-            Row(Modifier.fillMaxWidth().background(KSurface.copy(alpha = 0.45f)).padding(horizontal = 8.dp, vertical = 5.dp),
-                horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                Action(if (zh) "粘贴" else "Paste", "landscape-kb-paste") {
-                    val clip = (context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).primaryClip
-                    clip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(context)?.toString()?.let { draft += it; editing = true }
-                }
-                Action(if (zh) "清除" else "Clear", "landscape-kb-clear", enabled = draft.isNotEmpty()) { draft = "" }
-                Spacer(Modifier.weight(1f))
-                Action(if (zh) "发送" else "Send", "landscape-kb-send", enabled = draft.isNotEmpty(), fill = KAccent) { sendDraft(false) }
-                Action("⏎", "landscape-kb-send-enter", enabled = draft.isNotEmpty()) { sendDraft(true) }
-            }
-        }
-        HorizontalDivider(thickness = 0.5.dp, color = KBorder)
-        // (d) strip: candidates, the computer's input method, or quick keys
-        Row(Modifier.fillMaxWidth().height(36.dp).padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-            when {
-                composing.isNotEmpty() && (mode == LandscapeInputMode.Pinyin || mode == LandscapeInputMode.Japanese) -> {
-                    Box(Modifier.background(accent, ContinuousShape(5.dp)).padding(horizontal = 6.dp, vertical = 3.dp).testTag("landscape-kb-preedit")) {
-                        Text(if (mode == LandscapeInputMode.Pinyin) PinyinIme.formattedPreedit(composing) else composing,
-                            color = Color.White, fontSize = 11.5.sp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace)
+        if (picker) {
+            Rule(c)
+            Row(Modifier.fillMaxWidth().background(c.elevated.copy(alpha = 0.7f)).padding(horizontal = 8.dp, vertical = 6.dp)
+                .testTag("landscape-kb-mode-picker"), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                for ((m, label) in listOf(LandscapeInputMode.Pinyin to "中·拼音", LandscapeInputMode.English to "English",
+                    LandscapeInputMode.Japanese to "日·かな", LandscapeInputMode.HostIme to (if (zh) "电脑输入法" else "Computer's input method"))) {
+                    val sel = m == mode
+                    // The chip of the English mode takes the secondary label colour when chosen (`Color.secondary`).
+                    val chip = if (m == LandscapeInputMode.English) ToolsSystem.secondaryLabel(light) else modeColor(m, c)
+                    Box(Modifier.weight(1f).background(if (sel) chip else special, ContinuousShape(6.dp))
+                        .plainClick { haptic(); flushComposing(); setMode(m); picker = false }.padding(vertical = 5.dp).testTag("landscape-kb-mode-${m.wire}"),
+                        contentAlignment = Alignment.Center) {
+                        Text(label, color = if (sel) Color.White else c.foreground, style = VibeType.system(10.5f, if (sel) FontWeight.Bold else FontWeight.Medium), maxLines = 1)
                     }
-                    Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                        candidates.forEachIndexed { i, c ->
-                            Box(Modifier.background(if (i == 0) accent.copy(alpha = 0.14f) else KSpecial, ContinuousShape(5.dp))
-                                .clickable { haptic(); choose(c) }.padding(horizontal = 8.dp, vertical = 4.dp).testTag("landscape-kb-cand-$i")) {
-                                Text(c.text, color = if (i == 0) accent else KForeground, fontSize = 13.5.sp,
-                                    fontWeight = if (i == 0) FontWeight.SemiBold else FontWeight.Normal)
+                }
+            }
+        }
+        Rule(c)
+        // (c) draft card: it takes the height the strip and the keys leave
+        Column(Modifier.fillMaxWidth().weight(1f).padding(horizontal = 8.dp, vertical = 5.dp)) {
+            val shape = ContinuousShape(10.dp)
+            Column(Modifier.fillMaxWidth().weight(1f).clip(shape).background(c.elevated, shape)
+                .border(if (editing) 1.4.dp else 0.9.dp, if (editing) accent.copy(alpha = 0.92f) else c.border, shape)) {
+                Box(Modifier.fillMaxWidth().weight(1f).plainClick { editing = true }.verticalScroll(rememberScrollState()).testTag("landscape-kb-input")) {
+                    if (draft.isEmpty()) Text(if (zh) mode.placeholderZh else mode.placeholderEn, color = c.muted.copy(alpha = 0.78f),
+                        style = VibeType.system(12f), modifier = Modifier.padding(horizontal = 11.dp, vertical = 8.dp))
+                    else Text(draft + if (editing) "▏" else "", color = c.foreground, style = VibeType.system(13.5f, mono = true),
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 7.dp))
+                }
+                Box(Modifier.fillMaxWidth().height(0.5.dp).background(c.border.copy(alpha = 0.75f)))
+                val empty = draft.isEmpty() && composing.isEmpty()
+                Row(Modifier.fillMaxWidth().background(c.surface.copy(alpha = if (light) 0.55f else 0.45f)).padding(horizontal = 8.dp, vertical = 5.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Action(if (zh) "粘贴" else "Paste", "landscape-kb-paste", special = special, pad = 9.dp, weight = FontWeight.Medium) {
+                        haptic()
+                        val clip = (context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).primaryClip
+                        clip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(context)?.toString()?.let { draft += it; editing = true }
+                    }
+                    Action(if (zh) "清除" else "Clear", "landscape-kb-clear", enabled = !empty, special = special, pad = 9.dp, weight = FontWeight.Medium) { haptic(); composing = ""; draft = "" }
+                    Spacer(Modifier.weight(1f))
+                    Action(if (zh) "发送" else "Send", "landscape-kb-send", enabled = !empty, special = special, fill = c.accent, pad = 11.dp, weight = FontWeight.SemiBold) { haptic(); sendDraft(false) }
+                    val returnShape = ContinuousShape(6.dp)
+                    Box(Modifier.size(width = 28.dp, height = 26.dp).background(if (empty) c.surface else c.accent.copy(alpha = 0.88f), returnShape)
+                        .plainClick(enabled = !empty, label = "Return") { haptic(); sendDraft(true) }.testTag("landscape-kb-send-enter"), contentAlignment = Alignment.Center) {
+                        SfIcon("return", 11.5f, if (empty) c.muted.copy(alpha = 0.6f) else Color.White)
+                    }
+                }
+            }
+        }
+        Rule(c)
+        // (d) strip: candidates, the computer's input method, or quick keys
+        when {
+            composing.isNotEmpty() && (mode == LandscapeInputMode.Pinyin || mode == LandscapeInputMode.Japanese) -> {
+                Row(Modifier.fillMaxWidth().height(36.dp).background(c.elevated.copy(alpha = 0.85f)).padding(horizontal = 8.dp, vertical = 5.dp)
+                    .testTag("landscape-kb-candidates"), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Box(Modifier.background(accent, ContinuousShape(5.dp)).padding(horizontal = 7.dp, vertical = 3.dp).testTag("landscape-kb-preedit")) {
+                        Text(if (mode == LandscapeInputMode.Pinyin) PinyinIme.formattedPreedit(composing) else composing,
+                            color = Color.White, style = VibeType.system(11.5f, FontWeight.Bold, mono = true), maxLines = 1)
+                    }
+                    Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                        candidates.forEachIndexed { i, cand ->
+                            Box(Modifier.background(if (i == 0) accent.copy(alpha = 0.14f) else special, ContinuousShape(6.dp))
+                                .plainClick { haptic(); choose(cand) }.padding(horizontal = 8.dp, vertical = 3.dp).testTag("landscape-kb-cand-$i")) {
+                                Text(cand.text, color = if (i == 0) accent else c.foreground,
+                                    style = VibeType.system(13.5f, if (i == 0) FontWeight.SemiBold else FontWeight.Normal))
                             }
                         }
                     }
-                    Text("⊗", color = KMuted, fontSize = 14.sp, modifier = Modifier.clickable { composing = "" }.semantics { contentDescription = "Clear" })
+                    Box(Modifier.plainClick(label = "Clear") { haptic(); composing = "" }) { SfIcon("xmark.circle.fill", 14f, c.muted) }
                 }
-                mode == LandscapeInputMode.HostIme -> {
-                    Row(Modifier.weight(1f).background(if (pulse) KAccent else KGreen, ContinuousShape(6.dp))
-                        .clickable { haptic(); pulse = true; model.input { press("space", listOf(Key.Control)) } }
-                        .padding(horizontal = 8.dp, vertical = 4.dp).testTag("landscape-kb-cycle-mac-ime"), verticalAlignment = Alignment.CenterVertically) {
-                        Text("🌐 " + (if (zh) "切换 Mac 语言" else "Switch Mac language"), color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
-                        Text("  ⌃Space", color = Color.White, fontSize = 9.5.sp, fontFamily = FontFamily.Monospace)
-                    }
-                    Arrows(model, refused, ::haptic)
+            }
+            mode == LandscapeInputMode.HostIme -> Row(Modifier.fillMaxWidth().height(36.dp).padding(horizontal = 8.dp, vertical = 5.dp),
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row(Modifier.height(26.dp).background(if (pulse) c.accent else HostGreen, ContinuousShape(6.dp))
+                    .plainClick { haptic(); pulse = true; model.input { press("space", listOf(Key.Control)) } }
+                    .padding(horizontal = 9.dp).testTag("landscape-kb-cycle-mac-ime"), verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    SfIcon("globe", 11f, Color.White)
+                    Text(if (zh) "切换 Mac 语言" else "Switch Mac language", color = Color.White, style = VibeType.system(11f, FontWeight.SemiBold), maxLines = 1)
+                    Text("⌃Space", color = Color.White.copy(alpha = 0.85f), style = VibeType.system(9.5f, FontWeight.Medium, mono = true), maxLines = 1)
                 }
-                else -> {
-                    Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Mini("Esc") { haptic(); model.pressThrough("escape", refused = refused) }
-                        Mini("Tab") { haptic(); model.pressThrough("tab", refused = refused) }
-                        Mini("Ctrl", Key.Control in armed) { toggle(Key.Control) }
-                        Mini("⌘", Key.Command in armed) { toggle(Key.Command) }
-                        Mini("⌥", Key.Alt in armed) { toggle(Key.Alt) }
-                        Mini("⇧", Key.Shift in armed) { toggle(Key.Shift) }
-                        Mini("All+C") { haptic(); model.selectAllAndCopy() }
-                        val sc = if (model.controlShortcuts) Key.Control else Key.Command
-                        Mini(if (model.controlShortcuts) "⌃V" else "⌘V") { haptic(); model.pressThrough("v", listOf(sc), refused) }
-                        Mini("Del") { haptic(); model.pressThrough("delete", refused = refused) }
-                    }
-                    Box(Modifier.width(0.8.dp).height(22.dp).background(KBorder))
-                    Arrows(model, refused, ::haptic)
+                Spacer(Modifier.weight(1f))
+                Arrows(model, keys, refused, ::haptic)
+            }
+            else -> Row(Modifier.fillMaxWidth().height(36.dp), verticalAlignment = Alignment.CenterVertically) {
+                Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()).padding(start = 8.dp, end = 6.dp, top = 5.dp, bottom = 5.dp),
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                    Mini("Esc", keys) { haptic(); model.pressThrough("escape", refused = refused) }
+                    Mini("Tab", keys) { haptic(); model.pressThrough("tab", refused = refused) }
+                    Mini("Ctrl", keys, Key.Control in armed) { toggle(Key.Control) }
+                    Mini("⌘", keys, Key.Command in armed) { toggle(Key.Command) }
+                    Mini("⌥", keys, Key.Alt in armed) { toggle(Key.Alt) }
+                    Mini("⇧", keys, Key.Shift in armed) { toggle(Key.Shift) }
+                    Mini("All+C", keys) { haptic(); model.selectAllAndCopy() }
+                    val sc = if (model.controlShortcuts) Key.Control else Key.Command
+                    Mini(if (model.controlShortcuts) "⌃V" else "⌘V", keys) { haptic(); model.pressThrough("v", listOf(sc), refused) }
+                    Mini("Del", keys) { haptic(); model.pressThrough("delete", refused = refused) }
                 }
+                Box(Modifier.width(0.8.dp).height(22.dp).background(c.border))
+                Box(Modifier.padding(horizontal = 6.dp, vertical = 5.dp)) { Arrows(model, keys, refused, ::haptic) }
             }
         }
-        HorizontalDivider(thickness = 0.5.dp, color = KBorder)
-        // (e) key grid
+        Rule(c)
+        // (e) key grid: four rows of 35 points
         val rows = when (page) { Page.Letters -> letterRows; Page.Numbers -> numberRows; Page.Symbols -> symbolRows }
-        Column(Modifier.fillMaxWidth().weight(1f).padding(start = 6.dp, end = 6.dp, top = 5.dp, bottom = 7.dp),
-            verticalArrangement = Arrangement.spacedBy(5.dp)) {
-            Row(Modifier.fillMaxWidth().weight(1f), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
-                rows[0].forEach { CharKey(it, page == Page.Letters && uppercased, ::charTap) }
+        Column(Modifier.fillMaxWidth().padding(start = 6.dp, end = 6.dp, top = 5.dp, bottom = 7.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+            Row(Modifier.fillMaxWidth().height(KEY_HEIGHT), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                rows[0].forEach { CharKey(it, page == Page.Letters && uppercased, keys, ::charTap) }
             }
-            Row(Modifier.fillMaxWidth().weight(1f).padding(horizontal = if (page == Page.Letters) 14.dp else 0.dp),
-                horizontalArrangement = Arrangement.spacedBy(3.dp)) {
-                rows[1].forEach { CharKey(it, page == Page.Letters && uppercased, ::charTap) }
+            Row(Modifier.fillMaxWidth().height(KEY_HEIGHT).padding(horizontal = if (rows[1].size < 10) 14.dp else 0.dp), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                rows[1].forEach { CharKey(it, page == Page.Letters && uppercased, keys, ::charTap) }
             }
-            Row(Modifier.fillMaxWidth().weight(1f), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
-                if (page == Page.Letters) Special(if (shift == ShiftState.Caps) "⇪" else if (shift == ShiftState.Once) "⬆" else "⇧", 40, "landscape-kb-shift",
-                    active = shift != ShiftState.Off) {
+            Row(Modifier.fillMaxWidth().height(KEY_HEIGHT), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                if (page == Page.Letters) Special(40.dp, 6.dp, keys, "landscape-kb-shift", active = uppercased, label = "Shift", icon = if (shift == ShiftState.Caps) "capslock.fill" else if (uppercased) "shift.fill" else "shift") {
                     haptic(); shift = when (shift) { ShiftState.Off -> ShiftState.Once; ShiftState.Once -> ShiftState.Caps; ShiftState.Caps -> ShiftState.Off }
                 }
-                else Special(if (page == Page.Numbers) "#+=" else "123", 40, "landscape-kb-page-alt") {
+                else Special(40.dp, 6.dp, keys, "landscape-kb-page-alt", text = if (page == Page.Numbers) "#+=" else "123", textSize = 11f) {
                     haptic(); page = if (page == Page.Numbers) Page.Symbols else Page.Numbers
                 }
-                rows[2].forEach { CharKey(it, page == Page.Letters && uppercased, ::charTap) }
-                Special("⌫", 40, "landscape-kb-backspace") { backspace() }
+                rows[2].forEach { CharKey(it, page == Page.Letters && uppercased, keys, ::charTap) }
+                Special(40.dp, 6.dp, keys, "landscape-kb-backspace", label = "Delete", icon = "delete.left") { backspace() }
             }
-            Row(Modifier.fillMaxWidth().weight(1f), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                Special(if (page == Page.Letters) "123" else "ABC", 44, "landscape-kb-page-toggle") {
+            Row(Modifier.fillMaxWidth().height(KEY_HEIGHT), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                Special(44.dp, 7.dp, keys, "landscape-kb-page-toggle", text = if (page == Page.Letters) "123" else "ABC", textSize = 12f) {
                     haptic(); page = if (page == Page.Letters) Page.Numbers else Page.Letters
                 }
-                Special("🌐 ${mode.shortBadge}", 56, "landscape-kb-ime-switch") {
-                    haptic(); flushComposing()
-                    setMode(LandscapeInputMode.entries[(mode.ordinal + 1) % LandscapeInputMode.entries.size])
+                val english = mode == LandscapeInputMode.English
+                Row(Modifier.widthIn(min = 50.dp).fillMaxHeight().vibeShadow(keys.shadow, light, ContinuousShape(7.dp))
+                    .background(if (english) special else accent, ContinuousShape(7.dp))
+                    .plainClick(label = "Switch input method") {
+                        haptic(); flushComposing()
+                        setMode(LandscapeInputMode.entries[(mode.ordinal + 1) % LandscapeInputMode.entries.size])
+                    }.padding(horizontal = 5.dp).testTag("landscape-kb-ime-switch"),
+                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp, Alignment.CenterHorizontally)) {
+                    val ink = if (english) c.foreground else Color.White
+                    SfIcon("globe", 12f, ink)
+                    Text(mode.shortBadge, color = ink, style = VibeType.system(9.5f, FontWeight.Bold), maxLines = 1)
                 }
-                Box(Modifier.weight(1f).fillMaxHeight().background(KLetter, ContinuousShape(6.dp)).clickable { space() }
-                    .testTag("landscape-kb-space"), contentAlignment = Alignment.Center) {
-                    Text(candidates.firstOrNull()?.text ?: mode.spaceLabel, color = KForeground, fontSize = 12.sp, maxLines = 1)
+                Box(Modifier.weight(1f).fillMaxHeight().vibeShadow(keys.shadow, light, ContinuousShape(7.dp)).background(letter, ContinuousShape(7.dp))
+                    .plainClick { space() }.testTag("landscape-kb-space"), contentAlignment = Alignment.Center) {
+                    Text(candidates.firstOrNull()?.text ?: mode.spaceLabel, color = c.foreground.copy(alpha = 0.92f), style = VibeType.system(11.5f, FontWeight.Medium), maxLines = 1)
                 }
-                Box(Modifier.width(60.dp).fillMaxHeight().background(KAccent, ContinuousShape(7.dp)).clickable { enter() }
+                Box(Modifier.width(60.dp).fillMaxHeight().background(c.accent, ContinuousShape(7.dp)).plainClick { enter() }
                     .testTag("landscape-kb-return"), contentAlignment = Alignment.Center) {
-                    Text(if (zh) "换行" else "Return", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                    Text(if (zh) "换行" else "Return", color = Color.White, style = VibeType.system(12f, FontWeight.SemiBold))
                 }
             }
         }
     }
 }
 
+private val KEY_HEIGHT = 35.dp
+private val HostGreen = Color(0.14f, 0.64f, 0.42f)
+
+/** The colours the keys share: the secondary key fill and the letter key fill of the day and night looks. */
+private class KeyColors(val special: Color, val letter: Color, val light: Boolean) {
+    val shadow = VibeShadowSpec(Color.Black.copy(alpha = 0.14f), Color.Transparent, 0.5.dp, y = 1.dp)
+}
+
+/** A `Divider().overlay(theme.swiftUIBorder)`. */
 @Composable
-private fun Arrows(model: RemoteDesktopModel, refused: (String) -> Unit, haptic: () -> Unit) {
+private fun Rule(c: cc.ninevibe.android.ui.HubColors) {
+    Box(Modifier.fillMaxWidth().height(0.5.dp).background(c.border))
+}
+
+@Composable
+private fun Arrows(model: RemoteDesktopModel, keys: KeyColors, refused: (String) -> Unit, haptic: () -> Unit) {
+    val c = Hub.colors
     Row(Modifier.testTag("landscape-kb-arrow-pad"), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
-        for ((glyph, name) in listOf("←" to "left", "↑" to "up", "↓" to "down", "→" to "right")) {
-            Box(Modifier.size(width = 28.dp, height = 26.dp).background(KSpecial, ContinuousShape(6.dp))
-                .clickable { haptic(); model.pressThrough(name, refused = refused) }.testTag("landscape-kb-arrow-$name")
-                .semantics { contentDescription = name }, contentAlignment = Alignment.Center) {
-                Text(glyph, color = KForeground, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+        for ((symbol, name) in listOf("arrow.left" to "left", "arrow.up" to "up", "arrow.down" to "down", "arrow.right" to "right")) {
+            Box(Modifier.size(width = 28.dp, height = 26.dp).background(keys.special, ContinuousShape(6.dp))
+                .plainClick(label = name) { haptic(); model.pressThrough(name, refused = refused) }.testTag("landscape-kb-arrow-$name"), contentAlignment = Alignment.Center) {
+                SfIcon(symbol, 11.5f, c.foreground)
             }
         }
     }
 }
 
+/** `miniCap`: 11.5 semibold, at least 30 by 26, radius 6. */
 @Composable
-private fun Mini(label: String, active: Boolean = false, onClick: () -> Unit) {
-    Box(Modifier.widthIn(min = 30.dp).height(26.dp).background(if (active) KAccent else KSpecial, ContinuousShape(6.dp))
-        .clickable(onClick = onClick).padding(horizontal = 8.dp), contentAlignment = Alignment.Center) {
-        Text(label, color = if (active) Color.White else KForeground, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+private fun Mini(label: String, keys: KeyColors, active: Boolean = false, onClick: () -> Unit) {
+    val c = Hub.colors
+    Box(Modifier.widthIn(min = 30.dp).heightIn(min = 26.dp).background(if (active) c.accent else keys.special, ContinuousShape(6.dp))
+        .plainClick(onClick = onClick).padding(horizontal = 8.dp), contentAlignment = Alignment.Center) {
+        Text(label, color = if (active) Color.White else c.foreground, style = VibeType.system(11.5f, FontWeight.SemiBold), maxLines = 1)
+    }
+}
+
+/** A text button of the draft card's action bar: 26 high, radius 6; disabled it sits flat on the surface colour. */
+@Composable
+private fun Action(label: String, tag: String, special: Color, enabled: Boolean = true, fill: Color? = null, pad: Dp, weight: FontWeight, onClick: () -> Unit) {
+    val c = Hub.colors
+    val background = when { !enabled -> c.surface; fill != null -> fill; else -> special }
+    val ink = when {
+        !enabled -> c.muted.copy(alpha = if (fill != null) 0.6f else 0.5f)
+        fill != null -> Color.White
+        else -> c.foreground
+    }
+    Box(Modifier.height(26.dp).background(background, ContinuousShape(6.dp)).plainClick(enabled = enabled, onClick = onClick)
+        .padding(horizontal = pad).testTag(tag), contentAlignment = Alignment.Center) {
+        Text(label, color = ink, style = VibeType.system(11.5f, weight), maxLines = 1)
     }
 }
 
 @Composable
-private fun Action(label: String, tag: String, enabled: Boolean = true, fill: Color = KSpecial, onClick: () -> Unit) {
-    Box(Modifier.height(26.dp).background(fill.copy(alpha = if (enabled) fill.alpha else fill.alpha * 0.4f), ContinuousShape(6.dp))
-        .clickable(enabled = enabled, onClick = onClick).padding(horizontal = 10.dp).testTag(tag), contentAlignment = Alignment.Center) {
-        Text(label, color = (if (fill == KSpecial) KForeground else Color.White).copy(alpha = if (enabled) 1f else 0.45f),
-            fontSize = 11.5.sp, fontWeight = FontWeight.Medium)
+private fun RowScope.CharKey(raw: String, upper: Boolean, keys: KeyColors, onTap: (String) -> Unit) {
+    val shape = ContinuousShape(6.dp)
+    Box(Modifier.weight(1f).fillMaxHeight().vibeShadow(keys.shadow, keys.light, shape).background(keys.letter, shape)
+        .plainClick { onTap(raw) }.testTag("landscape-kb-key-$raw"), contentAlignment = Alignment.Center) {
+        Text(if (upper) raw.uppercase() else raw, color = Hub.colors.foreground, style = VibeType.system(15f, FontWeight.Medium))
     }
 }
 
+/** A function key of the grid (shift, delete, the page keys): a fixed [width], filled with the secondary key colour or the accent. */
 @Composable
-private fun RowScope.CharKey(raw: String, upper: Boolean, onTap: (String) -> Unit) {
-    Box(Modifier.weight(1f).fillMaxHeight().background(KLetter, ContinuousShape(6.dp)).clickable { onTap(raw) }
-        .testTag("landscape-kb-key-$raw"), contentAlignment = Alignment.Center) {
-        Text(if (upper) raw.uppercase() else raw, color = KForeground, fontSize = 15.sp, fontWeight = FontWeight.Medium)
-    }
-}
-
-@Composable
-private fun Special(label: String, width: Int, tag: String, active: Boolean = false, onClick: () -> Unit) {
-    Box(Modifier.widthIn(min = width.dp).fillMaxHeight().background(if (active) KAccent else KSpecial, ContinuousShape(7.dp))
-        .clickable(onClick = onClick).padding(horizontal = 4.dp).testTag(tag), contentAlignment = Alignment.Center) {
-        Text(label, color = if (active) Color.White else KForeground, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+private fun Special(width: Dp, radius: Dp, keys: KeyColors, tag: String, active: Boolean = false, text: String? = null, textSize: Float = 12f, icon: String? = null, label: String? = null, onClick: () -> Unit) {
+    val c = Hub.colors
+    val shape = ContinuousShape(radius)
+    val ink = if (active) Color.White else c.foreground
+    Box(Modifier.width(width).fillMaxHeight().vibeShadow(keys.shadow, keys.light, shape).background(if (active) c.accent else keys.special, shape)
+        .plainClick(label = label, onClick = onClick).testTag(tag), contentAlignment = Alignment.Center) {
+        if (icon != null) SfIcon(icon, 13.5f, ink) else Text(text.orEmpty(), color = ink, style = VibeType.system(textSize, FontWeight.SemiBold), maxLines = 1)
     }
 }

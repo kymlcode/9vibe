@@ -84,6 +84,20 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import cc.ninevibe.android.R
+import cc.ninevibe.android.design.SfIcon
+import cc.ninevibe.android.design.ToolsLoader
+import cc.ninevibe.android.design.ToolsLoaderSize
+import cc.ninevibe.android.design.ToolsProminentButton
+import cc.ninevibe.android.design.ToolsSystem
+import cc.ninevibe.android.design.VibeRadius
+import cc.ninevibe.android.design.VibeStroke
+import cc.ninevibe.android.design.VibeSystemColors
+import cc.ninevibe.android.design.VibeType
+import cc.ninevibe.android.design.VibeType.monospaced
+import cc.ninevibe.android.design.VibeType.tabular
+import cc.ninevibe.android.design.plainClick
+import cc.ninevibe.android.design.toolsBox
+import androidx.compose.foundation.layout.heightIn
 import cc.ninevibe.android.git.GitSheet
 import cc.ninevibe.android.model.ComputerSession
 import cc.ninevibe.android.model.Phase
@@ -162,13 +176,13 @@ fun FilesBrowser(session: ComputerSession, startPath: String?, onPathChange: (St
     Box(Modifier.fillMaxSize().background(c.background)) {
         when (val folder = model.folder) {
             FilesModel.FolderState.Loading -> Column(Modifier.fillMaxSize()) {
-                Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 8.dp), horizontalArrangement = Arrangement.End) { ToolButton(Icons.Default.MoreHoriz, stringResource(R.string.more), 28.dp) { menu = actionsSpec } }
-                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { GeometricLoader(44.dp, c.accent) }
+                Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 8.dp), horizontalArrangement = Arrangement.End) { MenuButton(stringResource(R.string.more), null) { menu = actionsSpec } }
+                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { ToolsLoader(ToolsLoaderSize.large) }
             }
             is FilesModel.FolderState.Failed -> Column(Modifier.fillMaxSize().padding(28.dp), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
-                Text(failureText(folder.failure), color = c.foreground, textAlign = TextAlign.Center)
+                Text(failureText(folder.failure), style = VibeType.body, color = c.foreground, textAlign = TextAlign.Center)
                 Spacer(Modifier.height(14.dp))
-                Button(onClick = { scope.launch { model.reload() } }) { Text(stringResource(R.string.fl_retry)) }
+                ToolsProminentButton(stringResource(R.string.fl_retry), { scope.launch { model.reload() } })
             }
             is FilesModel.FolderState.Loaded -> {
                 val listing = folder.listing
@@ -194,7 +208,7 @@ fun FilesBrowser(session: ComputerSession, startPath: String?, onPathChange: (St
                         Box(Modifier.weight(1f).fillMaxWidth()) {
                             when {
                                 projectSearch -> ProjectSearchResults(model, searchScope, trimmed) { viewing = it }
-                                entries.isEmpty() -> EmptyNote(Icons.Default.Folder, stringResource(if (query.isEmpty()) R.string.fl_no_items else R.string.fl_no_match))
+                                entries.isEmpty() -> EmptyNote("folder", stringResource(if (query.isEmpty()) R.string.fl_no_items else R.string.fl_no_match))
                                 else -> PullToRefreshBox(refreshing, { scope.launch { refreshing = true; model.reload(); refreshing = false } }, Modifier.fillMaxSize()) {
                                     LazyColumn(Modifier.fillMaxSize(), state = rememberLazyListState()) {
                                         items(entries, key = { it.path }) { entry ->
@@ -206,7 +220,7 @@ fun FilesBrowser(session: ComputerSession, startPath: String?, onPathChange: (St
                                             )
                                         }
                                         if (listing.truncated) item(key = "truncated") {
-                                            Text(stringResource(R.string.fl_truncated), fontSize = 12.sp, color = c.muted, modifier = Modifier.padding(16.dp))
+                                            Text(stringResource(R.string.fl_truncated), style = VibeType.caption, color = c.muted, modifier = Modifier.padding(horizontal = 16.dp, vertical = 11.dp))
                                         }
                                     }
                                 }
@@ -270,10 +284,21 @@ private fun entryMenu(context: Context, entry: RemoteFiles.Entry, onRename: () -
     )
 }
 
+/** A plain icon button of the toolbar strip: [size] square hit area, the glyph at SwiftUI font size [glyph]. */
 @Composable
-private fun ToolButton(icon: ImageVector, label: String, size: Dp, tint: Color = Hub.colors.foreground.copy(alpha = 0.85f), enabled: Boolean = true, onClick: () -> Unit) {
-    Box(Modifier.size(size).clip(CircleShape).clickable(enabled = enabled, onClick = onClick), contentAlignment = Alignment.Center) {
-        Icon(icon, label, tint = if (enabled) tint else Hub.colors.muted.copy(alpha = 0.4f), modifier = Modifier.size(size * 0.58f))
+private fun ToolButton(name: String, label: String, size: Dp, glyph: Float, enabled: Boolean = true, onClick: () -> Unit) {
+    val c = Hub.colors
+    Box(Modifier.size(size).plainClick(enabled = enabled, label = label, onClick = onClick), contentAlignment = Alignment.Center) {
+        SfIcon(name, glyph, if (enabled) c.foreground.copy(alpha = 0.88f) else c.muted.copy(alpha = 0.4f))
+    }
+}
+
+/** The "more" button of the file actions (`ellipsis.circle`, 15 medium, foreground at 0.85); [size] null is the bare glyph. */
+@Composable
+private fun MenuButton(label: String, size: Dp?, onClick: () -> Unit) {
+    val c = Hub.colors
+    Box((if (size != null) Modifier.size(size) else Modifier).plainClick(label = label, onClick = onClick), contentAlignment = Alignment.Center) {
+        SfIcon("ellipsis.circle", 15f, c.foreground.copy(alpha = 0.85f))
     }
 }
 
@@ -285,20 +310,27 @@ private fun BreadcrumbBar(
     val crumbs = remember(listing.path) { breadcrumbs(listing.path) }
     val scroll = rememberScrollState()
     LaunchedEffect(listing.path) { scroll.scrollTo(scroll.maxValue) }
-    val side = if (compact) 26.dp else 32.dp
-    Row(Modifier.fillMaxWidth().padding(horizontal = if (compact) 8.dp else 12.dp, vertical = if (compact) 2.dp else 6.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-        ToolButton(Icons.Default.ArrowUpward, stringResource(R.string.fl_parent_folder), side, enabled = !listing.isTop, onClick = onUp)
-        ToolButton(Icons.Default.Home, stringResource(R.string.fl_home_folder), side, onClick = onHome)
-        Row(Modifier.weight(1f).horizontalScroll(scroll), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+    val side = if (compact) 24.dp else 28.dp
+    val glyph = if (compact) 12.5f else 14f
+    Row(
+        Modifier.fillMaxWidth().padding(horizontal = if (compact) 10.dp else 14.dp, vertical = if (compact) 4.dp else 8.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(if (compact) 6.dp else 8.dp),
+    ) {
+        ToolButton("arrow.up", stringResource(R.string.fl_parent_folder), side, glyph, enabled = !listing.isTop, onClick = onUp)
+        ToolButton("house", stringResource(R.string.fl_home_folder), side, glyph, onClick = onHome)
+        Row(Modifier.weight(1f).horizontalScroll(scroll), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             crumbs.forEachIndexed { i, (label, path) ->
-                if (i > 0) Icon(Icons.Default.ChevronRight, null, tint = c.muted, modifier = Modifier.size(12.dp))
+                if (i > 0) SfIcon("chevron.right", 9f, c.muted)
                 val last = i == crumbs.lastIndex
-                Text(label, fontSize = 12.sp, fontWeight = if (last) FontWeight.SemiBold else FontWeight.Normal, color = if (last) c.foreground else c.muted, maxLines = 1,
-                    modifier = Modifier.clip(ContinuousShape(4.dp)).clickable { onOpen(path) }.padding(horizontal = 3.dp, vertical = 4.dp))
+                Box(Modifier.height(side).plainClick { onOpen(path) }, contentAlignment = Alignment.Center) {
+                    Text(label, style = VibeType.caption, fontWeight = if (last) FontWeight.SemiBold else FontWeight.Normal, color = if (last) c.foreground else c.muted, maxLines = 1)
+                }
             }
         }
-        ToolButton(Icons.Default.AccountTree, stringResource(R.string.fl_source_control), side, onClick = onGit)
-        ToolButton(Icons.Default.MoreHoriz, stringResource(R.string.more), side, onClick = onMenu)
+        Box(Modifier.size(side).plainClick(label = stringResource(R.string.fl_source_control), onClick = onGit), contentAlignment = Alignment.Center) {
+            SfIcon("arrow.triangle.branch", if (compact) 13f else 14.5f, c.foreground.copy(alpha = 0.85f))
+        }
+        MenuButton(stringResource(R.string.more), side, onMenu)
     }
 }
 
@@ -308,36 +340,38 @@ private fun SearchBar(
     caseSensitive: Boolean, onCase: () -> Unit, compact: Boolean, onSubmit: () -> Unit, onClear: () -> Unit,
 ) {
     val c = Hub.colors
+    // `.subheadline` (15) in a roomy bar, `.caption` (12) in a compact one.
+    val fieldStyle = (if (compact) VibeType.caption else VibeType.subheadline).copy(color = c.foreground)
     Column(Modifier.fillMaxWidth().padding(start = if (compact) 10.dp else 14.dp, end = if (compact) 10.dp else 14.dp, bottom = if (compact) 5.dp else 9.dp), verticalArrangement = Arrangement.spacedBy(if (compact) 4.dp else 7.dp)) {
         Row(
-            Modifier.fillMaxWidth().height(if (compact) 28.dp else 36.dp).clip(ContinuousShape(8.dp)).background(c.elevated).border(BorderStroke(1.dp, c.border), ContinuousShape(8.dp)).padding(horizontal = if (compact) 9.dp else 12.dp),
+            Modifier.fillMaxWidth().height(if (compact) 28.dp else 36.dp).toolsBox(c.elevated, c.border, VibeRadius.control, VibeStroke.normal).padding(horizontal = if (compact) 9.dp else 12.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Icon(Icons.Default.Search, null, tint = c.muted, modifier = Modifier.size(if (compact) 14.dp else 17.dp))
+            SfIcon("magnifyingglass", if (compact) 12f else 15f, c.muted)
             Box(Modifier.weight(1f)) {
                 if (query.isEmpty()) Text(
                     stringResource(when (scope) { FilesModel.SearchScope.Folder -> R.string.fl_search_folder; FilesModel.SearchScope.Files -> R.string.fl_search_files; FilesModel.SearchScope.Code -> R.string.fl_search_code }),
-                    fontSize = if (compact) 12.sp else 14.sp, color = c.muted.copy(alpha = 0.75f), maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    style = fieldStyle, color = ToolsSystem.tertiaryLabel(c.isLight), maxLines = 1, overflow = TextOverflow.Ellipsis,
                 )
                 BasicTextField(
-                    query, onQuery, singleLine = true, textStyle = TextStyle(color = c.foreground, fontSize = if (compact) 12.sp else 14.sp), cursorBrush = SolidColor(c.accent),
+                    query, onQuery, singleLine = true, textStyle = fieldStyle, cursorBrush = SolidColor(c.accent),
                     keyboardOptions = KeyboardOptions(imeAction = if (scope == FilesModel.SearchScope.Folder) ImeAction.Go else ImeAction.Search, autoCorrectEnabled = false),
                     keyboardActions = KeyboardActions(onGo = { onSubmit() }, onSearch = { onSubmit() }), modifier = Modifier.fillMaxWidth(),
                 )
             }
             if (scope == FilesModel.SearchScope.Code) Text(
-                "Aa", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = if (caseSensitive) Color.White else c.muted,
-                modifier = Modifier.clip(ContinuousShape(5.dp)).background(if (caseSensitive) c.accent else c.surface).clickable(onClick = onCase).padding(horizontal = 6.dp, vertical = 3.dp),
+                "Aa", style = VibeType.system(11f, FontWeight.Bold), color = if (caseSensitive) Color.White else c.muted,
+                modifier = Modifier.clip(ContinuousShape(VibeRadius.r5)).background(if (caseSensitive) c.accent else c.surface).plainClick(label = stringResource(R.string.fl_case_sensitive), onClick = onCase).padding(horizontal = 6.dp, vertical = 3.dp),
             )
-            if (query.isNotEmpty()) Icon(Icons.Default.Cancel, stringResource(R.string.fl_clear), tint = c.muted, modifier = Modifier.size(18.dp).clip(CircleShape).clickable(onClick = onClear))
+            if (query.isNotEmpty()) Box(Modifier.plainClick(label = stringResource(R.string.fl_clear), onClick = onClear)) { SfIcon("xmark.circle.fill", 17f, c.muted) }
         }
         if (!compact) Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             listOf(FilesModel.SearchScope.Folder to R.string.fl_scope_folder, FilesModel.SearchScope.Files to R.string.fl_scope_files, FilesModel.SearchScope.Code to R.string.fl_scope_code).forEach { (item, label) ->
                 val selected = scope == item
                 Text(
-                    stringResource(label), fontSize = 12.sp, fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium, color = if (selected) Color.White else c.muted,
+                    stringResource(label), style = VibeType.caption, fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium, color = if (selected) Color.White else c.muted,
                     modifier = Modifier.clip(CircleShape).background(if (selected) c.accent else c.elevated).border(BorderStroke(0.75.dp, if (selected) Color.Transparent else c.border), CircleShape)
-                        .clickable { onScope(item) }.padding(horizontal = 10.dp, vertical = 4.dp),
+                        .plainClick { onScope(item) }.padding(horizontal = 10.dp, vertical = 4.dp),
                 )
             }
         }
@@ -350,20 +384,19 @@ private fun RecentFolders(session: ComputerSession, onOpen: (String) -> Unit) {
     val recent = session.folders.filter { !it.path.isNullOrEmpty() }
     if (recent.isEmpty()) return
     Column(Modifier.padding(bottom = 8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Text(stringResource(R.string.fl_recent), fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold, color = c.muted, modifier = Modifier.padding(horizontal = 16.dp))
+        Text(stringResource(R.string.fl_recent), style = VibeType.system(10.5f, FontWeight.SemiBold), color = c.muted, modifier = Modifier.padding(horizontal = 16.dp))
         Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 14.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             recent.forEach { ws ->
                 val path = ws.path ?: return@forEach
                 Row(
-                    Modifier.widthIn(max = 170.dp).clip(ContinuousShape(8.dp)).background(c.surface).border(BorderStroke(1.dp, c.border), ContinuousShape(8.dp))
-                        .clickable { onOpen(path) }.padding(horizontal = 10.dp, vertical = 7.dp),
-                    verticalAlignment = Alignment.CenterVertically,
+                    Modifier.widthIn(max = 170.dp).toolsBox(c.surface, c.border, VibeRadius.control, VibeStroke.normal)
+                        .plainClick { onOpen(path) }.padding(horizontal = 10.dp, vertical = 7.dp),
+                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp),
                 ) {
-                    Icon(Icons.Default.Folder, null, tint = c.muted, modifier = Modifier.size(14.dp))
-                    Spacer(Modifier.width(7.dp))
-                    Column {
-                        Text(ws.name, fontSize = 12.sp, fontWeight = FontWeight.Medium, color = c.foreground, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text(path, fontSize = 10.sp, fontFamily = FontFamily.Monospace, color = c.muted, maxLines = 1, overflow = TextOverflow.StartEllipsis)
+                    SfIcon("folder", 12f, c.muted)
+                    Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                        Text(ws.name, style = VibeType.caption, fontWeight = FontWeight.Medium, color = c.foreground, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(path, style = VibeType.system(10f, mono = true), color = c.muted, maxLines = 1, overflow = TextOverflow.StartEllipsis)
                     }
                 }
             }
@@ -371,13 +404,14 @@ private fun RecentFolders(session: ComputerSession, onOpen: (String) -> Unit) {
     }
 }
 
+/** A centred symbol and a line under it (`VStack(spacing: 6)`: `.title2` symbol, `.subheadline` text, both secondary). */
 @Composable
-private fun EmptyNote(icon: ImageVector, text: String) {
+private fun EmptyNote(symbol: String, text: String) {
     val c = Hub.colors
     Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
-        Icon(icon, null, tint = c.muted, modifier = Modifier.size(26.dp))
+        SfIcon(symbol, 22f, c.muted)
         Spacer(Modifier.height(6.dp))
-        Text(text, fontSize = 14.sp, color = c.muted)
+        Text(text, style = VibeType.subheadline, color = c.muted)
     }
 }
 
@@ -389,31 +423,41 @@ private fun EntryRow(
     val c = Hub.colors
     val context = LocalContext.current
     val actions = listOf(
-        SwipeAction(stringResource(R.string.fl_delete), Icons.Default.Delete, Color(0xFFFF3B30), onDelete),
+        SwipeAction(stringResource(R.string.fl_delete), Icons.Default.Delete, VibeSystemColors.red.of(c.isLight), onDelete),
         SwipeAction(stringResource(R.string.fl_rename), Icons.Default.Edit, c.accent, onRename),
     )
     val isFolder = entry.kind == RemoteFiles.Kind.Folder
     SwipeActionsRow(actions) {
+        // The list row: insets 5 (3) above and below around the content's own 3 (1), leading and trailing 16 (10); a row is at least 44 high.
         Row(
-            Modifier.fillMaxWidth().combinedClickable(onClick = onClick, onLongClick = onLongClick).padding(horizontal = if (compact) 10.dp else 16.dp, vertical = if (compact) 6.dp else 9.dp),
+            Modifier.fillMaxWidth().background(c.background).heightIn(min = 44.dp).combinedClickable(onClick = onClick, onLongClick = onLongClick)
+                .padding(horizontal = if (compact) 10.dp else 16.dp, vertical = if (compact) 4.dp else 8.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(if (compact) 8.dp else 12.dp),
         ) {
-            Icon(
-                when {
-                    isFolder -> Icons.Default.Folder
-                    entry.isImage && entry.kind == RemoteFiles.Kind.File -> Icons.Default.Image
-                    entry.kind == RemoteFiles.Kind.Binary -> Icons.Default.FolderZip
-                    else -> Icons.Default.Description
-                },
-                null, tint = if (isFolder) c.accent else c.muted, modifier = Modifier.size(if (compact) 20.dp else 24.dp),
-            )
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(if (compact) 1.dp else 2.dp)) {
-                Text(entry.name, fontSize = if (compact) 14.sp else 16.sp, color = c.foreground.copy(alpha = 0.94f), maxLines = if (compact) 1 else 2, overflow = TextOverflow.Ellipsis)
-                if (!compact) entryDetail(context, entry)?.let { Text(it, fontSize = 12.sp, color = c.muted) }
+            Box(Modifier.width(if (compact) 20.dp else 24.dp), contentAlignment = Alignment.Center) {
+                SfIcon(
+                    when {
+                        isFolder -> "folder"
+                        entry.isImage && entry.kind == RemoteFiles.Kind.File -> "photo"
+                        entry.kind == RemoteFiles.Kind.Binary -> "doc.zipper"
+                        else -> "doc.text"
+                    },
+                    if (compact) 15f else 17f, if (isFolder) c.accent else c.muted,
+                )
             }
-            if (isFolder) Icon(Icons.Default.ChevronRight, null, tint = c.muted.copy(alpha = 0.65f), modifier = Modifier.size(14.dp))
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(if (compact) 1.dp else 2.dp)) {
+                Text(entry.name, style = if (compact) VibeType.subheadline else VibeType.body, color = c.foreground.copy(alpha = 0.94f), maxLines = if (compact) 1 else 2, overflow = TextOverflow.Ellipsis)
+                if (!compact) entryDetail(context, entry)?.let { Text(it, style = VibeType.caption, color = c.muted) }
+            }
+            if (isFolder) SfIcon("chevron.right", 11f, c.muted.copy(alpha = 0.65f))
         }
     }
+}
+
+/** A hairline in the border colour between two rows of a plain list (`listRowSeparatorTint`). */
+@Composable
+private fun ListSeparator() {
+    Box(Modifier.padding(start = 16.dp).fillMaxWidth().height(VibeStroke.hairline).background(Hub.colors.border))
 }
 
 @OptIn(ExperimentalFoundationApi::class)
@@ -422,44 +466,44 @@ private fun ProjectSearchResults(model: FilesModel, scope: FilesModel.SearchScop
     val c = Hub.colors
     when {
         model.searching -> Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
-            GeometricLoader(28.dp, c.accent)
+            ToolsLoader(ToolsLoaderSize.regular)
             Spacer(Modifier.height(8.dp))
-            Text(stringResource(R.string.fl_searching), fontSize = 12.sp, color = c.muted)
+            Text(stringResource(R.string.fl_searching), style = VibeType.caption, color = c.muted)
         }
-        model.searchError != null -> Box(Modifier.fillMaxSize().padding(horizontal = 20.dp), contentAlignment = Alignment.Center) { Text(failureText(model.searchError!!), color = c.foreground, textAlign = TextAlign.Center) }
+        model.searchError != null -> Box(Modifier.fillMaxSize().padding(horizontal = 20.dp), contentAlignment = Alignment.Center) { Text(failureText(model.searchError!!), style = VibeType.body, color = c.foreground, textAlign = TextAlign.Center) }
         scope == FilesModel.SearchScope.Files ->
-            if (trimmed.codePointCount(0, trimmed.length) < 2) Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { Text(stringResource(R.string.fl_type_two), fontSize = 14.sp, color = c.muted) }
-            else if (model.fileSearchHits.isEmpty()) EmptyNote(Icons.Default.Search, stringResource(R.string.fl_no_files))
+            if (trimmed.codePointCount(0, trimmed.length) < 2) Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { Text(stringResource(R.string.fl_type_two), style = VibeType.subheadline, color = c.muted) }
+            else if (model.fileSearchHits.isEmpty()) EmptyNote("doc.text.magnifyingglass", stringResource(R.string.fl_no_files))
             else LazyColumn(Modifier.fillMaxSize()) {
                 items(model.fileSearchHits, key = { it.path }) { hit ->
-                    Row(Modifier.fillMaxWidth().clickable { open(hit.asEntry) }.padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Icon(if (hit.kind == RemoteFiles.Kind.Binary) Icons.Default.FolderZip else Icons.Default.Description, null, tint = c.accent, modifier = Modifier.size(22.dp))
-                        Spacer(Modifier.width(10.dp))
-                        Column(Modifier.weight(1f)) {
-                            Text(hit.name, fontSize = 14.sp, fontWeight = FontWeight.Medium, color = c.foreground, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Text(hit.relativePath, fontSize = 11.sp, fontFamily = FontFamily.Monospace, color = c.muted, maxLines = 1, overflow = TextOverflow.StartEllipsis)
+                    Row(Modifier.fillMaxWidth().heightIn(min = 44.dp).plainClick { open(hit.asEntry) }.padding(horizontal = 16.dp, vertical = 2.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Box(Modifier.width(22.dp), contentAlignment = Alignment.Center) { SfIcon(if (hit.kind == RemoteFiles.Kind.Binary) "doc.zipper" else "doc.text", 17f, c.accent) }
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(hit.name, style = VibeType.subheadline, fontWeight = FontWeight.Medium, color = c.foreground, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(hit.relativePath, style = VibeType.caption2.monospaced(), color = c.muted, maxLines = 1, overflow = TextOverflow.StartEllipsis)
                         }
                     }
+                    ListSeparator()
                 }
             }
         scope == FilesModel.SearchScope.Code ->
-            if (model.codeSearchResults.isEmpty()) EmptyNote(Icons.Default.Search, stringResource(R.string.fl_no_code))
-            else LazyColumn(Modifier.fillMaxSize(), contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 16.dp, vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            if (model.codeSearchResults.isEmpty()) EmptyNote("text.magnifyingglass", stringResource(R.string.fl_no_code))
+            else LazyColumn(Modifier.fillMaxSize()) {
                 items(model.codeSearchResults, key = { it.path }) { result ->
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Row(Modifier.fillMaxWidth().clickable { open(result.asEntry) }, verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Default.Description, null, tint = c.accent, modifier = Modifier.size(14.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text(result.relativePath, Modifier.weight(1f), fontSize = 12.sp, fontWeight = FontWeight.SemiBold, fontFamily = FontFamily.Monospace, color = c.foreground, maxLines = 1, overflow = TextOverflow.StartEllipsis)
-                            Text("${result.matches.size}", fontSize = 11.sp, fontFamily = FontFamily.Monospace, color = c.muted)
+                    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Row(Modifier.fillMaxWidth().plainClick { open(result.asEntry) }, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            SfIcon("doc.text", 12f, c.accent)
+                            Text(result.relativePath, Modifier.weight(1f), style = VibeType.caption.monospaced(), fontWeight = FontWeight.SemiBold, color = c.foreground, maxLines = 1, overflow = TextOverflow.StartEllipsis)
+                            Text("${result.matches.size}", style = VibeType.caption2.tabular(), color = c.muted)
                         }
                         result.matches.take(5).forEach { m ->
-                            Row(Modifier.fillMaxWidth().clip(ContinuousShape(6.dp)).background(c.elevated).clickable { open(result.asEntry) }.padding(horizontal = 6.dp, vertical = 3.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                Text(":${m.line}", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, fontFamily = FontFamily.Monospace, color = c.accent, textAlign = TextAlign.End, modifier = Modifier.widthIn(min = 34.dp))
-                                Text(m.lineText.trim(), fontSize = 11.5.sp, fontFamily = FontFamily.Monospace, color = c.foreground.copy(alpha = 0.9f), maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                            Row(Modifier.fillMaxWidth().clip(ContinuousShape(VibeRadius.chip)).background(c.elevated).plainClick { open(result.asEntry) }.padding(horizontal = 6.dp, vertical = 3.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Text(":${m.line}", Modifier.widthIn(min = 34.dp), style = VibeType.system(11f, FontWeight.SemiBold, mono = true), color = c.accent, textAlign = TextAlign.End)
+                                Text(m.lineText.trim(), Modifier.weight(1f), style = VibeType.system(11.5f, mono = true), color = c.foreground.copy(alpha = 0.9f), maxLines = 2, overflow = TextOverflow.Ellipsis)
                             }
                         }
                     }
+                    ListSeparator()
                 }
             }
     }

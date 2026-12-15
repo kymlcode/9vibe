@@ -62,6 +62,17 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import cc.ninevibe.android.R
+import cc.ninevibe.android.design.SfIcon
+import cc.ninevibe.android.design.ToolsLoader
+import cc.ninevibe.android.design.ToolsLoaderSize
+import cc.ninevibe.android.design.ToolsSystem
+import cc.ninevibe.android.design.VibeRadius
+import cc.ninevibe.android.design.VibeStroke
+import cc.ninevibe.android.design.VibeSystemColors
+import cc.ninevibe.android.design.VibeType
+import cc.ninevibe.android.design.VibeType.monospaced
+import cc.ninevibe.android.design.plainClick
+import cc.ninevibe.android.design.toolsBox
 import cc.ninevibe.android.model.ComputerSession
 import cc.ninevibe.android.ui.GeometricLoader
 import cc.ninevibe.android.ui.Hub
@@ -72,9 +83,10 @@ import cc.ninevibe.android.ui.VibeMenuSheet
 import cc.ninevibe.transport.PortPageModel
 import kotlinx.coroutines.launch
 
-private val Green = Color(0xFF34C759)
-private val Red = Color(0xFFFF3B30)
-private val Orange = Color(0xFFFF9500)
+// The system colours `.green`, `.red` and `.orange`, in the look the app is in.
+private val Green: Color @Composable get() = VibeSystemColors.green.of(Hub.colors.isLight)
+private val Red: Color @Composable get() = VibeSystemColors.red.of(Hub.colors.isLight)
+private val Orange: Color @Composable get() = VibeSystemColors.orange.of(Hub.colors.isLight)
 
 /** Subscribes the composable that calls it to every change of the model (the models are single-threaded, not observable state). */
 @Composable
@@ -109,13 +121,14 @@ fun PortPage(session: ComputerSession, port: Int?, path: String?, onChange: (por
     LaunchedEffect(model) { model.refreshPorts() }
     LaunchedEffect(model.showsPage) { if (!model.showsPage) { canGoBack = false; canGoForward = false; pageLoading = false } }
 
+    val listeningTint = Green
     fun openPicker() {
         val sections = ArrayList<MenuSection>()
         if (model.allowedStatuses.isNotEmpty()) sections += MenuSection(
             "allowed",
             model.allowedStatuses.map { item ->
                 MenuItem("port-allowed-${item.port}", ":${item.port} " + if (item.listening) "●" else "○", icon = Icons.Default.Lan,
-                    tint = if (item.listening) Green else c.muted, selected = item.port == model.activePort) { model.selectPort(item.port) }
+                    tint = if (item.listening) listeningTint else c.muted, selected = item.port == model.activePort) { model.selectPort(item.port) }
             },
             title = ctx.getString(R.string.br_allowed_ports),
         )
@@ -165,63 +178,63 @@ private fun TopBar(
 ) {
     val c = Hub.colors
     val active = model.activePort
-    val mono = FontFamily.Monospace
     Column(Modifier.fillMaxWidth().background(c.surface)) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             // Port switcher
             Row(
-                Modifier.height(30.dp).clip(ContinuousShape(8.dp)).background(if (active != null) c.accent else c.elevated).clickable(onClick = onPicker).padding(horizontal = 9.dp),
+                Modifier.height(30.dp).clip(ContinuousShape(VibeRadius.control)).background(if (active != null) c.accent else c.elevated).plainClick(onClick = onPicker).padding(horizontal = 9.dp),
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp),
             ) {
                 val fg = if (active != null) Color.White else c.foreground
-                Icon(Icons.Default.Lan, null, tint = fg, modifier = Modifier.size(12.dp))
-                Text(active?.let { ":$it" } ?: stringResource(R.string.br_port), fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, fontFamily = mono, color = fg, maxLines = 1)
-                Icon(Icons.Default.KeyboardArrowDown, null, tint = fg, modifier = Modifier.size(11.dp))
+                SfIcon("network", 11f, fg)
+                Text(active?.let { ":$it" } ?: stringResource(R.string.br_port), style = VibeType.system(12.5f, FontWeight.SemiBold, mono = true), color = fg, maxLines = 1)
+                SfIcon("chevron.down", 9f, fg)
             }
             // Path bar
-            val pathBarShape = ContinuousShape(8.dp)
             Row(
-                Modifier.weight(1f).height(30.dp).clip(pathBarShape).background(c.elevated).border(0.7.dp, c.border, pathBarShape).padding(horizontal = 8.dp),
+                Modifier.weight(1f).height(30.dp).toolsBox(c.elevated, c.border, VibeRadius.control, 0.7.dp).padding(horizontal = 8.dp),
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp),
             ) {
                 Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
-                    if (model.pathText.isEmpty()) Text("/", fontSize = 13.sp, fontFamily = mono, color = c.muted.copy(alpha = 0.7f))
+                    if (model.pathText.isEmpty()) Text("/", style = VibeType.system(13f, mono = true), color = ToolsSystem.tertiaryLabel(c.isLight))
                     BasicTextField(
                         value = model.pathText, onValueChange = model::editPath, singleLine = true,
-                        textStyle = TextStyle(color = c.foreground, fontSize = 13.sp, fontFamily = mono), cursorBrush = SolidColor(c.accent),
+                        textStyle = VibeType.system(13f, mono = true).copy(color = c.foreground), cursorBrush = SolidColor(c.accent),
                         keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.None, autoCorrectEnabled = false, keyboardType = KeyboardType.Uri, imeAction = ImeAction.Go),
                         keyboardActions = KeyboardActions(onGo = { model.submitPath() }),
                         modifier = Modifier.fillMaxWidth(),
                     )
                 }
-                if (pageLoading) GeometricLoader(size = 14.dp, color = c.accent)
+                if (pageLoading) ToolsLoader(ToolsLoaderSize.mini)
             }
-            BarButton(Icons.Default.ChevronLeft, stringResource(R.string.br_back), enabled = canGoBack, onClick = onBack)
-            BarButton(Icons.Default.ChevronRight, stringResource(R.string.br_forward), enabled = canGoForward, onClick = onForward)
-            BarButton(Icons.Default.Refresh, stringResource(R.string.br_reload), enabled = true, onClick = onReload)
+            BarButton("chevron.left", stringResource(R.string.br_back), 26.dp, enabled = canGoBack, onClick = onBack)
+            BarButton("chevron.right", stringResource(R.string.br_forward), 26.dp, enabled = canGoForward, onClick = onForward)
+            BarButton("arrow.clockwise", stringResource(R.string.br_reload), 28.dp, enabled = true, onClick = onReload)
         }
-        Box(Modifier.fillMaxWidth().height(0.5.dp).background(c.border))
+        Box(Modifier.fillMaxWidth().height(VibeStroke.hairline).background(c.border))
     }
 }
 
+/** A 13 semibold symbol in a [width] by 30 box: the foreground colour, or the muted one at 0.45 when it cannot be used. */
 @Composable
-private fun BarButton(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, enabled: Boolean, onClick: () -> Unit) {
+private fun BarButton(symbol: String, label: String, width: Dp, enabled: Boolean, onClick: () -> Unit) {
     val c = Hub.colors
-    Box(Modifier.size(width = 28.dp, height = 30.dp).clickable(enabled = enabled, onClick = onClick), contentAlignment = Alignment.Center) {
-        Icon(icon, label, tint = if (enabled) c.foreground else c.muted.copy(alpha = 0.45f), modifier = Modifier.size(18.dp))
+    Box(Modifier.size(width = width, height = 30.dp).plainClick(enabled = enabled, label = label, onClick = onClick), contentAlignment = Alignment.Center) {
+        SfIcon(symbol, 13f, if (enabled) c.foreground else c.muted.copy(alpha = 0.45f))
     }
 }
 
 /** Why a request or a navigation was refused. */
 @Composable
 private fun Banner(text: String, onDismiss: () -> Unit) {
+    val orange = Orange
     Row(
-        Modifier.fillMaxWidth().background(Orange.copy(alpha = 0.14f)).padding(horizontal = 12.dp, vertical = 6.dp),
+        Modifier.fillMaxWidth().background(orange.copy(alpha = 0.14f)).padding(horizontal = 12.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        Icon(Icons.Default.PanTool, null, tint = Orange, modifier = Modifier.size(12.dp))
-        Text(text, Modifier.weight(1f), fontSize = 12.sp, color = Orange, maxLines = 2, overflow = TextOverflow.Ellipsis)
-        Icon(Icons.Default.Close, stringResource(R.string.close), tint = Orange, modifier = Modifier.size(14.dp).clickable(onClick = onDismiss))
+        SfIcon("hand.raised.fill", 12f, orange)
+        Text(text, Modifier.weight(1f), style = VibeType.caption, color = orange, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        Box(Modifier.plainClick(label = stringResource(R.string.close), onClick = onDismiss)) { SfIcon("xmark", 11f, orange) }
     }
 }
 
@@ -234,64 +247,64 @@ private fun SetupPage(model: PortPageModel, computerName: String) {
     val mono = FontFamily.Monospace
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text(stringResource(R.string.br_port_preview), fontSize = 17.sp, fontWeight = FontWeight.SemiBold, color = c.foreground)
-            Text(stringResource(R.string.br_port_intro, computerName), fontSize = 12.sp, color = c.muted)
+            Text(stringResource(R.string.br_port_preview), style = VibeType.headline, color = c.foreground)
+            Text(stringResource(R.string.br_port_intro, computerName), style = VibeType.caption, color = c.muted)
         }
 
         model.errorMessage?.let {
-            Text(it, Modifier.fillMaxWidth().clip(ContinuousShape(8.dp)).background(Red.copy(alpha = 0.12f)).padding(10.dp), fontSize = 12.sp, color = Red)
+            // `RoundedRectangle(cornerRadius: 8)` here is the plain circular corner, not the continuous one.
+            Text(it, Modifier.fillMaxWidth().clip(androidx.compose.foundation.shape.RoundedCornerShape(8.dp)).background(Red.copy(alpha = 0.12f)).padding(10.dp), style = VibeType.caption, color = Red)
         }
 
         // Add and open
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-            val shape = ContinuousShape(10.dp)
-            Box(Modifier.weight(1f).height(38.dp).clip(shape).background(c.elevated).border(0.8.dp, c.border, shape).padding(horizontal = 12.dp), contentAlignment = Alignment.CenterStart) {
-                if (model.newPortInput.isEmpty()) Text(stringResource(R.string.br_port_hint), fontSize = 14.sp, fontFamily = mono, color = c.muted.copy(alpha = 0.7f))
+            Box(Modifier.weight(1f).height(38.dp).toolsBox(c.elevated, c.border, VibeRadius.field, VibeStroke.thin).padding(horizontal = 12.dp), contentAlignment = Alignment.CenterStart) {
+                if (model.newPortInput.isEmpty()) Text(stringResource(R.string.br_port_hint), style = VibeType.system(14f, mono = true), color = ToolsSystem.tertiaryLabel(c.isLight))
                 BasicTextField(
                     value = model.newPortInput, onValueChange = { model.newPortInput = it }, singleLine = true,
-                    textStyle = TextStyle(color = c.foreground, fontSize = 14.sp, fontFamily = mono), cursorBrush = SolidColor(c.accent),
+                    textStyle = VibeType.system(14f, mono = true).copy(color = c.foreground), cursorBrush = SolidColor(c.accent),
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Go),
                     keyboardActions = KeyboardActions(onGo = { scope.launch { model.allowAndOpenInput() } }),
                     modifier = Modifier.fillMaxWidth(),
                 )
             }
-            AccentButton(stringResource(R.string.br_open), height = 38.dp, radius = 10.dp, fontSize = 14f, horizontal = 16.dp) { scope.launch { model.allowAndOpenInput() } }
+            AccentButton(stringResource(R.string.br_open), height = 38.dp, radius = 10.dp, style = VibeType.subheadline.copy(fontWeight = FontWeight.SemiBold), horizontal = 16.dp) { scope.launch { model.allowAndOpenInput() } }
         }
 
         // Dev servers the computer found
         if (model.discoveredSites.isNotEmpty()) {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(stringResource(R.string.br_detected_on, computerName), Modifier.weight(1f), fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = c.muted)
-                    if (model.scanningSites) GeometricLoader(size = 14.dp, color = c.accent)
+                    Text(stringResource(R.string.br_detected_on, computerName), Modifier.weight(1f), style = VibeType.caption, fontWeight = FontWeight.SemiBold, color = c.muted)
+                    if (model.scanningSites) ToolsLoader(ToolsLoaderSize.mini)
                 }
                 model.discoveredSites.forEach { site ->
                     Card {
                         Box(Modifier.size(8.dp).clip(CircleShape).background(Green))
                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
-                            Text(site.name, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = c.foreground, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Text("${site.protocolName}://127.0.0.1:${site.port}", fontSize = 11.sp, fontFamily = mono, color = c.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(site.name, style = VibeType.subheadline, fontWeight = FontWeight.SemiBold, color = c.foreground, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text("${site.protocolName}://127.0.0.1:${site.port}", style = VibeType.caption2.monospaced(), color = c.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
-                        AccentButton(stringResource(R.string.br_open), height = 28.dp, radius = 8.dp, fontSize = 12f, horizontal = 12.dp) { scope.launch { model.allowAndOpen(site.port) } }
+                        AccentButton(stringResource(R.string.br_open), height = 28.dp, radius = 14.dp, style = VibeType.caption.copy(fontWeight = FontWeight.SemiBold), horizontal = 12.dp) { scope.launch { model.allowAndOpen(site.port) } }
                     }
                 }
             }
         } else if (model.scanningSites) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                GeometricLoader(size = 14.dp, color = c.accent)
-                Text(stringResource(R.string.br_scanning), fontSize = 12.sp, color = c.muted)
+                ToolsLoader(ToolsLoaderSize.mini)
+                Text(stringResource(R.string.br_scanning), style = VibeType.caption, color = c.muted)
             }
         }
 
         // The usual dev ports
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(stringResource(R.string.br_common_ports), fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = c.muted)
+            Text(stringResource(R.string.br_common_ports), style = VibeType.caption, fontWeight = FontWeight.SemiBold, color = c.muted)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 PortPageModel.QUICK_PORTS.forEach { p ->
                     Text(
-                        ":$p", fontSize = 12.sp, fontWeight = FontWeight.Medium, fontFamily = mono, color = c.foreground,
-                        modifier = Modifier.clip(CircleShape).background(c.elevated).border(0.8.dp, c.border, CircleShape)
-                            .clickable { scope.launch { model.allowAndOpen(p) } }.padding(horizontal = 10.dp, vertical = 6.dp),
+                        ":$p", style = VibeType.caption.monospaced(), fontWeight = FontWeight.Medium, color = c.foreground,
+                        modifier = Modifier.clip(CircleShape).background(c.elevated).border(VibeStroke.thin, c.border, CircleShape)
+                            .plainClick { scope.launch { model.allowAndOpen(p) } }.padding(horizontal = 10.dp, vertical = 6.dp),
                     )
                 }
             }
@@ -300,42 +313,41 @@ private fun SetupPage(model: PortPageModel, computerName: String) {
         // The allow-list
         if (model.allowedStatuses.isNotEmpty()) {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(stringResource(R.string.br_allowed_ports), fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = c.muted)
+                Text(stringResource(R.string.br_allowed_ports), style = VibeType.caption, fontWeight = FontWeight.SemiBold, color = c.muted)
                 model.allowedStatuses.forEach { item ->
                     Card {
                         Box(Modifier.size(8.dp).clip(CircleShape).background(if (item.listening) Green else c.muted.copy(alpha = 0.45f)))
                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
-                            Text("http://127.0.0.1:${item.port}", fontSize = 14.sp, fontWeight = FontWeight.Medium, fontFamily = mono, color = c.foreground, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Text(stringResource(if (item.listening) R.string.br_listening else R.string.br_not_listening), fontSize = 11.sp, color = if (item.listening) Green else c.muted)
+                            Text("http://127.0.0.1:${item.port}", style = VibeType.subheadline.monospaced(), fontWeight = FontWeight.Medium, color = c.foreground, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(stringResource(if (item.listening) R.string.br_listening else R.string.br_not_listening), style = VibeType.caption2, color = if (item.listening) Green else c.muted)
                         }
-                        AccentButton(stringResource(R.string.br_open), height = 28.dp, radius = 8.dp, fontSize = 12f, horizontal = 12.dp) { model.selectPort(item.port) }
-                        Box(Modifier.size(28.dp).clickable { scope.launch { model.disallowPort(item.port) } }, contentAlignment = Alignment.Center) {
-                            Icon(Icons.Default.Delete, stringResource(R.string.br_remove_port, item.port), tint = c.muted, modifier = Modifier.size(16.dp))
+                        AccentButton(stringResource(R.string.br_open), height = 28.dp, radius = 14.dp, style = VibeType.caption.copy(fontWeight = FontWeight.SemiBold), horizontal = 12.dp) { model.selectPort(item.port) }
+                        Box(Modifier.size(28.dp).plainClick(label = stringResource(R.string.br_remove_port, item.port)) { scope.launch { model.disallowPort(item.port) } }, contentAlignment = Alignment.Center) {
+                            SfIcon("trash", 12f, c.muted)
                         }
                     }
                 }
             }
         } else if (model.loadingList) {
-            Box(Modifier.fillMaxWidth().padding(16.dp), contentAlignment = Alignment.Center) { GeometricLoader(size = 28.dp, color = c.accent) }
+            Box(Modifier.fillMaxWidth().padding(16.dp), contentAlignment = Alignment.Center) { ToolsLoader(ToolsLoaderSize.regular) }
         }
     }
 }
 
-/** A row on the setup page: a rounded card with a border. */
+/** A row on the setup page: a rounded card with a border (padding 10, radius 10, 0.8 border). */
 @Composable
 private fun Card(content: @Composable androidx.compose.foundation.layout.RowScope.() -> Unit) {
     val c = Hub.colors
-    val shape = ContinuousShape(10.dp)
     Row(
-        Modifier.fillMaxWidth().clip(shape).background(c.elevated).border(0.8.dp, c.border, shape).padding(10.dp),
+        Modifier.fillMaxWidth().toolsBox(c.elevated, c.border, VibeRadius.field, VibeStroke.thin).padding(10.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp), content = content,
     )
 }
 
 @Composable
-private fun AccentButton(text: String, height: Dp, radius: Dp, fontSize: Float, horizontal: Dp, onClick: () -> Unit) {
+private fun AccentButton(text: String, height: Dp, radius: Dp, style: TextStyle, horizontal: Dp, onClick: () -> Unit) {
     val c = Hub.colors
-    Box(Modifier.height(height).clip(ContinuousShape(radius)).background(c.accent).clickable(onClick = onClick).padding(horizontal = horizontal), contentAlignment = Alignment.Center) {
-        Text(text, fontSize = fontSize.sp, fontWeight = FontWeight.SemiBold, color = Color.White, maxLines = 1)
+    Box(Modifier.height(height).clip(ContinuousShape(radius)).background(c.accent).plainClick(onClick = onClick).padding(horizontal = horizontal), contentAlignment = Alignment.Center) {
+        Text(text, style = style, color = Color.White, maxLines = 1)
     }
 }
